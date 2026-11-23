@@ -10,8 +10,8 @@ import contextvars
 import html
 import json
 import logging
-from collections import Counter
-from urllib.parse import unquote, urljoin, urlparse
+from collections import Counter, deque, namedtuple
+from urllib.parse import parse_qsl, unquote, urljoin, urlparse
 from typing import List, Dict, Set, Optional, Tuple
 import re
 import sys
@@ -3422,6 +3422,234 @@ async def _raw_page_html(http_session, url: str) -> str:
         return ''
 
 
+# ---------------------------------------------------------------------------
+# Older pages of a known listing (crawls over more than six months)
+#
+# The sweep ends on the known news page once that page is current, and
+# nothing followed the page's own links to its older pages: after a 48-month
+# scrape Talisker (25 numbered pages, ten releases each) had its ten newest
+# on file, Silver Hammer one year of six. One read of 353 listings on
+# 2026-11-23 found such links on 132 of them:
+#
+#   /news/2025  /news-2025  ?year=2025          a page per year      61
+#   /page/2  /page2  /2025/page/2               numbered pages       47
+#   ?page=2  ?e-page-1a2b=2  ?72ef_page=2
+#   ?query-0-page=2  ?start=10                  the same, as a query  a dozen
+#   <link rel="next"> and no visible link                              nine
+#
+# Only an address the page itself gives is asked for, and only one that is
+# the listing's own with a year or a page number added (or the numbered
+# page its rel="next" names, _rel_next_page). A numbered run is
+# read while each page adds a release inside the window; the years asked for
+# are the window's.
+# ---------------------------------------------------------------------------
+ARCHIVE_MIN_MONTHS = 7
+ARCHIVE_PAGES_MAX = 40
+ARCHIVE_YEAR_KEYS = frozenset(('year', 'post_year', 'current_year'))
+ARCHIVE_PAGE_TOKENS = frozenset(('page', 'paged', 'pg', 'start', 'offset'))
+_PAGE_SEGMENT_RE = re.compile(r'/page[-/]?(\d{1,3})$', re.IGNORECASE)
+_YEAR_TAIL_RE = re.compile(r'[-/]((?:19|20)\d{2})$')
+_YEAR_VALUE_RE = re.compile(r'(?:19|20)\d{2}')
+
+# host, base, rest: the listing (its path and query with any year and page
+# number taken out). year: None or the year. chain: how the page number is
+# written ('path', or the query key), None on an unnumbered page.
+ArchivePlace = namedtuple('ArchivePlace', 'host base rest year chain number')
+
+
+def _is_page_key(key: str) -> bool:
+    """A query key that numbers the pages of a list: page, paged, rg_page,
+    Webflow's 72ef64b7_page, Elementor's e-page-01d083e, WordPress's
+    query-0-page, Joomla's start. Never page_id, which names one page."""
+    tokens = re.split(r'[-_]', key.lower())
+    return 'id' not in tokens and not ARCHIVE_PAGE_TOKENS.isdisjoint(tokens)
+
+
+def _archive_place(url: str) -> Optional[ArchivePlace]:
+    """Where `url` sits in a listing, or None for an address with two page
+    numbers or no host."""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return None
+    if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+        return None
+    path = parsed.path.rstrip('/')
+    chain, number, year = None, 0, None
+    numbered = _PAGE_SEGMENT_RE.search(path)
+    if numbered:
+        chain, number, path = 'path', int(numbered.group(1)), path[:numbered.start()]
+    rest = []
+    for key, value in parse_qsl(parsed.query, keep_blank_values=True):
+        if value.isdigit() and len(value) <= 4 and _is_page_key(key):
+            if chain is not None:
+                return None
+            chain, number = key.lower(), int(value)
+        elif key.lower() in ARCHIVE_YEAR_KEYS and _YEAR_VALUE_RE.fullmatch(value):
+            if year is not None:
+                return None
+            year = int(value)
+        else:
+            rest.append((key, value))
+    if year is None:
+        tail = _YEAR_TAIL_RE.search(path)
+        if tail:
+            year, path = int(tail.group(1)), path[:tail.start()]
+    host = parsed.netloc.lower()
+    return ArchivePlace(host[4:] if host.startswith('www.') else host, path.lower(),
+                        tuple(sorted(rest)), year, chain, number)
+
+
+def _archive_links(soup, page_url: str) -> List[Tuple[str, ArchivePlace]]:
+    """The addresses a page gives on its own host, each with its place:
+    links, the options of a select that are addresses (a year menu), and
+    rel="next"."""
+    own = _archive_place(page_url)
+    if own is None:
+        return []
+    hrefs = [a['href'] for a in soup.find_all('a', href=True)]
+    # A year menu whose values are bare years is run by a script; joined to
+    # the page's address "2025" would name a page nobody linked.
+    hrefs += [o['value'] for o in soup.find_all('option', value=True)
+              if o['value'].strip().startswith(('http://', 'https://', '/'))]
+    hrefs += [tag['href'] for tag in soup.find_all('link', href=True) if 'next' in (tag.get('rel') or [])]
+    found, seen = [], set()
+    for href in hrefs:
+        href = href.strip()
+        if not href or href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):
+            continue
+        full = _safe_urljoin(page_url, href)
+        if not full:
+            continue
+        full = full.split('#', 1)[0]
+        place = _archive_place(full)
+        if place is None or place.host != own.host or place in seen:
+            continue
+        seen.add(place)
+        found.append((full, place))
+    return found
+
+
+def _year_pages(links, listing: ArchivePlace, first_year: int, last_year: int) -> List[Tuple[str, ArchivePlace]]:
+    """The listing's pages for the other years of the window, newest first."""
+    years = {}
+    for url, place in links:
+        if (place.chain is None and place.year is not None and place.year != listing.year
+                and first_year <= place.year <= last_year
+                and (place.host, place.base, place.rest) == (listing.host, listing.base, listing.rest)):
+            years.setdefault(place.year, (url, place))
+    return [years[year] for year in sorted(years, reverse=True)]
+
+
+def _next_pages(links, page: ArchivePlace) -> List[Tuple[str, ArchivePlace]]:
+    """The page after `page` in each numbered run the page shows: the lowest
+    number above its own. An unnumbered page may start several runs (a
+    Webflow or Elementor page has one per list); a numbered page continues
+    its own."""
+    lowest = {}
+    for url, place in links:
+        if place.chain is None or place[:4] != page[:4]:
+            continue
+        if page.chain is not None and (place.chain != page.chain or place.number <= page.number):
+            continue
+        if place.number < 1:
+            continue
+        if place.chain not in lowest or place.number < lowest[place.chain][1].number:
+            lowest[place.chain] = (url, place)
+    return list(lowest.values())
+
+
+def _rel_next_page(soup, page_url: str, page: ArchivePlace) -> List[Tuple[str, ArchivePlace]]:
+    """The numbered page rel="next" names, for a page that shows no next page
+    of its own address. A WordPress list set into another page continues at
+    the archive's address: K2 Gold's /investors/news at /news/page/2/, New
+    Found Gold's /en/news-releases at /news-releases/page/2/. (On a single
+    post rel="next" is the next post, which has no page number.)"""
+    for tag in soup.find_all(['link', 'a'], href=True):
+        if 'next' not in (tag.get('rel') or []):
+            continue
+        full = _safe_urljoin(page_url, tag['href'].strip())
+        place = _archive_place(full.split('#', 1)[0]) if full else None
+        if (place is not None and place.host == page.host and place.chain is not None
+                and place.number > page.number):
+            return [(full.split('#', 1)[0], place)]
+    return []
+
+
+class _ArchiveWalk:
+    """The older pages of the known listing still to be read in one crawl.
+    Each entry is (url, place, lenient); a lenient page is asked for its
+    next page even when it added nothing itself."""
+
+    def __init__(self, known_urls, first_year: int, last_year: int):
+        self.known = [place for place in (_archive_place(u) for u in known_urls if u) if place is not None]
+        self.first_year, self.last_year = first_year, last_year
+        self.queue = deque()
+        self.seen = set()    # places queued or read
+        self.read = set()    # places read as older pages
+        self.full = False
+
+    def pop(self):
+        entry = self.queue.popleft()
+        self.read.add(entry[1])
+        return entry
+
+    def was_read(self, url: str) -> bool:
+        """A guessed pattern that has already been read as an older page."""
+        place = _archive_place(url) if self.read else None
+        return place is not None and place in self.read
+
+    def _add(self, url: str, place: ArchivePlace, lenient: bool, front: bool) -> None:
+        if place in self.seen:
+            return
+        if len(self.read) + len(self.queue) >= ARCHIVE_PAGES_MAX:
+            if not self.full:
+                self.full = True
+                logger.info(f"[ARCHIVE] {ARCHIVE_PAGES_MAX} older pages is the most one crawl reads; not asked: {url}")
+            return
+        if not is_safe_url(url):
+            return
+        self.seen.add(place)
+        if front:
+            self.queue.appendleft((url, place, lenient))
+        else:
+            self.queue.append((url, place, lenient))
+
+    def after_page(self, soup, url: str, entry, found_here: bool) -> None:
+        """Queue what the page just read leads to. `entry` is the queue
+        entry the page came from, None for a page of the sweep."""
+        if entry is None:
+            place = _archive_place(url)
+            if (not found_here or place is None or place.chain is not None or place in self.seen
+                    or not any(place[:3] == known[:3] for known in self.known)):
+                return
+            # The known listing, or a year of it. Its numbered pages are
+            # read first: where a listing has both, the years show the same
+            # releases again and the numbered run is the one that reaches
+            # past the last year linked (Talisker links 2024 to 2026 and has
+            # 25 pages).
+            self.seen.add(place)
+            links = _archive_links(soup, url)
+            following = _next_pages(links, place) or _rel_next_page(soup, url, place)
+            years = _year_pages(links, place, self.first_year, self.last_year)
+            for next_url, next_place in reversed(following):
+                self._add(next_url, next_place, False, front=True)
+            # A listing with no pages of its own may show only the newest of
+            # the year: its year page then adds nothing and its page 2 does.
+            for year_url, year_place in years:
+                self._add(year_url, year_place, lenient=not following, front=False)
+            if following or years:
+                logger.info(f"[ARCHIVE] {url}: next page {'yes' if following else 'no'}, "
+                            f"years {[p.year for _u, p in years]}")
+            return
+        _url, place, lenient = entry
+        # "?page=1" beside an unnumbered first page is that page again.
+        if found_here or lenient or place.number == 1:
+            following = _next_pages(_archive_links(soup, url), place) or _rel_next_page(soup, url, place)
+            for next_url, next_place in reversed(following):
+                self._add(next_url, next_place, False, front=True)
+
+
 # href="20260210-some-release": a bare, dated slug.
 DATED_SLUG_RE = re.compile(r'^20\d{2}[01]\d[0-3]\d-[a-z0-9][a-z0-9-]{8,}/?$', re.IGNORECASE)
 # A bare href to the news list or a year of it ("news", "news-2025").
@@ -4647,7 +4875,21 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
         rate_limited_pages = 0
         raw_reads = 0  # plain re-reads of a page for its script data (RAW_READS_PER_CRAWL)
-        for news_url in news_page_patterns:
+        # A crawl over more than six months also reads the older pages the
+        # known listing links to, each one right after the page that gave it
+        # and before the next guessed pattern (_ArchiveWalk).
+        follow_archive = months >= ARCHIVE_MIN_MONTHS
+        archive = _ArchiveWalk((custom_news_url, cached_news_url), cutoff_date.year, current_year)
+        fast_exit_due = False
+        pattern_queue = deque(news_page_patterns)
+        while archive.queue or pattern_queue:
+            # The known listing was current, and its older pages are read:
+            # the sweep ends as it does after the listing alone.
+            if fast_exit_due and not archive.queue:
+                logger.info(f"[FAST-EXIT] Known URL and its older pages read ({len(news_by_url)} items), "
+                            f"skipping remaining patterns")
+                break
+
             # A host that has started answering 429 is not asked for sixty
             # more guessed URLs: each one extends the limit it has put on
             # this address. Renforth's (WordPress.com), Magma Silver's,
@@ -4668,6 +4910,14 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
             if elapsed_so_far > time_limit_no_news:
                 logger.info(f"[TIME-EXIT] {elapsed_so_far:.1f}s elapsed, skipping remaining patterns")
                 break
+
+            archive_page = archive.pop() if archive.queue else None
+            if archive_page is not None:
+                news_url = archive_page[0]
+            else:
+                news_url = pattern_queue.popleft()
+                if archive.was_read(news_url):
+                    continue
 
             # Track news count before this URL to detect if it finds news
             news_count_before = len(news_by_url)
@@ -7694,6 +7944,9 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                     successful_news_url = news_url
                     logger.info(f"[CACHE] URL found news, marking for cache: {news_url}")
 
+                if follow_archive:
+                    archive.after_page(soup, news_url, archive_page, found_here)
+
                 # EARLY EXIT: a known-good URL that is demonstrably current ends
                 # the sweep.
                 #
@@ -7727,11 +7980,16 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             if (_news_date(item.get('date')) or datetime.min) > cutoff
                         )
                         if len(news_by_url) >= 15 or (recent >= 1 and len(news_by_url) >= 3):
-                            logger.info(
-                                f"[FAST-EXIT] Known URL found {len(news_by_url)} items "
-                                f"({recent} within 90 days), skipping remaining patterns"
-                            )
-                            break
+                            if archive.queue:
+                                # Its older pages first (the top of the loop
+                                # ends the sweep once they are read).
+                                fast_exit_due = True
+                            else:
+                                logger.info(
+                                    f"[FAST-EXIT] Known URL found {len(news_by_url)} items "
+                                    f"({recent} within 90 days), skipping remaining patterns"
+                                )
+                                break
 
                 # The cached URL was fetched and added nothing the structured
                 # source had not already supplied. For this site the API is a
@@ -7788,6 +8046,10 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 # invisible until 2026-10-24: logged, with the traceback.
                 logger.warning(f"[PATTERN] {news_url}: strategy error, rest of page skipped: {e}", exc_info=True)
                 continue
+
+        if archive.queue:
+            logger.info(f"[ARCHIVE] the crawl ended with {len(archive.queue)} older pages unread, "
+                        f"the first: {archive.queue[0][0]}")
 
     # Secondary deduplication by title+date (same news can appear on multiple pages with different URLs)
     # Prefer items with article-like URLs over archive/listing page URLs
