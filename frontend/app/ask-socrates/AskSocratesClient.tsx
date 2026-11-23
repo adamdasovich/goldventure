@@ -44,7 +44,8 @@ import SocratesMascot from "@/components/socrates/SocratesMascot";
 export default function AskSocratesClient() {
   const router = useRouter();
   const params = useSearchParams();
-  const { isLoading: authLoading } = useAuth();
+  const { isLoading: authLoading, user } = useAuth();
+  const isSuperuser = Boolean(user?.is_superuser);
   const chat = useSocrates({ surface: "page" });
   const glossary = useGlossaryTerms();
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -58,7 +59,6 @@ export default function AskSocratesClient() {
   const [rows, setRows] = useState<SocratesDialogueRow[]>([]);
   const [rowsLoaded, setRowsLoaded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [publishing, setPublishing] = useState(false);
   /* The empty box's grey hint when the visitor arrived by the homepage
      mascot (?hint=); null leaves the conversation's default. */
   const [composerHint, setComposerHint] = useState<string | null>(null);
@@ -72,11 +72,9 @@ export default function AskSocratesClient() {
     dialogueMeta,
     setDialogueMeta,
     dialoguesVersion,
-    bumpDialogues,
     scope,
     setCompanyScope,
     isSignedIn,
-    isStaff,
     isLoading,
     allSources,
     lastAssistant,
@@ -287,32 +285,6 @@ export default function AskSocratesClient() {
     }
   };
 
-  const togglePublish = async () => {
-    if (!dialogueId || !dialogueMeta) return;
-    setPublishing(true);
-    try {
-      const d = await socratesAPI.publishDialogue(
-        dialogueId,
-        !dialogueMeta.is_public,
-      );
-      setDialogueMeta({
-        id: d.id,
-        title: d.title,
-        listed_in_agora: d.listed_in_agora,
-        publish_consent: d.publish_consent,
-        is_public: d.is_public,
-        public_slug: d.public_slug,
-        recurring_weekly: d.recurring_weekly,
-      });
-      bumpDialogues();
-      if (!d.is_public) await revalidatePublicAnswer(d.public_slug);
-    } catch {
-      /* shown as unchanged */
-    } finally {
-      setPublishing(false);
-    }
-  };
-
   const receipt = receiptLine(lastAssistant?.toolsCalled);
 
   return (
@@ -433,9 +405,9 @@ export default function AskSocratesClient() {
                         {recurringError}
                       </p>
                     )}
-                    {/* Staff publish their own without it; the switch is
-                        for everyone else. */}
-                    {!isStaff && (
+                    {/* The superuser publishes their own dialogues without
+                        it; the switch is for everyone else. */}
+                    {!isSuperuser && (
                       <button
                         type="button"
                         role="menuitemcheckbox"
@@ -460,22 +432,9 @@ export default function AskSocratesClient() {
                         </span>
                       </button>
                     )}
-                    {isStaff && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={publishing}
-                        onClick={togglePublish}
-                        className="block w-full border-t border-slate-800 px-4 py-2.5 text-left text-sm text-gold-300 hover:bg-slate-800 disabled:opacity-50"
-                      >
-                        {dialogueMeta?.is_public
-                          ? "Unpublish"
-                          : "Publish as a public answer"}
-                        <span className="block text-xs text-slate-500">
-                          Staff only. Published at /ask-socrates/q/&lt;slug&gt;.
-                        </span>
-                      </button>
-                    )}
+                    {/* No Publish item here (it was, for staff, until
+                        2026-11-22): which answers are public is chosen on
+                        /admin/socrates-answers, by the superuser. */}
                     {dialogueMeta?.is_public && dialogueMeta.public_slug && (
                       <Link
                         href={`${ASK_SOCRATES_PATH}/q/${dialogueMeta.public_slug}`}

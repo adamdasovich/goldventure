@@ -16,6 +16,12 @@ dialogues, and readers' dialogues whose owner switched consent on. A reader's
 dialogue without consent is counted and never listed or opened. A row says
 "yours" or "a reader's", never whose. The rules are
 core/socrates_publishing.py's.
+
+Superusers only, and the only place an answer is published (owner,
+2026-11-22): the staff-level endpoint behind the dialogue menu's "Publish as
+a public answer" was removed that day, and nothing publishes automatically
+or in bulk. The Django admin's form leaves the publishing fields read-only
+to anyone but a superuser.
 """
 
 import re
@@ -28,7 +34,7 @@ from rest_framework.response import Response
 
 from .. import socrates_publishing as publishing
 from ..models import SocratesDialogue, SocratesTurn
-from ..permissions import IsStaffOrSuperUser
+from ..permissions import IsSuperUser
 from .socrates import _as_bool, _company_brief, _turn_row
 
 TABS = ('review', 'published', 'passed')
@@ -104,7 +110,7 @@ def _row(d, user, turns, published_keys):
 
 
 @api_view(['GET'])
-@permission_classes([IsStaffOrSuperUser])
+@permission_classes([IsSuperUser])
 def socrates_answers_queue(request):
     """One tab of the queue, with the counts of all three and of what
     readers have and have not offered."""
@@ -155,7 +161,7 @@ def _detail(d, user):
 
 
 @api_view(['GET', 'PATCH'])
-@permission_classes([IsStaffOrSuperUser])
+@permission_classes([IsSuperUser])
 def socrates_answers_detail(request, dialogue_id):
     """GET the transcript; PATCH the public heading or the "passed" mark.
 
@@ -183,7 +189,7 @@ def socrates_answers_detail(request, dialogue_id):
 
 
 @api_view(['POST'])
-@permission_classes([IsStaffOrSuperUser])
+@permission_classes([IsSuperUser])
 def socrates_answers_publish(request, dialogue_id):
     """{publish: true|false, public_title?}. Publishing an already public
     dialogue again takes in the turns its owner has added since."""

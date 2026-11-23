@@ -13,7 +13,8 @@ Two flags leave the owner's control deliberately:
   on): the question texts of a listed dialogue may appear, anonymised, in
   the "Others asked Socrates" feed on the empty page. Never the answers,
   never the user.
-- ``is_public`` (staff only, and only with the owner's ``publish_consent``
+- ``is_public`` (the superuser only since 2026-11-22, on
+  /admin/socrates-answers, and only with the owner's ``publish_consent``
   or when the publisher is the owner): the whole dialogue is published at
   /ask-socrates/q/<public_slug>, a canonical page with the sources. The
   owner's identity is not shown there either.

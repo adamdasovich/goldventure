@@ -838,8 +838,9 @@ in `claude_integration/client_optimized.py` streams it.
   stream so it only ever renders as the chip.
 - **Persistence:** `SocratesDialogue` / `SocratesTurn`
   (`core/models/socrates.py`, migration 0105). Endpoints under
-  `/api/socrates/` (`core/views/socrates.py`): dialogues CRUD, `publish/`
-  (staff; renders at `/ask-socrates/q/<slug>`, in the sitemap), `agora/`
+  `/api/socrates/` (`core/views/socrates.py`): dialogues CRUD, `public/`
+  (the published answers; each renders at `/ask-socrates/q/<slug>`, in the
+  sitemap; publishing itself is the admin queue's, below), `agora/`
   (anonymised recent questions, `listed_in_agora` opt-out per dialogue),
   `question-of-the-day/` (templated from a release of the last 4 days,
   deterministic per day), `glossary-terms/` (the underline pass in
@@ -852,15 +853,21 @@ in `claude_integration/client_optimized.py` streams it.
   that day at his request and taken down the same evening when he called
   that a misdirection (`/root/socrates_unpublished_2026_11_22.json`; each
   keeps its slug, so one published again returns at its address). Never
-  propose or run a bulk publish. What the batches taught stays true for
+  propose or run a bulk publish. The queue is the only place and it is
+  superusers only (`IsSuperUser` on its three endpoints): the dialogue
+  menu's "Publish as a public answer" item and its staff-level endpoint
+  (`socrates/dialogues/<id>/publish/`) were removed that day, and the Django
+  admin form leaves `is_public`, `public_slug` and `public_title` read-only
+  to anyone but a superuser. What the batches taught stays true for
   whoever publishes: of 55 that looked fit by title and flags, eleven were
   not when read in full (an empty answer, an answer cut off mid-table, "not
   on the platform", a +7,643% move from an unadjusted consolidation, a
   solvency verdict, a takeover shortlist); the flags only say where to
   look. The rules are
-  `core/socrates_publishing.py`: staff publish their own dialogue, or one
-  whose owner switched `publish_consent` on ("Allow the editor to publish
-  this dialogue" in the dialogue menu, shown to non-staff, off by default);
+  `core/socrates_publishing.py`: the superuser publishes their own
+  dialogue, or one whose owner switched `publish_consent` on ("Allow the
+  editor to publish this dialogue" in the dialogue menu, shown to everyone
+  but a superuser, off by default);
   a dialogue with an empty answer is refused; the public page shows the
   turns that existed at `published_at` (publishing again takes in later
   ones); switching consent off takes down a page someone else published.

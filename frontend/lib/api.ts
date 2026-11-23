@@ -876,11 +876,6 @@ export const socratesAPI = {
     }),
   deleteDialogue: (id: number) =>
     apiFetch<void>(`/socrates/dialogues/${id}/`, { method: "DELETE" }),
-  publishDialogue: (id: number, publish: boolean) =>
-    apiFetch<SocratesDialogueRow>(`/socrates/dialogues/${id}/publish/`, {
-      method: "POST",
-      body: JSON.stringify({ publish }),
-    }),
   agora: () => apiFetch<{ results: SocratesAgoraRow[] }>("/socrates/agora/"),
   questionOfTheDay: () =>
     apiFetch<SocratesQuestionOfTheDay>("/socrates/question-of-the-day/"),

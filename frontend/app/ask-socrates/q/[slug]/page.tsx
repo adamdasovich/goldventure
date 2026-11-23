@@ -20,8 +20,9 @@ const API_BASE_URL =
 // ten minutes is the backstop for a change made in the Django admin.
 export const revalidate = 600;
 
-/* Published answers appear after a staff action, so there is nothing to
-   prerender at build time; an empty list keeps the route on ISR. */
+/* An answer is public only once the superuser publishes it on
+   /admin/socrates-answers, so there is nothing to prerender at build time;
+   an empty list keeps the route on ISR. */
 export function generateStaticParams() {
   return [];
 }

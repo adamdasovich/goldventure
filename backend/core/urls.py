@@ -169,7 +169,6 @@ urlpatterns = [
     # the question of the day, the glossary term list (core/views/socrates.py)
     path('socrates/dialogues/', views.socrates_dialogues, name='socrates_dialogues'),
     path('socrates/dialogues/<int:dialogue_id>/', views.socrates_dialogue_detail, name='socrates_dialogue_detail'),
-    path('socrates/dialogues/<int:dialogue_id>/publish/', views.socrates_dialogue_publish, name='socrates_dialogue_publish'),
     path('socrates/agora/', views.socrates_agora, name='socrates_agora'),
     path('socrates/public/', views.socrates_public_list, name='socrates_public_list'),
     path('socrates/public/<slug:slug>/', views.socrates_public_detail, name='socrates_public_detail'),

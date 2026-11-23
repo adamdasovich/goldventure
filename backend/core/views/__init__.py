@@ -63,7 +63,6 @@ from .services import (  # noqa: F401
 from .socrates import (  # noqa: F401
     socrates_dialogues,
     socrates_dialogue_detail,
-    socrates_dialogue_publish,
     socrates_agora,
     socrates_public_list,
     socrates_public_detail,

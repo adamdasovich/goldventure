@@ -59,8 +59,11 @@ class PublishingBase(TestCase):
 class ConsentTests(PublishingBase):
     def test_a_readers_dialogue_needs_their_consent(self):
         d = dialogue(self.reader)
-        r = self.ed.post(f'/api/socrates/dialogues/{d.pk}/publish/', {'publish': True}, format='json')
-        self.assertEqual(r.status_code, 403)
+        # Not offered: the queue does not show it, so the publish answers 404,
+        # and the rule itself says why.
+        r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(publishing.refusal(d, self.editor)[1], 403)
         self.assertEqual(self.public_slugs(), [])
 
     def test_the_reader_switches_consent_on_and_the_editor_publishes(self):
@@ -68,7 +71,7 @@ class ConsentTests(PublishingBase):
         r = self.rd.patch(f'/api/socrates/dialogues/{d.pk}/', {'publish_consent': True}, format='json')
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.json()['publish_consent'])
-        r = self.ed.post(f'/api/socrates/dialogues/{d.pk}/publish/', {'publish': True}, format='json')
+        r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
         self.assertEqual(r.status_code, 200)
         self.assertEqual(len(self.public_slugs()), 1)
 
@@ -83,7 +86,7 @@ class ConsentTests(PublishingBase):
 
     def test_withdrawing_consent_takes_the_page_down(self):
         d = dialogue(self.reader, publish_consent=True)
-        self.ed.post(f'/api/socrates/dialogues/{d.pk}/publish/', {'publish': True}, format='json')
+        self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
         slug = self.public_slugs()[0]
         self.assertEqual(self.anon.get(f'/api/socrates/public/{slug}/').status_code, 200)
 
@@ -94,22 +97,86 @@ class ConsentTests(PublishingBase):
 
     def test_the_editors_own_page_does_not_hang_on_the_consent_flag(self):
         d = dialogue(self.editor)
-        self.ed.post(f'/api/socrates/dialogues/{d.pk}/publish/', {'publish': True}, format='json')
+        self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
         self.ed.patch(f'/api/socrates/dialogues/{d.pk}/', {'publish_consent': False}, format='json')
         self.assertEqual(len(self.public_slugs()), 1)
 
     def test_a_reader_cannot_publish(self):
         d = dialogue(self.reader, publish_consent=True)
-        r = self.rd.post(f'/api/socrates/dialogues/{d.pk}/publish/', {'publish': True}, format='json')
+        r = self.rd.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
         self.assertEqual(r.status_code, 403)
         self.assertEqual(self.rd.get('/api/admin/socrates-answers/').status_code, 403)
+
+
+class SuperuserOnlyTests(PublishingBase):
+    """Owner, 2026-11-22: which answers are public is the superuser's choice,
+    made on /admin/socrates-answers and nowhere else."""
+
+    def setUp(self):
+        super().setUp()
+        self.staff = get_user_model().objects.create_user(
+            username='st', email='st@x.test', password='x' * 16, is_staff=True)
+        self.st = APIClient()
+        self.st.force_authenticate(self.staff)
+
+    def test_staff_who_are_not_superusers_get_nothing(self):
+        own = dialogue(self.staff)
+        offered = dialogue(self.reader, publish_consent=True)
+        self.assertEqual(self.st.get('/api/admin/socrates-answers/').status_code, 403)
+        for d in (own, offered):
+            self.assertEqual(self.st.get(f'/api/admin/socrates-answers/{d.pk}/').status_code, 403)
+            r = self.st.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+            self.assertEqual(r.status_code, 403)
+            r = self.st.patch(f'/api/admin/socrates-answers/{d.pk}/', {'passed': True}, format='json')
+            self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.public_slugs(), [])
+
+    def test_a_staff_members_own_dialogue_needs_their_consent_like_any_readers(self):
+        d = dialogue(self.staff)
+        r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        self.assertEqual(r.status_code, 404)
+        self.st.patch(f'/api/socrates/dialogues/{d.pk}/', {'publish_consent': True}, format='json')
+        r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(self.public_slugs()), 1)
+
+    def test_the_dialogue_menus_publish_endpoint_is_gone(self):
+        d = dialogue(self.editor)
+        r = self.ed.post(f'/api/socrates/dialogues/{d.pk}/publish/', {'publish': True}, format='json')
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(self.public_slugs(), [])
+
+    def test_nothing_is_public_until_it_is_published(self):
+        """Asking a question saves a dialogue and publishes nothing."""
+        from core.views.socrates import persist_turns
+        saved = persist_turns(self.editor, {'save': True}, None, 'What did Acme report?', 'Hole AG-1: 10 m at 2 g/t.',
+                              sources=[{'kind': 'release', 'title': 'Acme drills'}])
+        self.assertFalse(saved['is_public'])
+        self.assertEqual(self.public_slugs(), [])
+        self.assertEqual(SocratesDialogue.objects.filter(is_public=True).count(), 0)
+
+    def test_the_django_admin_form_locks_the_publishing_fields_for_staff(self):
+        from django.contrib import admin
+        from django.test import RequestFactory
+        from core.admin import SocratesDialogueAdmin
+        model_admin = SocratesDialogueAdmin(SocratesDialogue, admin.site)
+        request = RequestFactory().get('/admin/core/socratesdialogue/')
+        request.user = self.staff
+        locked = model_admin.get_readonly_fields(request)
+        for name in ('is_public', 'public_slug', 'public_title'):
+            self.assertIn(name, locked)
+        self.assertEqual(model_admin.get_prepopulated_fields(request), {})
+        request.user = self.editor
+        open_to_superuser = model_admin.get_readonly_fields(request)
+        self.assertNotIn('is_public', open_to_superuser)
+        self.assertEqual(model_admin.get_prepopulated_fields(request), {'public_slug': ('title',)})
 
 
 class RefusalTests(PublishingBase):
     def test_an_empty_answer_is_refused(self):
         d = dialogue(self.editor)
         add_turns(d, 'Do it', '')
-        r = self.ed.post(f'/api/socrates/dialogues/{d.pk}/publish/', {'publish': True}, format='json')
+        r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
         self.assertEqual(r.status_code, 400)
         self.assertIn('empty', r.json()['error'])
         self.assertEqual(self.public_slugs(), [])
@@ -117,14 +184,18 @@ class RefusalTests(PublishingBase):
     def test_a_dialogue_with_no_answer_is_refused(self):
         d = SocratesDialogue.objects.create(user=self.editor, title='Unanswered')
         SocratesTurn.objects.create(dialogue=d, role='user', content='Unanswered')
-        r = self.ed.post(f'/api/socrates/dialogues/{d.pk}/publish/', {'publish': True}, format='json')
-        self.assertEqual(r.status_code, 400)
+        # The queue lists answered dialogues only, so there is nothing to
+        # publish it from; the rule refuses it as well.
+        r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(publishing.refusal(d, self.editor), ('Nothing to publish yet', 400))
+        self.assertEqual(self.public_slugs(), [])
 
 
 class FrozenPageTests(PublishingBase):
     def test_turns_added_after_publication_stay_private(self):
         d = dialogue(self.reader, publish_consent=True)
-        self.ed.post(f'/api/socrates/dialogues/{d.pk}/publish/', {'publish': True}, format='json')
+        self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
         slug = self.public_slugs()[0]
         later = add_turns(d, 'And my own position of 40,000 shares?', 'That is for you to judge.')
         SocratesTurn.objects.filter(dialogue=d, pk__gte=later.pk - 1).update(

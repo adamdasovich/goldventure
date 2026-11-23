@@ -1472,7 +1472,10 @@ class InsiderFetchRunAdmin(admin.ModelAdmin):
 
 # ---------------------------------------------------------------------------
 # Ask Socrates: saved dialogues. Publishing one here (is_public + a slug) puts
-# it at /ask-socrates/q/<slug>; the page's own Publish button does the same.
+# it at /ask-socrates/q/<slug>. The working place is /admin/socrates-answers
+# (the queue reads the text, checks consent and refuses an empty answer; this
+# form does none of that). Which answers are public is the superuser's choice
+# (owner, 2026-11-22): the publishing fields are read-only to anyone else.
 # ---------------------------------------------------------------------------
 from .models import SocratesDialogue, SocratesTurn
 
@@ -1495,6 +1498,20 @@ class SocratesDialogueAdmin(admin.ModelAdmin):
     list_select_related = ["user", "company"]
     inlines = [SocratesTurnInline]
     prepopulated_fields = {"public_slug": ("title",)}
+    PUBLISHING_FIELDS = ["is_public", "public_slug", "public_title", "publish_passed_at"]
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if not request.user.is_superuser:
+            fields += [f for f in self.PUBLISHING_FIELDS if f not in fields]
+        return fields
+
+    def get_prepopulated_fields(self, request, obj=None):
+        # A read-only field is not in the form, and Django's admin fails on a
+        # prepopulated field it cannot find.
+        if not request.user.is_superuser:
+            return {}
+        return super().get_prepopulated_fields(request, obj)
 
     def save_model(self, request, obj, form, change):
         # The API's publish path stamps these; the admin form must too, or a

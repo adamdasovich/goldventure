@@ -210,8 +210,12 @@ export default function SocratesAnswersAdminPage() {
     }
   };
 
-  if (!user?.is_staff && !user?.is_superuser) {
-    return <p className="p-6 text-sm text-slate-400">Staff access required.</p>;
+  // Which answers are public is the superuser's choice (owner, 2026-11-22);
+  // the API answers anyone else 403.
+  if (!user?.is_superuser) {
+    return (
+      <p className="p-6 text-sm text-slate-400">Superuser access required.</p>
+    );
   }
 
   const counts = queue?.counts;

@@ -57,7 +57,7 @@ const dayKey = () => new Date().toDateString();
  * sign-in gate, same quota handling.
  */
 export function useSocrates(options: UseSocratesOptions) {
-  const { accessToken, subscription, user, refreshAccessToken } = useAuth();
+  const { accessToken, subscription, refreshAccessToken } = useAuth();
   const [messages, setMessages] = useState<SocratesMessage[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -475,7 +475,6 @@ export function useSocrates(options: UseSocratesOptions) {
     offer,
     tier,
     dailyLimit,
-    isStaff: Boolean(user?.is_staff || user?.is_superuser),
     isSignedIn: Boolean(accessToken),
     send,
     crossExamine,

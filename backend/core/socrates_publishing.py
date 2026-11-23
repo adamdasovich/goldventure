@@ -1,9 +1,11 @@
 """
 Publishing a Socrates dialogue as a public answer page
 (/ask-socrates/q/<slug>, listed on /ask-socrates/answers): who may, what is
-refused, what the public page shows. One module, so the page's own Publish
-button (views/socrates.py) and the editor's queue (views/socrates_answers.py)
-cannot disagree.
+refused, what the public page shows. The editor's queue
+(views/socrates_answers.py, /admin/socrates-answers) is the only caller:
+which answers are public is the superuser's choice, one dialogue at a time
+(owner, 2026-11-22). Nothing publishes automatically or in bulk; the
+dialogue menu's own Publish item, open to staff, was removed that day.
 
 Written 2026-11-22, the day the answers page was found empty: 154 dialogues
 had been answered and none published, because publishing was a menu item on
@@ -14,14 +16,17 @@ checks below.
 
 The rules:
 
-- Staff may publish a dialogue that is their own, or one whose owner has
-  switched ``publish_consent`` on (the dialogue menu on /ask-socrates).
+- The superuser may publish a dialogue that is their own, or one whose
+  owner has switched ``publish_consent`` on (the dialogue menu on
+  /ask-socrates). The views carry the superuser gate; this module checks
+  ownership and consent.
 - A dialogue with no answer, or with an empty one, is refused.
 - The public page shows the turns that existed when it was published
   (``created_at <= published_at``). The owner can go on asking in the same
   dialogue; what they add is not public until the editor publishes again.
 - An owner who withdraws consent takes down a page someone else published.
-  A page its own owner published (staff) is theirs to unpublish.
+  A page its own owner published (the superuser's own dialogue) is theirs
+  to unpublish.
 - ``screen()`` is advice to the editor, read off the stored turns with no
   model call. Only the two refusals above block.
 """

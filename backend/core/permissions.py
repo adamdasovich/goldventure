@@ -51,8 +51,9 @@ class IsSuperUser(BasePermission):
 
 
 class IsStaffOrSuperUser(BasePermission):
-    """Staff or superusers: onboarding, the property-listing queue,
-    publishing a Socrates answer. The 403 body is as IsSuperUser's."""
+    """Staff or superusers: onboarding, the property-listing queue. (Not
+    publishing a Socrates answer: superusers only since 2026-11-22.) The 403
+    body is as IsSuperUser's."""
     message = {'error': 'Admin access required.', 'detail': 'Admin access required.'}
 
     def has_permission(self, request, view):

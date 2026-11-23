@@ -19,7 +19,6 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
-from ..permissions import IsStaffOrSuperUser
 from rest_framework.response import Response
 
 from .. import socrates_publishing as publishing
@@ -317,28 +316,11 @@ def socrates_dialogue_detail(request, dialogue_id):
     return Response(row)
 
 
-@api_view(['POST'])
-@permission_classes([IsStaffOrSuperUser])
-def socrates_dialogue_publish(request, dialogue_id):
-    """
-    Staff only. {publish: true|false}. Publishing gives the dialogue a slug
-    from its title and makes /ask-socrates/q/<slug> render it. Another
-    user's dialogue needs their ``publish_consent`` (set through PATCH);
-    staff could publish anyone's private dialogue until 2026-10-24. The
-    rules are core/socrates_publishing.py's; the editor's queue
-    (views/socrates_answers.py) publishes through the same ones.
-    """
-    d = SocratesDialogue.objects.select_related('company').filter(pk=dialogue_id).first()
-    if d is None:
-        return Response({'error': 'Dialogue not found'}, status=status.HTTP_404_NOT_FOUND)
-    if _as_bool(request.data.get('publish', True)):
-        refused = publishing.refusal(d, request.user)
-        if refused:
-            return Response({'error': refused[0]}, status=refused[1])
-        publishing.publish(d, request.user)
-    else:
-        publishing.unpublish(d)
-    return Response(_dialogue_row(d))
+# Publishing is not here. Until 2026-11-22 this module had
+# socrates/dialogues/<id>/publish/, the staff-only endpoint behind the
+# "Publish as a public answer" item of the dialogue menu. The owner's rule
+# since that day: which answers are public is the superuser's choice, made on
+# /admin/socrates-answers and nowhere else (views/socrates_answers.py).
 
 
 # --------------------------------------------------------------------------
