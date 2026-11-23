@@ -8,10 +8,13 @@
  * published (154 dialogues, none public).
  *
  * Three tabs: To review (the editor's own dialogues and the ones readers
- * allowed), Published, Passed. A row opens to its full text, and Publish
- * sits under the text, not on the row: the first batch was chosen by title
- * and reading it took seven of 45 back out. The checks on each row
- * (core/socrates_publishing.py `screen`) point at what to read for.
+ * allowed), Published, Passed. A row opens to its full text. Publish is on
+ * the row and again under the text, beside the heading box. Until
+ * 2026-11-23 it was under the text only, so that each answer was read first
+ * (the first batch was chosen by title and reading it took seven of 45 back
+ * out); the owner did not find it there and asked for it on the row. The
+ * checks on each row (core/socrates_publishing.py `screen`) point at what
+ * to read for.
  *
  * Reads /api/admin/socrates-answers/ (core/views/socrates_answers.py). No
  * Server Action here: nginx closes them on every page not in its map.
@@ -237,7 +240,8 @@ export default function SocratesAnswersAdminPage() {
             page only once it is published here. You see your own dialogues and
             the ones a reader has allowed from the dialogue&apos;s menu; a
             reader&apos;s dialogue that was never offered is counted below and
-            never shown. Open a dialogue and read it: Publish is under the text.
+            never shown. Publish is on each row; Read opens the whole dialogue,
+            where the page&apos;s heading can be set before it goes out.
           </p>
         </div>
         <Button
@@ -438,6 +442,32 @@ export default function SocratesAnswersAdminPage() {
                   >
                     {isOpen ? "Close" : "Read"}
                   </Button>
+                  {!r.is_public && (
+                    <Button
+                      size="sm"
+                      disabled={working || r.blocked}
+                      title={
+                        r.blocked
+                          ? "It cannot be published as it stands."
+                          : undefined
+                      }
+                      onClick={() =>
+                        act(
+                          r.id,
+                          "publish/",
+                          "POST",
+                          // The heading box belongs to the open row: a row
+                          // published closed keeps the heading it has.
+                          isOpen && detail?.id === r.id
+                            ? { publish: true, public_title: headingDraft }
+                            : { publish: true },
+                          "Published. It is on the Published answers page now.",
+                        )
+                      }
+                    >
+                      Publish
+                    </Button>
+                  )}
                 </div>
               </div>
 

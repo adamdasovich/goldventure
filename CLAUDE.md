@@ -874,8 +874,9 @@ in `claude_integration/client_optimized.py` streams it.
   The editor's queue is `/admin/socrates-answers`
   (`core/views/socrates_answers.py`, `admin/socrates-answers/`): To review /
   Published / Passed; a reader's dialogue never offered is counted and never
-  listed or opened; Publish sits under the transcript, and `screen()` flags
-  what to read for (empty or cut-off answer, nothing found, no sources, a
+  listed or opened; Publish is on each row (asked for by the owner on
+  2026-11-23, who did not find it under the transcript) and again under the
+  transcript beside the heading box, and `screen()` flags what to read for (empty or cut-off answer, nothing found, no sources, a
   view on a stock, a repeat of a published question). `public_title` is the
   page's heading when the typed question will not do, `publish_passed_at`
   the Pass mark (migration 0143). The public list and page carry `asked_at`
