@@ -137,6 +137,34 @@ def read_window(rows, session: Optional[date], window_days: int) -> Optional[Win
     )
 
 
+def window_closes(rows, window: Optional[Window], limit: int) -> list:
+    """The closes a window's change is made of, oldest first: the close it
+    is measured from, then every stored close after it up to the session,
+    each with its move against the close before it (the first has none: it
+    is the starting point). At most `limit`, the newest. A day with no row
+    is a day the company did not trade.
+
+    For Socrates' watchlist briefing: with the window's change alone, 55
+    North's flat week of November 2026 (a 23% fall on the Friday, a 33%
+    rise on the Monday) was explained as a move "in Monday's session
+    alone"."""
+    if window is None or limit <= 0:
+        return []
+    first = window.base.date if window.base is not None else window.latest.date
+    out = []
+    previous = None
+    for row in rows:
+        if row.date > window.latest.date:
+            break
+        if row.date >= first:
+            item = {'date': row.date.isoformat(), 'close': float(row.close_price)}
+            if row.date > first and previous is not None:
+                item['change_pct'] = move_pct(row.close_price, previous.close_price)
+            out.append(item)
+        previous = row
+    return out[-limit:]
+
+
 def price_block(window: Optional[Window]) -> Optional[dict]:
     """The briefing's price block for one company.
 

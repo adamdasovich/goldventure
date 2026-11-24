@@ -272,6 +272,37 @@ class Phase1DatabaseTests(TestCase):
         self.assertFalse(terra['traded_in_last_session'])
         self.assertIsNone(terra['last_session_change_pct'])     # Friday's fall is not Monday's
         self.assertEqual((terra['as_of'], terra['change_pct']), ('2026-11-20', -25.0))
+        # The days each window is made of, from the close it is measured from.
+        self.assertEqual([r['date'] for r in gold['closes']],
+                         ['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20', '2026-11-23'])
+        self.assertEqual([r.get('change_pct') for r in gold['closes']], [None, 0.0, -5.77, -6.12, -8.7, 4.76])
+        self.assertEqual(terra['closes'], [{'date': '2026-11-16', 'close': 0.2},
+                                           {'date': '2026-11-20', 'close': 0.15, 'change_pct': -25.0}])
+        self.assertIn('`closes`', out['hint'])
+
+    def test_a_long_watchlist_gets_fewer_closes_each(self):
+        from datetime import date
+        from decimal import Decimal
+        from unittest import mock
+        from core.models import Company, StockPrice, User, Watchlist
+        from mcp_servers import insights_tools
+        user = User.objects.create_user(username='reader', email='reader@x.test', password='x' * 16)
+        wl = Watchlist.objects.create(user=user, name='Mine')
+        for n in range(4):
+            company = Company.objects.create(name=f'Long List {n}', ticker_symbol=f'LL{n}', exchange='tsxv',
+                                             is_active=True, status='public')
+            wl.companies.add(company)
+            for day in (16, 17, 18, 19, 20, 23):
+                StockPrice.objects.create(company=company, date=date(2026, 11, day),
+                                          close_price=Decimal('1.00'), volume=1000)
+        with mock.patch('core.trading_calendar.today_et', return_value=date(2026, 11, 24)), \
+                mock.patch.object(insights_tools, 'BRIEFING_CLOSES_TOTAL', 16):
+            out = insights_tools.InsightsToolsServer(user=user)._daily_briefing({'watchlist_name': 'Mine'})
+        # 16 across four companies: four each, the newest.
+        for c in out['companies']:
+            self.assertEqual([r['date'] for r in c['price']['closes']],
+                             ['2026-11-18', '2026-11-19', '2026-11-20', '2026-11-23'])
+        self.assertIn('the newest 4 at most', out['hint'])
 
     def test_glossary_terms_endpoint_sends_the_link(self):
         from core.models import GlossaryTerm

@@ -45,6 +45,12 @@ logger = logging.getLogger(__name__)
 ADDITIVE_RESOURCE_CATEGORIES = ['inferred', 'indicated', 'measured']
 RESERVE_CATEGORIES = ['proven', 'probable']
 
+# The watchlist briefing's daily closes: at most this many per company, and
+# about this many across the watchlist (a long list gets fewer each, three
+# at least), so the result stays a few thousand tokens whatever its size.
+BRIEFING_CLOSES_PER_COMPANY = 10
+BRIEFING_CLOSES_TOTAL = 150
+
 
 def _f(value) -> Optional[float]:
     """Convert a Decimal/number to float for JSON output; pass through None."""
@@ -265,7 +271,8 @@ class InsightsToolsServer(BaseMCPServer):
                 "description": (
                     "Generate a digest of recent activity across the current "
                     "user's watchlist: each company's price move in the last "
-                    "completed trading session and over the window, news "
+                    "completed trading session and over the window, with the "
+                    "daily closes behind it, news "
                     "releases, new financings and newly added documents. Use when "
                     "the user asks for a briefing, a watchlist summary, or "
                     "'what happened with my companies'. Requires a logged-in user."
@@ -895,6 +902,7 @@ class InsightsToolsServer(BaseMCPServer):
     def _daily_briefing(self, params: Dict) -> Dict:
         from core.briefing_prices import (
             closes_by_company, index_session, price_block, read_window, session_date,
+            window_closes,
         )
         from core.models import Document, Financing, NewsRelease, Watchlist
         from core.trading_calendar import today_et
@@ -947,9 +955,14 @@ class InsightsToolsServer(BaseMCPServer):
             logger.warning("Briefing tool: no index date (%s); the newest close is the session.", exc)
             index_date = None
         session = session_date(closes, today, index_date)
+        # The daily closes behind each window, so a change can be explained
+        # by the days it is made of (2026-11-24).
+        closes_each = max(3, min(BRIEFING_CLOSES_PER_COMPANY, BRIEFING_CLOSES_TOTAL // len(companies)))
 
         for company in companies:
-            block = price_block(read_window(closes.get(company.id, []), session, days_back))
+            rows = closes.get(company.id, [])
+            window = read_window(rows, session, days_back)
+            block = price_block(window)
             price = None
             if block:
                 price = {
@@ -961,6 +974,7 @@ class InsightsToolsServer(BaseMCPServer):
                     "previous_close_date": block["previous_date"],
                     "change_pct": block["change_pct"],
                     "change_from_close_of": block["week_from"],
+                    "closes": window_closes(rows, window, closes_each),
                 }
 
             news = NewsRelease.objects.filter(
@@ -1043,7 +1057,14 @@ class InsightsToolsServer(BaseMCPServer):
                 f"weekday, and call the second \"over the past {days_back} "
                 "days\": never \"this week\", \"today\" or the session's move. "
                 "A company with `traded_in_last_session` false did not trade "
-                "that day; `as_of` is its last close. The news, financings "
+                "that day; `as_of` is its last close. `closes` are its stored "
+                "closes from the one the window is measured from to the "
+                f"session, oldest first (the newest {closes_each} at most), "
+                "each after the first with its change against the close before "
+                "it; a date missing between two of them is a day it did not "
+                "trade. Use them to say how a window's change came about (a "
+                "fall and a recovery behind a flat week), and do not describe "
+                "a day's move that is not in them. The news, financings "
                 f"and documents are those of the same {days_back} days: say "
                 f"\"in the past {days_back} days\" and give a release its "
                 "date, not \"this week\"."

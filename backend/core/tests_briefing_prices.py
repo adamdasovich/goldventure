@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from django.test import SimpleTestCase
 
-from core.briefing_prices import move_pct, price_block, read_window, session_date
+from core.briefing_prices import move_pct, price_block, read_window, session_date, window_closes
 
 MON_16, TUE_17, WED_18, THU_19, FRI_20, MON_23, TUE_24 = (
     date(2026, 11, d) for d in (16, 17, 18, 19, 20, 23, 24)
@@ -98,6 +98,40 @@ class PriceBlockTests(SimpleTestCase):
         self.assertEqual(move_pct(Decimal('4.99'), Decimal('1.00')), 399.0)
         self.assertIsNone(move_pct(Decimal('1.00'), None))
         self.assertIsNone(move_pct(Decimal('1.00'), Decimal('0')))
+
+
+class WindowClosesTests(SimpleTestCase):
+    """The days a window's change is made of (Socrates' watchlist briefing)."""
+
+    def test_a_flat_week_shows_the_fall_and_the_recovery(self):
+        self.assertEqual(window_closes(FFF, read_window(FFF, MON_23, 7), 10), [
+            {'date': '2026-11-16', 'close': 0.20},                        # the close it is measured from
+            {'date': '2026-11-18', 'close': 0.195, 'change_pct': -2.5},   # no row for the 17th: no trade
+            {'date': '2026-11-19', 'close': 0.195, 'change_pct': 0.0},
+            {'date': '2026-11-20', 'close': 0.15, 'change_pct': -23.08},
+            {'date': '2026-11-23', 'close': 0.20, 'change_pct': 33.33},
+        ])
+
+    def test_the_newest_when_there_are_more_than_the_limit(self):
+        rows = window_closes(AUMB, read_window(AUMB, MON_23, 7), 3)
+        self.assertEqual([r['date'] for r in rows], ['2026-11-19', '2026-11-20', '2026-11-23'])
+        # Cut from the front, so the first row is no longer the base and
+        # carries its change against the close before it.
+        self.assertEqual(rows[0]['change_pct'], -6.12)
+
+    def test_nothing_after_the_session_and_nothing_before_the_base(self):
+        rows = window_closes(AUMB + closes((TUE_24, '0.50')), read_window(AUMB, MON_23, 7), 10)
+        self.assertEqual((rows[0]['date'], rows[-1]['date']), ('2026-11-16', '2026-11-23'))
+        self.assertNotIn('change_pct', rows[0])
+
+    def test_no_trade_in_the_window_is_the_one_carried_close(self):
+        stale = closes((date(2026, 11, 10), '0.30'), (date(2026, 11, 12), '0.33'))
+        self.assertEqual(window_closes(stale, read_window(stale, MON_23, 7), 10),
+                         [{'date': '2026-11-12', 'close': 0.33}])
+
+    def test_no_window_and_no_room(self):
+        self.assertEqual(window_closes([], None, 10), [])
+        self.assertEqual(window_closes(FFF, read_window(FFF, MON_23, 7), 0), [])
 
 
 class SessionDateTests(SimpleTestCase):
