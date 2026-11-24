@@ -901,8 +901,8 @@ class InsightsToolsServer(BaseMCPServer):
 
     def _daily_briefing(self, params: Dict) -> Dict:
         from core.briefing_prices import (
-            closes_by_company, index_session, price_block, read_window, session_date,
-            window_closes,
+            add_carried_bases, closes_by_company, index_session, price_block, read_window,
+            session_date, window_closes,
         )
         from core.models import Document, Financing, NewsRelease, Watchlist
         from core.trading_calendar import today_et
@@ -961,6 +961,7 @@ class InsightsToolsServer(BaseMCPServer):
             logger.warning("Briefing tool: no index date (%s); the newest close is the session.", exc)
             index_date = None
         session = session_date(closes, today, index_date)
+        add_carried_bases(closes, session, days_back)
         # The daily closes behind each window, so a change can be explained
         # by the days it is made of (2026-11-24).
         closes_each = max(3, min(BRIEFING_CLOSES_PER_COMPANY, BRIEFING_CLOSES_TOTAL // len(companies)))

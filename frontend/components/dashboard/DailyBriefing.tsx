@@ -285,9 +285,13 @@ function IndexStrip({
                 ? ` · ${fmtPct(ix.since_base_pct)} since its base (${ix.base_label})`
                 : ""
             }`}
-            className="group inline-flex items-center gap-2 rounded-full bg-slate-900/60 border border-slate-700/50 px-3 py-1.5 hover:border-gold-500/40"
+            // The chip may be wider than a phone's strip (about 208px
+            // inside a 320px screen) since it gained the 7-day figure: it
+            // wraps inside itself, never past the strip. No piece breaks
+            // mid-figure, and rounded-2xl is a full pill on one line.
+            className="group inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-2xl bg-slate-900/60 border border-slate-700/50 px-3 py-1.5 hover:border-gold-500/40"
           >
-            <span className="text-xs font-semibold text-gold-400 group-hover:text-gold-300">
+            <span className="whitespace-nowrap text-xs font-semibold text-gold-400 group-hover:text-gold-300">
               {ix.short_name}
             </span>
             <span className="text-sm font-bold tabular-nums text-slate-200">
@@ -301,7 +305,7 @@ function IndexStrip({
             >
               {fmtPct(ix.day_change_pct)}
             </span>
-            <span className="text-[11px] tabular-nums text-slate-500">
+            <span className="whitespace-nowrap text-[11px] tabular-nums text-slate-500">
               {windowDays}d{" "}
               <span className={pctClass(ix.week_change_pct)}>
                 {fmtPct(ix.week_change_pct)}
@@ -890,8 +894,8 @@ export default function DailyBriefing({
             </div>
           ) : (
             <p className="text-sm text-slate-500">
-              No notable activity across your watchlist this week — a good
-              moment to scan for new ideas.
+              No notable activity across your watchlist in the past{" "}
+              {briefing.window_days} days — a good moment to scan for new ideas.
             </p>
           )}
 

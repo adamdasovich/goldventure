@@ -31,7 +31,8 @@ from .trading_calendar import PRICE_JUMP_RATIO, is_trading_day
 # How far before a window's first day the closes are read. The window's
 # base is the last close on or before that day, and a thinly traded name's
 # can be weeks old (a no-trade day has had no price row since 2026-10-31).
-# With the dashboard's 7-day window that is 30 days of closes.
+# With the dashboard's 7-day window that is 30 days of closes; a base older
+# still is fetched for the companies that need one (add_carried_bases).
 BASE_LOOKBACK_DAYS = 23
 
 
@@ -52,6 +53,45 @@ def closes_by_company(company_ids, today: date, window_days: int) -> dict:
         if is_trading_day(row.date):
             out[row.company_id].append(row)
     return out
+
+
+def add_carried_bases(closes: dict, session: Optional[date], window_days: int) -> None:
+    """Give a thinly traded company the close its window is measured from;
+    `closes` is changed in place.
+
+    closes_by_company reads `window_days + BASE_LOOKBACK_DAYS` back. A
+    company whose last close before the window is older than that has rows
+    inside the window and none on or before its first day, and read_window
+    would measure it from its first close inside: the rule this module
+    replaced (closes of October 20, November 18 and 23 read on the 24th
+    gave +8.3% from the 18th, where the close carried into the window gives
+    +30%). For those companies only, one query fetches the last close on or
+    before the window's first day, however old, as index_calc.closes_as_of
+    prices a name on a day, and puts it at the head of the rows. A company
+    with no close in the range at all is left without a price, as before."""
+    if session is None:
+        return
+    from .models import StockPrice
+    from .trading_calendar import tsx_holidays
+
+    start = session - timedelta(days=window_days)
+    missing = [
+        company_id for company_id, rows in closes.items()
+        if rows and start < rows[0].date <= session
+    ]
+    if not missing:
+        return
+    # Weekend and holiday rows are not sessions (closes_by_company); left
+    # out in the query, so the newest row it returns is a session's.
+    holidays = set(tsx_holidays(start.year)) | set(tsx_holidays(start.year - 1))
+    older = (
+        StockPrice.objects.filter(company_id__in=missing, date__lte=start)
+        .exclude(date__week_day__in=(1, 7)).exclude(date__in=holidays)
+        .order_by('company_id', '-date').distinct('company_id')
+    )
+    for row in older:
+        if is_trading_day(row.date):
+            closes[row.company_id].insert(0, row)
 
 
 def index_session() -> Optional[date]:

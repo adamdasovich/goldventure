@@ -197,6 +197,25 @@ class HeadlinePeriodTests(SimpleTestCase):
             'The JMI Junior Mining Index is down 10.6% on the week.',
         )
 
+    def test_a_quiet_dashboard_does_not_call_seven_days_a_week(self):
+        from core.views.dashboard import _build_headline, _index_headline
+        still = {'news_count': 0, 'financing_count': 0, 'top_gainer': None, 'top_loser': None,
+                 'top_day_gainer': None, 'top_day_loser': None}
+        self.assertTrue(_build_headline([], still, 3, [], session=MON_23).startswith(
+            'A quiet seven days across your 3 watched companies'))
+        self.assertTrue(_build_headline([], still, 3, [], session=FRI_20, weekly=True).startswith(
+            'A quiet week across your 3 watched companies'))
+        busy = dict(still, news_count=2)
+        self.assertEqual(_build_headline([], busy, 3, [], session=MON_23),
+                         'A steady seven days across your watchlist. 2 news releases across your companies.')
+        self.assertEqual(_build_headline([], busy, 3, [], session=FRI_20, weekly=True),
+                         'A steady week across your watchlist. 2 news releases across your companies.')
+        # An index with no day move to give (its first day) is still not
+        # "on the week" on the dashboard.
+        first_day = [{'code': 'jmi', 'date': '2026-11-23', 'day_change_pct': None, 'week_change_pct': 1.25}]
+        self.assertEqual(_index_headline(first_day, {}, [], MON_23),
+                         'The JMI Junior Mining Index is up 1.2% over seven days.')
+
     def test_a_flat_session_for_the_index(self):
         from core.views.dashboard import _index_headline
         self.assertEqual(
@@ -287,6 +306,34 @@ class IndexSessionAndBuilderTests(TestCase):
         data, card = self.build(weekly=True)
         self.assertFalse(card['has_activity'])
         self.assertEqual(card['activity_score'], 0)
+
+    def test_a_base_older_than_the_closes_read_is_fetched(self):
+        from core.briefing_prices import add_carried_bases, closes_by_company
+        from core.models import StockPrice
+        from core.views import dashboard
+        # A thin name: one close in October, then two in the window. The
+        # Saturday row is not a session and must not be taken for the base.
+        for day, close in ((date(2026, 10, 20), '0.10'), (date(2026, 10, 24), '0.50'),
+                           (WED_18, '0.12'), (MON_23, '0.13')):
+            StockPrice.objects.create(company=self.company, date=day, close_price=Decimal(close), volume=1000)
+        loaded = closes_by_company([self.company.id], TUE_24, 7)
+        rows = loaded[self.company.id]
+        self.assertEqual([r.date for r in rows], [WED_18, MON_23])       # 30 days back: from October 25
+        # As read: measured from its first close inside the window.
+        self.assertEqual(price_block(read_window(rows, MON_23, 7))['change_pct'], 8.33)
+        add_carried_bases(loaded, MON_23, 7)
+        self.assertEqual([r.date for r in rows], [date(2026, 10, 20), WED_18, MON_23])
+        b = price_block(read_window(rows, MON_23, 7))
+        self.assertEqual((b['change_pct'], b['week_from']), (30.0, '2026-10-20'))
+        # A company that has its base is not asked about again.
+        with self.assertNumQueries(0):
+            add_carried_bases(loaded, MON_23, 7)
+        # And through the builder.
+        with mock.patch.object(dashboard, 'today_et', return_value=TUE_24), \
+                mock.patch.object(dashboard, '_generate_ai_briefing', return_value=None):
+            card = dashboard.build_briefing(self.user)['companies'][0]
+        self.assertEqual((card['price']['change_pct'], card['price']['week_from']), (30.0, '2026-10-20'))
+        self.assertEqual(card['price']['day_change_pct'], 8.33)          # the 23rd against the 18th
 
     def test_a_carried_index_day_leaves_the_session_on_the_day_before(self):
         from core.models import StockPrice

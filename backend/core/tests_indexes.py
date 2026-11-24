@@ -1475,6 +1475,34 @@ class IndexBriefingTests(TestCase):
         self.assertIsNone(company_vs_index(other, first, last))
         self.assertEqual(short_name(self.gold), 'JMI Gold')
 
+    def test_the_builder_gives_no_vs_line_to_a_company_with_no_close_in_the_window(self):
+        from unittest import mock
+        from core.models import User, Watchlist
+        from core.views import dashboard
+        user = User.objects.create_user(username='strip', email='strip@x.test', password='x' * 16)
+        watchlist = Watchlist.objects.create(user=user, name='Mine', is_default=True)
+        watchlist.companies.add(self.company)
+
+        def card(today):
+            with mock.patch.object(dashboard, 'today_et', return_value=today), \
+                    mock.patch.object(dashboard, '_generate_ai_briefing', return_value=None):
+                return dashboard.build_briefing(user)['companies'][0]
+
+        # Read on Saturday the 17th: the closes of the 8th and the 16th,
+        # and the index over the same span.
+        c = card(date(2026, 10, 17))
+        self.assertEqual((c['price']['change_pct'], c['price']['week_from']), (10.0, '2026-10-08'))
+        self.assertEqual((c['index']['company_pct'], c['index']['index_pct'], c['index']['to']),
+                         (10.0, 5.0, '2026-10-16'))
+        # Ten days on with no trade: the close of the 16th is carried, flat,
+        # and "0.0% against the index's +4.8%" is not printed for it.
+        IndexValue.objects.create(index=self.master, date=date(2026, 10, 26), level=Decimal('1100'),
+                                  divisor=Decimal('1'), divisor_after=Decimal('1'))
+        c = card(date(2026, 10, 27))
+        self.assertEqual((c['price']['change_pct'], c['price']['as_of']), (0.0, '2026-10-16'))
+        self.assertFalse(c['price']['traded_in_session'])
+        self.assertIsNone(c['index'])
+
 
 class BriefingHeadlineTests(SimpleTestCase):
     """The deterministic headline's index sentence (core/views/dashboard.py)."""

@@ -21,7 +21,8 @@ from rest_framework.response import Response
 from rest_framework import status as http_status
 
 from ..briefing_prices import (
-    closes_by_company, index_session, price_block, read_window, session_date,
+    add_carried_bases, closes_by_company, index_session, price_block, read_window,
+    session_date,
 )
 from ..company_scope import find_default_watchlist, live_companies, with_commodity
 from ..entitlements import FREE_PREVIEW_COUNT, tier_gated
@@ -215,15 +216,18 @@ def _build_headline(blocks, stats, company_count, indexes=(), session=None, week
         # `not parts`: insiders buying together is the strongest signal the
         # briefing carries, and this branch used to discard the sentence
         # already written above and call the week quiet anyway.
+        # The dashboard's window is the trailing seven days, a "week" only
+        # in the Saturday email.
         quiet = (
-            f"A quiet week across your {company_count} watched {label} — "
+            f"A quiet {'seven days' if daily else 'week'} across your "
+            f"{company_count} watched {label} — "
             f"no major news or financings. Markets don't always move; "
             f"this is a good time to scan for new ideas."
         )
         index_line = _index_headline(indexes, stats, blocks, session if daily else None)
         return f"{quiet} {index_line}" if index_line else quiet
     else:
-        parts.append("A steady week across your watchlist.")
+        parts.append(f"A steady {'seven days' if daily else 'week'} across your watchlist.")
 
     # Follow with news / financing volume.
     bits = []
@@ -291,6 +295,10 @@ def _index_headline(indexes, stats, blocks, session=None):
             f"The JMI Junior Mining Index is {verb} over the seven days to "
             f"{_day_label(date.fromisoformat(master['date']))}."
         )
+    elif session is not None:
+        # The dashboard's sentence with no day move to give (the index's
+        # first day): still seven days, not "the week".
+        sentence = f"The JMI Junior Mining Index is {verb} over seven days."
     else:
         sentence = f"The JMI Junior Mining Index is {verb} on the week."
     standout = stats.get('top_gainer') or stats.get('top_loser')
@@ -303,7 +311,7 @@ def _index_headline(indexes, stats, blocks, session=None):
                 how = 'in line with'
             else:
                 how = f"{abs(gap):.1f} points {'ahead of' if gap > 0 else 'behind'}"
-            if daily:
+            if session is not None:
                 sentence += (
                     f" Over those seven days {standout['ticker']} is {how} "
                     f"{vs['short_name']} ({vs['index_pct']:+.1f}%)."
@@ -606,6 +614,7 @@ def build_briefing(user, weekly=False):
         logger.warning("Briefing: no index session (%s); the newest close is the session.", e)
         index_day = None
     session = session_date(closes, today, index_day)
+    add_carried_bases(closes, session, BRIEFING_WINDOW_DAYS)
 
     # Insider filings for the whole watchlist in one query: open-market
     # trades and placement take-up inside the window (SEDI via TMX Money).
@@ -741,8 +750,12 @@ def build_briefing(user, weekly=False):
         # --- the company's window against its own JMI index, over the same
         # span the card's change is read from: the index on the window's
         # first day and on the session, as the strip reads it ---
+        # Not for a company with no close inside the window (its base is its
+        # latest close, carried): "0.0% against the index's -10.6%" ranks a
+        # halted name against its peers on a price that did not form.
         vs_index = None
-        if indexes and price and price['change_pct'] is not None:
+        if (indexes and price and price['change_pct'] is not None
+                and window.base is not window.latest):
             try:
                 vs_index = company_vs_index(
                     company, window.base, window.latest, defs=index_defs, strip=strip_by_code,
