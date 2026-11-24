@@ -774,8 +774,10 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   cite the master's week. Daily briefing (`core/views/dashboard.py`):
   `core/index_briefing.py` gives the response an `indexes` strip (level,
   day / 7-day / since-base change per published index with an open
-  basket) and each watched company an `index` block (its week against
-  its own index, via `index_calc.benchmark`); the headline writers, the
+  basket) and each watched company an `index` block (its move over the
+  briefing's window against its own index on the same dates,
+  `company_vs_index`; the dates are the session's, see "Briefing prices"
+  under the dashboard section); the headline writers, the
   dashboard card and the Saturday briefing email all read them. An index
   is `is_new` for `NEW_FOR_DAYS` (30) after `live_from`: both surfaces
   then carry a "new" tag and a one-paragraph introduction.
@@ -967,6 +969,31 @@ in `claude_integration/client_optimized.py` streams it.
   which applies the matching page's `tier_gated` teaser below Prospector.
   A new tool with a gated page needs a rule in `RULES`. Inert while the beta
   override makes every signed-in reader Prospector.
+- **Result size and hints (2026-11-24):** past about 3,000 estimated tokens
+  `_route_tool_call` cuts every string in a tool result to 400 characters
+  and every list to 30 rows (`mcp_servers/data_filter.py`). Keys in
+  `DEFAULT_EXEMPT_KEYS` pass whole: source text, and since that day `hint`,
+  a tool's own instructions to the model. The watchlist briefing's hint
+  (about 1,570 characters) reached the model cut for any watchlist of ten
+  companies or so. A tool tested by calling its method directly has not
+  been through this filter: test a long result through `_route_tool_call`.
+- **Watchlist briefing tool (2026-11-24):** `insights_daily_briefing` reads
+  `core/briefing_prices.py` ("Briefing prices" under the dashboard
+  section), so an answer and the dashboard give the same figures. Per
+  company: `last_session_change_pct`, `change_pct` over `days_back` (1 to
+  60; null or words fall back to 7) from `change_from_close_of`, and
+  `closes`, the daily closes behind the window (at most 10 a company and
+  about 150 a watchlist). The result opens with `period` ("the past 7
+  days, to the close of Monday, November 23, 2026") and its hint ends on
+  how to name it. A hint lowers the rate of a wording slip and does not
+  remove it: with "not this week" beside each figure the model still wrote
+  "this week" in its own closing line; with `period` as data and the rule
+  last, none of five live answers did (one wrote "through the week" of the
+  week before's sessions). To sample wording before a deploy: on the
+  server, load the edited tool file in a throwaway process, put its method
+  on the deployed class and call `views.ai_chat.answer_question` with
+  `options={'save': False}` as the service user. Each answer is billed and
+  counts as a message for that user; none is saved as a dialogue.
 - **Site content (2026-11-07):** `mcp_servers/site_tools.py` has
   `properties_search` (active listings), `reports_weekly` (the Weekly Snapshot
   by section) and `events_upcoming`. `import_guides` also copies the index
@@ -1197,10 +1224,55 @@ default list per user).
   - Role-aware order by `user_type`; `broker` was added to sign-up.
   - The property-exchange block shows only for sellers.
   - The briefing carries release summaries and insider conviction.
-  - Watchlist movers, and staged hints (index comparison, Portfolio X-Ray on
-    the watchlist, per-card Socrates).
+  - Watchlist movers (ranked by the last session's move, below), and staged
+    hints (index comparison, Portfolio X-Ray on the watchlist, per-card
+    Socrates).
   - The header's Dashboard link shows a count from
     `dashboard/since-last-visit/` (never moves `last_briefing_seen`).
+- **Briefing prices (2026-11-24, `core/briefing_prices.py`):** every price
+  on the dashboard briefing, in the Saturday email and in Socrates'
+  watchlist briefing is read at one day, the last completed session, and
+  each company carries two figures: the session's move (against its close
+  before it) and the change over the window ending there. On Tuesday the
+  24th the briefing called 1911 Gold "down 15.4% this week" the morning
+  after it closed up 4.8%: it carried the 7-day change alone, and Haiku was
+  given it as "1 week".
+  - The session (`session_date`) is the newest day the JMI master was
+    calculated from a full day's closes (`index_session`: any master row
+    but a `carried` one, which is written on a day under 90% of the weight
+    has a close), or a watched close on an earlier trading day. A close
+    stamped today counts only once the index has the day: the fetch writes
+    for about a minute, and onboarding stamps a quote with today's date
+    mid-session. Weekend and holiday rows are not sessions.
+  - The window runs from the last close on or before `session - 7 days`,
+    as the index strip's does, so a card, its "vs" line and the strip cover
+    the same dates. It used to run from each company's first close inside
+    the window: the Saturday email measured Monday's close to Friday's, and
+    one page quoted JMI Gold over three spans. A base older than the 30
+    days read is fetched for the companies that need one
+    (`add_carried_bases`).
+  - No row for the session is "no close on file", never "did not trade": a
+    no-trade day and a close the feed missed look the same. A move outside
+    the feed's 5x band is no move.
+  - `build_briefing(user, weekly=True)` is the Saturday email's: its
+    headline keeps the week, and a session move does not count as activity
+    there. The dashboard's headline (Haiku, with the template as fallback)
+    opens on the session by its weekday and gives the rest as "over the
+    past seven days"; every fact handed to Haiku names its period and each
+    release its date. When the strip's level is another day's than the
+    session, the index is given under its own date and the "vs" line is
+    dropped; a company with no close inside the window gets no "vs" line.
+  - Card: the large number is the session's move with "7 days" under it,
+    or "No close" and the last close's date. The mover chips rank by the
+    session, the index strip shows the day and the 7-day change (its chips
+    wrap inside the strip: at 320px two of them ran 8px past it), the
+    up / down pills count the session. The cache key is
+    `daily_briefing_v2_<user id>`.
+  - Wording, for anything built on this window: it is "the past 7 days",
+    never "this week" (on a Monday or Tuesday that is no session or one).
+    The suggested Socrates questions across the site follow it.
+  - Tests: `core/tests_briefing_prices.py`, the index-briefing classes of
+    `core/tests_indexes.py`.
 - **Settings:** `/account/notifications` ↔ `GET/PATCH account/notifications/`
   covers the Saturday briefing (opt-in), the Friday Weekly Snapshot (opt-out)
   and the daily alerts digest with `alert_preferences` (news, financings,
