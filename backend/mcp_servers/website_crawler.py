@@ -8,8 +8,10 @@ Updated: Comprehensive date parsing, external news wire support, title cleaning
 import asyncio
 import contextvars
 import html
+import ipaddress
 import json
 import logging
+import socket
 from collections import Counter, deque, namedtuple
 from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlparse, urlunparse
 from typing import List, Dict, Set, Optional, Tuple
@@ -3522,6 +3524,101 @@ def _is_newer_year_of(url: str, listing: str) -> bool:
             and a.year > b.year and not a.number)
 
 
+# WP Engine (2026-11-24). 14 of the 16 hosts that answered the daily crawl
+# with 429 resolve to WP Engine's edge, 141.193.213.x, and each refused crawl
+# opened the same way: three .aspx probes, BrighterIR's four pages, six
+# WordPress endpoints, Strapi, two Wix checks and the investors page, a
+# dozen browser loads and API calls in about ten seconds, then the known news
+# page, which answered 429. One site refused while another on the same edge
+# read fine a minute later, so the limit is a site's, on a burst. WP Engine
+# hosts WordPress only, so the probes for other CMSs are skipped there, the
+# known page is read first, and every request to the host waits its turn.
+WP_ENGINE_NETWORK = ipaddress.ip_network('141.193.213.0/24')
+WP_ENGINE_GAP_S = 2.0
+
+
+async def _on_wp_engine(host: str) -> bool:
+    """`host` resolves to WP Engine's edge."""
+    if not host:
+        return False
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return False
+    for info in infos:
+        try:
+            if ipaddress.ip_address(info[4][0]) in WP_ENGINE_NETWORK:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+class _HostPacer:
+    """At least `gap` seconds between two requests of one crawl to the hosts
+    in `hosts` (empty until a host is paced, so it costs nothing elsewhere).
+    Browser loads come through _PacedCrawler, aiohttp requests through
+    trace_config()."""
+
+    def __init__(self, gap: float = WP_ENGINE_GAP_S):
+        self.gap = gap
+        self.hosts: Set[str] = set()
+        self._last = None
+        self._lock = asyncio.Lock()
+
+    def add(self, host: str) -> None:
+        host = (host or '').lower()
+        if host:
+            self.hosts.update({host, host[4:] if host.startswith('www.') else f'www.{host}'})
+
+    def covers(self, url: str) -> bool:
+        try:
+            host = (urlparse(str(url)).hostname or '').lower()
+        except ValueError:
+            return False
+        return host in self.hosts
+
+    async def wait(self, url: str) -> None:
+        if not self.hosts or not self.covers(url):
+            return
+        async with self._lock:
+            loop = asyncio.get_running_loop()
+            if self._last is not None:
+                delay = self.gap - (loop.time() - self._last)
+                if delay > 0:
+                    await asyncio.sleep(delay)
+            self._last = loop.time()
+
+    def trace_config(self) -> aiohttp.TraceConfig:
+        config = aiohttp.TraceConfig()
+
+        async def on_request_start(_session, _ctx, params):
+            await self.wait(str(params.url))
+
+        config.on_request_start.append(on_request_start)
+        return config
+
+
+class _PacedCrawler:
+    """An AsyncWebCrawler whose page loads wait their turn with the pacer."""
+
+    def __init__(self, crawler, pacer: _HostPacer):
+        self._crawler = crawler
+        self._pacer = pacer
+
+    async def arun(self, *args, **kwargs):
+        await self._pacer.wait(kwargs.get('url') or (args[0] if args else ''))
+        return await self._crawler.arun(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._crawler, name)
+
+
+class _SkippedOnWordPressHost(Exception):
+    """Raised inside a probe for another CMS on a WP Engine host; the
+    probe's own handler swallows it, as it does a probe that finds nothing."""
+
+
 def _same_listing(url: str, listing: str) -> bool:
     """`url` is `listing` or one of its year or numbered pages: the same
     host, path and other query, whatever the year or the page number. Until
@@ -3969,9 +4066,12 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
     # Track scrape start time for time-based early exit
     scrape_start_time = datetime.now()
 
-    async with AsyncWebCrawler(config=browser_config) as crawler, \
+    pacer = _HostPacer()
+    async with AsyncWebCrawler(config=browser_config) as raw_crawler, \
             aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15),
-                                  proxy=http_proxy, proxy_auth=http_proxy_auth) as http_session:
+                                  proxy=http_proxy, proxy_auth=http_proxy_auth,
+                                  trace_configs=[pacer.trace_config()]) as http_session:
+        crawler = _PacedCrawler(raw_crawler, pacer)
         current_year = datetime.now().year
 
         # Normalize URL - remove trailing slashes to avoid double slashes
@@ -3981,6 +4081,16 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         from urllib.parse import urlparse
         parsed_url = urlparse(url)
         domain = parsed_url.netloc.replace('www.', '')
+
+        # A WP Engine site: paced, and only WordPress is probed (WP_ENGINE_GAP_S).
+        wordpress_host = await _on_wp_engine(parsed_url.hostname or '')
+        if wordpress_host:
+            pacer.add(parsed_url.hostname)
+            for known in (custom_news_url, cached_news_url):
+                if known:
+                    pacer.add(urlparse(known).hostname or '')
+            logger.info(f"[WP-ENGINE] {parsed_url.hostname}: requests {WP_ENGINE_GAP_S:g} s apart, "
+                        f"no probes for other CMSs")
 
         # ============================================================
         # SPECIAL CASE: ASP.NET Evergreen CMS (Harvest Gold pattern)
@@ -4002,15 +4112,19 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         # are a dozen requests in ten seconds, and a host that rate-limits
         # answered the news page, asked after them, with 429: Magma Silver,
         # Prismo, Golden Pursuit and Carolina Rush stored nothing for months
-        # while each page answered a lone request (2026-11-19).
+        # while each page answered a lone request (2026-11-19). The cached
+        # address too, when no news_url is set (2026-11-24): the WP Engine
+        # sites that answered 429 had a cached address only.
         prefetched_pages = {}
-        if custom_news_url and is_safe_url(custom_news_url.rstrip('/')):
-            first_url = custom_news_url.rstrip('/')
+        known_first = custom_news_url or cached_news_url
+        if known_first and is_safe_url(known_first.rstrip('/')):
+            first_url = known_first.rstrip('/')
             try:
                 first_result = await crawler.arun(url=first_url, config=crawler_config)
                 if first_result.success:
                     prefetched_pages[first_url] = first_result
-                    logger.info(f"[CUSTOM-URL] Read the known news page first: {first_url}")
+                    logger.info(f"[{'CUSTOM' if custom_news_url else 'CACHED'}-URL] Read the known news page "
+                                f"first: {first_url}")
             except Exception as e:
                 logger.debug(f"Known news page first read failed ({first_url}): {e}")
 
@@ -4020,7 +4134,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
             f'{base_url}/news-releases/default.aspx',
         ]
 
-        for aspx_url in aspx_news_urls:
+        for aspx_url in ([] if wordpress_host else aspx_news_urls):
             try:
                 # First check if the page exists and has Evergreen structure
                 result = await crawler.arun(url=aspx_url, config=crawler_config)
@@ -4118,7 +4232,11 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         # News is loaded via AJAX from polaris.brighterir.com API
         # ============================================================
         try:
+            # Bound before the skip: the sweep's year-page and month parsing
+            # further down this function use `regex` too.
             import re as regex
+            if wordpress_host:
+                raise _SkippedOnWordPressHost()   # four browser loads, never a WP Engine site
 
             # Check homepage and investor pages for BrighterIR iframe
             brighter_pages = [
@@ -4320,6 +4438,8 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         # News is available via /api/news endpoint as JSON
         # ============================================================
         try:
+            if wordpress_host:
+                raise _SkippedOnWordPressHost()
             # Try Strapi API endpoint
             strapi_api_url = f"{base_url}/api/news"
             logger.info(f"[STRAPI] Checking Strapi CMS API: {strapi_api_url}")
@@ -4394,6 +4514,8 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         # This RSS feed contains all blog posts with proper dates and URLs
         # ============================================================
         try:
+            if wordpress_host:
+                raise _SkippedOnWordPressHost()
             if SafeET is None:
                 raise RuntimeError("defusedxml missing; not parsing third-party RSS with the stdlib parser")
 
@@ -4476,6 +4598,8 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         # Posts have URLs like /news/article-slug and dates as "Jan 26, 2026"
         # ============================================================
         try:
+            if wordpress_host:
+                raise _SkippedOnWordPressHost()
             wix_news_url = f"{base_url}/news"
             logger.info(f"[WIX-HTML] Checking Wix news page: {wix_news_url}")
 

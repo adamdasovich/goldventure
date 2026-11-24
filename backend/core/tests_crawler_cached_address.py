@@ -173,5 +173,10 @@ class NewerYearPagesTests(SimpleTestCase):
                 mock.patch.object(wc, '_news_browser_config', return_value=None):
             _items, successful = asyncio.run(wc.crawl_html_news_pages(SITE, months=3, cached_news_url=known))
         calls = [c.rstrip('/') for c in crawler.calls]
-        self.assertLess(calls.index(newer), calls.index(known))
+        # The known page is fetched first (2026-11-24, before the probes a
+        # rate-limited host answers 429 to); its answer is read in the sweep
+        # after the newer year's page, which is what hands the address over.
+        self.assertEqual(calls[0], known)
+        self.assertIn(newer, calls)
+        self.assertEqual(calls.count(known), 1)
         self.assertEqual(successful.rstrip('/'), newer)
