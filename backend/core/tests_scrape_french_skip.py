@@ -53,3 +53,24 @@ class ScrapeTaskFrenchSkipTests(TestCase):
     def test_the_daily_crawl_stores_the_english_version_only(self):
         from core.tasks import scrape_single_company_news_task
         self.assertEqual(self._run(scrape_single_company_news_task), ['https://niobay.test/en/news/director'])
+
+
+@override_settings(CACHES=LOCMEM)
+class ScrapeTaskLongUrlTests(ScrapeTaskFrenchSkipTests):
+    """One URL over the 500-character column failed the whole insert with
+    DataError, the task retried and stored nothing (Yukon Metals,
+    2026-11-24). It is skipped now; the rest is stored."""
+
+    def _run(self, task):
+        long_item = {'title': 'Niobay Announces Results of its Annual General Meeting of Shareholders',
+                     'url': 'https://niobay.test/s/' + 'Ymc%20%20Pr%20Upsize%20' * 30 + '.pdf',
+                     'date': _items()[0]['date']}
+
+        async def crawl(*args, **kwargs):
+            return _items()[:1] + [long_item], 'https://niobay.test/en/news/'
+
+        with mock.patch('core.tasks.crawl_news_releases', side_effect=crawl), \
+                mock.patch('core.release_type_decisions.classify_created_release', return_value=None), \
+                mock.patch('core.tasks_news_bodies.enqueue_body_fetch', return_value=None):
+            task.apply(args=[self.company.id]).get()
+        return list(NewsRelease.objects.filter(company=self.company).values_list('url', flat=True))

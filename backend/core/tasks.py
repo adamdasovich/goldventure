@@ -634,6 +634,19 @@ def process_single_job(job: DocumentProcessingJob):
         logger.exception(f"Job {job.id} failed with exception: {str(e)}")
 
 
+def _storable_scrape_item(url: str, title: str):
+    """(url, title) as the release tables can hold them, or ('', title) for an
+    item that cannot be stored. NewsRelease.url and CompanyNews.source_url are
+    500 characters: one longer URL (Yukon Metals' URL-encoded PDF names,
+    2026-11-24) failed the whole company's insert with DataError, the task
+    retried three times and stored nothing, every run. A cut URL would be a
+    dead link, so the item is skipped; a long headline is cut to fit."""
+    if len(url) > NewsRelease._meta.get_field('url').max_length:
+        logger.warning(f"  [TOO LONG] URL of {len(url)} characters not stored: {url[:120]}")
+        return '', title
+    return url, title[:NewsRelease._meta.get_field('title').max_length]
+
+
 @shared_task(bind=True, max_retries=3, retry_backoff=True, retry_backoff_max=600, retry_jitter=True, time_limit=1800, soft_time_limit=1740, on_failure=log_task_failure)
 def scrape_company_news_task(self, company_id):
     """
@@ -747,6 +760,9 @@ def scrape_company_news_task(self, company_id):
                 release_date = None
 
             # Skip if no URL
+            if not url:
+                continue
+            url, title = _storable_scrape_item(url, title)
             if not url:
                 continue
 
@@ -941,6 +957,9 @@ def scrape_company_news_task(self, company_id):
         }
 
     except Exception as e:
+        # Logged first: the retry alone left no trace, and Yukon Metals' news
+        # scrape failed the same way on every attempt unseen (2026-11-24).
+        logger.exception(f"[NEWS SCRAPE] company {company_id} failed, retrying: {e}")
         # Retry on failure with exponential backoff (handled by retry_backoff=True)
         self.retry(exc=e)
 
@@ -1537,6 +1556,9 @@ def scrape_single_company_news_task(self, company_id: int):
             # Stored on create; a created row is then retyped by Jev below.
             release_type = crawler_type or keyword_type
 
+            if not url:
+                continue
+            url, title = _storable_scrape_item(url, title)
             if not url:
                 continue
 
