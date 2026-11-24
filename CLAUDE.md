@@ -996,7 +996,9 @@ in `claude_integration/client_optimized.py` streams it.
     `pdf_is_the_release`), `wp` (the site's WordPress API and the PDF
     attached to the post, when the page is broken or thin: every Globex
     release page answers 500), `browser` (rendered), `browser_pdf` (a PDF
-    the rendered page links). A text that does not read like a release is
+    the rendered page links, including one the plain page linked that a
+    plain request could not get; until 2026-11-23 that one was never asked
+    from the browser). A text that does not read like a release is
     kept only when nothing better is found and it is not a cookie banner
     or another headline's page. Before that day 400 characters of anything
     was a body: 308 of the 994 releases without one had stored a menu, a
@@ -1028,10 +1030,20 @@ in `claude_integration/client_optimized.py` streams it.
     (West Point's day archives), at `alternate_urls` (404 only) and on the
     company's listing (`listing_urls`); a page found by a link must state
     the headline (`carries_headline`: looser tests took another Westhaven
-    release with a like headline) and the row is repointed.
+    release with a like headline) and the row is repointed. Read without the
+    browser, only a text that reads like a release is taken at another
+    address, as at the stored one (`_moved(strong_only=)`, 2026-11-23).
   - **Retries:** daily up to `MAX_ATTEMPTS` (3), weekly to 6, monthly to 9
-    (`retry_due`); `not_found` on the weekly and monthly steps only; a read
-    made without its browser slot is not an attempt. The 2:15 AM sweep
+    (`retry_due`); `not_found` on the weekly and monthly steps only. A read
+    made without its browser slot, and a chat tool's quick read, is not an
+    attempt and leaves no trace unless it stores a body
+    (`fetch_and_store_body(count_attempt=False)`, `_record`'s `keep_row`;
+    `_record(count_attempt=False)` alone still writes the outcome uncounted,
+    as `repair_binary_bodies` needs; until 2026-11-23 it wrote its status and check
+    date, which put the weekly step back each time). The task counts an
+    attempt before the walk (`start_attempt`): a walk the hard time limit
+    kills is an attempt all the same, and the soft limit is re-raised past
+    the sources' broad excepts and recorded as `error`. The 2:15 AM sweep
     takes 300 due rows, newest first, of every year (the last 365 days
     only until 2026-11-22: 6,600 older releases had no body and most had
     never been tried), queued 12 s apart for the two browser slots.
@@ -1054,9 +1066,12 @@ in `claude_integration/client_optimized.py` streams it.
     `--skip-days` leaves out the newest days, `--skip-checked-hours N` the
     rows a fetch has looked at in the last N hours (start a stopped run
     again with it; a reboot ends a `--drip`). A forced fetch of a row that
-    has a body, or that was checked in the last 30 minutes, is skipped
-    (`TWIN_WINDOW`). The all-years backfill of 2026-11-22 (7,513 releases)
-    ran this way: `/root/body_backfill.log`.
+    has a body is skipped, and so is a second delivery of the same task
+    (its id is kept in the cache for `TWIN_TTL`, 6 h, once it has run). Until
+    2026-11-23 any forced fetch of a row checked in the last 30 minutes was
+    taken for a second delivery, the admin's company retry included. The
+    all-years backfill of 2026-11-22 (7,513 releases) ran this way:
+    `/root/body_backfill.log`.
   - Known limits after the 2026-11-22 trial: pages that render on some
     reads only (Stallion, Green Bridge; the retry steps are for these),
     Golden Cariboo through the proxy (144-177 s a read), and releases whose
@@ -1468,8 +1483,8 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
 - Wix has 3+ layout patterns (WIX-HTML, WIX-BUTTON, WIX-RICHTEXT)
 - JS-rendered sites (Strapi, BrighterIR, Beaver Builder): check for API endpoints
 - When slug deduplication fails: exclude generic filenames (default.aspx, index.html)
-- A listing item's date may sit in a bare text node with no "date" class (Q2 Metals: `<strong>10 November 2026</strong>` under "Published :"); `_extract_news_from_element` takes a short node that is a whole date by itself when its other steps find none (2026-11-22). A release read without a date is logged `| None` and not stored
-- A row's date may not be beside its link at all (seven sites, 2026-11-22; every release was read undated and none stored). The link pass and the Elementor pass looked in the anchor, its first block parent and "date" classes only. `_row_date` climbs to the largest block that is that row alone (no second headline, at most 1,500 characters, never a `ul` / `table` / `body`) and takes a date that stands alone in it: a sibling column levels up (Adnet: Talisker, Silver Hammer), a Wix repeater's other rich-text block (Arya), a `.date` split into day / month / year (Eloro), an Elementor heading widget (Epic Gold). A date element just before the row counts only where the container runs date, release, date, release (Juggernaut's `<h3>Sept 10,2026</h3>` before each `<p>`). Westward prints no dates: its hydration script holds `{slug:..., publishedAt:...}`, which the rendered page has dropped, so a page with three or more undated links is asked for once more, plainly (twice a crawl at most), and matched by slug (`_script_slug_dates`; the instant is read as a Toronto day). Tests: `core/tests_crawler_item_dates.py`
+- A listing item's date may sit in a bare text node with no "date" class (Q2 Metals: `<strong>10 November 2026</strong>` under "Published :"); `_extract_news_from_element` takes a short node that is a whole date by itself when its other steps find none (2026-11-22), with `_row_date`'s guards since 2026-11-23 (`_standalone_date_node`: it must stand alone, so a bold date in the excerpt's sentence is the story's, and not sit in a link to another address or in script text). A release read without a date is logged `| None` and not stored
+- A row's date may not be beside its link at all (seven sites, 2026-11-22; every release was read undated and none stored). The link pass and the Elementor pass looked in the anchor, its first block parent and "date" classes only. `_row_date` climbs to the largest block that is that row alone (no second headline, at most 1,500 characters, never a `ul` / `table` / `body`) and takes a date that stands alone in it: a sibling column levels up (Adnet: Talisker, Silver Hammer), a Wix repeater's other rich-text block (Arya), a `.date` split into day / month / year (Eloro), an Elementor heading widget (Epic Gold). A date element just before the row counts only where the container runs date, release, date, release (Juggernaut's `<h3>Sept 10,2026</h3>` before each `<p>`). Westward prints no dates: its hydration script holds `{slug:..., publishedAt:...}`, which the rendered page has dropped, so a page with three or more undated links is asked for once more, plainly (twice a crawl at most), and matched by slug (`_script_slug_dates`; the instant is read as a Toronto day, and only at the record's own level: a nested category or related post has a publishedAt of its own, taken for the release's until 2026-11-23). Tests: `core/tests_crawler_item_dates.py`
 - A crawl over more than six months (the 48-month scrape, the health check's 12) reads the older pages its known listing links to (2026-11-23, `_ArchiveWalk` in `website_crawler.py`). The sweep ends on the known page once that page is current and nothing followed the page's own links: after a 48-month scrape Talisker (25 numbered pages) had its ten newest releases on file, Silver Hammer one year of six. Followed: the listing's own address with a year (`/news/2025`, `/news-2025`, `?year=2025`, a year menu whose values are addresses) or a page number (`/page/2`, `/page2`, `?page=2`, the Webflow / Elementor / WordPress page keys, `?start=10`), and the numbered page a `rel="next"` names (K2 Gold's `/investors/news` continues at `/news/page/2/`). Numbered pages first, each read while the one before added a release inside the window; then the window's years; 40 pages a crawl at most; the sweep's time limit still applies. Only a known listing is followed, never a page the sweep guessed: `Company.news_url`, or the cached URL where the caller passes it (the health check and `scrape_company_news_task`). The 48-month task asks for a `thorough` crawl: nobody chose the cached page, so its older pages are read on their own time (300 s at most, not counted against the sweep's five minutes) and the sweep then runs in full, the cached page and a WordPress API answer ending nothing. Ending the sweep there once the page was current and its older pages were read was tried on 26 companies and lost Garibaldi two dated PDFs that only other pages of the site link; with the full sweep kept, ten companies run both ways lost nothing and eight gained history (New Found Gold 32 to 159, Dryden 16 to 115). The daily crawl is unchanged. A listing whose first page a feed or the WordPress API had already supplied adds nothing and is not followed. On 2026-11-23 a single read of 353 listings found links to older pages on 132, 20 of them with `news_url` set. Tests: `core/tests_crawler_archive_pages.py`
 - A UIkit row (date column, headline column, links column) whose only link is its PDF is the release, where the same list has three or more rows with a page link in the same column layout (2026-11-23, strategy 5b-UIKIT, log tag `UIKIT-PDF`). Azimut gives a page to its 33 newest releases and a PDF alone to the 464 before them; the reader skipped every row without a page link, so 32 releases were on file. A dated list of PDFs with no such rows beside it may be filings and is left alone. Tried over saved pages of the 13 sites that reader handles: Azimut 33 to 98 releases inside 48 months, the other twelve unchanged. Tests: `core/tests_crawler_uikit_pdf_rows.py`
 - The daily crawl looks back 3 months (`NEWS_SCRAPE_MONTHS_DAILY`), so "0 new, 0 updated" and no item lines also describe a quiet company with a working crawl. To tell a blind crawl from a quiet one, call `crawl_news_releases(url, months=12, custom_news_url=...)` (it stores nothing) and compare with the rows on file. On 2026-11-22, 52 companies had logged no item in 18 days: Westhaven and Amarc had moved their news page (fix: `Company.news_url`), Q2 Metals had the undated cards above

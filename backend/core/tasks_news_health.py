@@ -24,7 +24,9 @@ LOCK_KEY = 'news-crawl-health-lock'
 LOCK_TTL = 2 * 3600
 
 
-@shared_task(queue='scrape', soft_time_limit=4200, time_limit=4500)
+# PER_RUN checks of up to CRAWL_TIMEOUT_S each (12 x 400 s), with room for
+# the mail; inside LOCK_TTL and the broker's two-hour visibility_timeout.
+@shared_task(queue='scrape', soft_time_limit=5400, time_limit=5700)
 def check_news_crawl_health_task(limit: int = None):
     from core import news_crawl_health
     if not cache.add(LOCK_KEY, 1, LOCK_TTL):

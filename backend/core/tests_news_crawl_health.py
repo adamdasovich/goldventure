@@ -169,3 +169,17 @@ class TaskTests(TestCase):
         with mock.patch("core.news_crawl_health.run", return_value={"ok": 2, "mailed": 0}) as run:
             self.assertEqual(check_news_crawl_health_task.apply(kwargs={"limit": 2}).get(), {"ok": 2, "mailed": 0})
         run.assert_called_once_with(2)
+
+
+class LimitTests(SimpleTestCase):
+    def test_the_check_outlasts_the_crawlers_own_limit(self):
+        # A crawl over more than six months gives its sweep 300 s, checked
+        # before each page (website_crawler, time_limit_no_news). At 280 s the
+        # check cut the blind crawls off and called them 'error' (Cygnus
+        # Metals, 2026-11-23).
+        self.assertGreaterEqual(health.CRAWL_TIMEOUT_S, 360)
+
+    def test_a_full_run_fits_its_task(self):
+        from core.tasks_news_health import LOCK_TTL, check_news_crawl_health_task
+        self.assertGreater(check_news_crawl_health_task.soft_time_limit, health.PER_RUN * health.CRAWL_TIMEOUT_S)
+        self.assertGreater(LOCK_TTL, check_news_crawl_health_task.time_limit)

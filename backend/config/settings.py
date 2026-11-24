@@ -574,6 +574,19 @@ CELERY_BROKER_CONNECTION_MAX_RETRIES = 10  # Max retries before giving up
 # longest countdown/ETA any dispatcher uses.
 CELERY_BROKER_TRANSPORT_OPTIONS = {'visibility_timeout': 7200}  # 2 hours
 
+# `manage.py test`: an in-memory broker and result backend. No test needs a
+# worker, and on a machine without Redis every apply_async a test did not
+# patch blocked ~100 s (the Redis result backend subscribes for the task's
+# result and retries its connection 20 times): a run of 28 test modules on
+# 2026-11-23 sat in those retries for minutes at a stretch, and time-budgeted
+# code under test (JevBudget) spent its budget there. Only the test command
+# takes this; workers, gunicorn and every other command keep Redis.
+import sys as _sys  # noqa: E402
+
+if len(_sys.argv) > 1 and _sys.argv[1] == 'test':
+    CELERY_BROKER_URL = 'memory://'
+    CELERY_RESULT_BACKEND = 'cache+memory://'
+
 # ----------------------------------------------------------------------------
 # Task routing — three queues, one dedicated worker each.
 #

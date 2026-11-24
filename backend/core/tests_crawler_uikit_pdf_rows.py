@@ -94,6 +94,19 @@ class UikitPdfRowTests(SimpleTestCase):
         self.assertEqual(len(items), 4)
         self.assertNotIn(f'{SITE}/site/assets/files/7300/azm_q3_fs.pdf', items)
 
+    def test_a_row_with_a_page_link_the_reader_does_not_take_is_not_stored_under_its_pdf(self):
+        # The page is the release's address (2026-11-23 review): the row is
+        # left alone, as before the PDF rows were read, rather than stored
+        # under the PDF beside it.
+        other = row(120, 'Azimut Reports the Results of its Annual General Meeting of Shareholders',
+                    pdf='/site/assets/files/7400/azm_agm.pdf')
+        other = other.replace(
+            '<div class="uk-display-inline-block uk-margin-small-left">',
+            '<div class="uk-display-inline-block"><a href="/investors/azimut-agm-results/">Read</a></div>'
+            '<div class="uk-display-inline-block uk-margin-small-left">', 1)
+        items = self.crawl(PAGE_ROWS + [other])
+        self.assertNotIn(f'{SITE}/site/assets/files/7400/azm_agm.pdf', items)
+
     def test_a_row_past_the_window_is_not_stored(self):
         old = row(2000, 'Azimut Options the Eleonore South Property to Eastmain Resources',
                   pdf='/site/assets/files/5120/azm_eleonore_south_en.pdf')

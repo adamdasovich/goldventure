@@ -45,7 +45,12 @@ STALE_DAYS = 30             # no release stored for this long: worth a look
 RECHECK_DAYS = 14           # a company is not looked at again sooner
 PER_RUN = 12                # companies a run; a check is 20 s to 5 min
 CHECK_MONTHS = 12
-CRAWL_TIMEOUT_S = 280
+# Above the crawler's own limit: a crawl over more than six months gives its
+# sweep 300 s, checked before each page (website_crawler, time_limit_no_news),
+# so it ends near 300 s plus one page. At 280 s the check cut off the longest
+# crawls, the blind ones guessing every pattern, and called them 'error':
+# Cygnus Metals on 2026-11-23, with nothing on file.
+CRAWL_TIMEOUT_S = 400
 WIDE_SCRAPE_MAX = 60        # more missing than this is a person's call
 WIDE_SCRAPE_EVERY_DAYS = 30
 PROBLEMS = ('missing', 'undated', 'blind', 'error')

@@ -217,6 +217,27 @@ class FetchAndStoreTests(TestCase):
         self.assertEqual(status, "short")
         self.assertFalse(browser.called)
 
+    def test_a_walled_pdf_the_page_links_is_asked_from_the_browser_session(self):
+        # The page loads plain and links its PDF, which the host gives a
+        # plain request as a captcha page. Until 2026-11-23 the pdf source
+        # marked it tried, and browser_pdf never asked for it.
+        self.release.title = "Gold Terra Announces Closing of Private Placement Offering"
+        self.release.save(update_fields=["title"])
+        pdf_url = "https://x.com/files/closing.pdf"
+        html = f'<html><body><h1>{self.release.title}</h1><a href="{pdf_url}">Download</a></body></html>'
+        pdf_text = self.release.title + "\n\n" + STRONG
+        plain = by_url({self.release.url: page("Gold Terra Announces Closing Download", html=html.encode()),
+                        pdf_url: page("Checking your browser", html=b"<html><body>captcha</body></html>")})
+        with mock.patch("core.financing_extraction.fetch_bytes_browser",
+                        return_value=(pdf_url, "application/pdf", b"%PDF-1.7 release")) as inside, \
+             mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._extract_pdf_text",
+                        return_value=pdf_text):
+            status, _, process = self._run(plain, browser=html, allow_browser=True)
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.body_source, "browser_pdf")
+        inside.assert_called_once()
+        self.assertEqual(process.call_args.kwargs["existing_text"], pdf_text)
+
 
 class VerdictTests(TestCase):
     """The summariser's "not a release" is a verdict on the text it read."""
@@ -454,15 +475,77 @@ class TaskTests(TestCase):
             out = fetch_release_body_task.apply(args=[self.release.id], kwargs={"force": True}).get()
         self.assertEqual(out["status"], "stored")
 
-    def test_a_second_delivery_of_a_forced_fetch_is_skipped(self):
+    def test_a_second_delivery_of_the_same_fetch_is_skipped(self):
+        # Redis redelivers a reserved task after visibility_timeout with the
+        # same task id.
+        import uuid
+        from core.tasks_news_bodies import fetch_release_body_task
+        task_id = str(uuid.uuid4())
+        with mock.patch("core.tasks_news_bodies.fetch_and_store_body", return_value="short") as f:
+            first = fetch_release_body_task.apply(args=[self.release.id], kwargs={"force": True},
+                                                  task_id=task_id).get()
+            again = fetch_release_body_task.apply(args=[self.release.id], kwargs={"force": True},
+                                                  task_id=task_id).get()
+        self.assertEqual(first["status"], "short")
+        self.assertEqual(again["skipped"], "just checked")
+        self.assertEqual(f.call_count, 1)
+
+    def test_a_new_forced_fetch_of_a_row_just_checked_runs(self):
+        # The admin's company retry minutes after the crawl's own fetch: a
+        # new task, not a redelivery (until 2026-11-23 it was skipped).
         from django.utils import timezone
         from core.tasks_news_bodies import fetch_release_body_task
-        NewsRelease.objects.filter(id=self.release.id).update(body_status="error", body_attempts=1,
+        NewsRelease.objects.filter(id=self.release.id).update(body_status="short", body_attempts=1,
                                                               body_checked_at=timezone.now())
         with mock.patch("core.tasks_news_bodies.fetch_and_store_body", return_value="stored") as f:
             out = fetch_release_body_task.apply(args=[self.release.id], kwargs={"force": True}).get()
-        self.assertEqual(out["skipped"], "just checked")
-        self.assertFalse(f.called)
+        self.assertEqual(out["status"], "stored")
+        self.assertEqual(f.call_count, 1)
+
+    def test_the_attempt_is_counted_before_the_walk(self):
+        # A walk the hard time limit kills writes no outcome; it is an
+        # attempt all the same, and the retry clock moves.
+        from core.tasks_news_bodies import fetch_release_body_task
+        seen = {}
+
+        def walk(release, **kw):
+            row = NewsRelease.objects.get(id=release.id)
+            seen.update(attempts=row.body_attempts, checked=row.body_checked_at, counted=kw["counted"])
+            return "short"
+
+        with mock.patch("core.tasks_news_bodies.fetch_and_store_body", side_effect=walk):
+            fetch_release_body_task.apply(args=[self.release.id]).get()
+        self.assertEqual(seen["attempts"], 1)
+        self.assertIsNotNone(seen["checked"])
+        self.assertTrue(seen["counted"])
+
+    def test_a_walk_the_soft_time_limit_ends_is_an_error_attempt(self):
+        from celery.exceptions import SoftTimeLimitExceeded
+        from core.tasks_news_bodies import fetch_release_body_task
+        with mock.patch("core.tasks_news_bodies.fetch_and_store_body", side_effect=SoftTimeLimitExceeded()):
+            out = fetch_release_body_task.apply(args=[self.release.id]).get()
+        self.assertEqual(out["status"], "error")
+        self.release.refresh_from_db()
+        self.assertEqual(self.release.body_status, "error")
+        self.assertEqual(self.release.body_attempts, 1)
+
+    def test_a_fetch_through_the_task_counts_one_attempt(self):
+        from core.tasks_news_bodies import fetch_release_body_task
+        with mock.patch("core.news_bodies._plain", side_effect=page("")), \
+             mock.patch("core.financing_extraction.fetch_release_page_browser",
+                        side_effect=lambda u, proxy_url="": (u, "<html><body></body></html>")):
+            out = fetch_release_body_task.apply(args=[self.release.id]).get()
+        self.assertEqual(out["status"], "short")
+        self.release.refresh_from_db()
+        self.assertEqual(self.release.body_status, "short")
+        self.assertEqual(self.release.body_attempts, 1)
+
+    def test_the_soft_time_limit_is_not_taken_for_a_failed_request(self):
+        from celery.exceptions import SoftTimeLimitExceeded
+        from core.news_bodies import _plain
+        with mock.patch("core.financing_extraction.fetch_page", side_effect=SoftTimeLimitExceeded()):
+            with self.assertRaises(SoftTimeLimitExceeded):
+                _plain("https://x.com/release")
 
     def test_a_forced_fetch_never_reads_over_a_body(self):
         from core.tasks_news_bodies import fetch_release_body_task
@@ -521,9 +604,30 @@ class OnDemandAttemptTests(TestCase):
             for _ in range(3):
                 fetch_and_store_body(release, allow_browser=False, embed=False, count_attempt=False, quick=True)
         release.refresh_from_db()
-        self.assertEqual(release.body_status, "short")
+        # Not an attempt, so no trace: the row is as the scrape left it.
+        self.assertEqual(release.body_status, "")
+        self.assertIsNone(release.body_checked_at)
         self.assertEqual(release.body_attempts, 0)
         self.assertIn(release.id, missing_body_queryset(days=30).values_list("id", flat=True))
+
+    def test_a_tool_fetch_leaves_the_retry_clock_alone(self):
+        # The weekly and monthly steps count from body_checked_at: a chat
+        # read that stamped it put the next real retry back each time.
+        from datetime import timedelta
+        from django.utils import timezone
+        from core.news_bodies import retry_due
+        company = Company.objects.create(name="Discovery Silver Corp.", is_active=True, status="public")
+        release = _release(company, title="Asset Purchase Agreement", day=timezone.localtime().date(),
+                           body_status="not_found", body_attempts=4)
+        checked = timezone.now() - timedelta(days=8)
+        NewsRelease.objects.filter(id=release.id).update(body_checked_at=checked)
+        release.refresh_from_db()
+        with mock.patch("core.news_bodies._plain", side_effect=page("")):
+            fetch_and_store_body(release, allow_browser=False, embed=False, count_attempt=False, quick=True)
+        release.refresh_from_db()
+        self.assertEqual(release.body_status, "not_found")
+        self.assertEqual(release.body_checked_at, checked)
+        self.assertTrue(retry_due(release.body_status, release.body_attempts, release.body_checked_at))
 
     def test_a_read_without_its_browser_slot_is_not_an_attempt(self):
         from core.tasks_news_bodies import fetch_release_body_task
@@ -535,6 +639,9 @@ class OnDemandAttemptTests(TestCase):
             fetch_release_body_task.apply(args=[release.id]).get()
         self.assertFalse(f.call_args.kwargs["allow_browser"])
         self.assertFalse(f.call_args.kwargs["count_attempt"])
+        release.refresh_from_db()
+        self.assertEqual(release.body_attempts, 0)
+        self.assertIsNone(release.body_checked_at)
 
 
 class RegistrationTests(TestCase):
@@ -550,6 +657,13 @@ class RegistrationTests(TestCase):
         from django.conf import settings
         for entry in settings.CELERY_BEAT_SCHEDULE.values():
             self.assertIn(entry['task'], app.tasks, entry['task'])
+
+    def test_the_test_run_needs_no_broker(self):
+        # Without Redis an un-patched apply_async blocked ~100 s on retries
+        # (config/settings.py, 2026-11-23).
+        from config.celery import app
+        self.assertEqual(app.conf.broker_url, "memory://")
+        self.assertEqual(app.conf.result_backend, "cache+memory://")
 
 
 class HttpErrorMappingTests(TestCase):
@@ -597,10 +711,20 @@ class UrlRepairTests(TestCase):
 
     def test_a_not_found_page_is_repaired_from_an_alternate(self):
         good = "https://www.silvercomining.com/news/silverco-intercepts-silver"
-        status = self._fetch({good: page(LONG)})
+        status = self._fetch({good: page(STRONG)})
         self.assertEqual(status, "stored")
         self.assertEqual(self.release.url, good)
         self.assertEqual(self.release.body_status, "stored")
+
+    def test_without_the_browser_a_weak_text_at_another_address_waits(self):
+        # The rule for the stored address holds at the others: a text that
+        # does not read like a release, read without the browser, is not
+        # stored and the row is not repointed to it.
+        good = "https://www.silvercomining.com/news/silverco-intercepts-silver"
+        status = self._fetch({good: page(LONG)})
+        self.assertEqual(status, "not_found")
+        self.assertEqual(self.release.url, "https://www.silvercomining.com/silverco-intercepts-silver")
+        self.assertEqual(self.release.full_text, "")
 
     def test_no_alternate_answers_stays_not_found(self):
         status = self._fetch({})

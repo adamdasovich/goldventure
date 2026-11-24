@@ -19,6 +19,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Optional
 
 import requests
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.utils import timezone
 
@@ -515,6 +516,8 @@ def fetch_release_page_browser(url: str, proxy_url: str = '') -> tuple:
 
     try:
         crawl = asyncio.run(_browser_crawl(url, proxy_url) if proxy_url else _browser_crawl(url))
+    except SoftTimeLimitExceeded:
+        raise   # the Celery task's limit, not a browser failure
     except Exception as exc:  # crawl4ai raises a mix of its own and Playwright errors
         raise ExtractionError(f'Browser fetch failed: {exc}') from exc
 
@@ -641,7 +644,7 @@ def fetch_bytes_browser(url: str, proxy_url: str = '') -> tuple:
         raise ExtractionError(f'Refusing to fetch {url}: {reason}')
     try:
         final_url, content_type, body = asyncio.run(_browser_download(url, proxy_url))
-    except ExtractionError:
+    except (ExtractionError, SoftTimeLimitExceeded):
         raise
     except Exception as exc:
         raise ExtractionError(f'Browser download failed: {exc}') from exc

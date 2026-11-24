@@ -18,20 +18,22 @@ from __future__ import annotations
 
 import logging
 import random
-from datetime import timedelta
 
 from celery import shared_task
+from celery.exceptions import SoftTimeLimitExceeded
 from django.core.cache import cache
-from django.utils import timezone
 
 from core.news_bodies import (
-    fetch_and_store_body, has_body, missing_body_queryset, retry_due,
+    fetch_and_store_body, has_body, missing_body_queryset, record_out_of_time, retry_due, start_attempt,
 )
 
 logger = logging.getLogger(__name__)
 
-# A forced fetch of a row checked this recently is the same fetch again.
-TWIN_WINDOW = timedelta(minutes=30)
+# How long a delivered fetch is remembered by its task id. Redis hands a
+# reserved task to a worker again after the broker's visibility_timeout
+# (2 h), and both deliveries wait for the same countdown, so this outlasts
+# both with room to spare.
+TWIN_TTL = 6 * 3600
 
 SWEEP_GAP_S = 12
 
@@ -52,6 +54,10 @@ def _acquire_browser_slot():
     return None
 
 
+def _ran_key(task_id: str) -> str:
+    return f'news-body-ran-{task_id}'
+
+
 @shared_task(bind=True, queue='scrape', max_retries=5, soft_time_limit=340, time_limit=400)
 def fetch_release_body_task(self, release_id: int, allow_browser: bool = True, force: bool = False,
                             override_verdict: bool = False):
@@ -63,7 +69,18 @@ def fetch_release_body_task(self, release_id: int, allow_browser: bool = True, f
         logger.info('[NEWS BODY] release %s skipped: another fetch holds its lock', release_id)
         return {'release_id': release_id, 'skipped': 'locked'}
     slot = None
+    task_id = getattr(self.request, 'id', None)
     try:
+        if task_id and cache.get(_ran_key(task_id)):
+            # The same fetch delivered twice. Redis hands a reserved task to
+            # the worker again after visibility_timeout (2 h), so a fetch
+            # queued with a longer countdown arrives twice: the backfill of
+            # 2026-11-22 was queued up to four hours ahead. Told apart by
+            # the task id, which a redelivery keeps and a new fetch does not:
+            # until 2026-11-23 any forced fetch of a row checked in the last
+            # 30 minutes was taken for one, the admin's retry of a company
+            # included.
+            return {'release_id': release_id, 'skipped': 'just checked'}
         release = NewsRelease.objects.select_related('company').filter(id=release_id).first()
         if release is None:
             return {'release_id': release_id, 'skipped': 'gone'}
@@ -72,13 +89,6 @@ def fetch_release_body_task(self, release_id: int, allow_browser: bool = True, f
             # backfill, the sources after a verdict); only the admin's retry
             # of one release reads over a stored text.
             return {'release_id': release_id, 'skipped': 'has body'}
-        if force and not override_verdict and release.body_checked_at is not None \
-                and timezone.now() - release.body_checked_at < TWIN_WINDOW:
-            # The same fetch delivered twice. Redis hands a reserved task to
-            # the worker again after visibility_timeout (2 h), so a fetch
-            # queued with a longer countdown arrives twice: the backfill of
-            # 2026-11-22 was queued up to four hours ahead.
-            return {'release_id': release_id, 'skipped': 'just checked'}
         if not force:
             if not retry_due(release.body_status, release.body_attempts, release.body_checked_at):
                 logger.info('[NEWS BODY] release %s skipped: %s after %d attempts',
@@ -93,8 +103,17 @@ def fetch_release_body_task(self, release_id: int, allow_browser: bool = True, f
                 # Read without a browser rather than never. Not an attempt:
                 # the sources that need one have not been asked.
                 allow_browser, count_attempt = False, False
-        status = fetch_and_store_body(release, allow_browser=allow_browser, override_verdict=override_verdict,
-                                      count_attempt=count_attempt)
+        if count_attempt:
+            start_attempt(release)   # still an attempt if a time limit ends the walk
+        try:
+            status = fetch_and_store_body(release, allow_browser=allow_browser, override_verdict=override_verdict,
+                                          count_attempt=count_attempt, counted=count_attempt)
+        except SoftTimeLimitExceeded:
+            record_out_of_time(release, count_attempt, counted=count_attempt)
+            status = 'error'
+            logger.warning('[NEWS BODY] release %s: the soft time limit ended the walk', release_id)
+        if task_id:
+            cache.set(_ran_key(task_id), 1, TWIN_TTL)
         logger.info('[NEWS BODY] release %s (%s): %s%s', release_id, release.company.name[:30], status,
                     ' (browser allowed)' if allow_browser else '')
         return {'release_id': release_id, 'status': status, 'browser': bool(slot)}

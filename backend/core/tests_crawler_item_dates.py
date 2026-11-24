@@ -53,6 +53,24 @@ class ItemDateTests(SimpleTestCase):
         card = Q2_CARD.replace("<li><strong>10 November 2026</strong></li>", "")
         self.assertIsNone(_item(card)["date"])
 
+    def test_a_bold_date_in_the_excerpts_sentence_is_not_the_items_date(self):
+        # The node is a whole date, but its sentence is the story's: the
+        # meeting's day, not the listing's (2026-11-23 review).
+        card = ('<div class="post"><h3><a href="/news/results-of-agm">Results of the Annual General and Special '
+                'Meeting of Shareholders</a></h3><p>Shareholders approved all matters at the meeting held '
+                '<strong>May 5, 2026</strong> in Vancouver.</p></div>')
+        self.assertIsNone(_item(card)["date"])
+
+    # Headlines over 100 characters: the step before reads the card's first
+    # 100 characters as one string, and these dates must fall past it.
+    LONG_HEADLINE = ("Gold Corp Drills 2,079 Metres at Its Camp Target and Extends the Main Zone "
+                     "Four Hundred Metres to the North")
+
+    def test_a_date_in_a_link_to_another_address_is_not_the_items(self):
+        card = (f'<div class="post"><h3><a href="/news/gold-corp-drills">{self.LONG_HEADLINE}</a></h3>'
+                '<div class="related"><a href="/news/an-older-release"><span>12 March 2024</span></a></div></div>')
+        self.assertIsNone(_item(card)["date"])
+
     def test_a_dated_class_still_wins(self):
         card = ('<div class="news-item"><div class="date">December 17, 2025</div><strong>10 November 2026</strong>'
                 '<a class="title" href="/news/a-release-about-drilling">Gold Corp Reports Drilling Results at Its Project</a></div>')
@@ -281,6 +299,17 @@ class ScriptDateTests(SimpleTestCase):
         # pairing it with what follows would give it the next record's.
         self.assertNotIn("date-comes-before-the-slug", self.dates)
         self.assertNotIn("second-record-of-the-same-shape", self.dates)
+
+    def test_a_nested_records_date_is_not_the_releases(self):
+        # A category (or author, or related post) inside the record carries
+        # its own publishedAt ahead of the release's (2026-11-23 review).
+        html = ('<script>window.__DATA__={items:[{slug:"westward-gold-drills-high-grade",'
+                'category:{slug:"news-releases",publishedAt:"2021-03-01T12:00:00.000Z"},'
+                'related:[{slug:"westward-gold-older-release",publishedAt:"2024-03-01T12:00:00.000Z"}],'
+                'publishedAt:"2026-11-13T12:30:00.000Z"}]}</script>')
+        dates = _script_slug_dates(BeautifulSoup(html, "html.parser"))
+        self.assertEqual(dates["westward-gold-drills-high-grade"], "2026-11-13")
+        self.assertEqual(dates["westward-gold-older-release"], "2024-03-01")   # its own record, its own date
 
     def test_the_slug_of_an_address(self):
         self.assertEqual(_url_slug("https://westwardgold.com/news/westward-gold-provides-update-on-exploration/"),

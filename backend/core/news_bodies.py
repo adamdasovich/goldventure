@@ -57,6 +57,7 @@ import time
 from datetime import timedelta
 from typing import Iterator, List, Optional, Tuple
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
@@ -113,31 +114,73 @@ def body_fetch_auto() -> bool:
 
 
 def _record(release, status: str, note: str = '', count_attempt: bool = True,
-            source: Optional[str] = None) -> None:
+            source: Optional[str] = None, counted: bool = False, keep_row: bool = False) -> None:
     """Write the outcome with a queryset update: no save() side effects, no
     race with the scrape that may be re-seeing the row.
 
-    ``count_attempt`` False for the quick plain fetch a chat tool makes on
-    the spot: on 2026-10-14 three of those inside one answer spent the whole
-    MAX_ATTEMPTS budget on Discovery Silver's release and the browser task
-    queued behind them skipped it as exhausted.
+    ``count_attempt`` False: the outcome is written but not counted as an
+    attempt (a pasted body, repair_binary_bodies).
+
+    ``keep_row``: a read that is not an attempt and leaves no trace unless
+    it stores a body (fetch_and_store_body with count_attempt False): the
+    quick plain fetch a chat tool makes on the spot (on 2026-10-14 three of
+    those inside one answer spent the whole MAX_ATTEMPTS budget on Discovery
+    Silver's release and the browser task queued behind them skipped it as
+    exhausted), a task that read without its browser slot. Any other outcome
+    leaves the row as it was: the weekly and monthly steps count from
+    body_checked_at, and a chat read that stamped it put the next real retry
+    back a week or a month each time (and wrote its own status over the one
+    the schedule reads).
+
+    ``counted``: the caller counted this attempt before the walk
+    (`start_attempt`); the outcome is written without counting it again.
 
     ``source``: where a stored text came from (SOURCES / 'pasted'); None
     leaves the row's body_source as it is."""
     from core.models import NewsRelease
     from django.db.models import F
+    if keep_row and status != 'stored':
+        if note:
+            logger.info('[NEWS BODY] %s %s: %s, not an attempt (%s)', release.company_id, release.id, status,
+                        note[:400])
+        return
     fields = {'body_status': status, 'body_checked_at': timezone.now()}
-    if count_attempt:
+    if count_attempt and not counted:
         fields['body_attempts'] = F('body_attempts') + 1
     if source is not None:
         fields['body_source'] = source
         release.body_source = source
     NewsRelease.objects.filter(id=release.id).update(**fields)
     release.body_status = status
-    if count_attempt:
+    if count_attempt and not counted:
         release.body_attempts = (release.body_attempts or 0) + 1
     if note:
         logger.info('[NEWS BODY] %s %s: %s (%s)', release.company_id, release.id, status, note[:400])
+
+
+def start_attempt(release) -> None:
+    """Count a fetch as an attempt before its walk, and stamp
+    body_checked_at; the outcome is written after it with ``counted``.
+
+    A browser read can run past the task's time limits (one rendered page
+    with its bot-wall retries is up to ~370 s), and the broad excepts of
+    the sources can swallow the soft limit. A walk the hard limit then kills
+    wrote no outcome, so the row kept its attempt count and check date and
+    the 2:15 sweep spent a browser slot on it every night."""
+    from core.models import NewsRelease
+    from django.db.models import F
+    now = timezone.now()
+    NewsRelease.objects.filter(id=release.id).update(body_attempts=F('body_attempts') + 1, body_checked_at=now)
+    release.body_attempts = (release.body_attempts or 0) + 1
+    release.body_checked_at = now
+
+
+def record_out_of_time(release, count_attempt: bool = True, counted: bool = False) -> None:
+    """The task's soft time limit ended the walk before an outcome. A read
+    that was not an attempt (no browser slot) leaves no trace, as in
+    fetch_and_store_body."""
+    _record(release, 'error', 'out of time: the task soft time limit ended the walk', count_attempt,
+            counted=counted, keep_row=not count_attempt)
 
 
 def retry_due(status: str, attempts: int, checked_at, now=None) -> bool:
@@ -270,6 +313,8 @@ def _plain(url: str, proxy_url: str = '') -> dict:
         out['status'] = getattr(getattr(exc, 'response', None), 'status_code', None)
         out['error'] = f'HTTPError: {exc}'
         return out
+    except SoftTimeLimitExceeded:
+        raise   # the task's, not the request's (see start_attempt)
     except Exception as exc:  # DNS, TLS, timeouts
         out['error'] = f'{type(exc).__name__}: {exc}'
         return out
@@ -439,6 +484,8 @@ def _wordpress(url: str, title: str, proxy_url: str, allow_browser: bool) -> Tup
             base = (spec or {}).get('rest_base') or name
             if name in segments[:-1] or base in segments[:-1]:
                 bases.append(base)
+    except SoftTimeLimitExceeded:
+        raise
     except Exception as exc:  # noqa: BLE001 - not WordPress, or the API is closed
         return None, f'wp: no api ({type(exc).__name__})'
     if 'posts' not in bases:
@@ -447,6 +494,8 @@ def _wordpress(url: str, title: str, proxy_url: str, allow_browser: bool) -> Tup
     for base in bases[:WP_MAX_TYPES]:
         try:
             items = _wp_json(f'{api}/{base}?slug={quote(slug)}&_fields=id,title,content', proxy_url)
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:  # noqa: BLE001
             tried.append(f'{base}: {type(exc).__name__}')
             continue
@@ -461,6 +510,8 @@ def _wordpress(url: str, title: str, proxy_url: str, allow_browser: bool) -> Tup
             return f'{headline}\n\n{text}', f'wordpress api: {base}'
         try:
             media = _wp_json(f"{api}/media?parent={int(item['id'])}&_fields=source_url,mime_type", proxy_url)
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:  # noqa: BLE001
             tried.append(f'{base}: media {type(exc).__name__}')
             continue
@@ -514,8 +565,13 @@ class _Walk:
         for pdf_url in fresh[:MAX_LINKED_PDFS]:
             if time.monotonic() > self.deadline:
                 return
-            self._pdfs_tried.add(pdf_url)
             text, how = _pdf_text(pdf_url, self.proxy_url, browser_ok)
+            if text or browser_ok:
+                # One a plain request could not get is asked again from
+                # inside the browser session (browser_pdf). Until 2026-11-23
+                # every linked PDF was marked tried before its plain read,
+                # so a walled one the page itself linked never was.
+                self._pdfs_tried.add(pdf_url)
             if not text:
                 self.notes.append(f'{source}: {pdf_url}: {how}')
             elif not pdf_is_the_release(title, text):
@@ -576,6 +632,8 @@ class _Walk:
         except ExtractionError as exc:
             self.notes.append(f'browser: {exc}')
             return
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f'browser: {type(exc).__name__}: {exc}')
             return
@@ -750,6 +808,8 @@ def listing_urls(release, proxy_url: str = '', allow_browser: bool = False) -> L
         try:
             base, html = fetch_release_page_browser(listing, proxy_url) if proxy_url \
                 else fetch_release_page_browser(listing)
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:  # noqa: BLE001 - the listing is a convenience
             html = None
     if not html:
@@ -785,9 +845,13 @@ def _clear_verdict(release) -> None:
 
 
 def _moved(release, processor, proxy_url: str, allow_browser: bool, budget: float,
-           guesses: bool, landed: str = '', links=()):
+           guesses: bool, landed: str = '', links=(), strong_only: bool = False):
     """(chosen, url, note) from another address of the same release, or
     (None, None, what was tried).
+
+    `strong_only`: only a text that reads like a release (or that its
+    source vouches for) is taken, as on the stored address when the browser
+    was left out; a weaker one waits for a read with the browser.
 
     In order: the stored path on the host the stored URL now redirects to;
     `links`, the pages the stored address itself links under the headline;
@@ -814,14 +878,19 @@ def _moved(release, processor, proxy_url: str, allow_browser: bool, budget: floa
         chosen, walk, _reasons = _walk(
             release, url, processor, proxy_url,
             allow_browser and evidence, SOURCES if evidence else QUICK_SOURCES,
-            strong_only=False, budget=MOVED_WALK_BUDGET_S)
+            strong_only=strong_only, budget=MOVED_WALK_BUDGET_S)
         if chosen and landed_elsewhere(url, walk.landed):
             tried.append(f'{url}: lands on another page')
         elif chosen and (carries_headline(release.title, chosen[1]) if by_link
                          else not headline_mismatch(release.title, chosen[1], company_name)):
             return chosen, url, f'{how} from {release.url}'
         else:
-            why = 'another headline' if chosen else (walk.notes[-1][:60] if walk.notes else 'unusable')
+            if chosen:
+                why = 'another headline'
+            elif strong_only and walk.read_something:
+                why = 'not like a release, browser not asked'
+            else:
+                why = walk.notes[-1][:60] if walk.notes else 'unusable'
             tried.append(f'{url}: {why}')
         return None
 
@@ -885,7 +954,7 @@ def _failure_status(reasons: List[str], notes: List[str], unsafe: str) -> str:
 
 def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = True,
                          count_attempt: bool = True, override_verdict: bool = False,
-                         quick: bool = False) -> str:
+                         quick: bool = False, counted: bool = False) -> str:
     """Fetch one release's body, store it, chunk and embed it. Returns the
     body_status written. Safe to call on a row that already has text: the
     text is replaced only by a usable fetch, and chunks are rebuilt.
@@ -898,17 +967,24 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
     either way clears the verdict.
 
     ``quick``: the page and its PDF only, inside QUICK_BUDGET_S, for a chat
-    tool reading a release while the reader waits."""
+    tool reading a release while the reader waits.
+
+    ``counted``: the caller counted the attempt already (`start_attempt`).
+
+    ``count_attempt`` False: not an attempt, and no trace on the row unless
+    a body is stored (`_record`'s ``keep_row``)."""
     from core.news_summaries import BODY_REJECTED_MARKS
     from mcp_servers.news_content_processor import NewsContentProcessor
 
+    keep_row = not count_attempt
     marked = release.summary_model in BODY_REJECTED_MARKS and not override_verdict
     sources = sources_left(release) if marked else SOURCES
     if marked and not sources:
-        _record(release, 'rejected', 'every source has been judged not the release', count_attempt)
+        _record(release, 'rejected', 'every source has been judged not the release', count_attempt,
+                counted=counted, keep_row=keep_row)
         return 'rejected'
     if not release.url:
-        _record(release, 'error', 'no url', count_attempt)
+        _record(release, 'error', 'no url', count_attempt, counted=counted, keep_row=keep_row)
         return 'error'
     if quick:
         sources = tuple(s for s in sources if s in QUICK_SOURCES)
@@ -945,9 +1021,13 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
         # homepage: /<slug> for /news/<slug>) or a site rebuilt with new
         # addresses; an empty page at the stored address (Westhaven's) is
         # the same case. Look for the release where the site keeps it now.
+        # Without the browser, only a text that reads like a release is
+        # taken from another address either: a weak one found there was
+        # stored and the row repointed, around the rule above.
         found = _moved(release, processor, proxy_url, allow_browser, budget / 2,
                        guesses=(chosen is None and status == 'not_found'),
-                       landed=walk.landed if elsewhere else '', links=walk.links)
+                       landed=walk.landed if elsewhere else '', links=walk.links,
+                       strong_only=walk.browser_left_out)
         if found[0] is not None:
             moved_chosen, new_url, moved_note = found
             set_release_url(release, new_url)
@@ -965,7 +1045,8 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
             status = 'reread' if waiting else 'rejected'
         elif marked and waiting and status == 'short':
             status = 'reread'   # the sources left need the browser
-        _record(release, status, '; '.join(notes) or 'nothing readable', count_attempt)
+        _record(release, status, '; '.join(notes) or 'nothing readable', count_attempt, counted=counted,
+                keep_row=keep_row)
         return status
 
     source, text, note, strong = chosen
@@ -989,7 +1070,7 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
     _record(release, 'stored',
             f'{len(text)} chars via {note}' + ('' if strong else ', weak')
             + ('' if stored_by_processor else ', not embedded'),
-            count_attempt, source=source)
+            count_attempt, source=source, counted=counted)
     return 'stored'
 
 

@@ -2548,23 +2548,6 @@ def _extract_news_from_element(element, source_url: str, base_url: str) -> Optio
             elem_text = element.get_text(strip=True)
             date_str, _ = parse_date_comprehensive(elem_text[:100])
 
-        # Still none: a date that is a text node of its own, whatever the
-        # markup around it. Q2 Metals' cards (2026-11-22) carry it as
-        # <div class="tj-post-meta">..<span>Published :</span>..<strong>10
-        # November 2026</strong>: no class says "date", and the element's
-        # text read as one string is "Published :10 November 2026Q2 Metals
-        # Announces...", which no parser takes. Ten releases a day were
-        # logged with no date and none was stored from June on.
-        # parse_date_standalone wants a whole date and nothing else, so a
-        # headline or a figure in a short node is not mistaken for one.
-        if not date_str:
-            for node in element.find_all(string=True):
-                piece = node.strip()
-                if 6 <= len(piece) <= 30 and any(ch.isdigit() for ch in piece):
-                    date_str = parse_date_standalone(piece)
-                    if date_str:
-                        break
-
         # Get link URL if we don't have one - check read-more links (T2 Metals pattern)
         if not link_url:
             read_more_link = element.find('a', class_='read-more')
@@ -2584,6 +2567,27 @@ def _extract_news_from_element(element, source_url: str, base_url: str) -> Optio
                 chosen = html_link or (candidates[0] if candidates else None)
                 if chosen:
                     link_url = chosen.get('href', '')
+
+        # Still none: a date that is a text node of its own, whatever the
+        # markup around it. Q2 Metals' cards (2026-11-22) carry it as
+        # <div class="tj-post-meta">..<span>Published :</span>..<strong>10
+        # November 2026</strong>: no class says "date", and the element's
+        # text read as one string is "Published :10 November 2026Q2 Metals
+        # Announces...", which no parser takes. Ten releases a day were
+        # logged with no date and none was stored from June on.
+        # parse_date_standalone wants a whole date and nothing else, so a
+        # headline or a figure in a short node is not mistaken for one; the
+        # node must also stand alone (a bold date inside the excerpt's
+        # sentence is the story's) and not sit in a link to another address
+        # than the item's (read once the item's link is known, above).
+        if not date_str:
+            own_href = (link_url or '').strip()
+
+            def _elsewhere(node):
+                owner = node.find_parent('a')
+                return owner is not None and (owner.get('href') or '').strip() != own_href
+
+            date_str = _standalone_date_node(element, _elsewhere)
 
         # Validate
         if not title or len(title) < 10:
@@ -3227,14 +3231,23 @@ def _date_in_row(row, link) -> Optional[str]:
         found = parse_date_standalone(re.sub(r'\s+', ' ', el.get_text(' ', strip=True)))
         if found:
             return found
+    # Not the headline's own words, nor another row's.
+    return _standalone_date_node(row, lambda node: _inside(node, link) or _in_another_link(node, link))
+
+
+def _standalone_date_node(row, skip) -> Optional[str]:
+    """The first text of `row` that is a whole date and stands alone
+    (`_stands_alone`), script and style text and comments left out, and
+    any node `skip(node)` refuses. Shared by `_date_in_row` and the last
+    step of `_extract_news_from_element`."""
     for node in row.find_all(string=True):
         if isinstance(node, Comment) or node.parent.name in _UNREAD_TAGS:
             continue
         piece = re.sub(r'\s+', ' ', node.strip())
         if not (6 <= len(piece) <= ROW_DATE_MAX) or not any(ch.isdigit() for ch in piece):
             continue
-        if _inside(node, link) or _in_another_link(node, link):
-            continue  # the headline's own words, or another row's
+        if skip(node):
+            continue
         # The outermost element that is this text and nothing else:
         # <li><strong>10 November 2026</strong></li> stands alone as the <li>.
         holder = node
@@ -3340,12 +3353,19 @@ _RELEASE_TZ = ZoneInfo('America/Toronto')
 
 def _record_tail(text: str, start: int) -> str:
     """`text` from `start` to the end of the object it is in (the first
-    unmatched closing bracket), strings skipped: the rest of one record."""
+    unmatched closing bracket), strings skipped, with every object and
+    array nested in it left out: the rest of one record's own keys. A
+    related record inside it (a category, an author, a related post) has a
+    publishedAt of its own, and until 2026-11-23 the first one found in the
+    tail was taken for the release's."""
     depth, i, end, in_string = 0, start, min(len(text), start + SCRIPT_RECORD_MAX), False
+    own: List[str] = []
     while i < end:
         ch = text[i]
         if in_string:
             if ch == '\\':
+                if depth == 0:
+                    own.append(text[i:i + 2])
                 i += 2
                 continue
             if ch == '"':
@@ -3354,12 +3374,18 @@ def _record_tail(text: str, start: int) -> str:
             in_string = True
         elif ch in '{[':
             depth += 1
+            i += 1
+            continue
         elif ch in '}]':
             if depth == 0:
                 break
             depth -= 1
+            i += 1
+            continue
+        if depth == 0:
+            own.append(ch)
         i += 1
-    return text[start:i]
+    return ''.join(own)
 
 
 def _script_date(match) -> Optional[str]:
@@ -7515,8 +7541,20 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
                         layout = tuple(' '.join(col.get('class') or []) for col in columns)
                         if not href:
-                            pdf_link = grid.find('a', href=re.compile(r'\.pdf(?:$|[?#])', re.I))
-                            pdf_url = _safe_urljoin(news_url, pdf_link['href'].strip()) if pdf_link else None
+                            # The PDF is the release only when it is the
+                            # row's one link: a row that also links a page
+                            # this reader does not take (/investors/<slug>,
+                            # a newswire) is left alone, as before, rather
+                            # than stored under its PDF beside that page.
+                            pdf_re = re.compile(r'\.pdf(?:$|[?#])', re.I)
+                            pdf_link = grid.find('a', href=pdf_re)
+                            other_links = [
+                                a for a in grid.find_all('a', href=True)
+                                if not pdf_re.search(a['href'].strip())
+                                and not a['href'].strip().startswith(('#', 'javascript:', 'mailto:', 'tel:'))
+                            ]
+                            pdf_url = _safe_urljoin(news_url, pdf_link['href'].strip()) \
+                                if pdf_link and not other_links else None
                             if pdf_url:
                                 uikit_pdf_rows.append((layout, {
                                     'title': clean_news_title(title, pdf_url),
