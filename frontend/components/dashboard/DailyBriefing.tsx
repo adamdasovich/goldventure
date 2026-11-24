@@ -50,6 +50,30 @@ function sinceLastVisit(iso: string): string {
   return "a while back";
 }
 
+/** "Mon, Nov 23": a session, where there is room for its date. */
+function shortDay(iso: string): string {
+  return new Date(iso + "T00:00:00").toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+/** "Mon": the session on a card, whose date the strip above it gives. */
+function weekdayShort(iso: string): string {
+  return new Date(iso + "T00:00:00").toLocaleDateString("en-US", {
+    weekday: "short",
+  });
+}
+
+/** "Nov 20": the last close of a company that did not trade in the session. */
+function monthDay(iso: string): string {
+  return new Date(iso + "T00:00:00").toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
+}
+
 function relativeDate(iso: string): string {
   const d = new Date(iso + "T00:00:00");
   const today = new Date();
@@ -215,10 +239,11 @@ function WatchlistManager({
 /* ---------- JMI index strip ---------- */
 
 /**
- * The five JMI indexes over the briefing's window, above the watchlist
- * cards: the market the watched names sit in. Shown with or without a
- * watchlist. An index that went live within the last month carries a
- * "new" tag and the strip gets its one-line introduction.
+ * The five JMI indexes, above the watchlist cards: the market the watched
+ * names sit in, each with its move in the last session and over the
+ * briefing's window. Shown with or without a watchlist. An index that went
+ * live within the last month carries a "new" tag and the strip gets its
+ * one-line introduction.
  */
 function IndexStrip({
   indexes,
@@ -233,7 +258,8 @@ function IndexStrip({
     <div className="rounded-lg bg-slate-800/40 border border-slate-700/40 px-4 py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <p className="text-xs uppercase tracking-widest text-gold-400/80">
-          JMI indexes · {windowDays}-day change
+          JMI indexes · {shortDay(indexes[0].date)} · day and {windowDays}-day
+          change
           {anyNew && (
             <span className="ml-2 rounded bg-gold-500/15 px-1.5 py-px text-[10px] font-semibold tracking-widest text-gold-400">
               NEW
@@ -271,9 +297,15 @@ function IndexStrip({
               })}
             </span>
             <span
-              className={`text-xs font-medium tabular-nums ${pctClass(ix.week_change_pct)}`}
+              className={`text-xs font-medium tabular-nums ${pctClass(ix.day_change_pct)}`}
             >
-              {fmtPct(ix.week_change_pct)}
+              {fmtPct(ix.day_change_pct)}
+            </span>
+            <span className="text-[11px] tabular-nums text-slate-500">
+              {windowDays}d{" "}
+              <span className={pctClass(ix.week_change_pct)}>
+                {fmtPct(ix.week_change_pct)}
+              </span>
             </span>
           </Link>
         ))}
@@ -303,12 +335,21 @@ function IndexStrip({
 function CompanyCard({
   company,
   askHint,
+  windowDays,
+  sessionDate,
 }: {
   company: CompanyBlock;
   /** Show "What changed at X this week?" (accounts a week old or more). */
   askHint: boolean;
+  windowDays: number;
+  /** The session the briefing's prices are read at; absent on a briefing
+   *  built before it carried one, which shows the window's change alone. */
+  sessionDate?: string | null;
 }) {
-  const change = company.price?.change_pct;
+  const price = company.price;
+  const change = price?.change_pct;
+  const dayChange = price?.day_change_pct;
+  const traded = price?.traded_in_session ?? false;
   const vs = company.index;
   const conviction = company.conviction;
   return (
@@ -323,19 +364,62 @@ function CompanyCard({
           </p>
           <p className="text-xs text-slate-500">{company.ticker}</p>
         </Link>
-        {company.price && (
+        {price && !sessionDate && (
           <div className="text-right shrink-0">
             <p className={`text-lg font-bold ${pctClass(change)}`}>
               {fmtPct(change)}
             </p>
             <p className="text-[11px] text-slate-500">
-              {company.price.latest.toFixed(3)} {company.price.currency} · 1wk
+              {price.latest.toFixed(3)} {price.currency} · {windowDays} days
+            </p>
+          </div>
+        )}
+        {/* The session's move leads; the window's change sits under it with
+            its own label. A company that did not trade in the session shows
+            the date of its last close instead of a move. */}
+        {price && sessionDate && (
+          <div className="text-right shrink-0">
+            {traded ? (
+              <p
+                className={`text-lg font-bold ${pctClass(dayChange)}`}
+                title={`${shortDay(price.as_of)} close${
+                  price.previous_date
+                    ? ` against the close of ${shortDay(price.previous_date)}`
+                    : ""
+                }`}
+              >
+                {fmtPct(dayChange)}
+              </p>
+            ) : (
+              <p
+                className="text-sm font-semibold leading-7 text-slate-400"
+                title={`No trade on ${shortDay(sessionDate)}; last close ${shortDay(price.as_of)}`}
+              >
+                No trade
+              </p>
+            )}
+            <p className="text-[11px] text-slate-500">
+              {price.latest.toFixed(3)} {price.currency} ·{" "}
+              {traded ? weekdayShort(price.as_of) : monthDay(price.as_of)}
+            </p>
+            <p
+              className="text-[11px] text-slate-500"
+              title={
+                price.week_from
+                  ? `Since the close of ${shortDay(price.week_from)}`
+                  : undefined
+              }
+            >
+              {windowDays} days{" "}
+              <span className={`font-medium ${pctClass(change)}`}>
+                {fmtPct(change)}
+              </span>
             </p>
           </div>
         )}
       </div>
 
-      {/* the company's week against its own JMI index */}
+      {/* the company's window against its own JMI index */}
       {vs && (
         <p
           className="mt-2 text-[11px] text-slate-500"
@@ -347,8 +431,8 @@ function CompanyCard({
             className="text-gold-400/90 hover:text-gold-300"
           >
             {vs.short_name}
-          </Link>
-          :{" "}
+          </Link>{" "}
+          over {windowDays} days:{" "}
           <span className={pctClass(vs.company_pct)}>
             {fmtPct(vs.company_pct)}
           </span>{" "}
@@ -568,6 +652,19 @@ export default function DailyBriefing({
       ? briefing.stats.top_gainer
       : null;
 
+  // The up / down pills count the last session, named by its weekday, as
+  // the cards' large figures do; a briefing with no session on it counts
+  // the window.
+  const sessionDay = briefing.session_date
+    ? weekdayShort(briefing.session_date)
+    : null;
+  const upLabel = sessionDay
+    ? `${briefing.stats.day_up ?? 0} up ${sessionDay}`
+    : `${briefing.stats.movers_up} up`;
+  const downLabel = sessionDay
+    ? `${briefing.stats.day_down ?? 0} down ${sessionDay}`
+    : `${briefing.stats.movers_down} down`;
+
   const watchCount = onboarding?.watch_count ?? briefing.company_count;
   const showIndexHint =
     watchCount >= HINT_INDEX_MIN_WATCHED &&
@@ -673,8 +770,8 @@ export default function DailyBriefing({
 
           {/* stat strip */}
           <div className="flex flex-wrap gap-2.5">
-            <Stat label={`${briefing.stats.movers_up} up`} tone="up" />
-            <Stat label={`${briefing.stats.movers_down} down`} tone="down" />
+            <Stat label={upLabel} tone="up" />
+            <Stat label={downLabel} tone="down" />
             <Stat label={`${briefing.stats.news_count} news`} tone="neutral" />
             {briefing.stats.financing_count > 0 && (
               <Stat
@@ -735,7 +832,7 @@ export default function DailyBriefing({
             <div className="flex items-center gap-2 rounded-lg bg-gold-500/10 border border-gold-500/25 px-4 py-2.5">
               <span className="text-lg">🔥</span>
               <span className="text-sm text-slate-200">
-                Standout this week —{" "}
+                Standout over {briefing.window_days} days —{" "}
                 <Link
                   href={`/companies/${standout.company_id}`}
                   className="font-semibold text-gold-300 hover:underline"
@@ -761,9 +858,10 @@ export default function DailyBriefing({
           {/* staged hint: what the "vs" line on each card means */}
           {showIndexHint && (
             <p className="text-xs text-slate-400 leading-relaxed max-w-3xl">
-              The &ldquo;vs&rdquo; line on a card sets the company&apos;s week
-              against its own JMI index over the same two closes: ahead of the
-              index means it beat its commodity peers, not just the market.{" "}
+              The &ldquo;vs&rdquo; line on a card sets the company&apos;s{" "}
+              {briefing.window_days} days against its own JMI index over the
+              same dates: ahead of the index means it beat its commodity peers,
+              not just the market.{" "}
               <Link
                 href="/indexes/methodology"
                 onClick={() =>
@@ -784,6 +882,8 @@ export default function DailyBriefing({
                   key={c.company_id}
                   company={c}
                   askHint={showAskHint}
+                  windowDays={briefing.window_days}
+                  sessionDate={briefing.session_date}
                 />
               ))}
             </div>

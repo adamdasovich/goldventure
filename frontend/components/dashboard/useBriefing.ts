@@ -8,11 +8,22 @@ import { BRIEFING_EMAIL_ENABLED_EVENT } from "@/components/WatchEmailPrompt";
 
 /* ---------- the daily-briefing response (views/dashboard.py) ---------- */
 
+/** One company's closes read at the briefing's session
+ *  (core/briefing_prices.py). */
 export interface PriceBlock {
   latest: number;
   currency: string;
+  /** The date of `latest`: the session's, or an earlier day for a company
+   *  that did not trade in it. */
   as_of: string;
+  /** The change over the briefing's window, from the close of `week_from`. */
   change_pct: number | null;
+  week_from?: string | null;
+  /** The session's move against the close before it; null for a company
+   *  that did not trade in the session. */
+  day_change_pct?: number | null;
+  previous_date?: string | null;
+  traded_in_session?: boolean;
 }
 export interface NewsItem {
   title: string;
@@ -117,6 +128,11 @@ export interface Mover {
   change_pct: number;
 }
 export interface Stats {
+  /** Up and down in the last session, among the companies that traded. */
+  day_up?: number;
+  day_down?: number;
+  no_trade_count?: number;
+  /** Up and down over the briefing's window. */
   movers_up: number;
   movers_down: number;
   news_count: number;
@@ -163,6 +179,9 @@ export interface Briefing {
   email_briefing_enabled?: boolean;
   email_weekly_industry_report_enabled?: boolean;
   window_days: number;
+  /** The last completed session: the day every price on the briefing is
+   *  read at. */
+  session_date?: string | null;
   watchlist_name: string;
   company_count: number;
   headline: string | null;

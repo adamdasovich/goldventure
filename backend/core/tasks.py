@@ -3270,7 +3270,8 @@ def send_weekly_briefings_task(self):
                 already += 1
                 continue
             try:
-                briefing = build_briefing(user)
+                # weekly: the headline leads with the week, not the session.
+                briefing = build_briefing(user, weekly=True)
                 try:
                     recurring = recurring_answers(user)
                 except Exception as e:

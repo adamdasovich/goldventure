@@ -1,0 +1,167 @@
+"""core/briefing_prices.py and the headline's periods (no database).
+
+The closes are 1911 Gold's, Adyton's and 55 North's of November 2026: on
+Tuesday the 24th the briefing called 1911 Gold "down 15.4% this week" the
+morning after it closed up 4.8%, and quoted JMI Gold over three spans.
+"""
+
+from datetime import date
+from decimal import Decimal
+from types import SimpleNamespace
+
+from django.test import SimpleTestCase
+
+from core.briefing_prices import move_pct, price_block, read_window, session_date
+
+MON_16, TUE_17, WED_18, THU_19, FRI_20, MON_23, TUE_24 = (
+    date(2026, 11, d) for d in (16, 17, 18, 19, 20, 23, 24)
+)
+
+
+def closes(*pairs):
+    return [SimpleNamespace(date=d, close_price=Decimal(p), currency='CAD') for d, p in pairs]
+
+
+AUMB = closes((date(2026, 11, 13), '0.56'), (MON_16, '0.52'), (TUE_17, '0.52'), (WED_18, '0.49'),
+              (THU_19, '0.46'), (FRI_20, '0.42'), (MON_23, '0.44'))
+ADY = closes((MON_16, '0.345'), (TUE_17, '0.34'), (WED_18, '0.3225'), (THU_19, '0.32'),
+             (FRI_20, '0.305'), (MON_23, '0.32'))
+# No trade on Tuesday the 17th: no row.
+FFF = closes((date(2026, 11, 13), '0.195'), (MON_16, '0.20'), (WED_18, '0.195'), (THU_19, '0.195'),
+             (FRI_20, '0.15'), (MON_23, '0.20'))
+
+
+def block(rows, session=MON_23):
+    return price_block(read_window(rows, session, 7))
+
+
+class PriceBlockTests(SimpleTestCase):
+
+    def test_the_session_and_the_seven_days_are_two_figures(self):
+        b = block(AUMB)
+        self.assertEqual((b['as_of'], b['previous_date']), ('2026-11-23', '2026-11-20'))
+        self.assertTrue(b['traded_in_session'])
+        self.assertEqual(b['day_change_pct'], 4.76)       # Monday: 0.42 -> 0.44
+        self.assertEqual(b['change_pct'], -15.38)         # 0.52 -> 0.44
+        self.assertEqual(b['week_from'], '2026-11-16')
+
+    def test_the_window_starts_at_the_close_before_it_not_the_first_inside(self):
+        # Read on Tuesday morning the old window began at Tuesday the
+        # 17th's close and left that day's move out: -5.88.
+        self.assertEqual(block(ADY)['change_pct'], -7.25)
+        self.assertEqual(block(ADY)['week_from'], '2026-11-16')
+
+    def test_a_skipped_day_does_not_move_the_start(self):
+        # 55 North was flat from the 16th's close to the 23rd's. Its first
+        # row inside the old window was the 18th's, which printed +2.56.
+        b = block(FFF)
+        self.assertEqual(b['change_pct'], 0.0)
+        self.assertEqual(b['week_from'], '2026-11-16')
+        self.assertEqual(b['day_change_pct'], 33.33)
+        w = read_window(FFF, MON_23, 7)
+        self.assertEqual(w.start, MON_16)                 # where its index is read from
+
+    def test_no_trade_in_the_session(self):
+        b = block(FFF[:-1])                               # last close Friday the 20th
+        self.assertFalse(b['traded_in_session'])
+        self.assertIsNone(b['day_change_pct'])            # Friday's fall is not Monday's
+        self.assertEqual(b['as_of'], '2026-11-20')
+        self.assertEqual(b['change_pct'], -25.0)          # 0.20 on the 16th -> 0.15 carried
+
+    def test_a_close_after_the_session_is_not_read(self):
+        rows = AUMB + closes((TUE_24, '0.50'))            # stamped today, session still Monday
+        self.assertEqual(block(rows), block(AUMB))
+
+    def test_a_history_that_starts_inside_the_window(self):
+        rows = closes((THU_19, '1.00'), (FRI_20, '1.10'), (MON_23, '1.21'))
+        w = read_window(rows, MON_23, 7)
+        self.assertEqual(w.start, THU_19)
+        b = price_block(w)
+        self.assertEqual((b['change_pct'], b['week_from']), (21.0, '2026-11-19'))
+        self.assertEqual(b['day_change_pct'], 10.0)
+
+    def test_one_close_and_none(self):
+        b = block(closes((MON_23, '1.00')))
+        self.assertIsNone(b['change_pct'])
+        self.assertIsNone(b['day_change_pct'])
+        self.assertIsNone(block([]))
+        self.assertIsNone(block(closes((TUE_24, '1.00'))))   # nothing on or before the session
+
+    def test_a_close_older_than_the_window_is_carried_flat(self):
+        b = block(closes((date(2026, 11, 10), '0.30'), (date(2026, 11, 12), '0.33')))
+        self.assertEqual((b['change_pct'], b['week_from']), (0.0, '2026-11-12'))
+        self.assertFalse(b['traded_in_session'])
+
+    def test_a_print_outside_the_feed_band_is_no_move(self):
+        self.assertIsNone(move_pct(Decimal('5.00'), Decimal('1.00')))
+        self.assertIsNone(move_pct(Decimal('0.20'), Decimal('1.00')))
+        self.assertEqual(move_pct(Decimal('4.99'), Decimal('1.00')), 399.0)
+        self.assertIsNone(move_pct(Decimal('1.00'), None))
+        self.assertIsNone(move_pct(Decimal('1.00'), Decimal('0')))
+
+
+class SessionDateTests(SimpleTestCase):
+
+    def test_the_strip_names_the_session(self):
+        self.assertEqual(session_date({1: AUMB, 2: FFF}, TUE_24, MON_23), MON_23)
+
+    def test_a_close_stamped_today_waits_for_the_index(self):
+        # Mid-fetch, or an onboarding quote before the close.
+        early = {1: AUMB + closes((TUE_24, '0.45')), 2: FFF}
+        self.assertEqual(session_date(early, TUE_24, MON_23), MON_23)
+        self.assertEqual(session_date(early, TUE_24, TUE_24), TUE_24)
+
+    def test_a_day_the_index_missed_still_counts(self):
+        self.assertEqual(session_date({1: AUMB}, TUE_24, FRI_20), MON_23)
+
+    def test_without_a_strip_the_newest_close(self):
+        self.assertEqual(session_date({1: AUMB[:-1], 2: FFF}, TUE_24), MON_23)
+        self.assertEqual(session_date({1: AUMB + closes((TUE_24, '0.45'))}, TUE_24), TUE_24)
+        self.assertIsNone(session_date({}, TUE_24))
+        self.assertIsNone(session_date({1: []}, TUE_24))
+
+    def test_no_watched_close_at_all_takes_the_strip(self):
+        self.assertEqual(session_date({}, TUE_24, MON_23), MON_23)
+
+
+class HeadlinePeriodTests(SimpleTestCase):
+    """The deterministic headline (core/views/dashboard.py): the session
+    first on the dashboard, the week alone in the Saturday email."""
+
+    STATS = {
+        'news_count': 1, 'financing_count': 0,
+        'top_day_gainer': {'company_id': 36, 'ticker': 'FFF.CSE', 'change_pct': 33.33, 'week_change_pct': 0.0},
+        'top_day_loser': None,
+        'top_gainer': None,
+        'top_loser': {'company_id': 2, 'ticker': 'AUMB.TSXV', 'change_pct': -15.38},
+    }
+    INDEXES = [{'code': 'jmi', 'day_change_pct': 5.3, 'week_change_pct': -10.59}]
+
+    def test_the_dashboard_names_the_session_then_the_seven_days(self):
+        from core.views.dashboard import _build_headline
+        text = _build_headline([], self.STATS, 3, self.INDEXES, session=MON_23)
+        self.assertEqual(
+            text,
+            'FFF.CSE led your watchlist on Monday, up 33.3%. '
+            'Over the past seven days AUMB.TSXV is down 15.4%, the most on your watchlist. '
+            '1 news release across your companies. '
+            'The JMI Junior Mining Index was up 5.3% on Monday and is down 10.6% over seven days.',
+        )
+        self.assertNotIn('this week', text)
+
+    def test_the_saturday_email_keeps_the_week(self):
+        from core.views.dashboard import _build_headline
+        text = _build_headline([], self.STATS, 3, self.INDEXES, session=FRI_20, weekly=True)
+        self.assertEqual(
+            text,
+            'AUMB.TSXV had the roughest week on your watchlist, down 15.4%. '
+            '1 news release across your companies. '
+            'The JMI Junior Mining Index is down 10.6% on the week.',
+        )
+
+    def test_a_flat_session_for_the_index(self):
+        from core.views.dashboard import _index_headline
+        self.assertEqual(
+            _index_headline([{'code': 'jmi', 'day_change_pct': 0.02, 'week_change_pct': 1.25}], {}, [], 'Monday'),
+            'The JMI Junior Mining Index was flat on Monday and is up 1.2% over seven days.',
+        )

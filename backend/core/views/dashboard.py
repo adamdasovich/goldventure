@@ -20,11 +20,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status as http_status
 
+from ..briefing_prices import closes_by_company, price_block, read_window, session_date
 from ..company_scope import find_default_watchlist, live_companies, with_commodity
 from ..entitlements import FREE_PREVIEW_COUNT, tier_gated
 from ..index_briefing import company_vs_index, index_strip
 from ..models import (
-    Company, Watchlist, StockPrice, NewsRelease, Financing, Document, User,
+    Company, Watchlist, NewsRelease, Financing, Document, User,
     InsiderCoverageState, InsiderFiling, Project, SocratesDialogue,
 )
 from ..models.indexes import ensure_definitions
@@ -36,6 +37,27 @@ logger = logging.getLogger(__name__)
 BRIEFING_WINDOW_DAYS = 7
 BRIEFING_CACHE_SECONDS = 1800  # 30 minutes
 NOTABLE_MOVE_PCT = 5.0         # a price move this big counts as "activity"
+
+
+def _briefing_cache_key(user_id):
+    # v2 (2026-11-24): the price block gained the session's move and the
+    # window's base date. A new key, so no briefing built before that deploy
+    # is served for its remaining half hour.
+    return f'daily_briefing_v2_{user_id}'
+
+
+def _day_label(day):
+    """'Monday, November 23': a session as the headline names it."""
+    return f"{day.strftime('%A')}, {day.strftime('%B')} {day.day}"
+
+
+def _up_down(pct):
+    """'up 5.3%', 'down 10.6%' or 'flat' at the one decimal the briefing prints."""
+    if round(pct, 1) > 0:
+        return f"up {pct:.1f}%"
+    if round(pct, 1) < 0:
+        return f"down {abs(pct):.1f}%"
+    return "flat"
 
 
 # --------------------------------------------------------------------------
@@ -95,11 +117,16 @@ def _redact_insider_money(blocks, stats):
             stats[key]['value'] = None
 
 
-def _build_headline(blocks, stats, company_count, indexes=()):
+def _build_headline(blocks, stats, company_count, indexes=(), session=None, weekly=False):
     """
     Compose a short, human briefing headline from the aggregated data.
     Deterministic (no LLM) but varies with what actually happened.
     `indexes` is the JMI strip (core/index_briefing.py).
+
+    The dashboard's headline (`weekly` False) opens on the last completed
+    session, named by its weekday, and gives the seven days after it as
+    seven days. The Saturday email's (`weekly`) keeps to the week: on a
+    Saturday the seven days to Friday's close are the week.
     """
     label = 'company' if company_count == 1 else 'companies'
     top_gainer = stats.get('top_gainer')
@@ -133,22 +160,55 @@ def _build_headline(blocks, stats, company_count, indexes=()):
         # value is withheld below Prospector, so the sentence carries the
         # fact without the figure.
         amount = f" of C${buyer['value']:,.0f}" if buyer.get('value') else ''
+        # The insider window is the trailing seven days, which on the
+        # dashboard is not "this week" from Monday to Thursday.
+        when = 'over the past seven days' if session and not weekly else 'this week'
         parts.append(
             f"Insiders at {buyer['ticker']} were net buyers{amount} "
-            f"of stock on the open market this week."
+            f"of stock on the open market {when}."
         )
 
-    # Then the strongest price signal.
-    if top_gainer and top_gainer['change_pct'] >= 3:
-        parts.append(
+    # Then the strongest price signal: the session's first on the dashboard,
+    # each figure with the period it was measured over.
+    daily = bool(session) and not weekly
+    weekday = session.strftime('%A') if daily else None
+    price_parts = []
+    if daily:
+        day_gainer = stats.get('top_day_gainer')
+        day_loser = stats.get('top_day_loser')
+        if day_gainer and day_gainer['change_pct'] >= 3:
+            price_parts.append(
+                f"{day_gainer['ticker']} led your watchlist on {weekday}, "
+                f"up {day_gainer['change_pct']:.1f}%."
+            )
+        elif day_loser and day_loser['change_pct'] <= -3:
+            price_parts.append(
+                f"{day_loser['ticker']} was the weakest name on your watchlist on {weekday}, "
+                f"down {abs(day_loser['change_pct']):.1f}%."
+            )
+        if top_gainer and top_gainer['change_pct'] >= 3:
+            price_parts.append(
+                f"Over the past seven days {top_gainer['ticker']} is up "
+                f"{top_gainer['change_pct']:.1f}%, the most on your watchlist."
+            )
+        elif top_loser and top_loser['change_pct'] <= -3:
+            price_parts.append(
+                f"Over the past seven days {top_loser['ticker']} is down "
+                f"{abs(top_loser['change_pct']):.1f}%, the most on your watchlist."
+            )
+    elif top_gainer and top_gainer['change_pct'] >= 3:
+        price_parts.append(
             f"{top_gainer['ticker']} led your watchlist, "
             f"up {top_gainer['change_pct']:.1f}% over the past week."
         )
     elif top_loser and top_loser['change_pct'] <= -3:
-        parts.append(
+        price_parts.append(
             f"{top_loser['ticker']} had the roughest week on your watchlist, "
             f"down {abs(top_loser['change_pct']):.1f}%."
         )
+
+    if price_parts:
+        parts.extend(price_parts)
     elif news_count == 0 and financing_count == 0 and not parts:
         # `not parts`: insiders buying together is the strongest signal the
         # briefing carries, and this branch used to discard the sentence
@@ -158,7 +218,7 @@ def _build_headline(blocks, stats, company_count, indexes=()):
             f"no major news or financings. Markets don't always move; "
             f"this is a good time to scan for new ideas."
         )
-        index_line = _index_headline(indexes, stats, blocks)
+        index_line = _index_headline(indexes, stats, blocks, weekday)
         return f"{quiet} {index_line}" if index_line else quiet
     else:
         parts.append("A steady week across your watchlist.")
@@ -180,7 +240,7 @@ def _build_headline(blocks, stats, company_count, indexes=()):
     if material:
         parts.append(f"Notably — {material[0]}: “{material[1]}”.")
 
-    index_line = _index_headline(indexes, stats, blocks)
+    index_line = _index_headline(indexes, stats, blocks, weekday)
     if index_line:
         parts.append(index_line)
 
@@ -192,9 +252,11 @@ def _build_headline(blocks, stats, company_count, indexes=()):
 IN_LINE_POINTS = 0.05
 
 
-def _index_headline(indexes, stats, blocks):
-    """One sentence on the JMI Junior Mining Index's week, and how the
-    watchlist's standout did against its own index when both are known."""
+def _index_headline(indexes, stats, blocks, weekday=None):
+    """One sentence on the JMI Junior Mining Index, and how the watchlist's
+    standout did against its own index when both are known. With `weekday`
+    (the dashboard's headline) it gives the session's move and the seven
+    days'; without it (the Saturday email's) the week's."""
     master = next((ix for ix in indexes or () if ix.get('code') == 'jmi'), None)
     if not master or master.get('week_change_pct') is None:
         return None
@@ -205,7 +267,14 @@ def _index_headline(indexes, stats, blocks):
         verb = f"down {abs(chg):.1f}%"
     else:
         verb = "flat"
-    sentence = f"The JMI Junior Mining Index is {verb} on the week."
+    daily = bool(weekday) and master.get('day_change_pct') is not None
+    if daily:
+        sentence = (
+            f"The JMI Junior Mining Index was {_up_down(master['day_change_pct'])} on {weekday} "
+            f"and is {verb} over seven days."
+        )
+    else:
+        sentence = f"The JMI Junior Mining Index is {verb} on the week."
     standout = stats.get('top_gainer') or stats.get('top_loser')
     if standout:
         block = next((b for b in blocks if b['company_id'] == standout['company_id']), None)
@@ -216,34 +285,69 @@ def _index_headline(indexes, stats, blocks):
                 how = 'in line with'
             else:
                 how = f"{abs(gap):.1f} points {'ahead of' if gap > 0 else 'behind'}"
-            sentence += (
-                f" {standout['ticker']} finished {how} "
-                f"{vs['short_name']} ({vs['index_pct']:+.1f}%)."
-            )
+            if daily:
+                sentence += (
+                    f" Over those seven days {standout['ticker']} is {how} "
+                    f"{vs['short_name']} ({vs['index_pct']:+.1f}%)."
+                )
+            else:
+                sentence += (
+                    f" {standout['ticker']} finished {how} "
+                    f"{vs['short_name']} ({vs['index_pct']:+.1f}%)."
+                )
     return sentence
 
 
-def _generate_ai_briefing(blocks, stats, company_count, indexes=()):
+def _generate_ai_briefing(blocks, stats, company_count, indexes=(), session=None, weekly=False):
     """
     Write a short, engaging briefing narrative with Claude (Haiku — fast and
     cheap). Returns None on any failure so the caller falls back to the
     deterministic template. Only runs on a briefing cache miss.
+
+    Every price fact names the period it was measured over. Until
+    2026-11-24 the model was given "Top decliner (1 week)" and nothing for
+    the last session, and wrote "fell sharply this week" on a Tuesday about
+    a fall of the Wednesday to Friday before, the day after the stock rose.
     """
     from django.conf import settings
     import anthropic
 
+    daily = bool(session) and not weekly
     facts = [f"Watchlist: {company_count} junior-mining companies."]
-    if stats.get('top_gainer'):
-        g = stats['top_gainer']
-        facts.append(f"Top gainer (1 week): {g['ticker']} {g['change_pct']:+.1f}%.")
-    if stats.get('top_loser'):
-        ls = stats['top_loser']
-        facts.append(f"Top decliner (1 week): {ls['ticker']} {ls['change_pct']:+.1f}%.")
+    if daily:
+        seven = f"the {BRIEFING_WINDOW_DAYS} days to that close"
+        facts.append(f"Last completed trading session: {_day_label(session)}.")
+        for key, what in (('top_day_gainer', 'gainer'), ('top_day_loser', 'decliner')):
+            m = stats.get(key)
+            if m:
+                week = m.get('week_change_pct')
+                over = f" (and {week:+.1f}% over {seven})" if week is not None else ''
+                facts.append(f"Top {what} in that session: {m['ticker']} {m['change_pct']:+.1f}%{over}.")
+        idle = stats.get('no_trade_count') or 0
+        facts.append(
+            f"In that session: {stats['day_up']} up, {stats['day_down']} down"
+            + (f", {idle} did not trade" if idle else '') + "."
+        )
+        if stats.get('top_gainer'):
+            g = stats['top_gainer']
+            facts.append(f"Top gainer over {seven}: {g['ticker']} {g['change_pct']:+.1f}%.")
+        if stats.get('top_loser'):
+            ls = stats['top_loser']
+            facts.append(f"Top decliner over {seven}: {ls['ticker']} {ls['change_pct']:+.1f}%.")
+        facts.append(f"Over {seven}: {stats['movers_up']} up, {stats['movers_down']} down.")
+    else:
+        if stats.get('top_gainer'):
+            g = stats['top_gainer']
+            facts.append(f"Top gainer (1 week): {g['ticker']} {g['change_pct']:+.1f}%.")
+        if stats.get('top_loser'):
+            ls = stats['top_loser']
+            facts.append(f"Top decliner (1 week): {ls['ticker']} {ls['change_pct']:+.1f}%.")
+        facts.append(
+            f"Price moves: {stats['movers_up']} up, {stats['movers_down']} down."
+        )
     facts.append(
-        f"Price moves: {stats['movers_up']} up, {stats['movers_down']} down."
-    )
-    facts.append(
-        f"This week: {stats['news_count']} news releases, "
+        f"{f'In the past {BRIEFING_WINDOW_DAYS} days' if daily else 'This week'}: "
+        f"{stats['news_count']} news releases, "
         f"{stats['financing_count']} financings, "
         f"{stats['document_count']} new technical reports."
     )
@@ -269,7 +373,10 @@ def _generate_ai_briefing(blocks, stats, company_count, indexes=()):
     for c in blocks:
         for n in c['news']:
             tag = ' [material]' if n['is_material'] else ''
-            headlines.append(f"- {c['ticker']}: {n['title']}{tag}")
+            # Dated on the dashboard: given no date, the model placed a
+            # release "early in the week" by itself.
+            when = f" ({_day_label(date.fromisoformat(n['date']))})" if daily else ''
+            headlines.append(f"- {c['ticker']}{when}: {n['title']}{tag}")
             if len(headlines) >= 6:
                 break
         if len(headlines) >= 6:
@@ -285,14 +392,22 @@ def _generate_ai_briefing(blocks, stats, company_count, indexes=()):
         facts.append(
             "JMI indexes (the platform's own price indexes of TSX, TSX-V and CSE "
             "junior miners, in Canadian dollars; each was set to the base given; "
-            "changes are over the same week):"
+            + ("the session and the 7 days are the same ones as above):" if daily
+               else "changes are over the same week):")
         )
         for ix in indexes:
             chg = ix.get('week_change_pct')
-            chg_text = f"{chg:+.1f}% on the week" if chg is not None else 'no week change yet'
+            if daily:
+                day = ix.get('day_change_pct')
+                day_text = f"{day:+.1f}% in the last session, " if day is not None else ''
+                chg_text = (f"{day_text}{chg:+.1f}% over the {BRIEFING_WINDOW_DAYS} days"
+                            if chg is not None else f"{day_text}no 7-day change yet")
+            else:
+                chg_text = f"{chg:+.1f}% on the week" if chg is not None else 'no week change yet'
             new_tag = ' [new this month]' if ix.get('is_new') else ''
             facts.append(f"- {ix['name']}: {ix['level']:,.1f}, {chg_text} "
                          f"(base {ix['base_label']}){new_tag}.")
+        span = f" over the same {BRIEFING_WINDOW_DAYS} days" if daily else ''
         for key in ('top_gainer', 'top_loser'):
             mover = stats.get(key)
             block = next((b for b in blocks if mover and b['company_id'] == mover['company_id']), None)
@@ -300,14 +415,25 @@ def _generate_ai_briefing(blocks, stats, company_count, indexes=()):
             if vs:
                 facts.append(
                     f"- {block['ticker']} is a member of {vs['name']}: "
-                    f"{vs['company_pct']:+.1f}% against the index's {vs['index_pct']:+.1f}%."
+                    f"{vs['company_pct']:+.1f}% against the index's {vs['index_pct']:+.1f}%{span}."
                 )
 
+    if daily:
+        lead = (
+            "Open with what happened in the last completed trading session, "
+            "naming its weekday, then set it against the seven-day figures. "
+            "Every number keeps the period it is given with: a seven-day figure "
+            "is \"over the past seven days\", never \"this week\", \"today\" or "
+            "the session's, and a session figure is never the week's. "
+        )
+    else:
+        # The Saturday email's wording, unchanged: its seven days are the week.
+        lead = "Lead with the most interesting development. "
     prompt = (
         "You are writing the opening of a junior-mining investor's personal "
         "daily briefing. Using ONLY the facts below, write 2-3 short, engaging "
-        "sentences in second person (\"your watchlist\"). Lead with the most "
-        "interesting development. Be specific with tickers and numbers. "
+        "sentences in second person (\"your watchlist\"). "
+        f"{lead}Be specific with tickers and numbers. "
         "If JMI index facts are given, one clause may set the watchlist "
         "against the JMI Junior Mining Index or a member's own sub-index; "
         "do not call an index anything but its name. "
@@ -384,7 +510,7 @@ def watchlist_toggle(request):
 
     # The briefing depends on watchlist membership — invalidate its cache,
     # and the header badge's count with it.
-    cache.delete(f'daily_briefing_{request.user.id}')
+    cache.delete(_briefing_cache_key(request.user.id))
     cache.delete(_since_cache_key(request.user))
 
     return Response({'company_id': company.id, 'watched': watched})
@@ -394,13 +520,19 @@ def watchlist_toggle(request):
 # Daily briefing
 # --------------------------------------------------------------------------
 
-def build_briefing(user):
+def build_briefing(user, weekly=False):
     """
     Build the watchlist-activity briefing for a user — price moves, news,
     financings and new documents over the window, with a generated headline.
 
     Pure computation: no request, no caching, no last-visit handling — so it
     is shared by the dashboard view and the weekly briefing email task.
+
+    Prices are read at one day for the whole briefing, `session_date`, the
+    last completed session (core/briefing_prices.py): each company's move in
+    that session and its move over the window ending there. `weekly` is the
+    Saturday email's: its headline leads with the week, where the
+    dashboard's leads with the session.
     """
     watchlist = _get_default_watchlist(user)
     companies = list(watchlist.companies.filter(is_deleted=False))
@@ -425,6 +557,7 @@ def build_briefing(user):
             'watchlist_name': watchlist.name,
             'company_count': 0,
             'window_days': BRIEFING_WINDOW_DAYS,
+            'session_date': None,
             'headline': None,
             'stats': {},
             'companies': [],
@@ -433,6 +566,14 @@ def build_briefing(user):
 
     cutoff = today - timedelta(days=BRIEFING_WINDOW_DAYS)
     blocks = []
+
+    # Every watched company's closes in one query, and the session they are
+    # all read at.
+    closes = closes_by_company([c.id for c in companies], today)
+    session = session_date(
+        closes, today,
+        max((date.fromisoformat(ix['date']) for ix in indexes), default=None),
+    )
 
     # Insider filings for the whole watchlist in one query: open-market
     # trades and placement take-up inside the window (SEDI via TMX Money).
@@ -468,26 +609,9 @@ def build_briefing(user):
     )
 
     for company in companies:
-        # --- price move over the window ---
-        history = list(
-            StockPrice.get_company_history(company, days=BRIEFING_WINDOW_DAYS)
-        )
-        price = None
-        latest = first = None
-        if history:
-            latest, first = history[-1], history[0]
-            change_pct = None
-            if len(history) >= 2 and first.close_price:
-                change_pct = round(
-                    (float(latest.close_price) - float(first.close_price))
-                    / float(first.close_price) * 100, 2,
-                )
-            price = {
-                'latest': float(latest.close_price),
-                'currency': latest.currency,
-                'as_of': latest.date.isoformat(),
-                'change_pct': change_pct,
-            }
+        # --- price: the session's move, and the move over the window ---
+        window = read_window(closes.get(company.id, []), session, BRIEFING_WINDOW_DAYS)
+        price = price_block(window)
 
         # --- news / financings / documents in the window ---
         news = NewsRelease.objects.filter(
@@ -555,10 +679,15 @@ def build_briefing(user):
             ),
         }
 
-        move = price['change_pct'] if price and price['change_pct'] is not None else 0.0
+        # The larger of the two moves: a name that jumped in the session
+        # after a flat week is activity on a daily briefing too.
+        move = max(
+            abs((price or {}).get('change_pct') or 0.0),
+            abs((price or {}).get('day_change_pct') or 0.0),
+        )
         has_activity = bool(
             news_items or financing_items or document_items or insider_rows or cluster
-            or abs(move) >= NOTABLE_MOVE_PCT
+            or move >= NOTABLE_MOVE_PCT
         )
 
         # Activity score drives card ordering — most interesting first. An
@@ -572,15 +701,19 @@ def build_briefing(user):
             + len(insider_placements) * 3
             + len(insider_sells) * 2
             + (8 if cluster else 0)
-            + min(abs(move), 30)
+            + min(move, 30)
         )
 
-        # --- the company's week against its own JMI index, over the same
-        # two closes the card's change is read from ---
+        # --- the company's window against its own JMI index, over the same
+        # span the card's change is read from: the index on the window's
+        # first day and on the session, as the strip reads it ---
         vs_index = None
-        if indexes and first is not None and latest is not first:
+        if indexes and price and price['change_pct'] is not None:
             try:
-                vs_index = company_vs_index(company, first, latest, defs=index_defs, strip=strip_by_code)
+                vs_index = company_vs_index(
+                    company, window.base, window.latest, defs=index_defs, strip=strip_by_code,
+                    start_date=window.start, end_date=session,
+                )
             except Exception as e:
                 logger.warning("Index benchmark failed for company %s (%s).", company.id, e)
 
@@ -632,7 +765,44 @@ def build_briefing(user):
             'change_pct': b['price']['change_pct'],
         }
 
+    # The session's moves: only companies that traded in it.
+    day_priced = [
+        b for b in blocks
+        if b['price'] and b['price']['day_change_pct'] is not None
+    ]
+    day_moves = [b['price']['day_change_pct'] for b in day_priced]
+    top_day_gainer = max(
+        day_priced, key=lambda b: b['price']['day_change_pct'], default=None,
+    )
+    top_day_loser = min(
+        day_priced, key=lambda b: b['price']['day_change_pct'], default=None,
+    )
+
+    def _day_mover(b):
+        # `change_pct` is the session's here, as the list it sits in says;
+        # the window's goes along so a headline can set one against the other.
+        return {
+            'company_id': b['company_id'],
+            'ticker': b['ticker'],
+            'name': b['name'],
+            'change_pct': b['price']['day_change_pct'],
+            'week_change_pct': b['price']['change_pct'],
+        }
+
     stats = {
+        'day_up': sum(1 for m in day_moves if m > 0),
+        'day_down': sum(1 for m in day_moves if m < 0),
+        'no_trade_count': sum(
+            1 for b in blocks if b['price'] and not b['price']['traded_in_session']
+        ),
+        'top_day_gainer': (
+            _day_mover(top_day_gainer)
+            if top_day_gainer and top_day_gainer['price']['day_change_pct'] > 0 else None
+        ),
+        'top_day_loser': (
+            _day_mover(top_day_loser)
+            if top_day_loser and top_day_loser['price']['day_change_pct'] < 0 else None
+        ),
         'movers_up': sum(1 for m in moves if m > 0),
         'movers_down': sum(1 for m in moves if m < 0),
         'news_count': sum(len(b['news']) for b in blocks),
@@ -677,17 +847,23 @@ def build_briefing(user):
 
     # Prefer an AI-written narrative; fall back to the deterministic template.
     try:
-        headline = _generate_ai_briefing(blocks, stats, len(companies), indexes)
+        headline = _generate_ai_briefing(
+            blocks, stats, len(companies), indexes, session=session, weekly=weekly,
+        )
     except Exception as e:
         logger.warning("AI briefing generation failed (%s) — using template.", e)
         headline = None
     if not headline:
-        headline = _build_headline(blocks, stats, len(companies), indexes)
+        headline = _build_headline(
+            blocks, stats, len(companies), indexes, session=session, weekly=weekly,
+        )
 
     return {
         'has_watchlist': True,
         'date': today.isoformat(),
         'window_days': BRIEFING_WINDOW_DAYS,
+        # The session every price on the briefing is read at.
+        'session_date': session.isoformat() if session else None,
         'watchlist_name': watchlist.name,
         'company_count': len(companies),
         'headline': headline,
@@ -723,7 +899,7 @@ def daily_briefing(request):
     last_visit_iso = last_visit.isoformat() if last_visit else None
     User.objects.filter(pk=user.pk).update(last_briefing_seen=timezone.now())
 
-    cache_key = f'daily_briefing_{user.id}'
+    cache_key = _briefing_cache_key(user.id)
     data = cache.get(cache_key)
     if data is None:
         data = build_briefing(user)

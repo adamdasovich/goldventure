@@ -736,11 +736,12 @@ export default function DashboardPage() {
             )
           ))}
 
-        {/* The watchlist's biggest moves over the briefing window */}
+        {/* The watchlist's biggest moves in the last session */}
         {brief.briefing?.has_watchlist && (
           <WatchlistMovers
             companies={brief.briefing.companies}
             windowDays={brief.briefing.window_days}
+            sessionDate={brief.briefing.session_date}
           />
         )}
 

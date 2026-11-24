@@ -80,21 +80,28 @@ def index_strip(window_days: int = 7, today: Optional[date] = None, defs=None) -
     return out
 
 
-def company_vs_index(company, first_close, last_close, defs=None, strip=None) -> Optional[dict]:
+def company_vs_index(company, first_close, last_close, defs=None, strip=None,
+                     start_date: Optional[date] = None, end_date: Optional[date] = None) -> Optional[dict]:
     """The company's move between two of its closes against its own index
     over the same dates: {code, name, short_name, from, to, company_pct,
     index_pct, small_sample}. `first_close` / `last_close` are the
     StockPrice rows the card's own change is read from, so the two numbers
     on a card agree. `strip` (index_strip's rows, by code) supplies the
     small-sample flag; None when the company is in no index, or the index
-    has no level on or before either date."""
+    has no level on or before either date.
+
+    `start_date` / `end_date` are the span's own days when the closes were
+    carried into it (briefing_prices.read_window: a company that did not
+    trade on the span's first or last day is priced at its close before
+    it). The index is then read on those days, as the strip reads it, not
+    on the older days the closes happen to carry."""
     if not first_close or not last_close or not first_close.close_price:
         return None
     idx = company_index(company.id, defs or ensure_definitions())
     if idx is None:
         return None
-    start = level_on_or_before(idx, first_close.date)
-    end = level_on_or_before(idx, last_close.date)
+    start = level_on_or_before(idx, start_date or first_close.date)
+    end = level_on_or_before(idx, end_date or last_close.date)
     if start is None or end is None or start.date < idx.base_date or end.date <= start.date:
         return None
     row = (strip or {}).get(idx.code) or {}
