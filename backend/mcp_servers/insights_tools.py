@@ -1043,7 +1043,10 @@ class InsightsToolsServer(BaseMCPServer):
                 f"weekday, and call the second \"over the past {days_back} "
                 "days\": never \"this week\", \"today\" or the session's move. "
                 "A company with `traded_in_last_session` false did not trade "
-                "that day; `as_of` is its last close."
+                "that day; `as_of` is its last close. The news, financings "
+                f"and documents are those of the same {days_back} days: say "
+                f"\"in the past {days_back} days\" and give a release its "
+                "date, not \"this week\"."
             ),
         }
 
