@@ -23,6 +23,7 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
 from django.conf import settings
+from django.utils import timezone
 from django.utils.html import escape
 
 
@@ -88,6 +89,13 @@ def _flag_head(flag) -> Dict:
     }
 
 
+def _local_date(moment) -> Optional[date]:
+    """The Toronto date of a stored instant (a naive one is taken as it is)."""
+    if not moment:
+        return None
+    return moment.date() if timezone.is_naive(moment) else timezone.localtime(moment).date()
+
+
 def held_entry(flag, today: date) -> Dict:
     """
     A flag still holding a pick from an earlier night: awaiting a decision,
@@ -98,7 +106,9 @@ def held_entry(flag, today: date) -> Dict:
     from core import report_queue
 
     pick = report_queue.held_pick(flag) or {}
-    since = flag.last_hunt_at.date() if flag.last_hunt_at else None
+    # Toronto's day, like `today`: the UTC date is a day ahead from 7 or 8 PM
+    # ET, and a hold then read one day short (2026-11-24).
+    since = _local_date(flag.last_hunt_at)
     bounced = report_queue.bounced_at(pick)
     return dict(_flag_head(flag), **{
         'still': True,
@@ -109,7 +119,7 @@ def held_entry(flag, today: date) -> Dict:
         'approved_by': pick.get('approved_by', '') if flag.hunt_status == 'approved' or bounced else '',
         'held_since': str(since) if since else '',
         'days_held': (today - since).days if since else None,
-        'bounced_on': str(bounced.date()) if bounced else '',
+        'bounced_on': str(_local_date(bounced)) if bounced else '',
     })
 
 

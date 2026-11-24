@@ -701,7 +701,7 @@ class D7HoldLifecycleTests(_Fixture, TestCase):
         self.assertIn(f'#{held.id} Acme Gold', text)
         self.assertIn(f'#{approved.id} Bolt Gold', text)
         self.assertIn(f'#{fresh.id} Cox Gold', text)
-        since = (timezone.now() - timedelta(days=5)).date()
+        since = timezone.localtime(timezone.now() - timedelta(days=5)).date()
         self.assertIn(f'held 5 days (since {since}), no decision yet.', text)
         self.assertIn(f'Document: {REPORT_FILE} (14.2 MB); Jev confidence 0.93', text)
         self.assertIn('A hold with no decision in 21 days goes back to the hunt.', text)
