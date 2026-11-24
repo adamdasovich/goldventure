@@ -569,7 +569,7 @@ def build_briefing(user, weekly=False):
 
     # Every watched company's closes in one query, and the session they are
     # all read at.
-    closes = closes_by_company([c.id for c in companies], today)
+    closes = closes_by_company([c.id for c in companies], today, BRIEFING_WINDOW_DAYS)
     session = session_date(
         closes, today,
         max((date.fromisoformat(ix['date']) for ix in indexes), default=None),

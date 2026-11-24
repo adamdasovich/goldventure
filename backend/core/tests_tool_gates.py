@@ -240,6 +240,39 @@ class Phase1DatabaseTests(TestCase):
         self.assertIn('Gold Corp 43-101', titles)
         self.assertNotIn('Internal draft', titles)
 
+    def test_briefing_gives_the_session_and_the_window_as_two_dated_figures(self):
+        # The dashboard's prices (core/briefing_prices.py): 1911 Gold's closes
+        # of November 2026, read on Tuesday the 24th. The tool used to give
+        # one `change_pct` from the first close inside the window.
+        from datetime import date
+        from decimal import Decimal
+        from unittest import mock
+        from core.models import StockPrice, User, Watchlist
+        from mcp_servers.insights_tools import InsightsToolsServer
+        for day, close in ((16, '0.52'), (17, '0.52'), (18, '0.49'), (19, '0.46'), (20, '0.42'), (23, '0.44')):
+            StockPrice.objects.create(company=self.gold, date=date(2026, 11, day),
+                                      close_price=Decimal(close), volume=1000)
+        # No trade since Friday the 20th.
+        for day, close in ((16, '0.20'), (20, '0.15')):
+            StockPrice.objects.create(company=self.gold_terra, date=date(2026, 11, day),
+                                      close_price=Decimal(close), volume=1000)
+        user = User.objects.create_user(username='reader', email='reader@x.test', password='x' * 16)
+        wl = Watchlist.objects.create(user=user, name='Mine')
+        wl.companies.add(self.gold, self.gold_terra)
+        with mock.patch('core.trading_calendar.today_et', return_value=date(2026, 11, 24)):
+            out = InsightsToolsServer(user=user)._daily_briefing({'watchlist_name': 'Mine', 'days_back': 7})
+        self.assertEqual(out['last_session'], '2026-11-23')
+        self.assertIn('over the past 7 days', out['hint'])
+        prices = {c['company']: c['price'] for c in out['companies']}
+        gold = prices['Gold Corp']
+        self.assertTrue(gold['traded_in_last_session'])
+        self.assertEqual((gold['last_session_change_pct'], gold['previous_close_date']), (4.76, '2026-11-20'))
+        self.assertEqual((gold['change_pct'], gold['change_from_close_of']), (-15.38, '2026-11-16'))
+        terra = prices['Gold Corp Terra']
+        self.assertFalse(terra['traded_in_last_session'])
+        self.assertIsNone(terra['last_session_change_pct'])     # Friday's fall is not Monday's
+        self.assertEqual((terra['as_of'], terra['change_pct']), ('2026-11-20', -25.0))
+
     def test_glossary_terms_endpoint_sends_the_link(self):
         from core.models import GlossaryTerm
         cache.delete('socrates:glossary_terms:v2')

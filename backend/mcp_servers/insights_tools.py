@@ -264,8 +264,9 @@ class InsightsToolsServer(BaseMCPServer):
                 "name": "insights_daily_briefing",
                 "description": (
                     "Generate a digest of recent activity across the current "
-                    "user's watchlist: price moves, news releases, new "
-                    "financings and newly added documents per company. Use when "
+                    "user's watchlist: each company's price move in the last "
+                    "completed trading session and over the window, news "
+                    "releases, new financings and newly added documents. Use when "
                     "the user asks for a briefing, a watchlist summary, or "
                     "'what happened with my companies'. Requires a logged-in user."
                 ),
@@ -892,9 +893,11 @@ class InsightsToolsServer(BaseMCPServer):
     # ------------------------------------------------------------------ #
 
     def _daily_briefing(self, params: Dict) -> Dict:
-        from core.models import (
-            Document, Financing, NewsRelease, StockPrice, Watchlist,
+        from core.briefing_prices import (
+            closes_by_company, index_session, price_block, read_window, session_date,
         )
+        from core.models import Document, Financing, NewsRelease, Watchlist
+        from core.trading_calendar import today_et
 
         if self.user is None or not getattr(self.user, "is_authenticated", False):
             return {"error": "A logged-in user is required to build a watchlist briefing."}
@@ -925,27 +928,39 @@ class InsightsToolsServer(BaseMCPServer):
                 "message": "This watchlist has no companies in it.",
             }
 
-        cutoff_date = timezone.now().date() - timedelta(days=days_back)
+        # Toronto's date: the droplet is UTC and a day ahead from 8 PM ET.
+        today = today_et()
+        cutoff_date = today - timedelta(days=days_back)
         briefing = []
 
+        # The dashboard briefing's prices (core/briefing_prices.py), so an
+        # answer and the dashboard agree: every company read at one day, the
+        # last completed session, with its move in that session and its
+        # change over the window ending there. Until 2026-11-24 this gave
+        # one unlabelled `change_pct` from the company's first stored close
+        # inside the window, the figure the dashboard called "down 15.4%
+        # this week" the morning after the stock rose.
+        closes = closes_by_company([c.id for c in companies], today, days_back)
+        try:
+            index_date = index_session()
+        except Exception as exc:
+            logger.warning("Briefing tool: no index date (%s); the newest close is the session.", exc)
+            index_date = None
+        session = session_date(closes, today, index_date)
+
         for company in companies:
-            # Price move over the window.
-            history = list(StockPrice.get_company_history(company, days=days_back))
-            price_block = None
-            if len(history) >= 2:
-                first, last = history[0], history[-1]
-                price_block = {
-                    "latest_close": _f(last.close_price),
-                    "as_of": last.date.isoformat(),
-                    "change_pct": _pct(_f(last.close_price), _f(first.close_price)),
-                    "currency": last.currency,
-                }
-            elif history:
-                price_block = {
-                    "latest_close": _f(history[-1].close_price),
-                    "as_of": history[-1].date.isoformat(),
-                    "change_pct": None,
-                    "currency": history[-1].currency,
+            block = price_block(read_window(closes.get(company.id, []), session, days_back))
+            price = None
+            if block:
+                price = {
+                    "latest_close": block["latest"],
+                    "as_of": block["as_of"],
+                    "currency": block["currency"],
+                    "traded_in_last_session": block["traded_in_session"],
+                    "last_session_change_pct": block["day_change_pct"],
+                    "previous_close_date": block["previous_date"],
+                    "change_pct": block["change_pct"],
+                    "change_from_close_of": block["week_from"],
                 }
 
             news = NewsRelease.objects.filter(
@@ -969,7 +984,7 @@ class InsightsToolsServer(BaseMCPServer):
             briefing.append({
                 "company": company.name,
                 "ticker": self._ticker_display(company),
-                "price": price_block,
+                "price": price,
                 "news_releases": [
                     {
                         "title": n.title,
@@ -1011,12 +1026,24 @@ class InsightsToolsServer(BaseMCPServer):
             "found": True,
             "watchlist": watchlist.name,
             "window_days": days_back,
+            # The day every price below is read at.
+            "last_session": session.isoformat() if session else None,
             "company_count": len(companies),
             "companies": briefing,
             "hint": (
                 "Write a concise briefing, one short paragraph per company, "
                 "leading with the companies that have the most activity. Note "
-                "companies with no activity only briefly."
+                "companies with no activity only briefly. "
+                "Prices carry two figures, each with its own period: "
+                "`last_session_change_pct` is the move in the last completed "
+                "trading session (`last_session`) against the close of "
+                "`previous_close_date`; `change_pct` is the change over the "
+                f"{days_back} days to that close, from the close of "
+                "`change_from_close_of`. Name the session by its date or "
+                f"weekday, and call the second \"over the past {days_back} "
+                "days\": never \"this week\", \"today\" or the session's move. "
+                "A company with `traded_in_last_session` false did not trade "
+                "that day; `as_of` is its last close."
             ),
         }
 

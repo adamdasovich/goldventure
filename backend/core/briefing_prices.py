@@ -3,7 +3,9 @@ The watchlist's price moves as the briefing shows them: each company's move
 in the last completed session, and its move over the briefing's window.
 
 Read by core/views/dashboard.py (the dashboard card, the mover chips, the
-headline facts and the Saturday email). Nothing here writes.
+headline facts and the Saturday email) and by Socrates' watchlist briefing
+(mcp_servers/insights_tools.py, `insights_daily_briefing`), so an answer
+and the dashboard give the same figures. Nothing here writes.
 
 Two rules, both from 2026-11-24, when a Tuesday briefing told its reader
 that 1911 Gold was "down 15.4% this week" the morning after it closed up
@@ -26,28 +28,43 @@ from typing import NamedTuple, Optional
 
 from .trading_calendar import PRICE_JUMP_RATIO, is_trading_day
 
-# How far back the closes are read. The window's base is the last close on
-# or before its first day, and a thinly traded name's can be weeks old (a
-# no-trade day has had no price row since 2026-10-31).
-PRICE_LOOKBACK_DAYS = 30
+# How far before a window's first day the closes are read. The window's
+# base is the last close on or before that day, and a thinly traded name's
+# can be weeks old (a no-trade day has had no price row since 2026-10-31).
+# With the dashboard's 7-day window that is 30 days of closes.
+BASE_LOOKBACK_DAYS = 23
 
 
-def closes_by_company(company_ids, today: date) -> dict:
+def closes_by_company(company_ids, today: date, window_days: int) -> dict:
     """{company_id: [StockPrice, ...]}, oldest first, for a whole watchlist
-    in one query. A row stamped on a weekend or a TSX holiday is left out,
-    as the index calculation leaves it out: it is not a session."""
+    in one query: the closes a window of `window_days` is read from. A row
+    stamped on a weekend or a TSX holiday is left out, as the index
+    calculation leaves it out: it is not a session."""
     from .models import StockPrice
 
     out = defaultdict(list)
     rows = StockPrice.objects.filter(
         company_id__in=list(company_ids),
-        date__gte=today - timedelta(days=PRICE_LOOKBACK_DAYS),
+        date__gte=today - timedelta(days=window_days + BASE_LOOKBACK_DAYS),
         date__lte=today,
     ).order_by('company_id', 'date')
     for row in rows:
         if is_trading_day(row.date):
             out[row.company_id].append(row)
     return out
+
+
+def index_session() -> Optional[date]:
+    """The newest day a published JMI index has a value for: session_date's
+    `index_date` for a reader that builds no index strip (Socrates'
+    watchlist briefing). The dashboard reads the same day off its strip.
+    None without one."""
+    from .models.indexes import IndexValue
+
+    return (
+        IndexValue.objects.filter(index__is_published=True)
+        .order_by('-date').values_list('date', flat=True).first()
+    )
 
 
 def session_date(closes: dict, today: date, index_date: Optional[date] = None) -> Optional[date]:
