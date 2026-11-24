@@ -3992,6 +3992,132 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
     return False
 
 
+# The WordPress REST list is read 100 posts a page, and older pages only
+# while the page before was full and ended inside the crawl's window.
+WP_API_PAGE_SIZE = 100
+WP_API_MAX_PAGES = 5
+_LANGUAGE_DIR_RE = re.compile(r'^/(en)(?:/|$)', re.IGNORECASE)
+
+
+def _language_dir(*addresses) -> str:
+    """'en' when one of a company's known addresses sits under /en/, else ''.
+
+    A bilingual WordPress site (WPML) keeps its second language in a
+    directory, REST API included: midlandexploration.com/wp-json lists the
+    French posts and /en/wp-json the English ones. Until 2026-11-24 only the
+    root API was asked, so Midland's English archive was never read (its
+    listing prints no dates) and a history crawl stored French headlines the
+    language check did not know."""
+    for address in addresses:
+        if not address:
+            continue
+        m = _LANGUAGE_DIR_RE.match(urlparse(address).path or '')
+        if m:
+            return m.group(1).lower()
+    return ''
+
+
+def _posts_under(posts, language: str) -> bool:
+    """Most posts of a WordPress API answer live under /<language>/."""
+    paths = [urlparse(str(p.get('link') or '')).path.lower() for p in posts if isinstance(p, dict)]
+    if not paths:
+        return False
+    return sum(1 for path in paths if path.startswith(f'/{language}/')) * 2 > len(paths)
+
+
+def _same_headlines(posts, other_posts) -> bool:
+    """Two WordPress API answers carry the same posts: a third or more of
+    the shorter list's headlines are in the other."""
+    def headlines(items):
+        found = set()
+        for p in items:
+            title = p.get('title') if isinstance(p, dict) else None
+            text = title.get('rendered', '') if isinstance(title, dict) else str(title or '')
+            text = ' '.join(html.unescape(text).lower().split())
+            if text:
+                found.add(text)
+        return found
+
+    a, b = headlines(posts), headlines(other_posts)
+    if not a or not b:
+        return False
+    return len(a & b) * 3 >= min(len(a), len(b))
+
+
+def _oldest_post_inside(posts, cutoff_date: datetime) -> bool:
+    """The last post of a page (the API lists newest first) is inside the window."""
+    try:
+        return datetime.strptime(str(posts[-1].get('date') or '')[:10], '%Y-%m-%d') >= cutoff_date
+    except (ValueError, AttributeError, IndexError, TypeError):
+        return False
+
+
+async def _wp_api_page(http_session, api_url: str):
+    """One page of a WordPress REST list: (posts, HTTP status). posts is None
+    unless the answer is a non-empty JSON list of posts (title, link, date)."""
+    async with http_session.get(
+        api_url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "Mozilla/5.0 (compatible; NewsBot/1.0)"
+        },
+    ) as response:
+        if response.status != 200:
+            return None, response.status
+        if 'application/json' not in response.headers.get('Content-Type', ''):
+            return None, response.status
+        data = await _read_json_capped(response)
+    if not isinstance(data, list) or len(data) == 0:
+        return None, 200
+    first_post = data[0]
+    if not isinstance(first_post, dict) or any(key not in first_post for key in ('title', 'link', 'date')):
+        return None, 200
+    return data, 200
+
+
+async def _wp_api_posts(http_session, api_url: str, base_url: str, language: str, cutoff_date: datetime):
+    """Every post a WordPress REST endpoint lists inside the window:
+    (posts, HTTP status of the first page, the address read).
+
+    The site's /<language>/ API replaces the root one when the root lists
+    the other language's posts and the directory's lists its own. Older
+    pages are asked for while the page before was full and its oldest post
+    is inside the window: the first 100 posts of Midland's English API end
+    in January 2023 and a 48-month crawl wants November 2022."""
+    posts, status = await _wp_api_page(http_session, api_url)
+    if not posts:
+        return None, status, api_url
+    if language and not _posts_under(posts, language):
+        language_url = api_url.replace(f"{base_url}/wp-json/", f"{base_url}/{language}/wp-json/", 1)
+        try:
+            language_posts, _ = await _wp_api_page(http_session, language_url)
+        except Exception as e:
+            logger.debug(f"WordPress /{language}/ API check failed ({language_url}): {e}")
+            language_posts = None
+        # Another language's posts, not the same ones under a second address:
+        # a site that serves its English posts at / and at /en/ alike keeps
+        # the addresses its releases are stored under.
+        if (language_posts and _posts_under(language_posts, language)
+                and not _same_headlines(posts, language_posts)):
+            logger.info(f"[WORDPRESS] {language_url}: the /{language}/ posts are read, "
+                        f"not the site's other language")
+            posts, api_url = language_posts, language_url
+    page, last = 1, posts
+    while (len(last) >= WP_API_PAGE_SIZE and page < WP_API_MAX_PAGES
+           and _oldest_post_inside(last, cutoff_date)):
+        page += 1
+        try:
+            last, _ = await _wp_api_page(http_session, f"{api_url}&page={page}")
+        except Exception as e:
+            logger.debug(f"WordPress API page {page} failed ({api_url}): {e}")
+            break
+        if not last:
+            break
+        logger.info(f"[WORDPRESS] {api_url}&page={page}: {len(last)} older posts")
+        posts = posts + last
+    return posts, 200, api_url
+
+
 def _news_browser_config(proxy_url: str = '') -> BrowserConfig:
     """The browser for one company's news crawl. crawl_html_news_pages starts
     and closes it, no other company shares the process, so the company's
@@ -4333,6 +4459,10 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 f"{base_url}/wp-json/wp/v2/posts?per_page=100",  # Standard posts (last - often blog/media)
             ]
 
+            # The directory the company's known address sits under ('en'): a
+            # bilingual site's API there lists the English posts.
+            wp_language = _language_dir(custom_news_url, cached_news_url, url)
+
             wp_items_total = 0
             for wp_api_url in wp_endpoints:
                 # Stop checking more endpoints if we already found press releases
@@ -4341,85 +4471,70 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                     break
 
                 try:
-                    async with http_session.get(
-                        wp_api_url,
-                        headers={
-                            "Accept": "application/json",
-                            "User-Agent": "Mozilla/5.0 (compatible; NewsBot/1.0)"
-                        },
-                    ) as response:
-                        if response.status == 429:
-                            # Rate-limited: five more endpoints only extend it.
-                            logger.info(f"[WORDPRESS] {base_url} answered 429, not trying further endpoints")
-                            break
-                        if response.status != 200:
-                            continue
-                        content_type = response.headers.get('Content-Type', '')
-                        if 'application/json' not in content_type:
-                            continue
-                        data = await _read_json_capped(response)
-                        if not isinstance(data, list) or len(data) == 0:
-                            continue
-                        # Check if this looks like a valid WP posts response
-                        first_post = data[0]
-                        if 'title' not in first_post or 'link' not in first_post or 'date' not in first_post:
-                            continue
+                    data, wp_status, wp_api_url = await _wp_api_posts(
+                        http_session, wp_api_url, base_url, wp_language, cutoff_date)
+                    if wp_status == 429:
+                        # Rate-limited: five more endpoints only extend it.
+                        logger.info(f"[WORDPRESS] {base_url} answered 429, not trying further endpoints")
+                        break
+                    if not data:
+                        continue
 
-                        # Spam filter keywords - skip posts with these in title
-                        # (some WordPress sites have compromised databases)
-                        spam_keywords = ['casino', 'poker', 'gambling', 'slot', 'bitcoin',
-                                        'freispiele', 'giros', 'spins', 'ruleta', 'tragamonedas',
-                                        'spielautomat', 'jackpot slot', 'betting', 'sportsbook']
+                    # Spam filter keywords - skip posts with these in title
+                    # (some WordPress sites have compromised databases)
+                    spam_keywords = ['casino', 'poker', 'gambling', 'slot', 'bitcoin',
+                                    'freispiele', 'giros', 'spins', 'ruleta', 'tragamonedas',
+                                    'spielautomat', 'jackpot slot', 'betting', 'sportsbook']
 
-                        items_found = 0
-                        spam_count = 0
-                        for post in data:
-                            try:
-                                # Extract title (may contain HTML entities)
-                                title_obj = post.get('title', {})
-                                title = title_obj.get('rendered', '') if isinstance(title_obj, dict) else str(title_obj)
-                                # The REST API gives the title as HTML: decode every
-                                # entity (a hand-written list missed '&#038;' and left
-                                # 115 titles with one by 2026-10-03).
-                                title = html.unescape(title)
+                    items_found = 0
+                    spam_count = 0
+                    for post in data:
+                        try:
+                            # Extract title (may contain HTML entities)
+                            title_obj = post.get('title', {})
+                            title = title_obj.get('rendered', '') if isinstance(title_obj, dict) else str(title_obj)
+                            # The REST API gives the title as HTML: decode every
+                            # entity (a hand-written list missed '&#038;' and left
+                            # 115 titles with one by 2026-10-03).
+                            title = html.unescape(title)
 
-                                if not title or len(title) < 15:
-                                    continue
-
-                                # Skip spam content
-                                title_lower = title.lower()
-                                if any(spam in title_lower for spam in spam_keywords):
-                                    spam_count += 1
-                                    continue
-
-                                # Parse date from ISO format (2026-01-27T14:05:41)
-                                date_raw = post.get('date', '')
-                                date_str = None
-                                if date_raw and len(date_raw) >= 10:
-                                    date_str = date_raw[:10]  # Extract YYYY-MM-DD
-
-                                news_url = post.get('link', '')
-                                if not news_url:
-                                    continue
-
-                                news = {
-                                    'title': clean_news_title(title, news_url),
-                                    'url': news_url,
-                                    'date': date_str,
-                                    'document_type': 'news_release',
-                                    'year': date_str[:4] if date_str else None
-                                }
-                                _add_news_item(news_by_url, news, cutoff_date, "WORDPRESS-API")
-                                items_found += 1
-                            except Exception as e:
-                                logger.debug(f"Skipping malformed WordPress post: {e}")
+                            if not title or len(title) < 15:
                                 continue
 
-                        if items_found > 0:
-                            if spam_count > 0:
-                                logger.info(f"[WORDPRESS] Filtered {spam_count} spam posts")
-                            logger.info(f"[WORDPRESS] Found {items_found} news items from {wp_api_url}")
-                            wp_items_total += items_found
+                            # Skip spam content
+                            title_lower = title.lower()
+                            if any(spam in title_lower for spam in spam_keywords):
+                                spam_count += 1
+                                continue
+
+                            # Parse date from ISO format (2026-01-27T14:05:41)
+                            date_raw = post.get('date', '')
+                            date_str = None
+                            if date_raw and len(date_raw) >= 10:
+                                date_str = date_raw[:10]  # Extract YYYY-MM-DD
+
+                            news_url = post.get('link', '')
+                            if not news_url:
+                                continue
+
+                            news = {
+                                'title': clean_news_title(title, news_url),
+                                'url': news_url,
+                                'date': date_str,
+                                'document_type': 'news_release',
+                                'year': date_str[:4] if date_str else None
+                            }
+                            _add_news_item(news_by_url, news, cutoff_date, "WORDPRESS-API")
+                            items_found += 1
+                        except Exception as e:
+                            logger.debug(f"Skipping malformed WordPress post: {e}")
+                            continue
+
+                    if items_found > 0:
+                        if spam_count > 0:
+                            logger.info(f"[WORDPRESS] Filtered {spam_count} spam posts")
+                        logger.info(f"[WORDPRESS] Found {items_found} news items from {wp_api_url}")
+                        wp_items_total += items_found
                 except aiohttp.ClientError:
                     continue  # Endpoint doesn't exist or failed
                 except Exception as e:
