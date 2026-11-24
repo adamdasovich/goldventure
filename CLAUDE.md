@@ -418,6 +418,20 @@ change to a problem verdict is mailed to ADMIN_EMAIL once.
   deploy performs does not reset them (editing that file while the
   service runs does nothing: it is rewritten from memory).
 - Let GPU orchestrator handle all `DocumentProcessingJob` records
+- A new technical report (`ni43101` / `pea` / `technical_report`) with the
+  chunk count and opening chunk (whitespace aside) of a document the company
+  already has is that document (2026-11-24, `find_duplicate_document` in
+  `gpu_worker.py`): the job is attached to it (`document_id`), nothing is
+  stored, and the job's progress message names the document. The hunt and
+  discovery know a document only by URL, so a SEDAR+ link, an upload, the
+  company's PDF, `www.` and a second folder had each stored a report again
+  (15 copies of 14 reports removed that day). Strict on purpose, the
+  morning audit's twin rule: an amended report keeps its cover and length,
+  so a near match is not enough; two SEDAR+ copies whose contents page
+  differed by a comma or an extraction artifact are not caught. Decks and
+  filings are not checked (updated figures, same cover). The orchestrator
+  `scp`s `gpu_worker.py` from the server's checkout onto each droplet it
+  starts, so a `git pull` on the server ships a worker change.
 
 ```bash
 # Check status

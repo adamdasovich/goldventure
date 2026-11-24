@@ -339,6 +339,9 @@ class ProcessingResult:
     error_message: Optional[str] = None
     pages_processed: int = 0
     characters_extracted: int = 0
+    # The document on file this job turned out to hold (find_duplicate_document);
+    # nothing was stored for it.
+    duplicate_of: Optional[int] = None
 
 
 class DatabaseConnection:
@@ -868,6 +871,20 @@ class GPUWorker:
         'annual_report': 'annual_report',
     }
 
+    # A technical report reached under a second address (a SEDAR+ link, an
+    # upload, the company's PDF, another host or folder of the same site) was
+    # stored again: 14 copies of 13 reports were removed on 2026-11-24. The
+    # hunt and discovery know a document only by its URL. A new technical
+    # document whose chunk count and opening chunk are those of a document
+    # the company already has is that document: the job is attached to it and
+    # nothing is stored. The same test as the morning ingestion audit's
+    # (`_technical_review_reasons` in core/tasks.py), which only lists such a
+    # twin for review. Technical types only: a deck or a filing updated with
+    # new figures can keep its cover and length.
+    TECHNICAL_DOCUMENT_TYPES = ('ni43101', 'pea', 'technical_report')
+    DUPLICATE_MIN_TEXT_CHARS = 200          # tasks._AUDIT_MIN_TEXT_CHARS
+    IMAGE_MARKER = re.compile(r'<!--\s*image\s*-->')
+
     def __init__(self):
         self.db = DatabaseConnection()
         self.processor = DocumentProcessor()
@@ -960,15 +977,19 @@ class GPUWorker:
             elif status == 'completed':
                 chunks_created = result.chunks_created if result else 0
                 processing_time = result.processing_time_seconds if result else 0
+                message = 'Completed by GPU worker'
+                if result and result.duplicate_of:
+                    message = (f'Completed by GPU worker: the same report as document '
+                               f'{result.duplicate_of}, nothing stored')
                 cur.execute("""
                     UPDATE document_processing_jobs
                     SET status = %s,
                         completed_at = NOW(),
                         chunks_created = %s,
                         processing_time_seconds = %s,
-                        progress_message = 'Completed by GPU worker'
+                        progress_message = %s
                     WHERE id = %s
-                """, (status, chunks_created, int(processing_time), job_id))
+                """, (status, chunks_created, int(processing_time), message, job_id))
             elif status == 'failed':
                 cur.execute("""
                     UPDATE document_processing_jobs
@@ -1059,6 +1080,56 @@ class GPUWorker:
                 return rows[0]['id']
 
         return None
+
+    @classmethod
+    def _opening(cls, text: str) -> str:
+        return ' '.join((text or '').split())
+
+    def find_duplicate_document(self, cur, company_id: int, document_type: str,
+                                chunks: List[Dict]) -> Optional[int]:
+        """The company's technical document with this many chunks and this
+        opening chunk (whitespace aside), oldest first; else None."""
+        if document_type not in self.TECHNICAL_DOCUMENT_TYPES or not chunks:
+            return None
+        opening = self._opening(chunks[0]['text'])
+        if len(self.IMAGE_MARKER.sub('', opening).strip()) < self.DUPLICATE_MIN_TEXT_CHARS:
+            return None     # an image-only opening says nothing about the file
+        cur.execute("""
+            SELECT d.id, c.text
+            FROM documents d
+            JOIN document_chunks c ON c.document_id = d.id AND c.chunk_index = 0
+            WHERE d.company_id = %s
+              AND d.document_type = ANY(%s)
+              AND (SELECT count(*) FROM document_chunks x WHERE x.document_id = d.id) = %s
+            ORDER BY d.id
+        """, (company_id, list(self.TECHNICAL_DOCUMENT_TYPES), len(chunks)))
+        for row in cur.fetchall():
+            if self._opening(row['text']) == opening:
+                return row['id']
+        return None
+
+    def attach_to_duplicate(self, job: ProcessingJob, chunks: List[Dict]) -> Optional[int]:
+        """When a new job's chunks are a document already on file, point the
+        job at that document and return its id; else None. Report flags on
+        the job then lead to the document on file, and the job's URL stays
+        known to the hunt, so it is not queued again."""
+        if job.document_id:
+            return None     # reprocessing a document on file
+        document_type = self.JOB_TO_DOCUMENT_TYPE.get(job.document_type, job.document_type)
+        if document_type not in self.TECHNICAL_DOCUMENT_TYPES:
+            return None
+        with self.db.cursor() as cur:
+            company_id = self._resolve_company_id(cur, job)
+            if not company_id:
+                return None
+            duplicate = self.find_duplicate_document(cur, company_id, document_type, chunks)
+            if duplicate:
+                cur.execute("UPDATE document_processing_jobs SET document_id = %s WHERE id = %s",
+                            (duplicate, job.id))
+                logger.info(f"Job {job.id}: the same report as document {duplicate} "
+                            f"({len(chunks)} chunks, same opening); attached, nothing stored "
+                            f"(url={job.file_url})")
+        return duplicate
 
     def ensure_document_record(self, job: ProcessingJob) -> int:
         """Create document record if it doesn't exist, return document_id"""
@@ -1373,6 +1444,17 @@ class GPUWorker:
                     error_message="No content extracted from document",
                     pages_processed=pages,
                     characters_extracted=len(text) if text else 0
+                )
+
+            duplicate_of = self.attach_to_duplicate(job, chunks)
+            if duplicate_of:
+                return ProcessingResult(
+                    success=True,
+                    chunks_created=0,
+                    processing_time_seconds=time.time() - start_time,
+                    pages_processed=pages,
+                    characters_extracted=len(text),
+                    duplicate_of=duplicate_of,
                 )
 
             # Chunks only — Voyage embedding happens on the main server.
