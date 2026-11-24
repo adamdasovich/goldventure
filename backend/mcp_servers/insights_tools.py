@@ -52,6 +52,18 @@ BRIEFING_CLOSES_PER_COMPANY = 10
 BRIEFING_CLOSES_TOTAL = 150
 
 
+def _whole(params: Dict[str, Any], key: str, default: int, low: int, high: int) -> int:
+    """A whole-number parameter kept between `low` and `high`. The model now
+    and then sends null, '' or words ("90 days"): int() of those raised and
+    the reader got an error where the default would have answered."""
+    raw = params.get(key)
+    try:
+        value = int(float(raw)) if raw not in (None, '') else default
+    except (TypeError, ValueError, OverflowError):
+        value = default
+    return max(low, min(value, high))
+
+
 def _f(value) -> Optional[float]:
     """Convert a Decimal/number to float for JSON output; pass through None."""
     if value is None:
@@ -450,7 +462,7 @@ class InsightsToolsServer(BaseMCPServer):
             return {"error": "Provide a 'companies' list with at least one name/ticker."}
         if len(companies) > 10:
             return {"error": "Compare at most 10 companies at once."}
-        days = max(7, min(int(params.get("days", 90)), 400))
+        days = _whole(params, "days", 90, 7, 400)
 
         results = []
         unresolved = []
@@ -528,7 +540,7 @@ class InsightsToolsServer(BaseMCPServer):
         company = self._resolve_company(params.get("company_name"))
         if company is None:
             return {"error": f"Company '{params.get('company_name')}' not found."}
-        days_back = max(30, min(int(params.get("days_back", 365)), 1095))
+        days_back = _whole(params, "days_back", 365, 30, 1095)
 
         # Full price history as an ordered list so we can step trading days.
         prices = list(
@@ -542,7 +554,7 @@ class InsightsToolsServer(BaseMCPServer):
             }
         price_dates = [p.date for p in prices]
 
-        cutoff = timezone.now().date() - timedelta(days=days_back)
+        cutoff = timezone.localdate() - timedelta(days=days_back)
         events = NewsRelease.objects.filter(
             company=company, release_date__gte=cutoff
         ).order_by("release_date")
@@ -628,7 +640,7 @@ class InsightsToolsServer(BaseMCPServer):
         question = (params.get("question") or "").strip()
         if not question:
             return {"error": "A 'question' is required."}
-        max_sections = max(1, min(int(params.get("max_sections", 6)), 15))
+        max_sections = _whole(params, "max_sections", 6, 1, 15)
 
         results = self.rag_manager.search_documents(
             query=question, n_results=max_sections, filter_company=company.name
@@ -1105,7 +1117,7 @@ class InsightsToolsServer(BaseMCPServer):
         company = self._resolve_company(params.get("company_name"))
         if company is None:
             return {"error": f"Company '{params.get('company_name')}' not found."}
-        days_back = max(30, min(int(params.get("days_back", 90)), 365))
+        days_back = _whole(params, "days_back", 90, 30, 365)
         multiple = max(1.5, float(params.get("volume_multiple", 2.5)))
         trail = 20  # trailing trading days for the volume baseline
 
@@ -1124,7 +1136,7 @@ class InsightsToolsServer(BaseMCPServer):
             ).order_by("release_date")
         )
 
-        scan_start = timezone.now().date() - timedelta(days=days_back)
+        scan_start = timezone.localdate() - timedelta(days=days_back)
         flagged = []
         for i in range(trail, len(history)):
             day = history[i]
@@ -1204,7 +1216,7 @@ class InsightsToolsServer(BaseMCPServer):
                 "message": "No financing records on file for this company.",
             }
 
-        today = timezone.now().date()
+        today = timezone.localdate()
         rows = []
         total_shares = 0
         total_raised = 0.0
@@ -1274,9 +1286,9 @@ class InsightsToolsServer(BaseMCPServer):
 
         from core.models import Financing
 
-        days_back = max(30, min(int(params.get("days_back", 365)), 1095))
+        days_back = _whole(params, "days_back", 365, 30, 1095)
         commodity = (params.get("commodity") or "").strip().lower()
-        cutoff = timezone.now().date() - timedelta(days=days_back)
+        cutoff = timezone.localdate() - timedelta(days=days_back)
 
         financings = list(
             Financing.objects.filter(
@@ -1359,7 +1371,7 @@ class InsightsToolsServer(BaseMCPServer):
 
         commodity = (params.get("commodity") or "").strip().lower()
         country = (params.get("country") or "").strip()
-        limit = max(1, min(int(params.get("limit", 25)), 100))
+        limit = _whole(params, "limit", 25, 1, 100)
 
         # Only companies that have both a market cap and a resource estimate
         # are candidates - everything else can't be valued per ounce.
