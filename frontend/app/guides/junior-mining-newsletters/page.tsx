@@ -162,9 +162,9 @@ const SECTIONS = [
    the consolidated tools (one company's dossier, the screener, a release). */
 const SOCRATES_PROMPTS = [
   {
-    label: "Biggest movers this week, and why",
+    label: "Biggest movers in the past 7 days, and why",
     prompt:
-      "What were the biggest movers among junior miners this week, and what news was behind each move?",
+      "What were the biggest movers among junior miners in the past 7 days, and what news was behind each move?",
   },
   {
     label: "Check Aftermath Silver's record",

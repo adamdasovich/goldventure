@@ -189,7 +189,7 @@ export default async function IndexDetailPage({ params }: Params) {
           {latest && (
             <div className="mt-4">
               <AskSocratesLink
-                question={`Which members moved the ${idx.name} this week?`}
+                question={`Which members moved the ${idx.name} in the past 7 days?`}
                 via="index_page"
               />
             </div>

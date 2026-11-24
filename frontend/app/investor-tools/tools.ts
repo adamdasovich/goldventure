@@ -288,8 +288,11 @@ export const TOOLS: Tool[] = [
     available: true,
     group: "screen",
     socratesPrompt: {
-      company: "What has happened at {company} this week?",
-      sector: "How has the junior mining sector done this week, and why?",
+      // "The past 7 days", not "this week": asked on a Tuesday, "this week"
+      // is one session (the dashboard briefing's lesson of 2026-11-24).
+      company: "What has happened at {company} in the past 7 days?",
+      sector:
+        "How has the junior mining sector done in the past 7 days, and why?",
     },
   },
   {

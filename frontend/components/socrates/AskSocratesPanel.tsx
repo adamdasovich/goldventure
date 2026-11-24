@@ -10,11 +10,12 @@ import { trackSocrates } from "@/lib/analytics";
  * passages it was drawn from, which is the point being made.
  *
  * Questions are chosen to be answerable from data the library always has
- * (this week's releases, recent financings, a company with a deep archive)
- * rather than a fact that could go stale.
+ * (the past 7 days' releases, recent financings, a company with a deep
+ * archive) rather than a fact that could go stale. "The past 7 days", not
+ * "this week": asked on a Monday, "this week" has no releases in it yet.
  */
 const QUESTIONS = [
-  "Which junior gold companies reported drill results this week, and what were the best intercepts?",
+  "Which junior gold companies reported drill results in the past 7 days, and what were the best intercepts?",
   "What private placements were announced in the last 30 days, and at what price per share?",
   "What has Canada Nickel announced in its last five press releases?",
 ];

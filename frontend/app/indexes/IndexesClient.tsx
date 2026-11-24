@@ -205,7 +205,7 @@ export default function IndexesClient({
               Members, weights and changes for the {selected.name} →
             </Link>
             <AskSocratesLink
-              question={`Which members moved the ${selected.name} this week?`}
+              question={`Which members moved the ${selected.name} in the past 7 days?`}
               via="index_page"
             />
           </div>
