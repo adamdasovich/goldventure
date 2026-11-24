@@ -3391,6 +3391,27 @@ SCRIPT_DATA_MIN_ITEMS = 3
 RAW_READS_PER_CRAWL = 2
 
 
+# ?72ef64b7_page=2: the page key of one Webflow list.
+_WEBFLOW_PAGE_RE = re.compile(r'(?:^|&)[0-9a-f]{6,10}_page=[0-9]+(?:&|$)', re.IGNORECASE)
+
+
+def _is_webflow_list_page(url: str) -> bool:
+    """A numbered page of a Webflow list, which the server itself renders."""
+    try:
+        return bool(_WEBFLOW_PAGE_RE.search(urlparse(url).query or ''))
+    except ValueError:
+        return False
+
+
+class _SentPage:
+    """A page as the server sent it, standing in for the browser's result."""
+    success = True
+    status_code = 200
+
+    def __init__(self, html_text: str):
+        self.html = html_text
+
+
 async def _raw_page_html(http_session, url: str) -> str:
     """`url` as the server sends it, before any script has run; '' when it
     cannot be had. The browser's copy of a page that hydrates itself
@@ -5280,6 +5301,16 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
             try:
                 result = prefetched_pages.pop(news_url, None)
+                # An older page of a Webflow list is read as the server sends
+                # it. Avino's own script draws the list's first page over
+                # whichever page was asked for, so the rendered copy of every
+                # older page held the newest four releases and a 48-month
+                # scrape stored twelve (2026-11-24). The browser is asked
+                # only when the plain request gives nothing.
+                if result is None and archive_page is not None and _is_webflow_list_page(news_url):
+                    sent_html = await _raw_page_html(http_session, news_url)
+                    if sent_html:
+                        result = _SentPage(sent_html)
                 if result is None:
                     result = await crawler.arun(url=news_url, config=crawler_config)
                 if not result.success:
