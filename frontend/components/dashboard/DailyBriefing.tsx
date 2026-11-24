@@ -375,7 +375,8 @@ function CompanyCard({
           </div>
         )}
         {/* The session's move leads; the window's change sits under it with
-            its own label. A company that did not trade in the session shows
+            its own label. A company with no close on file for the session
+            (no trade, or a close the feed missed: the two look the same) shows
             the date of its last close instead of a move. */}
         {price && sessionDate && (
           <div className="text-right shrink-0">
@@ -393,9 +394,9 @@ function CompanyCard({
             ) : (
               <p
                 className="text-sm font-semibold leading-7 text-slate-400"
-                title={`No trade on ${shortDay(sessionDate)}; last close ${shortDay(price.as_of)}`}
+                title={`No close on file for ${shortDay(sessionDate)} (no trade, or the price feed has not stored one); last close ${shortDay(price.as_of)}`}
               >
-                No trade
+                No close
               </p>
             )}
             <p className="text-[11px] text-slate-500">

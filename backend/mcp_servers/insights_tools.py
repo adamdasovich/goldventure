@@ -910,7 +910,13 @@ class InsightsToolsServer(BaseMCPServer):
         if self.user is None or not getattr(self.user, "is_authenticated", False):
             return {"error": "A logged-in user is required to build a watchlist briefing."}
 
-        days_back = max(1, min(int(params.get("days_back", 7)), 60))
+        # The model sometimes sends null or "7 days": int() of either raised
+        # and the reader got no briefing at all.
+        try:
+            days_back = int(params.get("days_back") or 7)
+        except (TypeError, ValueError):
+            days_back = 7
+        days_back = max(1, min(days_back, 60))
         watchlist_name = (params.get("watchlist_name") or "").strip()
 
         if watchlist_name:
@@ -1067,13 +1073,15 @@ class InsightsToolsServer(BaseMCPServer):
                 "to that close, from the close of `change_from_close_of`. Name "
                 "the session by its date or weekday, and never give the second "
                 "figure as the session's move. "
-                "A company with `traded_in_last_session` false did not trade "
-                "that day; `as_of` is its last close. `closes` are its stored "
-                "closes from the one the window is measured from to the "
+                "A company with `traded_in_last_session` false has no close on "
+                "file for that session (no trade, or the price feed has not "
+                "stored one): say it has no close for that day, not that it "
+                "did not trade; `as_of` is its last close. `closes` are its "
+                "stored closes from the one the window is measured from to the "
                 f"session, oldest first (the newest {closes_each} at most), "
                 "each after the first with its change against the close before "
-                "it; a date missing between two of them is a day it did not "
-                f"trade. Use them to say how the change over {span} came about "
+                "it; a date missing between two of them is a day with no close "
+                f"on file for it. Use them to say how the change over {span} came about "
                 "(a fall and a recovery behind a flat figure), and do not "
                 "describe a day's move that is not in them. The news, "
                 f"financings and documents are those of {span} too; give a "

@@ -55,14 +55,22 @@ def closes_by_company(company_ids, today: date, window_days: int) -> dict:
 
 
 def index_session() -> Optional[date]:
-    """The newest day a published JMI index has a value for: session_date's
-    `index_date` for a reader that builds no index strip (Socrates'
-    watchlist briefing). The dashboard reads the same day off its strip.
-    None without one."""
+    """The newest day the JMI master was calculated from a full day's
+    closes: session_date's `index_date`, for the dashboard and for
+    Socrates' watchlist briefing. None when there is no such day.
+
+    The index run writes a row dated today whatever the fetch brought in,
+    and marks it `carried` when under 90% of the index's weight has a close
+    that day (index_calc.COVERAGE_MIN: a feed outage at the 4:30 PM fetch).
+    That day is not a session yet. Read from any row, as it was until the
+    review of 2026-11-24, it became the session and every company the fetch
+    had missed was shown as not having traded. A `held` level counts: it is
+    held for its size or a reconciliation gap, with the closes in. The
+    master's rows are read whether or not the index is shown."""
     from .models.indexes import IndexValue
 
     return (
-        IndexValue.objects.filter(index__is_published=True)
+        IndexValue.objects.filter(index__commodity='').exclude(status='carried')
         .order_by('-date').values_list('date', flat=True).first()
     )
 
@@ -71,13 +79,19 @@ def session_date(closes: dict, today: date, index_date: Optional[date] = None) -
     """The last completed session: the day every figure on a briefing is
     read at.
 
-    With an index strip, its date: the indexes are calculated when the
-    day's price fetch has finished, so a day the strip has is a day whose
-    closes are all in. A close stamped today counts only then (the fetch
-    writes for about a minute, and the onboarding backfill stamps a quote
-    with today's date before the session has ended). A close on an earlier
-    trading day always counts, so a day the index calculation missed still
-    moves the briefing on. Without a strip, the newest close on file."""
+    With `index_date` (index_session: the newest day the master was
+    calculated from a full day's closes), that day: the indexes are
+    calculated when the day's price fetch has finished. A close
+    stamped today counts only then (the fetch writes for about a minute,
+    and the onboarding backfill stamps a quote with today's date before the
+    session has ended). A close on an earlier trading day always counts, so
+    a day the index calculation missed still moves the briefing on. Without
+    an index date, the newest close on file.
+
+    A company with no row for the session has no close ON FILE for it: it
+    did not trade (a no-trade day has no row), or the feed missed it. The
+    two cannot be told apart here, so nothing built on this says "did not
+    trade"."""
     if index_date is None:
         return max((rows[-1].date for rows in closes.values() if rows), default=None)
     earlier = [r.date for rows in closes.values() for r in rows[-2:] if r.date < today]
@@ -142,7 +156,7 @@ def window_closes(rows, window: Optional[Window], limit: int) -> list:
     is measured from, then every stored close after it up to the session,
     each with its move against the close before it (the first has none: it
     is the starting point). At most `limit`, the newest. A day with no row
-    is a day the company did not trade.
+    is a day with no close on file for the company.
 
     For Socrates' watchlist briefing: with the window's change alone, 55
     North's flat week of November 2026 (a 23% fall on the Friday, a 33%
@@ -169,7 +183,7 @@ def price_block(window: Optional[Window]) -> Optional[dict]:
     """The briefing's price block for one company.
 
     `day_change_pct` is the session's move against the close before it, and
-    None for a company that did not trade in the session: its last move
+    None for a company with no close on file for the session: its last move
     belongs to `as_of`, an earlier day. `change_pct` is the window's
     change, from the close of `week_from`."""
     if window is None:

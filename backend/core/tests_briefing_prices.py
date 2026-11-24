@@ -1,4 +1,5 @@
-"""core/briefing_prices.py and the headline's periods (no database).
+"""core/briefing_prices.py and the headline's periods. No database, except
+the last class (the index's session and the builder).
 
 The closes are 1911 Gold's, Adyton's and 55 North's of November 2026: on
 Tuesday the 24th the briefing called 1911 Gold "down 15.4% this week" the
@@ -8,10 +9,13 @@ morning after it closed up 4.8%, and quoted JMI Gold over three spans.
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest import mock
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 
-from core.briefing_prices import move_pct, price_block, read_window, session_date, window_closes
+from core.briefing_prices import (
+    index_session, move_pct, price_block, read_window, session_date, window_closes,
+)
 
 MON_16, TUE_17, WED_18, THU_19, FRI_20, MON_23, TUE_24 = (
     date(2026, 11, d) for d in (16, 17, 18, 19, 20, 23, 24)
@@ -196,6 +200,105 @@ class HeadlinePeriodTests(SimpleTestCase):
     def test_a_flat_session_for_the_index(self):
         from core.views.dashboard import _index_headline
         self.assertEqual(
-            _index_headline([{'code': 'jmi', 'day_change_pct': 0.02, 'week_change_pct': 1.25}], {}, [], 'Monday'),
+            _index_headline([{'code': 'jmi', 'day_change_pct': 0.02, 'week_change_pct': 1.25}], {}, [], MON_23),
             'The JMI Junior Mining Index was flat on Monday and is up 1.2% over seven days.',
         )
+
+    def test_a_change_that_rounds_to_nothing_is_flat(self):
+        # The verb was chosen on the raw sign: "is up 0.0% on the week".
+        from core.views.dashboard import _index_headline
+        self.assertEqual(
+            _index_headline([{'code': 'jmi', 'week_change_pct': 0.04}], {}, []),
+            'The JMI Junior Mining Index is flat on the week.',
+        )
+        self.assertEqual(
+            _index_headline([{'code': 'jmi', 'day_change_pct': 5.3, 'week_change_pct': -0.04,
+                              'date': '2026-11-23'}], {}, [], MON_23),
+            'The JMI Junior Mining Index was up 5.3% on Monday and is flat over seven days.',
+        )
+
+    def test_an_index_level_of_another_day_is_not_given_the_sessions_weekday(self):
+        # The index run missed Monday: Friday's +5.3% is not Monday's, and
+        # the seven days end on Friday. No standout clause either.
+        from core.views.dashboard import _index_headline
+        stale = [{'code': 'jmi', 'date': '2026-11-20', 'day_change_pct': 5.3, 'week_change_pct': -10.59}]
+        stats = {'top_loser': {'company_id': 2, 'ticker': 'AUMB.TSXV', 'change_pct': -15.38}}
+        blocks = [{'company_id': 2, 'ticker': 'AUMB.TSXV',
+                   'index': {'code': 'jmi-gold', 'short_name': 'JMI Gold', 'company_pct': -15.38, 'index_pct': -9.98}}]
+        self.assertEqual(
+            _index_headline(stale, stats, blocks, MON_23),
+            'The JMI Junior Mining Index is down 10.6% over the seven days to Friday, November 20.',
+        )
+        # The Saturday email reads no session and keeps its sentence.
+        self.assertTrue(_index_headline(stale, stats, blocks).startswith(
+            'The JMI Junior Mining Index is down 10.6% on the week. AUMB.TSXV finished'))
+
+
+class IndexSessionAndBuilderTests(TestCase):
+    """The day the index vouches for, and what the builder does with it."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from core.models import Company, IndexDefinition, User, Watchlist
+        from core.models.indexes import ensure_definitions
+        ensure_definitions()
+        cls.master = IndexDefinition.objects.get(code='jmi')
+        cls.user = User.objects.create_user(username='briefed', email='briefed@x.test', password='x' * 16)
+        cls.company = Company.objects.create(name='Friday Mover', ticker_symbol='FRM', exchange='tsxv',
+                                             is_active=True, status='public')
+        watchlist = Watchlist.objects.create(user=cls.user, name='Mine', is_default=True)
+        watchlist.companies.add(cls.company)
+
+    def level(self, day, status='published'):
+        from core.models.indexes import IndexValue
+        return IndexValue.objects.create(index=self.master, date=day, level=Decimal('500'),
+                                         divisor=Decimal('1'), divisor_after=Decimal('1'), status=status)
+
+    def test_a_carried_day_is_not_a_session(self):
+        self.assertIsNone(index_session())
+        self.level(FRI_20)
+        row = self.level(MON_23, status='carried')        # under 90% of weight had a close
+        self.assertEqual(index_session(), FRI_20)
+        row.status = 'held'                               # closes in, level held back
+        row.save()
+        self.assertEqual(index_session(), MON_23)
+        row.status = 'published'
+        row.save()
+        self.assertEqual(index_session(), MON_23)
+
+    def build(self, **kwargs):
+        from core.views import dashboard
+        with mock.patch.object(dashboard, 'today_et', return_value=date(2026, 11, 21)), \
+                mock.patch.object(dashboard, '_generate_ai_briefing', return_value=None):
+            data = dashboard.build_briefing(self.user, **kwargs)
+        return data, data['companies'][0]
+
+    def test_a_session_move_is_activity_on_the_dashboard_only(self):
+        from core.models import StockPrice
+        # Flat on the week (1.00 on the 13th, 1.00 on the 20th), +6.4% on Friday.
+        for day, close in ((date(2026, 11, 13), '1.00'), (THU_19, '0.94'), (FRI_20, '1.00')):
+            StockPrice.objects.create(company=self.company, date=day, close_price=Decimal(close), volume=1000)
+        data, card = self.build()
+        self.assertEqual(data['session_date'], '2026-11-20')
+        self.assertEqual((card['price']['day_change_pct'], card['price']['change_pct']), (6.38, 0.0))
+        self.assertTrue(card['has_activity'])
+        # The Saturday email prints the week's figure alone: a flat week
+        # with nothing under it is not a row.
+        data, card = self.build(weekly=True)
+        self.assertFalse(card['has_activity'])
+        self.assertEqual(card['activity_score'], 0)
+
+    def test_a_carried_index_day_leaves_the_session_on_the_day_before(self):
+        from core.models import StockPrice
+        from core.views import dashboard
+        for day, close in ((THU_19, '1.00'), (FRI_20, '1.10'), (MON_23, '1.21')):
+            StockPrice.objects.create(company=self.company, date=day, close_price=Decimal(close), volume=1000)
+        self.level(FRI_20)
+        self.level(MON_23, status='carried')
+        with mock.patch.object(dashboard, 'today_et', return_value=MON_23), \
+                mock.patch.object(dashboard, '_generate_ai_briefing', return_value=None):
+            data = dashboard.build_briefing(self.user)
+        # Monday's close is on file for this company, but the day's fetch
+        # is not vouched for: the briefing stays on Friday.
+        self.assertEqual(data['session_date'], '2026-11-20')
+        self.assertEqual(data['companies'][0]['price']['as_of'], '2026-11-20')

@@ -185,6 +185,21 @@ class ClientAppliesTheGateTests(SimpleTestCase):
         self.assertNotIn('is_locked', out)
         self.assertEqual(out['financings'][4]['shares'], 4)
 
+    def test_a_long_result_keeps_its_hint_whole(self):
+        # Past about 3,000 estimated tokens every string is cut to 400
+        # characters. A tool's hint is its instructions to the model: the
+        # watchlist briefing's (about 1,600) lost its wording rules on any
+        # watchlist of ten companies or so (review of 2026-11-24).
+        from claude_integration.client_optimized import OptimizedClaudeClient
+        client = OptimizedClaudeClient()
+        client.user_tier = 'prospector'
+        hint = 'Name the period as the result gives it. ' * 40
+        rows = [{'company': f'Co {i}', 'note': 'n' * 600} for i in range(40)]
+        with mock.patch.object(client, '_execute_tool', return_value={'companies': rows, 'hint': hint}):
+            out = client._route_tool_call('insights_daily_briefing', {})
+        self.assertEqual(out['hint'], hint)
+        self.assertIn('[truncated', out['companies'][0]['note'])    # the cut did run
+
 
 class GlossaryLinkTests(SimpleTestCase):
     def test_database_key_becomes_the_page_slug_and_anchor(self):
@@ -278,6 +293,9 @@ class Phase1DatabaseTests(TestCase):
         self.assertFalse(terra['traded_in_last_session'])
         self.assertIsNone(terra['last_session_change_pct'])     # Friday's fall is not Monday's
         self.assertEqual((terra['as_of'], terra['change_pct']), ('2026-11-20', -25.0))
+        # No row for a session is no trade or a close the feed missed: the
+        # model is told to say "no close", not "did not trade".
+        self.assertIn('has no close on file for that session', out['hint'])
         # The days each window is made of, from the close it is measured from.
         self.assertEqual([r['date'] for r in gold['closes']],
                          ['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20', '2026-11-23'])
@@ -309,6 +327,48 @@ class Phase1DatabaseTests(TestCase):
             self.assertEqual([r['date'] for r in c['price']['closes']],
                              ['2026-11-18', '2026-11-19', '2026-11-20', '2026-11-23'])
         self.assertIn('the newest 4 at most', out['hint'])
+
+    def test_the_briefing_hint_reaches_the_model_whole_for_a_long_watchlist(self):
+        # The real tool through the client's size filter: 20 companies put
+        # the result over the filter's threshold, where the hint was cut.
+        from datetime import date
+        from decimal import Decimal
+        from claude_integration.client_optimized import OptimizedClaudeClient
+        from core.models import Company, StockPrice, User, Watchlist
+        from mcp_servers.data_filter import TokenEstimator
+        from mcp_servers.insights_tools import InsightsToolsServer
+        user = User.objects.create_user(username='reader', email='reader@x.test', password='x' * 16)
+        wl = Watchlist.objects.create(user=user, name='Mine', is_default=True)
+        for n in range(20):
+            company = Company.objects.create(name=f'Long List Company Number {n}', ticker_symbol=f'LL{n}',
+                                             exchange='tsxv', is_active=True, status='public')
+            wl.companies.add(company)
+            for day in (16, 17, 18, 19, 20, 23):
+                StockPrice.objects.create(company=company, date=date(2026, 11, day),
+                                          close_price=Decimal('1.00'), volume=1000)
+        with mock.patch('core.trading_calendar.today_et', return_value=date(2026, 11, 24)):
+            raw = InsightsToolsServer(user=user)._daily_briefing({})
+            self.assertTrue(TokenEstimator.should_filter(raw, max_tokens=3000))
+            client = OptimizedClaudeClient(user=user)
+            client.user_tier = 'prospector'
+            out = client._route_tool_call('insights_daily_briefing', {})
+        self.assertEqual(out['hint'], raw['hint'])
+        self.assertTrue(out['hint'].endswith('Do not write "this week", "the week" or "today" for it.'))
+        self.assertEqual(len(out['companies']), 20)
+
+    def test_days_back_sent_as_null_or_as_words_is_the_default(self):
+        # int(None) and int('7 days') raised, and the reader got no briefing.
+        from core.models import User, Watchlist
+        from mcp_servers.insights_tools import InsightsToolsServer
+        user = User.objects.create_user(username='reader', email='reader@x.test', password='x' * 16)
+        wl = Watchlist.objects.create(user=user, name='Mine')
+        wl.companies.add(self.gold)
+        server = InsightsToolsServer(user=user)
+        for sent in (None, '7 days', '', 'a week'):
+            out = server._daily_briefing({'watchlist_name': 'Mine', 'days_back': sent})
+            self.assertEqual((out['found'], out['window_days']), (True, 7), sent)
+        self.assertEqual(server._daily_briefing({'watchlist_name': 'Mine', 'days_back': '30'})['window_days'], 30)
+        self.assertEqual(server._daily_briefing({'watchlist_name': 'Mine', 'days_back': 500})['window_days'], 60)
 
     def test_glossary_terms_endpoint_sends_the_link(self):
         from core.models import GlossaryTerm

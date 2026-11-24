@@ -20,7 +20,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status as http_status
 
-from ..briefing_prices import closes_by_company, price_block, read_window, session_date
+from ..briefing_prices import (
+    closes_by_company, index_session, price_block, read_window, session_date,
+)
 from ..company_scope import find_default_watchlist, live_companies, with_commodity
 from ..entitlements import FREE_PREVIEW_COUNT, tier_gated
 from ..index_briefing import company_vs_index, index_strip
@@ -218,7 +220,7 @@ def _build_headline(blocks, stats, company_count, indexes=(), session=None, week
             f"no major news or financings. Markets don't always move; "
             f"this is a good time to scan for new ideas."
         )
-        index_line = _index_headline(indexes, stats, blocks, weekday)
+        index_line = _index_headline(indexes, stats, blocks, session if daily else None)
         return f"{quiet} {index_line}" if index_line else quiet
     else:
         parts.append("A steady week across your watchlist.")
@@ -240,7 +242,7 @@ def _build_headline(blocks, stats, company_count, indexes=(), session=None, week
     if material:
         parts.append(f"Notably — {material[0]}: “{material[1]}”.")
 
-    index_line = _index_headline(indexes, stats, blocks, weekday)
+    index_line = _index_headline(indexes, stats, blocks, session if daily else None)
     if index_line:
         parts.append(index_line)
 
@@ -252,26 +254,42 @@ def _build_headline(blocks, stats, company_count, indexes=(), session=None, week
 IN_LINE_POINTS = 0.05
 
 
-def _index_headline(indexes, stats, blocks, weekday=None):
+def _index_on_session(row, session):
+    """True when an index strip row's level is the session's own. It is
+    another day's when the index run missed the session, or when the newest
+    level is not a published one and the briefing stays on the session
+    before (briefing_prices.index_session). A row with no date is taken as
+    the session's."""
+    return row.get('date') in (None, session.isoformat())
+
+
+def _index_headline(indexes, stats, blocks, session=None):
     """One sentence on the JMI Junior Mining Index, and how the watchlist's
-    standout did against its own index when both are known. With `weekday`
+    standout did against its own index when both are known. With `session`
     (the dashboard's headline) it gives the session's move and the seven
-    days'; without it (the Saturday email's) the week's."""
+    days'; without it (the Saturday email's) the week's.
+
+    When the strip's level is another day's than the session, the sentence
+    gives the index over the seven days to its own date and no day move:
+    until the review of 2026-11-24 it put the index's older move under the
+    session's weekday."""
     master = next((ix for ix in indexes or () if ix.get('code') == 'jmi'), None)
     if not master or master.get('week_change_pct') is None:
         return None
-    chg = master['week_change_pct']
-    if chg > 0:
-        verb = f"up {chg:.1f}%"
-    elif chg < 0:
-        verb = f"down {abs(chg):.1f}%"
-    else:
-        verb = "flat"
-    daily = bool(weekday) and master.get('day_change_pct') is not None
+    # Rounded before the verb is chosen: 0.04 printed "up 0.0%".
+    verb = _up_down(master['week_change_pct'])
+    aligned = session is None or _index_on_session(master, session)
+    daily = session is not None and aligned and master.get('day_change_pct') is not None
     if daily:
         sentence = (
-            f"The JMI Junior Mining Index was {_up_down(master['day_change_pct'])} on {weekday} "
-            f"and is {verb} over seven days."
+            f"The JMI Junior Mining Index was {_up_down(master['day_change_pct'])} "
+            f"on {session.strftime('%A')} and is {verb} over seven days."
+        )
+    elif not aligned:
+        # No standout clause either: its span ends on the session.
+        return (
+            f"The JMI Junior Mining Index is {verb} over the seven days to "
+            f"{_day_label(date.fromisoformat(master['date']))}."
         )
     else:
         sentence = f"The JMI Junior Mining Index is {verb} on the week."
@@ -326,7 +344,7 @@ def _generate_ai_briefing(blocks, stats, company_count, indexes=(), session=None
         idle = stats.get('no_trade_count') or 0
         facts.append(
             f"In that session: {stats['day_up']} up, {stats['day_down']} down"
-            + (f", {idle} did not trade" if idle else '') + "."
+            + (f", {idle} with no close on file for it" if idle else '') + "."
         )
         if stats.get('top_gainer'):
             g = stats['top_gainer']
@@ -392,12 +410,22 @@ def _generate_ai_briefing(blocks, stats, company_count, indexes=(), session=None
         facts.append(
             "JMI indexes (the platform's own price indexes of TSX, TSX-V and CSE "
             "junior miners, in Canadian dollars; each was set to the base given; "
-            + ("the session and the 7 days are the same ones as above):" if daily
+            + ("the session and the 7 days are the same ones as above, unless "
+               "a line names its own day):" if daily
                else "changes are over the same week):")
         )
         for ix in indexes:
             chg = ix.get('week_change_pct')
-            if daily:
+            if daily and not _index_on_session(ix, session):
+                # The level is another day's than the session: both figures
+                # are given under the index's own date, never the session's.
+                own = _day_label(date.fromisoformat(ix['date']))
+                day = ix.get('day_change_pct')
+                day_text = f"{day:+.1f}% on that day, " if day is not None else ''
+                chg_text = (f"latest level is {own}'s, not the session's: {day_text}"
+                            + (f"{chg:+.1f}% over the {BRIEFING_WINDOW_DAYS} days to it"
+                               if chg is not None else "no 7-day change yet"))
+            elif daily:
                 day = ix.get('day_change_pct')
                 day_text = f"{day:+.1f}% in the last session, " if day is not None else ''
                 chg_text = (f"{day_text}{chg:+.1f}% over the {BRIEFING_WINDOW_DAYS} days"
@@ -570,10 +598,14 @@ def build_briefing(user, weekly=False):
     # Every watched company's closes in one query, and the session they are
     # all read at.
     closes = closes_by_company([c.id for c in companies], today, BRIEFING_WINDOW_DAYS)
-    session = session_date(
-        closes, today,
-        max((date.fromisoformat(ix['date']) for ix in indexes), default=None),
-    )
+    # The day the master's level was last published, not the strip's date:
+    # the strip also shows a level carried on a day too few closes arrived.
+    try:
+        index_day = index_session()
+    except Exception as e:
+        logger.warning("Briefing: no index session (%s); the newest close is the session.", e)
+        index_day = None
+    session = session_date(closes, today, index_day)
 
     # Insider filings for the whole watchlist in one query: open-market
     # trades and placement take-up inside the window (SEDI via TMX Money).
@@ -679,12 +711,14 @@ def build_briefing(user, weekly=False):
             ),
         }
 
-        # The larger of the two moves: a name that jumped in the session
-        # after a flat week is activity on a daily briefing too.
-        move = max(
-            abs((price or {}).get('change_pct') or 0.0),
-            abs((price or {}).get('day_change_pct') or 0.0),
-        )
+        # On the dashboard the larger of the two moves: a name that jumped
+        # in the session after a flat week is activity on a daily briefing.
+        # Not in the Saturday email, which prints the week's figure alone:
+        # a company listed for Friday's move would show a flat week and
+        # nothing under it (review of 2026-11-24).
+        move = abs((price or {}).get('change_pct') or 0.0)
+        if not weekly:
+            move = max(move, abs((price or {}).get('day_change_pct') or 0.0))
         has_activity = bool(
             news_items or financing_items or document_items or insider_rows or cluster
             or move >= NOTABLE_MOVE_PCT
@@ -716,6 +750,11 @@ def build_briefing(user, weekly=False):
                 )
             except Exception as e:
                 logger.warning("Index benchmark failed for company %s (%s).", company.id, e)
+            # The index has no level for the session (its run missed the
+            # day): its span would end on an earlier day than the
+            # company's, so there is no comparison to print.
+            if vs_index and vs_index['to'] != session.isoformat():
+                vs_index = None
 
         score_90d = conviction_by_company.get(company.id)
         conviction = None if score_90d is None else {

@@ -28,8 +28,16 @@ import re
 # read in full was its first paragraph (audit 2026-10-24). These are never
 # cut and a list under them keeps every item; the tools that return them
 # bound their own size (max_chars).
+#
+# `hint` is a tool's own instruction to the model on how to read its
+# result: written in code (never scraped text) and bounded there. Cut at
+# 400 characters, the watchlist briefing's hint lost its rules on the two
+# price figures, the daily closes and the wording of the period for any
+# watchlist of about ten companies, the size at which a result passes the
+# filter's threshold (review of 2026-11-24).
 DEFAULT_EXEMPT_KEYS: FrozenSet[str] = frozenset({
     'content', 'text', 'passage', 'passages', 'sections', 'body', 'full_text', 'summary',
+    'hint',
 })
 
 
