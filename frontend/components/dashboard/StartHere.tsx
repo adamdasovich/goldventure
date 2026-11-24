@@ -72,6 +72,9 @@ interface StartHereProps {
   onSetBriefingEmail: (enabled: boolean) => void;
   /** Companies were watched from here: the briefing below is stale. */
   onWatchlistChanged: () => void;
+  /** The briefing's window, for the prefilled question: it asks about the
+   *  same days the cards below cover, not "this week". */
+  windowDays?: number;
 }
 
 function StepMarker({ n, done }: { n: number; done: boolean }) {
@@ -103,6 +106,7 @@ export default function StartHere({
   emailBusy,
   onSetBriefingEmail,
   onWatchlistChanged,
+  windowDays = 7,
 }: StartHereProps) {
   const watchedIds = useWatchedIds();
   const [eligible] = useState(() => startHereEligible(onboarding));
@@ -321,7 +325,7 @@ export default function StartHere({
                   }
                 >
                   <AskSocratesLink
-                    question={`What changed at ${firstCompany.name} this week?`}
+                    question={`What changed at ${firstCompany.name} in the past ${windowDays} days?`}
                     companyId={firstCompany.id}
                     via="start_here"
                     className="min-h-11 text-sm"

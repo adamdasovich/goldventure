@@ -343,7 +343,9 @@ function CompanyCard({
   sessionDate,
 }: {
   company: CompanyBlock;
-  /** Show "What changed at X this week?" (accounts a week old or more). */
+  /** Show "What changed at X in the past 7 days?" (accounts a week old or
+   *  more). The card's own window, not "this week": on a Tuesday that is
+   *  one session, and the card beside it covers seven days. */
   askHint: boolean;
   windowDays: number;
   /** The session the briefing's prices are read at; absent on a briefing
@@ -567,12 +569,13 @@ function CompanyCard({
           onClick={() => trackDashboard("hint_click", { hint: "ask_company" })}
         >
           <AskSocratesLink
-            question={`What changed at ${company.name} this week?`}
+            question={`What changed at ${company.name} in the past ${windowDays} days?`}
             companyId={company.company_id}
             via="briefing_card"
             className="min-h-11 lg:min-h-9"
           >
-            What changed at {company.ticker || company.name} this week?
+            What changed at {company.ticker || company.name} in the past{" "}
+            {windowDays} days?
           </AskSocratesLink>
         </span>
       )}

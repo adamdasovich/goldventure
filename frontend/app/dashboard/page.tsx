@@ -714,6 +714,7 @@ export default function DashboardPage() {
               brief.setEmail("briefing", enabled)
             }
             onWatchlistChanged={brief.refresh}
+            windowDays={brief.briefing?.window_days}
           />
         )}
 
