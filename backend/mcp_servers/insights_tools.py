@@ -1036,8 +1036,20 @@ class InsightsToolsServer(BaseMCPServer):
         # Most active first - that's what the reader wants to see.
         briefing.sort(key=lambda c: c["activity_count"], reverse=True)
 
+        # How the answer names the window. It is given as data, first in the
+        # result, and the hint ends on it: told only "not this week" beside
+        # each figure, the model kept to it in the company paragraphs and
+        # wrote "this week" in its own closing line (live answers of
+        # 2026-11-24). The hint's other sentences no longer use the word
+        # "week" at all.
+        span = "the past day" if days_back == 1 else f"the past {days_back} days"
+        period = span
+        if session:
+            period = f"{span}, to the close of {session.strftime('%A, %B')} {session.day}, {session.year}"
+
         return {
             "found": True,
+            "period": period,
             "watchlist": watchlist.name,
             "window_days": days_back,
             # The day every price below is read at.
@@ -1051,23 +1063,26 @@ class InsightsToolsServer(BaseMCPServer):
                 "Prices carry two figures, each with its own period: "
                 "`last_session_change_pct` is the move in the last completed "
                 "trading session (`last_session`) against the close of "
-                "`previous_close_date`; `change_pct` is the change over the "
-                f"{days_back} days to that close, from the close of "
-                "`change_from_close_of`. Name the session by its date or "
-                f"weekday, and call the second \"over the past {days_back} "
-                "days\": never \"this week\", \"today\" or the session's move. "
+                f"`previous_close_date`; `change_pct` is the change over {span} "
+                "to that close, from the close of `change_from_close_of`. Name "
+                "the session by its date or weekday, and never give the second "
+                "figure as the session's move. "
                 "A company with `traded_in_last_session` false did not trade "
                 "that day; `as_of` is its last close. `closes` are its stored "
                 "closes from the one the window is measured from to the "
                 f"session, oldest first (the newest {closes_each} at most), "
                 "each after the first with its change against the close before "
                 "it; a date missing between two of them is a day it did not "
-                "trade. Use them to say how a window's change came about (a "
-                "fall and a recovery behind a flat week), and do not describe "
-                "a day's move that is not in them. The news, financings "
-                f"and documents are those of the same {days_back} days: say "
-                f"\"in the past {days_back} days\" and give a release its "
-                "date, not \"this week\"."
+                f"trade. Use them to say how the change over {span} came about "
+                "(a fall and a recovery behind a flat figure), and do not "
+                "describe a day's move that is not in them. The news, "
+                f"financings and documents are those of {span} too; give a "
+                "release its date. "
+                "Naming the period: everything here covers `period`, which is "
+                "not a calendar week. In every sentence of the answer, the "
+                "opening line and any closing summary included, write "
+                f"\"in {span}\" or \"over {span}\". Do not write \"this week\", "
+                "\"the week\" or \"today\" for it."
             ),
         }
 

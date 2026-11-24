@@ -262,7 +262,13 @@ class Phase1DatabaseTests(TestCase):
         with mock.patch('core.trading_calendar.today_et', return_value=date(2026, 11, 24)):
             out = InsightsToolsServer(user=user)._daily_briefing({'watchlist_name': 'Mine', 'days_back': 7})
         self.assertEqual(out['last_session'], '2026-11-23')
+        # The window's name is data, first in the result, and the hint's
+        # last word; "week" appears in the hint only where it is ruled out.
+        self.assertEqual(list(out)[:2], ['found', 'period'])
+        self.assertEqual(out['period'], 'the past 7 days, to the close of Monday, November 23, 2026')
         self.assertIn('over the past 7 days', out['hint'])
+        self.assertTrue(out['hint'].endswith('Do not write "this week", "the week" or "today" for it.'))
+        self.assertEqual(out['hint'].count('week'), 4)   # weekday, calendar week, "this week", "the week"
         prices = {c['company']: c['price'] for c in out['companies']}
         gold = prices['Gold Corp']
         self.assertTrue(gold['traded_in_last_session'])
