@@ -93,6 +93,11 @@ SITE_PAGES = {
     "/open-financings": ("open-financings-explained", "faq", True),
     "/closed-financings": ("closed-financings-explained", "faq", True),
     "/privacy": ("privacy-policy", "policy", False),
+    # The paid placement and the media kit. Without them Socrates told a
+    # reader the Core Shack "isn't a feature of Junior Mining Intelligence"
+    # (dialogue 124, read 2026-11-23).
+    "/core-shack": ("core-shack", "product", False),
+    "/advertise": ("advertise", "product", False),
 }
 
 MARKER = "data-socrates-content"

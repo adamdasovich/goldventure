@@ -208,7 +208,10 @@ class WebTurnLoopTests(TestCase):
 
         class _Stream:
             def __init__(self, response, words):
-                self.response, self.text_stream = response, iter(words)
+                self.response, self.words = response, words
+
+            def __iter__(self):
+                return iter([SimpleNamespace(type='text', text=w) for w in self.words])
 
             def __enter__(self):
                 return self

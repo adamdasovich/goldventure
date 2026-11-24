@@ -382,3 +382,54 @@ class ArchiveSweepTests(SimpleTestCase):
         self.assertEqual(len(items), 3)
         self.assertIn(f'{KNOWN}/page2', calls)
         self.assertNotIn(f'{SITE}/news/all', calls)
+
+
+class ArchiveGapsTests(SimpleTestCase):
+    """What the walk of 2026-11-23 left out, closed the same evening: a
+    first scrape with no known address, a listing the WordPress API had
+    already read, an older page that failed to load once."""
+
+    sweep = ArchiveSweepTests.sweep
+
+    def test_a_first_history_scrape_follows_the_listing_it_finds(self):
+        pages = {f'{SITE}/news': listing_page((5, 20, 41), (('/news/page2', '2'),)),
+                 f'{SITE}/news/page2': listing_page((100, 200, 300))}
+        calls, items = self.sweep(pages, thorough=True)
+        self.assertIn(f'{SITE}/news/page2', calls)
+        self.assertEqual(len(items), 6)
+
+    def test_a_listing_the_api_had_already_read_is_still_followed(self):
+        from core.tests_crawler_cached_address import _posts, _wordpress_session
+        pages = {KNOWN: listing_page((5, 20, 41), (('/media/page2', '2'),)),
+                 f'{KNOWN}/page2': listing_page((100, 200, 300))}
+        crawler = FakeCrawler(lambda url, n: pages.get(url.rstrip('/'), failed(404)))
+        with mock.patch.object(wc, 'AsyncWebCrawler', lambda config=None: crawler), \
+                mock.patch.object(wc.aiohttp, 'ClientSession', _wordpress_session(_posts((5, 20, 41)))), \
+                mock.patch.object(wc, 'is_safe_url', return_value=True), \
+                mock.patch.object(wc, '_news_browser_config', return_value=None):
+            items, _successful = asyncio.run(wc.crawl_html_news_pages(SITE, months=48, cached_news_url=KNOWN))
+        self.assertIn(f'{KNOWN}/page2', [c.rstrip('/') for c in crawler.calls])
+        self.assertEqual(len(items), 6)
+
+    def test_an_older_page_that_fails_once_is_asked_again(self):
+        asked = {'page2': 0}
+
+        def answer(url, n):
+            url = url.rstrip('/')
+            if url == f'{KNOWN}/page2':
+                asked['page2'] += 1
+                return failed(503) if asked['page2'] == 1 else listing_page((100, 200, 300))
+            if url == KNOWN:
+                return listing_page((5, 20, 41), (('/media/page2', '2'),))
+            return failed(404)
+
+        calls, items = self.sweep(answer, custom_news_url=KNOWN)
+        self.assertEqual(asked['page2'], 2)
+        self.assertEqual(len(items), 6)
+
+    def test_a_page_that_fails_twice_is_not_asked_a_third_time(self):
+        pages = {KNOWN: listing_page((5, 20, 41), (('/media/page2', '2'),)),
+                 f'{KNOWN}/page2': failed(503)}
+        calls, items = self.sweep(pages, custom_news_url=KNOWN)
+        self.assertEqual(calls.count(f'{KNOWN}/page2'), 2)
+        self.assertEqual(len(items), 3)

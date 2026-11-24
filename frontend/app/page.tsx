@@ -100,10 +100,21 @@ async function fetchLatestAnswer(): Promise<{
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
-      results?: { slug: string; title: string }[];
+      results?: { slug: string; title: string; published_at?: string | null }[];
     };
-    const first = data.results?.[0];
-    return first ? { slug: first.slug, title: first.title } : null;
+    // The newest published, not the list's first row: the list is in the
+    // order the questions were asked, so an answer published today to an
+    // older question never showed here (code review of 2026-11-23).
+    const latest = (data.results ?? []).reduce<{
+      slug: string;
+      title: string;
+      published_at?: string | null;
+    } | null>(
+      (best, r) =>
+        !best || (r.published_at ?? "") > (best.published_at ?? "") ? r : best,
+      null,
+    );
+    return latest ? { slug: latest.slug, title: latest.title } : null;
   } catch {
     return null;
   }

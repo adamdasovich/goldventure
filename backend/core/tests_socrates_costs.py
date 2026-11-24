@@ -192,8 +192,8 @@ class ClientWiringTests(TestCase):
         class _Stream:
             current_message_snapshot = SimpleNamespace(usage=usage(fresh=5000, out=40))
 
-            def __init__(self):
-                self.text_stream = iter(['Gold ', 'Corp ', 'closed it.'])
+            def __iter__(self):
+                return iter([SimpleNamespace(type='text', text=w) for w in ('Gold ', 'Corp ', 'closed it.')])
 
             def __enter__(self):
                 return self

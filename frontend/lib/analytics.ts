@@ -82,6 +82,8 @@ export type SocratesEvent =
   | "answer_click"
   /* A reader switched "Allow the editor to publish this dialogue" (`on`). */
   | "publish_consent"
+  /* An owner took their dialogue's public page down from the menu. */
+  | "public_page_taken_down"
   | "fart";
 
 export function trackSocrates(

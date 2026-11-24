@@ -236,7 +236,7 @@ def admin_count_holds(company, today) -> bool:
 
 def _empty_report(apply: bool) -> Dict:
     return {'checked': 0, 'unchanged': 0, 'updated': 0, 'filled': 0, 'flagged': 0, 'held': 0,
-            'mismatch': [], 'no_data': [], 'errors': [], 'changes': [], 'filing_disagrees': [],
+            'mismatch': [], 'no_data': [], 'errors': [], 'changes': [], 'filing_disagrees': [], 'price_jumps': [],
             'applied': apply, 'stopped': '', 'locked': False}
 
 
@@ -270,6 +270,13 @@ def refresh_share_counts(company_ids: Optional[List[int]] = None, apply: bool = 
             report['filing_disagrees'] = filing_disagreements(listed_companies(company_ids))
             for d in report['filing_disagrees']:
                 log(f"  {d['ticker']:6} filing says {d['filing']:,} vs {d['ours']:,} on file ({d['ratio']:.2f}x)")
+            # Closes that stepped 5x in a day: a consolidation nobody
+            # restated, found until 2026-11-23 only by reading the answers
+            # that quoted the move (core/price_jumps.py).
+            from .price_jumps import format_jump, unrestated_jumps
+            report['price_jumps'] = unrestated_jumps(listed_companies(company_ids))
+            for j in report['price_jumps']:
+                log("  jump: " + format_jump(j))
         except SoftTimeLimitExceeded:
             report['stopped'] = ("time limit reached during the filings cross-check; the refresh itself "
                                  f"completed ({report['checked']} companies)")
@@ -390,6 +397,13 @@ def format_report(report: Dict) -> str:
                      "or the count moved since the filing):")
         for d in filings:
             lines.append("  " + format_disagreement(d))
+    jumps = report.get('price_jumps') or []
+    if jumps:
+        from .price_jumps import format_jump
+        lines.append("\nCloses that moved 5x or more in a day, last 400 days (a consolidation not restated, "
+                     "or a bad print; restate with manage.py adjust_price_history, or accept on /admin/indexes):")
+        for j in jumps:
+            lines.append("  " + format_jump(j))
     if report['no_data']:
         lines.append("\nNo count from any source: " + ", ".join(report['no_data']))
     if report['errors']:
@@ -409,11 +423,12 @@ def refresh_share_counts_task(self, company_ids=None, dry_run=False):
     logger.info(text)
     emailed = False
     noteworthy = (report['changes'] or report['mismatch'] or report['errors'] or report['stopped']
-                  or report['filing_disagrees'])
+                  or report['filing_disagrees'] or report['price_jumps'])
     if not dry_run and not report['locked'] and noteworthy:
         emailed = _email_admin(
             f"Share counts: {report['updated'] + report['filled']} updated, {report['flagged']} flagged, "
-            f"{len(report['mismatch'])} mismatches, {len(report['filing_disagrees'])} filings disagree", text)
+            f"{len(report['mismatch'])} mismatches, {len(report['filing_disagrees'])} filings disagree, "
+            f"{len(report['price_jumps'])} 5x price steps", text)
     return {'checked': report['checked'], 'updated': report['updated'], 'filled': report['filled'],
             'flagged': report['flagged'], 'held': report['held'], 'mismatch': len(report['mismatch']),
             'no_data': len(report['no_data']), 'errors': len(report['errors']), 'emailed': emailed,

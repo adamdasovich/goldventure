@@ -20,13 +20,19 @@ class _Stream:
     """A stand-in for client.messages.stream(): yields `words`, then either
     hands back `response` or raises `fail` part-way."""
 
-    def __init__(self, response=None, words=(), fail=None, snapshot=None):
+    def __init__(self, response=None, words=(), fail=None, snapshot=None, thinking=0):
         self.response, self.words, self.fail = response, list(words), fail
+        self.thinking = thinking
         self.current_message_snapshot = SimpleNamespace(usage=snapshot) if snapshot else None
-        self.text_stream = self._text()
 
-    def _text(self):
-        yield from self.words
+    def __iter__(self):
+        """The SDK stream's events: `thinking` summary deltas first, then a
+        text event per word (the loop reads the stream's events since
+        2026-11-23, for the keep-alive)."""
+        for _ in range(self.thinking):
+            yield SimpleNamespace(type='thinking', thinking='Weighing the holes.')
+        for w in self.words:
+            yield SimpleNamespace(type='text', text=w)
         if self.fail:
             raise self.fail
 

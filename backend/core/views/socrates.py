@@ -10,7 +10,7 @@ an answer (``persist_turns``) and everything around the conversation.
 import hashlib
 import logging
 import re
-from datetime import date, timedelta
+from datetime import timedelta
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.core.cache import cache
@@ -120,7 +120,10 @@ def persist_turns(user, options: dict, company, question: str, answer: str,
                 dialogue = SocratesDialogue.objects.create(
                     user=user, company=company, title=_title_from(question),
                 )
-            elif company is not None and dialogue.company_id is None:
+            elif company is not None and dialogue.company_id is None and not dialogue.is_public:
+                # Not on a public dialogue: its company is the page's chip and
+                # the answers list's filter, and a question asked about
+                # another company afterwards set it (review of 2026-11-23).
                 dialogue.company = company
             SocratesTurn.objects.create(
                 dialogue=dialogue, role='user', content=question,
@@ -187,11 +190,10 @@ def _recurring_refusal(user, d):
     get_user_model().objects.select_for_update().filter(pk=user.pk).first()
     if not d.turns.filter(role='user').exists():
         return "Ask a question in this dialogue first."
-    # A published dialogue is a reviewed public page: a weekly re-ask would
-    # append unreviewed answers to it.
-    if d.is_public:
-        return "A published answer can't be asked again weekly. Start a new dialogue with the question."
-    others = (SocratesDialogue.objects.filter(user=user, recurring_weekly=True)
+    # A published dialogue may be re-asked (since 2026-11-23): the public
+    # page shows the turns up to `published_at` only, so a re-ask's answers
+    # stay off it until the editor reads them and publishes again.
+    others =(SocratesDialogue.objects.filter(user=user, recurring_weekly=True)
               .exclude(pk=d.pk).count())
     if others >= MAX_RECURRING_PER_USER:
         return RECURRING_LIMIT_MESSAGE
@@ -257,6 +259,12 @@ def socrates_dialogue_detail(request, dialogue_id):
     ``publish_consent`` ("Allow the editor to publish this dialogue"):
     switching it off also takes down a page the editor published on the
     strength of it (the returned row then has ``is_public`` false).
+
+    ``is_public: false`` ("Take down the public page") takes the dialogue's
+    public page down, whoever published it; ``true`` is a 400, publishing is
+    the editor's. Until 2026-11-23 an owner had no way to take down a page
+    they had published themselves from the old menu item (review of that
+    day). Renaming a public dialogue leaves the page's heading as it was.
     """
     d = (SocratesDialogue.objects.select_related('company')
          .filter(pk=dialogue_id, user=request.user).first())
@@ -264,16 +272,31 @@ def socrates_dialogue_detail(request, dialogue_id):
         return Response({'error': 'Dialogue not found'}, status=status.HTTP_404_NOT_FOUND)
 
     if request.method == 'DELETE':
-        was_public = d.is_public
-        d.delete()
+        # Read under the lock the editor's publish takes: tested on `d`, read
+        # before a publish that was committing, the page's list entry stayed
+        # cached for five minutes after the delete (review of d8b6447c).
+        with transaction.atomic():
+            was_public = (SocratesDialogue.objects.select_for_update()
+                          .filter(pk=d.pk).values_list('is_public', flat=True).first())
+            d.delete()
         cache.delete('socrates:agora')
         if was_public:
-            cache.delete('socrates:public_list')
+            publishing.clear_public_cache()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     if request.method == 'PATCH':
+        if 'is_public' in request.data and _as_bool(request.data.get('is_public')):
+            return Response({'error': 'Only the editor publishes a dialogue.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        take_down = 'is_public' in request.data
         fields = []
         if 'title' in request.data:
+            if d.is_public and not d.public_title:
+                # A page published before its heading was fixed at
+                # publication takes the title it has now, so the rename
+                # stays on the owner's side (publishing.publish).
+                d.public_title = publishing.clean_public_title(d.title)
+                fields.append('public_title')
             d.title = _title_from(str(request.data.get('title') or ''))
             fields.append('title')
         if 'listed_in_agora' in request.data:
@@ -289,7 +312,7 @@ def socrates_dialogue_detail(request, dialogue_id):
         with transaction.atomic():
             recurring = (_as_bool(request.data.get('recurring_weekly'))
                          if 'recurring_weekly' in request.data else None)
-            if recurring or consent_off:
+            if recurring or consent_off or take_down:
                 # The row as it is now, locked: `d` was read before the
                 # transaction. A publish landing in between switches the
                 # re-ask off, which must not be overwritten, and is what
@@ -314,6 +337,8 @@ def socrates_dialogue_detail(request, dialogue_id):
                 d.save(update_fields=fields + ['updated_at'])
             if consent_off:
                 publishing.withdraw_on_consent_off(d)
+            if take_down and d.is_public:
+                publishing.unpublish(d)
         if fields:
             cache.delete('socrates:agora')
 
@@ -386,6 +411,14 @@ def socrates_agora(request):
     return Response({'results': rows})
 
 
+def _public_updated_at(d) -> str:
+    """When the public page last changed: its publication. The dialogue's
+    own ``updated_at`` moves with every turn its owner adds, none of which
+    is on the page, and the sitemap gave it as each answer's lastmod (review
+    of 2026-11-23)."""
+    return (d.published_at or d.updated_at).isoformat()
+
+
 def _public_qs():
     return (SocratesDialogue.objects.filter(is_public=True)
             .exclude(public_slug='')
@@ -410,7 +443,7 @@ def socrates_public_list(request):
             'company': _company_brief(d.company),
             'asked_at': d.created_at.isoformat(),
             'published_at': d.published_at.isoformat() if d.published_at else None,
-            'updated_at': d.updated_at.isoformat(),
+            'updated_at': _public_updated_at(d),
         } for d in _public_qs().order_by('-created_at')[:PUBLIC_LIST_LIMIT]]
         cache.set(publishing.PUBLIC_LIST_CACHE_KEY, rows, 300)
     company = request.query_params.get('company')
@@ -435,7 +468,7 @@ def socrates_public_detail(request, slug):
         'company': _company_brief(d.company),
         'asked_at': d.created_at.isoformat(),
         'published_at': d.published_at.isoformat() if d.published_at else None,
-        'updated_at': d.updated_at.isoformat(),
+        'updated_at': _public_updated_at(d),
         'turns': [_turn_row(t) for t in turns],
     })
 

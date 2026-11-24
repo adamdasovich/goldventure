@@ -312,16 +312,38 @@ class DailyChainTests(TestCase):
         self.assertAlmostEqual(float(v2.level), 1000.0, places=3)     # the divisor took it
         self.assertEqual(ic.verify(v2.index), [])
 
-    def test_a_frozen_spell_is_still_released_by_a_restatement_that_predates_it(self):
-        """A freeze carried into a new spell is in old-share terms whatever
-        the count says: the restatement goes through as before."""
-        d2, _marker = self._restated_before_the_spell('A', 10)
+    def test_a_frozen_spell_is_released_on_the_count_it_has(self):
+        """A freeze carried into a new spell is in old-share terms, but its
+        count is the exchange's, read after the consolidation: only the price
+        is to switch. The spell is released with its count unchanged; until
+        2026-11-23 the count was divided too (50M to 5M while the company
+        holds 50M) and the name sat at a tenth of its weight until the next
+        review (code review of that day)."""
+        d2, marker = self._restated_before_the_spell('A', 10)
         row = IndexConstituent.objects.get(index__code='jmi', company=self.companies['A'])
         row.held_price = Decimal('1.00')
         row.held_since = BASE
         row.save(update_fields=['held_price', 'held_since'])
         changed = ic.apply_split_adjustments(row.index, [row], d2)
-        self.assertEqual(changed[0]['shares_after'], 5_000_000)
+        self.assertEqual((changed[0]['shares_before'], changed[0]['shares_after']), (50_000_000, 50_000_000))
+        row.refresh_from_db()
+        self.assertEqual(row.shares, 50_000_000)
+        self.assertEqual(row.split_markers, [marker])
+        self.assertFalse(IndexEvent.objects.filter(kind='share_change').exists())
+
+    def test_a_frozen_spell_on_a_new_count_is_released_in_a_run(self):
+        d2, marker = self._restated_before_the_spell('A', 10)
+        for row in IndexConstituent.objects.filter(company=self.companies['A'], effective_to__isnull=True):
+            row.held_price = Decimal('1.00')
+            row.held_since = BASE
+            row.save(update_fields=['held_price', 'held_since'])
+        v2 = ic.run_day(d2)['jmi']
+        row = IndexConstituent.objects.get(index__code='jmi', company=self.companies['A'])
+        self.assertEqual(row.shares, 50_000_000)
+        self.assertIsNone(row.held_price)
+        self.assertEqual(row.split_markers, [marker])
+        self.assertAlmostEqual(float(v2.level), 1000.0, places=3)
+        self.assertEqual(ic.verify(v2.index), [])
 
     def test_a_company_count_read_before_the_consolidation_says_nothing(self):
         """The same dates, but the company's count was last read on or
@@ -408,7 +430,7 @@ class DailyChainTests(TestCase):
         # 10:1 through d2, applied on d3.
         StockPrice.objects.filter(company=a, date__lte=d2).update(
             close_price=Decimal('10.00'), source=f'Stockwatch (split-adj 10:1 to {d2.isoformat()})')
-        v3 = ic.run_day(d3)['jmi']
+        ic.run_day(d3)
         row = IndexConstituent.objects.get(index__code='jmi', company=a)
         self.assertEqual(row.shares, 5_000_000)
         self.assertEqual(row.split_markers, [f'split-adj 10:1 to {d2.isoformat()}'])

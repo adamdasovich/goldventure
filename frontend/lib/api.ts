@@ -868,6 +868,9 @@ export const socratesAPI = {
       publish_consent?: boolean;
       /** "Ask this every Saturday" (answered into the Saturday email). */
       recurring_weekly?: boolean;
+      /** false takes the dialogue's public page down; only the editor
+       *  publishes (true is a 400). */
+      is_public?: false;
     },
   ) =>
     apiFetch<SocratesDialogueDetail>(`/socrates/dialogues/${id}/`, {

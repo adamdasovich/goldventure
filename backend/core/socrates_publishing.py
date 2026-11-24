@@ -28,8 +28,16 @@ The rules:
   (``created_at <= published_at``). The owner can go on asking in the same
   dialogue; what they add is not public until the editor publishes again.
 - An owner who withdraws consent takes down a page someone else published.
-  A page its own owner published (the superuser's own dialogue) is theirs
-  to unpublish.
+  An owner can also take down any public page of their own dialogue from
+  the dialogue menu (``is_public: false`` on their PATCH); only the editor
+  puts one up.
+- The page's heading is ``public_title``, filled at every publish (from the
+  dialogue's title when the editor typed none), so the owner renaming their
+  dialogue afterwards does not rename the public page. Its company is left
+  alone once it is public.
+- Publishing touches neither ``updated_at`` (the owner's list is ordered by
+  it) nor the Saturday re-ask: a re-ask's new turns stay off the page like
+  any other turn added after publication.
 - ``screen()`` is advice to the editor, read off the stored turns with no
   model call. Only the refusals above block.
 """
@@ -153,12 +161,24 @@ def refusal(d, user, turns: Optional[Iterable] = None,
 
 def publish(d, user, public_title=None) -> None:
     """Publish (or publish again, which takes in the turns added since).
-    The caller has checked ``refusal``."""
+    The caller has checked ``refusal``.
+
+    Not ``updated_at``: the owner's dialogue list is ordered by it, and the
+    editor's publishing is not the owner's activity (review of 2026-11-23,
+    as the queue's PATCH already did). Not ``recurring_weekly`` either: until
+    2026-11-23 a publish switched the reader's Saturday re-ask off without a
+    word; the re-ask's turns are added after ``published_at`` and so never
+    reach the page, as any later turn does not."""
     fields = ['public_slug', 'is_public', 'published_at', 'published_by',
-              'recurring_weekly', 'publish_passed_at', 'updated_at']
+              'publish_passed_at', 'public_title']
     if public_title is not None:
         d.public_title = clean_public_title(public_title)
-        fields.append('public_title')
+    if not d.public_title:
+        # The heading is fixed at publication: with public_title blank the
+        # page took the dialogue's title, which its owner can rename at any
+        # time, so a reader could retitle a page the editor had published
+        # (review of 2026-11-23).
+        d.public_title = clean_public_title(d.title)
     if not d.public_slug:
         # From the heading as it stands at the first publish; a later change
         # of heading keeps the address.
@@ -167,9 +187,6 @@ def publish(d, user, public_title=None) -> None:
     d.is_public = True
     d.published_at = timezone.now()
     d.published_by = user
-    # A published dialogue is a reviewed page: the weekly re-ask stops
-    # (views.socrates._recurring_refusal).
-    d.recurring_weekly = False
     d.publish_passed_at = None
     d.save(update_fields=fields)
     clear_public_cache()
@@ -177,7 +194,7 @@ def publish(d, user, public_title=None) -> None:
 
 def unpublish(d) -> None:
     d.is_public = False
-    d.save(update_fields=['is_public', 'updated_at'])
+    d.save(update_fields=['is_public'])
     clear_public_cache()
 
 

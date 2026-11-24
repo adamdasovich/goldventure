@@ -24,6 +24,9 @@ def company_backfill(request, company_id):
          Body: {"steps": [...]} for a subset (names in
          core.tasks_onboarding.STEPS); {"ticker_symbol", "exchange"} to set
          the listing first, for a company the scraper found no ticker for.
+         409 while a run is waiting or running (tasks_onboarding.busy):
+         until 2026-11-23 only the button stopped a second run, so a second
+         tab or a direct call queued another.
     """
 
     from django.db.models import Count
@@ -33,7 +36,7 @@ def company_backfill(request, company_id):
         NewsReportFlag, Project, StockPrice,
     )
     from core.tasks_onboarding import (
-        STEPS, backfill_company_task, clear_queued, mark_queued, report_for,
+        STEPS, backfill_company_task, busy, clear_queued, mark_queued, report_for,
     )
 
     try:
@@ -41,7 +44,16 @@ def company_backfill(request, company_id):
     except Company.DoesNotExist:
         return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
 
+    def already(state):
+        return Response({
+            'error': f'A backfill for {company.name} is already {state}; '
+                     'the checklist updates when it finishes.',
+            'report': report_for(company.id),
+        }, status=status.HTTP_409_CONFLICT)
+
     queued = None
+    if request.method == 'POST' and busy(company.id):
+        return already(busy(company.id) or 'waiting')
     if request.method == 'POST':
         ticker = (request.data.get('ticker_symbol') or '').strip().upper()
         exchange = (request.data.get('exchange') or '').strip().lower()
@@ -85,14 +97,16 @@ def company_backfill(request, company_id):
                 return Response({'error': f'unknown steps {unknown}'}, status=status.HTTP_400_BAD_REQUEST)
         # Marked before the enqueue, so a worker that starts at once writes
         # its 'running' report over the mark and not the other way round.
-        marked = mark_queued(company.id)
+        # The mark is taken atomically: a second request that got past the
+        # check above at the same moment loses here.
+        if not mark_queued(company.id):
+            return already(busy(company.id) or 'waiting')
         try:
             task = backfill_company_task.apply_async(kwargs={
                 'company_id': company.id, 'steps': steps, 'wait_for_news': False,
             })
         except Exception:
-            if marked:
-                clear_queued(company.id)
+            clear_queued(company.id)
             raise
         queued = task.id
         logger.info(f"[BACKFILL] {request.user.username} queued {task.id} for company {company.id}"

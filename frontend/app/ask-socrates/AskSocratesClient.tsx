@@ -65,8 +65,8 @@ export default function AskSocratesClient() {
   /* The server's refusal of "Ask this every Saturday" (the three-question
      limit), shown under the item until the menu is next opened. */
   const [recurringError, setRecurringError] = useState<string | null>(null);
-  // The consent switch's request is in flight.
-  const [consentBusy, setConsentBusy] = useState(false);
+  // One of the menu's switches is saving; the others wait for it.
+  const [menuBusy, setMenuBusy] = useState(false);
 
   const {
     setInput,
@@ -181,14 +181,29 @@ export default function AskSocratesClient() {
     };
   }, [isSignedIn, dialoguesVersion]);
 
+  /* The cached render of a page the server has just taken down. Only drops
+     it sooner: when the Server Action fails (a page left open across a
+     deploy calls an action id the new build does not know), the ISR window
+     takes the render down instead, and the change on the server stands. */
+  const dropPublicRender = useCallback(async (slug: string | null) => {
+    if (!slug) return;
+    try {
+      await revalidatePublicAnswer(slug);
+    } catch {
+      /* see above */
+    }
+  }, []);
+
   const removeDialogue = useCallback(
     async (id: number) => {
       const row = rows.find((r) => r.id === id);
       await deleteDialogue(id);
       setRows((prev) => prev.filter((r) => r.id !== id));
-      if (row?.is_public) await revalidatePublicAnswer(row.public_slug);
+      // After the delete: until 2026-11-23 this awaited the action bare, so
+      // after a deploy it rejected with the row already gone.
+      if (row?.is_public) await dropPublicRender(row.public_slug);
     },
-    [rows, deleteDialogue],
+    [rows, deleteDialogue, dropPublicRender],
   );
 
   const openDialogue = useCallback(
@@ -210,14 +225,37 @@ export default function AskSocratesClient() {
     composerRef.current?.focus();
   }, [reset]);
 
+  /* A change to the open dialogue's brief, applied only while that dialogue
+     is still the one open: a save that answers after the reader opened
+     another must not write into it. Until 2026-11-23 the Agora and Saturday
+     switches undid a failed save by restoring the whole brief captured at the
+     click, which could put the previous dialogue back. */
+  const patchMeta = useCallback(
+    (
+      id: number,
+      fields: {
+        listed_in_agora?: boolean;
+        recurring_weekly?: boolean;
+        publish_consent?: boolean;
+        is_public?: boolean;
+        public_slug?: string | null;
+      },
+    ) => setDialogueMeta((m) => (m && m.id === id ? { ...m, ...fields } : m)),
+    [setDialogueMeta],
+  );
+
   const toggleAgora = async () => {
-    if (!dialogueId || !dialogueMeta) return;
+    if (!dialogueId || !dialogueMeta || menuBusy) return;
+    const id = dialogueId;
     const next = !dialogueMeta.listed_in_agora;
-    setDialogueMeta({ ...dialogueMeta, listed_in_agora: next });
+    setMenuBusy(true);
+    patchMeta(id, { listed_in_agora: next });
     try {
-      await socratesAPI.updateDialogue(dialogueId, { listed_in_agora: next });
+      await socratesAPI.updateDialogue(id, { listed_in_agora: next });
     } catch {
-      setDialogueMeta({ ...dialogueMeta, listed_in_agora: !next });
+      patchMeta(id, { listed_in_agora: !next });
+    } finally {
+      setMenuBusy(false);
     }
   };
 
@@ -229,24 +267,26 @@ export default function AskSocratesClient() {
     false;
 
   const toggleRecurring = async () => {
-    if (!dialogueId || !dialogueMeta) return;
+    if (!dialogueId || !dialogueMeta || menuBusy) return;
+    const id = dialogueId;
     const next = !recurringOn;
     setRecurringError(null);
-    setDialogueMeta({ ...dialogueMeta, recurring_weekly: next });
+    setMenuBusy(true);
+    patchMeta(id, { recurring_weekly: next });
     try {
-      await socratesAPI.updateDialogue(dialogueId, { recurring_weekly: next });
+      await socratesAPI.updateDialogue(id, { recurring_weekly: next });
       setRows((prev) =>
-        prev.map((r) =>
-          r.id === dialogueId ? { ...r, recurring_weekly: next } : r,
-        ),
+        prev.map((r) => (r.id === id ? { ...r, recurring_weekly: next } : r)),
       );
     } catch (e) {
-      setDialogueMeta({ ...dialogueMeta, recurring_weekly: !next });
+      patchMeta(id, { recurring_weekly: !next });
       setRecurringError(
         e instanceof ApiError && e.status === 400
           ? e.message
           : "Could not change it. Try again.",
       );
+    } finally {
+      setMenuBusy(false);
     }
   };
 
@@ -266,25 +306,20 @@ export default function AskSocratesClient() {
      withdrawn page's link restored. Updates apply to the dialogue still
      open, and a second click waits for the first. */
   const toggleConsent = async () => {
-    if (!dialogueId || !dialogueMeta || consentBusy) return;
+    if (!dialogueId || !dialogueMeta || menuBusy) return;
     const id = dialogueId;
     const next = !consentOn;
-    const patch = (fields: {
-      publish_consent?: boolean;
-      is_public?: boolean;
-      public_slug?: string | null;
-    }) => setDialogueMeta((m) => (m && m.id === id ? { ...m, ...fields } : m));
-    setConsentBusy(true);
-    patch({ publish_consent: next });
+    setMenuBusy(true);
+    patchMeta(id, { publish_consent: next });
     let d: Awaited<ReturnType<typeof socratesAPI.updateDialogue>>;
     try {
       d = await socratesAPI.updateDialogue(id, { publish_consent: next });
     } catch {
-      patch({ publish_consent: !next });
-      setConsentBusy(false);
+      patchMeta(id, { publish_consent: !next });
+      setMenuBusy(false);
       return;
     }
-    patch({
+    patchMeta(id, {
       publish_consent: d.publish_consent ?? next,
       is_public: d.is_public,
       public_slug: d.public_slug,
@@ -297,16 +332,31 @@ export default function AskSocratesClient() {
       ),
     );
     trackSocrates("publish_consent", { on: next ? 1 : 0 });
-    setConsentBusy(false);
-    // The page came down on the server; this only drops its cached render
-    // sooner. When it fails, the ISR window takes the render down instead.
-    if (!next && !d.is_public && d.public_slug) {
-      try {
-        await revalidatePublicAnswer(d.public_slug);
-      } catch {
-        /* see above */
-      }
+    setMenuBusy(false);
+    if (!next && !d.is_public) await dropPublicRender(d.public_slug);
+  };
+
+  /* "Take down the public page": the owner's, whoever published it. Until
+     2026-11-23 a page its owner had published from the old menu item could
+     not be taken down by them at all. */
+  const takeDownPage = async () => {
+    if (!dialogueId || !dialogueMeta?.is_public || menuBusy) return;
+    const id = dialogueId;
+    setMenuBusy(true);
+    let d: Awaited<ReturnType<typeof socratesAPI.updateDialogue>>;
+    try {
+      d = await socratesAPI.updateDialogue(id, { is_public: false });
+    } catch {
+      setMenuBusy(false);
+      return;
     }
+    patchMeta(id, { is_public: d.is_public, public_slug: d.public_slug });
+    setRows((prev) =>
+      prev.map((r) => (r.id === id ? { ...r, is_public: d.is_public } : r)),
+    );
+    trackSocrates("public_page_taken_down", {});
+    setMenuBusy(false);
+    if (!d.is_public) await dropPublicRender(d.public_slug);
   };
 
   const receipt = receiptLine(lastAssistant?.toolsCalled);
@@ -389,8 +439,9 @@ export default function AskSocratesClient() {
                       type="button"
                       role="menuitemcheckbox"
                       aria-checked={dialogueMeta?.listed_in_agora ?? true}
+                      disabled={menuBusy}
                       onClick={toggleAgora}
-                      className="block w-full px-4 py-2.5 text-left text-sm text-slate-200 hover:bg-slate-800"
+                      className="block w-full px-4 py-2.5 text-left text-sm text-slate-200 hover:bg-slate-800 disabled:cursor-wait disabled:opacity-60"
                     >
                       {dialogueMeta?.listed_in_agora === false
                         ? "Let my questions appear in the Agora"
@@ -403,8 +454,9 @@ export default function AskSocratesClient() {
                       type="button"
                       role="menuitemcheckbox"
                       aria-checked={recurringOn}
+                      disabled={menuBusy}
                       onClick={toggleRecurring}
-                      className="block w-full border-t border-slate-800 px-4 py-2.5 text-left text-sm text-slate-200 hover:bg-slate-800"
+                      className="block w-full border-t border-slate-800 px-4 py-2.5 text-left text-sm text-slate-200 hover:bg-slate-800 disabled:cursor-wait disabled:opacity-60"
                     >
                       <span className="flex items-center justify-between gap-2">
                         Ask this every Saturday
@@ -436,7 +488,7 @@ export default function AskSocratesClient() {
                         type="button"
                         role="menuitemcheckbox"
                         aria-checked={consentOn}
-                        disabled={consentBusy}
+                        disabled={menuBusy}
                         onClick={toggleConsent}
                         className="block w-full border-t border-slate-800 px-4 py-2.5 text-left text-sm text-slate-200 hover:bg-slate-800 disabled:cursor-wait disabled:opacity-60"
                       >
@@ -469,6 +521,21 @@ export default function AskSocratesClient() {
                         <Globe className="h-4 w-4 text-gold-400" />
                         View the public page
                       </Link>
+                    )}
+                    {dialogueMeta?.is_public && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={menuBusy}
+                        onClick={takeDownPage}
+                        className="block w-full border-t border-slate-800 px-4 py-2.5 text-left text-sm text-slate-200 hover:bg-slate-800 disabled:cursor-wait disabled:opacity-60"
+                      >
+                        Take down the public page
+                        <span className="block text-xs text-slate-500">
+                          The dialogue stays here. Only the editor can put a
+                          page back up.
+                        </span>
+                      </button>
                     )}
                   </div>
                 )}

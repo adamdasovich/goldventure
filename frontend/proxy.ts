@@ -16,11 +16,13 @@ export const config = {
     "/companies/:id",
     "/companies/:id/news",
     "/companies/:id/projects/:projectId",
+    "/companies/:id/events/:eventId",
   ],
 };
 
 const COMPANY_PATH = /^\/companies\/([^/]+)(\/news)?\/?$/;
 const PROJECT_PATH = /^\/companies\/([^/]+)\/projects\/([^/]+)\/?$/;
+const EVENT_PATH = /^\/companies\/(\d+)(?:-[^/]*)?\/events\/[^/]+\/?$/;
 const NUMERIC_ONLY = /^\d+$/;
 const ID_WITH_SLUG = /^(\d+)-(.+)$/;
 // The page handler (lib/companyUrl.ts parseCompanyIdParam) reads the leading
@@ -283,6 +285,19 @@ export async function proxy(request: NextRequest) {
   const projectMatch = PROJECT_PATH.exec(request.nextUrl.pathname);
   if (projectMatch)
     return projectProxy(request, projectMatch[1], projectMatch[2]);
+
+  // An event page of a thin profile takes the profile's noindex. It has no
+  // robots of its own and its canonical is the profile; it inherited the
+  // layout's meta tag until that rule moved here on 2026-11-19, and then
+  // had none. Served as it is otherwise: the page decides its own 404s.
+  const eventMatch = EVENT_PATH.exec(request.nextUrl.pathname);
+  if (eventMatch) {
+    const result = await lookupCanonicalSlug(eventMatch[1]);
+    const response = NextResponse.next();
+    if (result.status === "found" && result.thinProfile)
+      response.headers.set("X-Robots-Tag", "noindex, follow");
+    return response;
+  }
 
   const match = COMPANY_PATH.exec(request.nextUrl.pathname);
   if (!match) return NextResponse.next();

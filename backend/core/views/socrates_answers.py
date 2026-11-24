@@ -9,7 +9,7 @@ no way to offer theirs. The answers page stayed empty for six weeks.
     GET   admin/socrates-answers/?tab=review|published|passed
     GET   admin/socrates-answers/<id>/           the transcript, to read first
     PATCH admin/socrates-answers/<id>/           {public_title?, passed?}
-    POST  admin/socrates-answers/<id>/publish/   {publish, public_title?, seen_turn_id?}
+    POST  admin/socrates-answers/<id>/publish/   {publish, seen_turn_id, public_title?}
 
 What the editor sees here is what the editor may publish: their own
 dialogues, and readers' dialogues whose owner switched consent on. A reader's
@@ -27,7 +27,7 @@ to anyone but a superuser.
 import re
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Case, Exists, IntegerField, OuterRef, Q, Value, When
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -124,15 +124,19 @@ def socrates_answers_queue(request):
     tab = request.query_params.get('tab') or 'review'
     if tab not in TABS:
         tab = 'review'
-    order = '-published_at' if tab == 'published' else '-created_at'
-    dialogues = list(_tab_qs(user, tab).select_related('company')
-                     .prefetch_related('turns').order_by(order)[:QUEUE_LIMIT])
+    qs = _tab_qs(user, tab).select_related('company').prefetch_related('turns')
+    if tab == 'published':
+        qs = qs.order_by('-published_at')
+    else:
+        # What readers offered first: it is why the queue exists. Ordered in
+        # the query, before the limit: sorted after it, a reader's offer
+        # older than the editor's 300 newest dialogues was never listed
+        # (review of 2026-11-23).
+        qs = qs.annotate(own=Case(When(user=user, then=Value(1)), default=Value(0),
+                                  output_field=IntegerField())).order_by('own', '-created_at')
+    dialogues = list(qs[:QUEUE_LIMIT])
     published_keys = _published_keys()
     rows = [_row(d, user, list(d.turns.all()), published_keys) for d in dialogues]
-    if tab == 'review':
-        # What readers offered first: it is why the queue exists, and the
-        # editor's own dialogues can also be published from their page.
-        rows.sort(key=lambda r: r['own'])
 
     readers = SocratesDialogue.objects.exclude(user=user).filter(_answered())
     return Response({
@@ -182,6 +186,10 @@ def socrates_answers_detail(request, dialogue_id):
         fields = []
         if 'public_title' in request.data:
             d.public_title = publishing.clean_public_title(request.data.get('public_title'))
+            if not d.public_title and d.is_public:
+                # A public page keeps a heading of its own: blank, it would
+                # follow the title its owner can rename (publishing.publish).
+                d.public_title = publishing.clean_public_title(d.title)
             fields.append('public_title')
         if 'passed' in request.data:
             d.publish_passed_at = timezone.now() if _as_bool(request.data.get('passed')) else None
@@ -198,30 +206,35 @@ def socrates_answers_detail(request, dialogue_id):
 @api_view(['POST'])
 @permission_classes([IsSuperUser])
 def socrates_answers_publish(request, dialogue_id):
-    """{publish: true|false, public_title?, seen_turn_id?}. Publishing an
+    """{publish: true|false, seen_turn_id, public_title?}. Publishing an
     already public dialogue again takes in the turns its owner has added
     since. ``seen_turn_id`` is the newest turn the editor was shown (the
     row's or the transcript's ``last_turn_id``): a turn added after it is a
     409, so the page never freezes in an exchange the editor did not read.
+    It is required to publish (since 2026-11-23; optional, a script or a
+    queue page loaded before the field existed published without the
+    check). Taking a page down needs none.
 
     The row is read under a lock, inside the transaction that publishes
     it: the owner switching consent off at the same moment either commits
     first, and this refuses, or waits for the publish and takes the page
     down (views.socrates.socrates_dialogue_detail locks the same row)."""
+    publish = _as_bool(request.data.get('publish', True))
     seen_turn_id = request.data.get('seen_turn_id')
-    if seen_turn_id is not None:
+    if publish or seen_turn_id is not None:
         try:
             seen_turn_id = int(seen_turn_id)
         except (TypeError, ValueError):
-            return Response({'error': 'seen_turn_id must be a turn id'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': 'seen_turn_id must be the id of the newest turn you read'},
+                            status=status.HTTP_400_BAD_REQUEST)
     with transaction.atomic():
         # No select_related: FOR UPDATE cannot lock the nullable side of the
         # company join.
         d = _visible(request.user).select_for_update().filter(pk=dialogue_id).first()
         if d is None:
             return Response({'error': 'Dialogue not found'}, status=status.HTTP_404_NOT_FOUND)
-        if _as_bool(request.data.get('publish', True)):
-            refused = publishing.refusal(d, request.user, seen_turn_id=seen_turn_id)
+        if publish:
+            refused =publishing.refusal(d, request.user, seen_turn_id=seen_turn_id)
             if refused:
                 return Response({'error': refused[0]}, status=refused[1])
             title = request.data.get('public_title') if 'public_title' in request.data else None

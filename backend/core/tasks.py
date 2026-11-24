@@ -2095,7 +2095,9 @@ def scrape_and_save_company_task(self, job_id: int, update_existing: bool = Fals
             verification = {'status': 'skipped', 'message': 'Verification not run'}
             try:
                 from core.claude_validator import verify_onboarded_company
-                verification = verify_onboarded_company(company.id)
+                # The news scrape was queued just above: the verification
+                # must not queue another while it has stored nothing yet.
+                verification = verify_onboarded_company(company.id, news_scrape_queued=True)
             except Exception as e:
                 logger.warning(f"[ASYNC SCRAPE+SAVE] Verification failed for company {company.id}: {e}")
                 verification = {'status': 'error', 'message': str(e)}
@@ -2206,7 +2208,8 @@ def scrape_and_save_company_task(self, job_id: int, update_existing: bool = Fals
 
                     logger.info(f"[FALLBACK] Running Claude verification on company {fallback_company.id}...")
                     from core.claude_validator import verify_onboarded_company
-                    verification = verify_onboarded_company(fallback_company.id)
+                    # The news scrape is queued just below.
+                    verification = verify_onboarded_company(fallback_company.id, news_scrape_queued=True)
                     logger.info(f"[FALLBACK] Verification result: {verification.get('status', 'unknown')}")
                     if verification.get('fixes_applied'):
                         logger.info(f"[FALLBACK] Auto-fixes applied: {verification['fixes_applied']}")

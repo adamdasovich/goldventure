@@ -53,6 +53,13 @@ class PublishingBase(TestCase):
         self.anon = APIClient()
         publishing.clear_public_cache()
 
+    def publish(self, client, d, **extra):
+        """Publish from the queue as the page does: with the newest turn
+        the editor was shown, which is required since 2026-11-23."""
+        seen = d.turns.order_by('-id').values_list('id', flat=True).first()
+        return client.post(f'/api/admin/socrates-answers/{d.pk}/publish/',
+                           {'publish': True, 'seen_turn_id': seen, **extra}, format='json')
+
     def public_slugs(self):
         return [r['slug'] for r in self.anon.get('/api/socrates/public/').json()['results']]
 
@@ -62,7 +69,7 @@ class ConsentTests(PublishingBase):
         d = dialogue(self.reader)
         # Not offered: the queue does not show it, so the publish answers 404,
         # and the rule itself says why.
-        r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        r = self.publish(self.ed, d)
         self.assertEqual(r.status_code, 404)
         self.assertEqual(publishing.refusal(d, self.editor)[1], 403)
         self.assertEqual(self.public_slugs(), [])
@@ -72,7 +79,7 @@ class ConsentTests(PublishingBase):
         r = self.rd.patch(f'/api/socrates/dialogues/{d.pk}/', {'publish_consent': True}, format='json')
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.json()['publish_consent'])
-        r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        r = self.publish(self.ed, d)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(len(self.public_slugs()), 1)
 
@@ -87,7 +94,7 @@ class ConsentTests(PublishingBase):
 
     def test_withdrawing_consent_takes_the_page_down(self):
         d = dialogue(self.reader, publish_consent=True)
-        self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        self.publish(self.ed, d)
         slug = self.public_slugs()[0]
         self.assertEqual(self.anon.get(f'/api/socrates/public/{slug}/').status_code, 200)
 
@@ -120,13 +127,13 @@ class ConsentTests(PublishingBase):
 
     def test_the_editors_own_page_does_not_hang_on_the_consent_flag(self):
         d = dialogue(self.editor)
-        self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        self.publish(self.ed, d)
         self.ed.patch(f'/api/socrates/dialogues/{d.pk}/', {'publish_consent': False}, format='json')
         self.assertEqual(len(self.public_slugs()), 1)
 
     def test_a_reader_cannot_publish(self):
         d = dialogue(self.reader, publish_consent=True)
-        r = self.rd.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        r = self.publish(self.rd, d)
         self.assertEqual(r.status_code, 403)
         self.assertEqual(self.rd.get('/api/admin/socrates-answers/').status_code, 403)
 
@@ -148,7 +155,7 @@ class SuperuserOnlyTests(PublishingBase):
         self.assertEqual(self.st.get('/api/admin/socrates-answers/').status_code, 403)
         for d in (own, offered):
             self.assertEqual(self.st.get(f'/api/admin/socrates-answers/{d.pk}/').status_code, 403)
-            r = self.st.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+            r = self.publish(self.st, d)
             self.assertEqual(r.status_code, 403)
             r = self.st.patch(f'/api/admin/socrates-answers/{d.pk}/', {'passed': True}, format='json')
             self.assertEqual(r.status_code, 403)
@@ -156,10 +163,10 @@ class SuperuserOnlyTests(PublishingBase):
 
     def test_a_staff_members_own_dialogue_needs_their_consent_like_any_readers(self):
         d = dialogue(self.staff)
-        r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        r = self.publish(self.ed, d)
         self.assertEqual(r.status_code, 404)
         self.st.patch(f'/api/socrates/dialogues/{d.pk}/', {'publish_consent': True}, format='json')
-        r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        r = self.publish(self.ed, d)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(len(self.public_slugs()), 1)
 
@@ -178,28 +185,41 @@ class SuperuserOnlyTests(PublishingBase):
         self.assertEqual(self.public_slugs(), [])
         self.assertEqual(SocratesDialogue.objects.filter(is_public=True).count(), 0)
 
-    def test_the_django_admin_form_locks_the_publishing_fields_for_staff(self):
+    def test_the_django_admin_publishes_nothing(self):
+        """The form was a second way to publish, around every rule here
+        (consent, the empty-answer refusal, the cache), and staff could edit
+        what a live page shows. Since 2026-11-23: the publishing fields and
+        the reader's consent are read-only to everyone, and to staff the
+        dialogue and its turns too (code review of that day)."""
         from django.contrib import admin
         from django.test import RequestFactory
-        from core.admin import SocratesDialogueAdmin
+        from core.admin import SocratesDialogueAdmin, SocratesTurnInline
         model_admin = SocratesDialogueAdmin(SocratesDialogue, admin.site)
+        inline = SocratesTurnInline(SocratesDialogue, admin.site)
         request = RequestFactory().get('/admin/core/socratesdialogue/')
+        for user in (self.editor, self.staff):
+            request.user = user
+            locked = model_admin.get_readonly_fields(request)
+            for name in ('is_public', 'public_slug', 'public_title', 'published_at',
+                         'published_by', 'publish_passed_at', 'publish_consent'):
+                self.assertIn(name, locked, user.username)
+            self.assertEqual(model_admin.get_prepopulated_fields(request), {})
         request.user = self.staff
-        locked = model_admin.get_readonly_fields(request)
-        for name in ('is_public', 'public_slug', 'public_title'):
-            self.assertIn(name, locked)
-        self.assertEqual(model_admin.get_prepopulated_fields(request), {})
+        for name in ('title', 'user', 'company'):
+            self.assertIn(name, model_admin.get_readonly_fields(request))
+        self.assertIn('content', inline.get_readonly_fields(request))
+        self.assertFalse(inline.has_add_permission(request))
+        self.assertFalse(inline.has_delete_permission(request))
         request.user = self.editor
-        open_to_superuser = model_admin.get_readonly_fields(request)
-        self.assertNotIn('is_public', open_to_superuser)
-        self.assertEqual(model_admin.get_prepopulated_fields(request), {'public_slug': ('title',)})
+        self.assertNotIn('title', model_admin.get_readonly_fields(request))
+        self.assertNotIn('content', inline.get_readonly_fields(request))
 
 
 class RefusalTests(PublishingBase):
     def test_an_empty_answer_is_refused(self):
         d = dialogue(self.editor)
         add_turns(d, 'Do it', '')
-        r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        r = self.publish(self.ed, d)
         self.assertEqual(r.status_code, 400)
         self.assertIn('empty', r.json()['error'])
         self.assertEqual(self.public_slugs(), [])
@@ -209,7 +229,7 @@ class RefusalTests(PublishingBase):
         SocratesTurn.objects.create(dialogue=d, role='user', content='Unanswered')
         # The queue lists answered dialogues only, so there is nothing to
         # publish it from; the rule refuses it as well.
-        r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        r = self.publish(self.ed, d)
         self.assertEqual(r.status_code, 404)
         self.assertEqual(publishing.refusal(d, self.editor), ('Nothing to publish yet', 400))
         self.assertEqual(self.public_slugs(), [])
@@ -226,7 +246,7 @@ class RefusalTests(PublishingBase):
             d = dialogue(self.editor)
             later = add_turns(d, 'And the rest?', stand_in)
             SocratesTurn.objects.filter(pk=later.pk).update(partial=True)
-            r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+            r = self.publish(self.ed, d)
             self.assertEqual(r.status_code, 400, stand_in)
             self.assertIn('empty', r.json()['error'])
             row = self.ed.get(f'/api/admin/socrates-answers/{d.pk}/').json()
@@ -274,7 +294,7 @@ class RefusalTests(PublishingBase):
 class FrozenPageTests(PublishingBase):
     def test_turns_added_after_publication_stay_private(self):
         d = dialogue(self.reader, publish_consent=True)
-        self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        self.publish(self.ed, d)
         slug = self.public_slugs()[0]
         later = add_turns(d, 'And my own position of 40,000 shares?', 'That is for you to judge.')
         SocratesTurn.objects.filter(dialogue=d, pk__gte=later.pk - 1).update(
@@ -290,7 +310,7 @@ class FrozenPageTests(PublishingBase):
 
     def test_publishing_again_takes_the_new_turns_in(self):
         d = dialogue(self.editor)
-        self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        self.publish(self.ed, d)
         slug = self.public_slugs()[0]
         add_turns(d, 'And the hole before it?', 'AG-0 returned 4 m at 1 g/t.')
         # Put the first publication, and the two turns it covered, in the
@@ -303,7 +323,7 @@ class FrozenPageTests(PublishingBase):
         ]).update(created_at=timezone.now() - timedelta(hours=2))
         self.assertEqual(len(self.anon.get(f'/api/socrates/public/{slug}/').json()['turns']), 2)
 
-        r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        r = self.publish(self.ed, d)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(self.public_slugs(), [slug])
         self.assertEqual(len(self.anon.get(f'/api/socrates/public/{slug}/').json()['turns']), 4)
@@ -323,7 +343,7 @@ class QueueTests(PublishingBase):
         self.assertEqual(body['counts']['offered_by_readers'], 1)
         self.assertNotIn('My private question', str(body))
         self.assertEqual(self.ed.get(f'/api/admin/socrates-answers/{private.pk}/').status_code, 404)
-        r = self.ed.post(f'/api/admin/socrates-answers/{private.pk}/publish/', {'publish': True}, format='json')
+        r = self.publish(self.ed, private)
         self.assertEqual(r.status_code, 404)
 
     def test_a_row_does_not_say_whose_it_is(self):
@@ -352,8 +372,7 @@ class QueueTests(PublishingBase):
 
     def test_the_public_heading_replaces_the_typed_question(self):
         d = dialogue(self.reader, question='tell me about acme gold', publish_consent=True)
-        r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/',
-                         {'publish': True, 'public_title': 'Acme Gold: a snapshot'}, format='json')
+        r = self.publish(self.ed, d, public_title='Acme Gold: a snapshot')
         self.assertEqual(r.status_code, 200)
         row = self.anon.get('/api/socrates/public/').json()['results'][0]
         self.assertEqual(row['title'], 'Acme Gold: a snapshot')
@@ -370,14 +389,14 @@ class QueueTests(PublishingBase):
             created_at=timezone.now() - timedelta(days=30))
         # Published in the other order: the newer question first, the older last.
         for d in (newer, older):
-            self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+            self.publish(self.ed, d)
         titles = [r['title'] for r in self.anon.get('/api/socrates/public/').json()['results']]
         self.assertEqual(titles, ['What did Acme Gold report in November?',
                                   'What did Acme Gold report in October?'])
 
     def test_flags(self):
         published = dialogue(self.editor, question='What is Acme Gold worth?')
-        self.ed.post(f'/api/admin/socrates-answers/{published.pk}/publish/', {'publish': True}, format='json')
+        self.publish(self.ed, published)
         repeat = dialogue(self.editor, question='what is acme gold worth')
         nothing = dialogue(self.editor, question='What did Beta buy?',
                            answer="I don't have the deal terms in the database.")
@@ -417,7 +436,7 @@ class QueueTests(PublishingBase):
 
     def test_unpublish_from_the_queue(self):
         d = dialogue(self.editor)
-        self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        self.publish(self.ed, d)
         self.assertEqual(self.ed.get('/api/admin/socrates-answers/?tab=published').json()['counts']['published'], 1)
         r = self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': False}, format='json')
         self.assertFalse(r.json()['is_public'])
@@ -440,6 +459,115 @@ class RecurringEmailTests(PublishingBase):
         SocratesTurn.objects.create(dialogue=d, role='assistant', content='Hole AG-1 returned 10 m at 2 g/t gold.')
         rows = recurring_answers(self.reader, since=since)
         self.assertEqual([r['answer'] for r in rows], ['Hole AG-1 returned 10 m at 2 g/t gold.'])
+
+
+class ReviewFixesTests(PublishingBase):
+    """The findings of the code review of 2026-11-23 on the publishing work."""
+
+    def test_publishing_needs_the_newest_turn_read(self):
+        d = dialogue(self.editor)
+        url = f'/api/admin/socrates-answers/{d.pk}/publish/'
+        r = self.ed.post(url, {'publish': True}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.public_slugs(), [])
+        self.assertEqual(self.publish(self.ed, d).status_code, 200)
+        # Taking it down needs no turn id.
+        r = self.ed.post(url, {'publish': False}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.public_slugs(), [])
+
+    def test_renaming_a_public_dialogue_leaves_the_page_heading(self):
+        d = dialogue(self.reader, question='What did Acme Gold just drill?', publish_consent=True)
+        self.publish(self.ed, d)
+        self.assertEqual(SocratesDialogue.objects.get(pk=d.pk).public_title, 'What did Acme Gold just drill?')
+        self.rd.patch(f'/api/socrates/dialogues/{d.pk}/', {'title': 'Buy Acme now, it will 10x'}, format='json')
+        row = self.anon.get('/api/socrates/public/').json()['results'][0]
+        self.assertEqual(row['title'], 'What did Acme Gold just drill?')
+        self.assertEqual(self.rd.get('/api/socrates/dialogues/').json()['results'][0]['title'],
+                         'Buy Acme now, it will 10x')
+
+    def test_a_page_published_before_the_heading_was_kept_keeps_it_too(self):
+        d = dialogue(self.reader, question='What did Acme Gold just drill?', publish_consent=True)
+        self.publish(self.ed, d)
+        SocratesDialogue.objects.filter(pk=d.pk).update(public_title='')
+        publishing.clear_public_cache()
+        self.rd.patch(f'/api/socrates/dialogues/{d.pk}/', {'title': 'Something else'}, format='json')
+        self.assertEqual(self.anon.get('/api/socrates/public/').json()['results'][0]['title'],
+                         'What did Acme Gold just drill?')
+        # The editor clearing the heading box on a public page keeps one too.
+        self.ed.patch(f'/api/admin/socrates-answers/{d.pk}/', {'public_title': ''}, format='json')
+        self.assertTrue(SocratesDialogue.objects.get(pk=d.pk).public_title)
+
+    def test_a_later_question_does_not_set_a_public_dialogues_company(self):
+        from core.models import Company
+        from core.views.socrates import persist_turns
+        acme = Company.objects.create(name='Acme Gold Corp.', is_active=True, status='public')
+        d = dialogue(self.editor, question='Which juniors drilled in Quebec this week?')
+        self.publish(self.ed, d)
+        persist_turns(self.editor, {'save': True, 'dialogue_id': d.pk}, acme,
+                      'And Acme Gold?', 'Acme drilled AG-2.')
+        self.assertIsNone(SocratesDialogue.objects.get(pk=d.pk).company_id)
+        private = dialogue(self.editor, question='Which juniors drilled in Ontario?')
+        persist_turns(self.editor, {'save': True, 'dialogue_id': private.pk}, acme,
+                      'And Acme Gold?', 'Acme drilled AG-2.')
+        self.assertEqual(SocratesDialogue.objects.get(pk=private.pk).company_id, acme.pk)
+
+    def test_the_owner_takes_their_page_down(self):
+        """A page its owner had published themselves (the old menu item,
+        open to staff until 2026-11-22) could not be taken down by them."""
+        d = dialogue(self.reader)
+        SocratesDialogue.objects.filter(pk=d.pk).update(
+            is_public=True, public_slug=f'acme-{d.pk}', published_at=timezone.now(), published_by=self.reader)
+        publishing.clear_public_cache()
+        self.assertEqual(len(self.public_slugs()), 1)
+        r = self.rd.patch(f'/api/socrates/dialogues/{d.pk}/', {'is_public': True}, format='json')
+        self.assertEqual(r.status_code, 400)
+        r = self.rd.patch(f'/api/socrates/dialogues/{d.pk}/', {'is_public': False}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(r.json()['is_public'])
+        self.assertEqual(self.public_slugs(), [])
+
+    def test_publishing_keeps_the_owners_order_and_their_saturday_question(self):
+        from core.tasks_socrates import due_recurring_dialogues
+        d = dialogue(self.reader, publish_consent=True, recurring_weekly=True)
+        before = SocratesDialogue.objects.get(pk=d.pk).updated_at
+        self.publish(self.ed, d)
+        after = SocratesDialogue.objects.get(pk=d.pk)
+        self.assertEqual(after.updated_at, before)
+        self.assertTrue(after.recurring_weekly)
+        self.assertIn(d.pk, [x.pk for x in due_recurring_dialogues()])
+        self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': False}, format='json')
+        self.assertEqual(SocratesDialogue.objects.get(pk=d.pk).updated_at, before)
+        # And a published dialogue can be switched to the re-ask.
+        other = dialogue(self.reader, publish_consent=True)
+        self.publish(self.ed, other)
+        r = self.rd.patch(f'/api/socrates/dialogues/{other.pk}/', {'recurring_weekly': True}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()['recurring_weekly'])
+
+    def test_a_readers_offer_is_listed_past_the_editors_newest(self):
+        from core.views import socrates_answers
+        offered = dialogue(self.reader, publish_consent=True)
+        SocratesDialogue.objects.filter(pk=offered.pk).update(created_at=timezone.now() - timedelta(days=60))
+        mine = [dialogue(self.editor, question=f'Question {i}') for i in range(3)]
+        # Created in the same instant they tie on created_at; give each its own.
+        for i, d in enumerate(mine):
+            SocratesDialogue.objects.filter(pk=d.pk).update(created_at=timezone.now() - timedelta(minutes=10 - i))
+        with mock.patch.object(socrates_answers, 'QUEUE_LIMIT', 2):
+            ids = [r['id'] for r in self.ed.get('/api/admin/socrates-answers/').json()['results']]
+        self.assertEqual(ids, [offered.pk, mine[-1].pk])
+
+    def test_the_public_dates_are_the_publication(self):
+        d = dialogue(self.editor)
+        self.publish(self.ed, d)
+        add_turns(d, 'And the next hole?', 'AG-2 returned 3 m at 1 g/t.')
+        SocratesDialogue.objects.filter(pk=d.pk).update(updated_at=timezone.now() + timedelta(days=1))
+        publishing.clear_public_cache()
+        stored = SocratesDialogue.objects.get(pk=d.pk)
+        row = self.anon.get('/api/socrates/public/').json()['results'][0]
+        self.assertEqual(row['updated_at'], stored.published_at.isoformat())
+        body = self.anon.get(f"/api/socrates/public/{row['slug']}/").json()
+        self.assertEqual(body['updated_at'], stored.published_at.isoformat())
 
 
 class ScreenWordsTests(SimpleTestCase):

@@ -1268,7 +1268,7 @@ def _apply_suggested_ticker(company, suggested, page_text: str):
     return f'Fixed ticker: {old_ticker} -> {ticker}', None
 
 
-def verify_onboarded_company(company_id: int) -> Dict:
+def verify_onboarded_company(company_id: int, news_scrape_queued: bool = False) -> Dict:
     """
     Post-save verification of onboarded company data using Claude.
 
@@ -1277,6 +1277,12 @@ def verify_onboarded_company(company_id: int) -> Dict:
     2. Projects were captured (if company has projects)
     3. Key company info is complete (ticker, exchange, etc.)
     4. News items were captured
+
+    ``news_scrape_queued``: the caller has queued the full news scrape
+    itself, so a company with no release on file yet is not sent a second
+    one. Both onboarding paths do; without it every onboarding crawled the
+    news twice, on both `interactive` slots at once (Canuc 457, 2026-11-20:
+    the manual backfills waited 80 s for a slot).
 
     Returns a verification report with issues and suggestions.
     """
@@ -1472,8 +1478,8 @@ IMPORTANT: If saved projects count is 0 but you find projects on the website, pu
             if issue:
                 verification['issues'].append(issue)
 
-        # Trigger news scrape if no news captured
-        if current_data['news_count'] == 0:
+        # Trigger news scrape if no news captured (and the caller has not)
+        if current_data['news_count'] == 0 and not news_scrape_queued:
             try:
                 from core.tasks import scrape_company_news_task
                 scrape_company_news_task.delay(company.id)

@@ -10,17 +10,13 @@ import ChipGroup, {
 import { socratesAPI, type SocratesPublicRow } from "@/lib/api";
 import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
-import { fmtDayToronto } from "@/lib/format";
+import AnswerRowList from "./AnswerRowList";
 
 const COMPANY_CHIP: ChipClasses = {
   base: `${PHONE_TARGET} inline-flex items-center justify-center rounded-full border px-3 py-1 text-xs transition-colors md:min-h-9`,
   on: "border-gold-500/60 bg-gold-500/10 text-gold-200",
   off: "border-slate-700 text-slate-400 hover:border-gold-500/40 hover:text-gold-300",
 };
-
-// Toronto's day, as the answer's own page prints it: in the reader's zone a
-// list rendered on the UTC server and again in the browser could disagree.
-const fmtDate = (iso: string | null) => fmtDayToronto(iso);
 
 /**
  * The published answers, filterable by company. The filter is read from
@@ -139,35 +135,15 @@ export default function AnswersList({
           </Link>
         </p>
       ) : (
-        <ul className="divide-y divide-slate-800 overflow-hidden rounded-xl border border-slate-700/60 bg-slate-900/50">
-          {shown.map((r) => (
-            <li key={r.slug}>
-              <Link
-                href={`${ASK_SOCRATES_PATH}/q/${r.slug}`}
-                onClick={() =>
-                  trackSocrates("answer_click", {
-                    slug: r.slug,
-                    ...(r.company ? { company_id: r.company.id } : {}),
-                  })
-                }
-                className="flex flex-col gap-1 px-4 py-3.5 transition-colors hover:bg-slate-800/60 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4"
-              >
-                <span className="min-w-0 text-[15px] text-slate-100">
-                  {r.title}
-                </span>
-                {/* When it was asked, not when it was published: the
-                    figures in an answer are as of the day it was given, and
-                    an answer can be published weeks later. */}
-                <span className="shrink-0 text-xs text-slate-500">
-                  {r.company ? `${r.company.name} · ` : ""}
-                  {r.asked_at
-                    ? `Asked ${fmtDate(r.asked_at)}`
-                    : fmtDate(r.published_at)}
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <AnswerRowList
+          rows={shown}
+          onPick={(r) =>
+            trackSocrates("answer_click", {
+              slug: r.slug,
+              ...(r.company ? { company_id: r.company.id } : {}),
+            })
+          }
+        />
       )}
     </div>
   );

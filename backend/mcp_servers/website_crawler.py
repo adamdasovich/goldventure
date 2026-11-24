@@ -11,7 +11,7 @@ import html
 import json
 import logging
 from collections import Counter, deque, namedtuple
-from urllib.parse import parse_qsl, unquote, urljoin, urlparse
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlparse, urlunparse
 from typing import List, Dict, Set, Optional, Tuple
 import re
 import sys
@@ -243,6 +243,25 @@ def _ambiguous_numeric(chosen: str, first: int, second: int, year: str) -> str:
     if chosen == dmy:
         return AmbiguousDate(chosen, 'dmy', mdy)
     return chosen
+
+
+# The window's first day, on an item _add_news_item kept although its date's
+# first reading fell before it (the other reading is inside). Read and removed
+# by drop_ambiguous_past_cutoff once the dates are settled.
+AMBIGUOUS_CUTOFF_KEY = '_ambiguous_cutoff'
+
+
+def drop_ambiguous_past_cutoff(items: List[Dict]) -> List[Dict]:
+    """The items kept on an ambiguous date's other reading, once
+    resolve_ambiguous_dates has settled it: kept when the date now falls
+    inside the window, dropped when the site's order left the old reading."""
+    kept = []
+    for item in items:
+        cutoff = item.pop(AMBIGUOUS_CUTOFF_KEY, None)
+        if cutoff and (item.get('date') or '') < cutoff:
+            continue
+        kept.append(item)
+    return kept
 
 
 def resolve_ambiguous_dates(items: List[Dict], evidence) -> int:
@@ -850,12 +869,21 @@ _LEADING_CATEGORY_RE = re.compile(
     r'Press Releases?|Operations|Development|Announcements?|Events?|Media|Milestone|Partnership|'
     r'News)(?=[A-Z0-9])'
 )
+# "Read: Lode Gold Closes $1.51 Million Upsized Private Placement": Lode
+# Gold's list puts the link's label in front of each headline (the 2026-11-16
+# resync would have stored 50 of them that way).
+_LEADING_READ_RE = re.compile(r'^Read(?: more)?\s*[:\-–—]\s+(?=\S)', re.IGNORECASE)
 _LEADING_DATE_RE = re.compile(
     r'^(?:(' + _MONTH_NAMES + r')\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})'
     r'|(\d{1,2})\s+(' + _MONTH_NAMES + r')\.?,?\s+(20\d{2}))\s*[-–—:|]?\s*',
     re.IGNORECASE,
 )
 _GLUED_PRESS_RELEASE_RE = re.compile(r'(?<=\S)press\s*release\s*$', re.IGNORECASE)
+# "Nov 12 Omai Gold Intersects ...": Omai's /news/ prints the listing's month
+# and day, with no year, in front of the headline (2026-11-23: three releases
+# stored a second time beside their PDF rows under those titles).
+_LEADING_MONTH_DAY_RE = re.compile(
+    r'^(' + _MONTH_NAMES + r')\.?\s+(\d{1,2})(?:st|nd|rd|th)?\s+(?=[A-Z])', re.IGNORECASE)
 
 
 def _month_day_year(month: str, day: str, year: str) -> Optional[str]:
@@ -953,6 +981,9 @@ def strip_title_furniture(title: str, listing_date=None) -> Tuple[str, Optional[
         text = _GLUED_PRESS_RELEASE_RE.sub('', text).strip()
         if text == before:
             break
+    read = _LEADING_READ_RE.match(text)
+    if read and len(text) - read.end() >= 20:
+        text = text[read.end():]
     label = _LEADING_CATEGORY_RE.match(text)
     if label:
         text = text[label.end():]
@@ -964,6 +995,14 @@ def strip_title_furniture(title: str, listing_date=None) -> Tuple[str, Optional[
             leading = _month_day_year(m.group(5), m.group(4), m.group(6))
         found_date = leading or found_date
         text = text[m.end():]
+    elif len(listing) == 10:
+        # A month and day with no year: only the listing's own date, as for
+        # a separated trailing date; any other is a date the headline names.
+        m = _LEADING_MONTH_DAY_RE.match(text)
+        if m and len(text) - m.end() >= 20:
+            leading = _month_day_year(m.group(1), m.group(2), listing[:4])
+            if leading and leading[5:] == listing[5:]:
+                text = text[m.end():]
     return text.strip(), found_date
 
 
@@ -1228,7 +1267,10 @@ GAMBLING_SPAM_RE = re.compile(
     r'|giros? (?:gratis|gratuitos?|regalados?|sin|de balde|sobre)|tiradas (?:gratis|regalado|de balde)'
     r'|bonos? (?:sin|carente|falto) (?:tanque|dep[oó]sito)|casinos? (?:con|sobre|online|bono|uk|en)'
     r'|slots? (?:online|sites?|websites?|demo|sweet|shade)|(?:online|real|canada) (?:bingo|slots?)|bingo online'
-    r'|казино|kazino|1win|1xbet|1хбет|1khbet|пинко|pinko|pinco giri\w*|ставки)\b',
+    r'|казино|kazino|1win|1xbet|1хбет|1khbet|пинко|pinko|pinco giri\w*|ставки'
+    # 2026-11-23: BULGOLD's "JW8 Official Website Bonus Guide for
+    # Bangladeshi Players", stored by that day's crawl.
+    r'|jw8|bonus guide|(?:bangladeshi|indian|pakistani|nepali|filipino) players)\b',
     re.IGNORECASE,
 )
 
@@ -2242,6 +2284,7 @@ async def crawl_news_releases(url: str, months: int = 6, max_depth: int = 2, cus
             f"{'month-first' if evidence['mdy'] > evidence['dmy'] else 'day-first'} "
             f"(site evidence mdy={evidence['mdy']} dmy={evidence['dmy']})"
         )
+    html_news = drop_ambiguous_past_cutoff(html_news)
 
     # IMPORTANT: Sort by date FIRST (items with dates come before items without)
     # This ensures that when we deduplicate by title, we keep the version WITH the date
@@ -2328,126 +2371,6 @@ async def crawl_news_releases(url: str, months: int = 6, max_depth: int = 2, cus
     without_dates = [n for n in unique_news if not n.get('date')]
 
     return with_dates + without_dates, successful_url
-
-
-async def _extract_date_from_article_page(crawler, article_url: str, crawler_config) -> str:
-    """
-    Fetch an individual news article page and extract the publication date.
-
-    Args:
-        crawler: AsyncWebCrawler instance
-        article_url: URL of the news article page
-        crawler_config: Crawler configuration
-
-    Returns:
-        Date string in YYYY-MM-DD format, or None if not found
-    """
-    try:
-        # Fetch the article page
-        result = await crawler.arun(url=article_url, config=crawler_config)
-
-        if not result.success:
-            return None
-
-        soup = BeautifulSoup(result.html, 'html.parser')
-
-        # Strategy 1: Look for meta tags with publication date
-        meta_tags = [
-            ('property', 'article:published_time'),
-            ('name', 'publish-date'),
-            ('name', 'publication_date'),
-            ('name', 'date'),
-            ('property', 'og:published_time'),
-            ('itemprop', 'datePublished'),
-        ]
-
-        for attr, value in meta_tags:
-            meta = soup.find('meta', {attr: value})
-            if meta and meta.get('content'):
-                date_content = meta['content']
-                # Parse ISO format or other common formats
-                date_match = re.search(r'(\d{4})-(\d{2})-(\d{2})', date_content)
-                if date_match:
-                    return f"{date_match.group(1)}-{date_match.group(2)}-{date_match.group(3)}"
-
-        # Strategy 2: Look for time element with datetime attribute
-        time_elem = soup.find('time', datetime=True)
-        if time_elem:
-            datetime_str = time_elem['datetime']
-            date_match = re.search(r'(\d{4})-(\d{2})-(\d{2})', datetime_str)
-            if date_match:
-                return f"{date_match.group(1)}-{date_match.group(2)}-{date_match.group(3)}"
-
-        # Strategy 3: Look for common date patterns in text near the article title
-        # Find article header or title area
-        article_areas = soup.find_all(['article', 'header', 'div'], class_=re.compile(r'(article|post|entry|news|content)', re.IGNORECASE))
-
-        for area in article_areas[:3]:  # Check first 3 matching areas
-            area_text = area.get_text()
-
-            # Look for date patterns like "December 7, 2025" or "Dec 7, 2025"
-            date_pattern = r'(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[\s,]+(\d{1,2})[\s,]+(\d{4})'
-            date_match = re.search(date_pattern, area_text, re.IGNORECASE)
-
-            if date_match:
-                month_name = date_match.group(1)
-                day = date_match.group(2).zfill(2)
-                year = date_match.group(3)
-
-                # Convert month name to number
-                month_map = {
-                    'january': '01', 'february': '02', 'march': '03', 'april': '04',
-                    'may': '05', 'june': '06', 'july': '07', 'august': '08',
-                    'september': '09', 'october': '10', 'november': '11', 'december': '12',
-                    'jan': '01', 'feb': '02', 'mar': '03', 'apr': '04',
-                    'may': '05', 'jun': '06', 'jul': '07', 'aug': '08',
-                    'sep': '09', 'oct': '10', 'nov': '11', 'dec': '12'
-                }
-                month_num = month_map.get(month_name.lower(), '01')
-                return f"{year}-{month_num}-{day}"
-
-        # Strategy 3b: Look in ALL divs near the top of the page (first 50 divs)
-        all_divs = soup.find_all('div')[:50]
-        for div in all_divs:
-            div_text = div.get_text(strip=True)
-            # Look for standalone date text (likely the publication date)
-            if len(div_text) < 100:  # Short text - likely just a date
-                date_pattern = r'^(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2}),?\s+(\d{4})$'
-                date_match = re.search(date_pattern, div_text.strip(), re.IGNORECASE)
-
-                if date_match:
-                    month_name = date_match.group(1)
-                    day = date_match.group(2).zfill(2)
-                    year = date_match.group(3)
-
-                    month_map = {
-                        'january': '01', 'february': '02', 'march': '03', 'april': '04',
-                        'may': '05', 'june': '06', 'july': '07', 'august': '08',
-                        'september': '09', 'october': '10', 'november': '11', 'december': '12',
-                        'jan': '01', 'feb': '02', 'mar': '03', 'apr': '04',
-                        'may': '05', 'jun': '06', 'jul': '07', 'aug': '08',
-                        'sep': '09', 'oct': '10', 'nov': '11', 'dec': '12'
-                    }
-                    month_num = month_map.get(month_name.lower(), '01')
-                    return f"{year}-{month_num}-{day}"
-
-        # Strategy 4: Look for numeric date patterns in the first few paragraphs
-        text_content = soup.get_text()[:2000]  # First 2000 chars
-
-        # Pattern like "12/07/2025" or "12-07-2025"
-        numeric_date = re.search(r'(\d{1,2})[/-](\d{1,2})[/-](\d{4})', text_content)
-        if numeric_date:
-            month = numeric_date.group(1).zfill(2)
-            day = numeric_date.group(2).zfill(2)
-            year = numeric_date.group(3)
-            return f"{year}-{month}-{day}"
-
-        return None
-
-    except Exception as e:
-        # Silently fail and return None
-        logger.warning(f"[DATE EXTRACT ERROR] {article_url}: {str(e)}")
-        return None
 
 
 def _extract_news_from_element(element, source_url: str, base_url: str) -> Optional[Dict]:
@@ -2669,6 +2592,34 @@ def _seen_slugs_map() -> Dict[str, str]:
         seen = {}
         _seen_slugs.set(seen)
     return seen
+
+
+# Releases dated in the last CACHED_FRESH_DAYS that passed _add_news_item's
+# gates, new or already held: what a page shows, not what it adds. The sweep
+# reads it per page to tell a cached listing that is still current from one
+# that no longer is (crawl_html_news_pages, 2026-11-23). 90 days, the
+# FAST-EXIT freshness test: a year page or a stale archive still lists
+# releases inside a 48-month window and must not pass.
+CACHED_FRESH_DAYS = 90
+# [fresh, any]: dated in the last CACHED_FRESH_DAYS, and dated anywhere inside
+# the crawl's window. The second is what the archive walk reads: an older
+# page whose releases the WordPress API (the newest 100 posts) had already
+# supplied still leads to the pages after it.
+_dated_seen: contextvars.ContextVar = contextvars.ContextVar('_dated_seen', default=None)
+
+
+def _dated_seen_count(fresh: bool = True) -> int:
+    box = _dated_seen.get()
+    return (box[0] if fresh else box[1]) if box else 0
+
+
+def _note_dated_seen(date_value: datetime) -> None:
+    box = _dated_seen.get()
+    if box is None:
+        return
+    box[1] += 1
+    if date_value >= datetime.now() - timedelta(days=CACHED_FRESH_DAYS):
+        box[0] += 1
 
 
 # A table cell that holds only a date: "October 5, 2026", "2026-10-05".
@@ -3535,6 +3486,53 @@ def _archive_place(url: str) -> Optional[ArchivePlace]:
                         tuple(sorted(rest)), year, chain, number)
 
 
+def _newer_year_pages(url: str, current_year: int) -> List[str]:
+    """The same listing's pages for the years after the one `url` names, up
+    to `current_year`, newest first; [] when it names none or the current
+    one. In January a known address that names last year (`/news/2026`,
+    `news-2026`, `?current_year=2026`) still shows releases of the last 90
+    days, so the daily crawl ended its sweep on it (FAST-EXIT) before the new
+    year's page was asked for, until those aged out (2026-11-23: Cerrado's
+    and Volta's `news_url`, twelve cached addresses, four already a year
+    behind). Asked for first, a page that does not exist yet costs a 404."""
+    place = _archive_place(url)
+    if place is None or not place.year or place.year >= current_year or place.number:
+        return []
+    parsed = urlparse(url)
+    old = str(place.year)
+    pages = []
+    for year in range(current_year, place.year, -1):
+        query = parse_qsl(parsed.query, keep_blank_values=True)
+        if any(k.lower() in ARCHIVE_YEAR_KEYS and v == old for k, v in query):
+            query = [(k, str(year) if k.lower() in ARCHIVE_YEAR_KEYS and v == old else v) for k, v in query]
+            pages.append(urlunparse(parsed._replace(query=urlencode(query))))
+        else:
+            cut = parsed.path.rfind(old)
+            if cut == -1:
+                return []
+            path = parsed.path[:cut] + str(year) + parsed.path[cut + len(old):]
+            pages.append(urlunparse(parsed._replace(path=path)))
+    return pages
+
+
+def _is_newer_year_of(url: str, listing: str) -> bool:
+    """`url` is a later year's page of the same listing as `listing`."""
+    a, b = _archive_place(url), _archive_place(listing)
+    return (a is not None and b is not None and a[:3] == b[:3] and bool(a.year) and bool(b.year)
+            and a.year > b.year and not a.number)
+
+
+def _same_listing(url: str, listing: str) -> bool:
+    """`url` is `listing` or one of its year or numbered pages: the same
+    host, path and other query, whatever the year or the page number. Until
+    2026-11-23 the sweep's test for "the company's own news address" was a
+    string prefix on the address without its query, so a `news_url` of
+    `/news` also claimed `/news-releases/` (MetalSource's sweep ended there),
+    and a `news_url` with a query never matched itself."""
+    a, b = _archive_place(url), _archive_place(listing)
+    return a is not None and b is not None and a[:3] == b[:3]
+
+
 def _archive_links(soup, page_url: str) -> List[Tuple[str, ArchivePlace]]:
     """The addresses a page gives on its own host, each with its place:
     links, the options of a select that are addresses (a year menu), and
@@ -3622,7 +3620,27 @@ class _ArchiveWalk:
         self.queue = deque()
         self.seen = set()    # places queued or read
         self.read = set()    # places read as older pages
+        self.retried = set()  # places asked a second time after a failed load
         self.full = False
+
+    def adopt(self, url: str) -> None:
+        """Take `url` as the listing when the crawl was given none: a
+        company's first 48-month scrape (2026-11-23; until then only
+        `news_url` or the cached address was followed, so a first scrape read
+        the first page of its listing and no further). Only while no address
+        is known, so a page the sweep guessed never displaces one."""
+        place = _archive_place(url)
+        if place is not None and not self.known:
+            self.known.append(place)
+            logger.info(f"[ARCHIVE] no known listing: following the first that gave dated releases, {url}")
+
+    def retry(self, entry) -> None:
+        """An older page that failed to load, once more at the back."""
+        if entry[1] in self.retried:
+            return
+        self.retried.add(entry[1])
+        self.queue.append(entry)
+        logger.info(f"[ARCHIVE] {entry[0]} did not load; asked again after the others")
 
     def pop(self):
         entry = self.queue.popleft()
@@ -3826,8 +3844,23 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
     # Check date range first
     if news.get('date'):
         try:
-            if datetime.strptime(news['date'], '%Y-%m-%d') < cutoff_date:
-                return False
+            parsed_date = datetime.strptime(news['date'], '%Y-%m-%d')
+            if parsed_date < cutoff_date:
+                # An ambiguous numeric date whose other reading is inside the
+                # window is kept for now: resolve_ambiguous_dates reads the
+                # crawl's dates in the site's own order only after every
+                # strategy has run, and until 2026-11-23 the first reading
+                # was cut here before it could be flipped (only the Joomla
+                # list checked its page's order itself). crawl_news_releases
+                # drops it after the resolve if the date it ends on is still
+                # before `cutoff`.
+                alternate = getattr(news['date'], 'alternate', None)
+                if not (alternate and reject_if_future(alternate)
+                        and datetime.strptime(alternate, '%Y-%m-%d') >= cutoff_date):
+                    return False
+                news[AMBIGUOUS_CUTOFF_KEY] = cutoff_date.strftime('%Y-%m-%d')
+            else:
+                _note_dated_seen(parsed_date)
         except (ValueError, TypeError):
             # Not a real YYYY-MM-DD string — drop the date rather than store garbage
             news['date'] = None
@@ -3901,9 +3934,18 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         Tuple of (List of news releases, successful_url or None)
     """
     _seen_slugs.set({})  # Fresh slug tracker for this crawl (this task's context only)
+    _dated_seen.set([0, 0])
 
     news_by_url: Dict[str, Dict] = {}  # Map URL -> news item (prefer items with dates)
     successful_news_url = None  # Track which URL pattern found news
+    # The cached listing loaded and listed a release of the last
+    # CACHED_FRESH_DAYS, whether or not a feed or the WordPress API had
+    # supplied it first: it is handed back as the crawl's address, so the
+    # scrape tasks keep it. Until
+    # 2026-11-23 the first page to ADD a release won, and where the cached
+    # page added nothing new a later guess replaced it (Erdene's home page,
+    # Fitzroy's and Legacy's /news/all, which answers 404).
+    cached_still_lists = False
     # Raw item count returned by a structured source (WordPress REST, Strapi,
     # RSS) before the date cutoff trims it. Used only to confirm that the
     # cached URL is redundant -- never to skip it. See the [UNION-EXIT] check.
@@ -4772,6 +4814,12 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
             if not is_safe_url(custom_news_url):
                 logger.warning(f"[SSRF] Blocked unsafe custom URL: {custom_news_url}")
             else:
+                # A later year's page of a known address that names a year
+                # goes ahead of it (_newer_year_pages).
+                newer = [u for u in _newer_year_pages(custom_news_url, current_year) if is_safe_url(u)]
+                if newer:
+                    logger.info(f"[CUSTOM-URL] Newer year pages first: {newer}")
+                news_page_patterns.extend(newer)
                 news_page_patterns.append(custom_news_url)
 
                 # Detect year pattern in URL (e.g., /press-releases-2026 or /news/2026)
@@ -4805,6 +4853,11 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
             if not is_safe_url(cached_news_url):
                 logger.warning(f"[SSRF] Blocked unsafe cached URL: {cached_news_url}")
             else:
+                newer = [u for u in _newer_year_pages(cached_news_url, current_year)
+                         if is_safe_url(u) and u not in news_page_patterns]
+                if newer:
+                    logger.info(f"[CACHED-URL] Newer year pages first: {newer}")
+                news_page_patterns.extend(newer)
                 news_page_patterns.append(cached_news_url)
                 logger.info(f"[CACHED-URL] Trying previously successful URL first: {cached_news_url}")
 
@@ -4982,6 +5035,9 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
             # Track news count before this URL to detect if it finds news
             news_count_before = len(news_by_url)
+            dated_before = sum(1 for item in news_by_url.values() if item.get('date'))
+            dated_seen_before = _dated_seen_count()
+            listed_before = _dated_seen_count(fresh=False)
 
             try:
                 result = prefetched_pages.pop(news_url, None)
@@ -4992,6 +5048,15 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         rate_limited_pages += 1
                     else:
                         rate_limited_pages = 0
+                        # An older page that failed to load is asked once
+                        # more, after the others (Aftermath's 2025 page on
+                        # 2026-11-23: 13 releases short until a re-run). Not
+                        # a 429: asking again only extends the limit. Nor a
+                        # 404, which the page will answer again: a year the
+                        # listing does not have.
+                        status = getattr(result, 'status_code', None)
+                        if archive_page is not None and (not status or status == 408 or status >= 500):
+                            archive.retry(archive_page)
                     continue
                 rate_limited_pages = 0
 
@@ -8036,13 +8101,33 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 # TRACK SUCCESSFUL URL - for caching to speed up future scrapes
                 # ============================================================
                 found_here = len(news_by_url) > news_count_before
+                # Only a page that gave dated releases names the address: an
+                # undated item is never stored, and a 404 page that lists the
+                # site's posts in its sidebar had become the cached address.
+                dated_added = sum(1 for item in news_by_url.values() if item.get('date')) - dated_before
+                if (cached_news_url and _dated_seen_count() > dated_seen_before
+                        and news_url.rstrip('/').split('?')[0] == cached_news_url.rstrip('/').split('?')[0]):
+                    cached_still_lists = True
 
-                if not successful_news_url and found_here:
+                if not successful_news_url and dated_added > 0:
                     successful_news_url = news_url
                     logger.info(f"[CACHE] URL found news, marking for cache: {news_url}")
 
                 if follow_archive:
-                    archive.after_page(soup, news_url, archive_page, found_here)
+                    # A company's first history scrape knows no address: the
+                    # first page that gave dated releases is its listing.
+                    if (thorough and successful_news_url == news_url and archive_page is None
+                            and not custom_news_url and not cached_news_url):
+                        archive.adopt(news_url)
+                    # The listing's first page is judged on the dated
+                    # releases it lists, not on what it added: one the
+                    # WordPress API (the newest 100 posts) or a feed had
+                    # supplied added nothing and was not followed (K2 Gold,
+                    # Alaska Silver). Its older pages still are judged on what
+                    # they add: a year that repeats the numbered run ends there.
+                    listed_here = found_here or (archive_page is None
+                                                 and _dated_seen_count(fresh=False) > listed_before)
+                    archive.after_page(soup, news_url, archive_page, listed_here)
 
                 # EARLY EXIT: a known-good URL that is demonstrably current ends
                 # the sweep.
@@ -8055,7 +8140,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 if found_here:
                     news_url_clean = news_url.rstrip('/').split('?')[0]  # Normalize for comparison
                     is_cached = cached_news_url and news_url_clean == cached_news_url.rstrip('/').split('?')[0]
-                    is_custom = custom_news_url and news_url_clean.startswith(custom_news_url.rstrip('/'))
+                    is_custom = bool(custom_news_url) and _same_listing(news_url, custom_news_url)
                     if is_cached or is_custom:
                         # The item-count bar was raised from 5 to 15 because a
                         # cached page can be stale -- an archive that no longer
@@ -8220,4 +8305,12 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
     if len(final_news) < len(deduped_news):
         logger.debug(f"[DEDUP] Removed {len(deduped_news) - len(final_news)} duplicate news items by URL slug")
 
+    # Not over a later year's page of the cached listing: that is the hand-over
+    # _newer_year_pages is for, and the old year still lists December's
+    # releases in January.
+    if cached_still_lists and successful_news_url != cached_news_url and not (
+            successful_news_url and _is_newer_year_of(successful_news_url, cached_news_url)):
+        logger.info(f"[CACHE] Kept the cached URL, which still lists releases: {cached_news_url}"
+                    + (f" (not {successful_news_url})" if successful_news_url else ""))
+        successful_news_url = cached_news_url
     return final_news, successful_news_url

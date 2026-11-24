@@ -33,6 +33,8 @@ logger = logging.getLogger(__name__)
 # per MTok instead of $5/$25. It rejects a forced tool_choice (400), so the
 # call below steers with the prompt line and the strict schema instead.
 EXTRACTION_MODEL = getattr(settings, 'FINANCING_EXTRACTION_MODEL', 'claude-opus-5-5')
+# The output ceiling, thinking included (see _call_claude).
+EXTRACTION_MAX_TOKENS = 16000
 MAX_TEXT_CHARS = 40_000
 FETCH_TIMEOUT = 20
 FETCH_MAX_BYTES = 3_000_000
@@ -828,7 +830,11 @@ def _call_claude(text: str, title: str, company_name: str, release_date) -> tupl
     try:
         response = client.messages.create(
             model=EXTRACTION_MODEL,
-            max_tokens=4096,
+            # A ceiling, not a spend. Opus 5.5 always thinks and thinking
+            # counts toward it: at 4,096 a long release could leave the tool
+            # call cut part-way, and the partial input was used as if whole
+            # (audit of 2026-11-23; none seen in the log since 2026-10-22).
+            max_tokens=EXTRACTION_MAX_TOKENS,
             # Tools render before system, so this one marker caches the tool
             # definition and the system prompt together; both are the same on
             # every call. The release text follows it and is never cached.
@@ -861,6 +867,10 @@ def _call_claude(text: str, title: str, company_name: str, release_date) -> tupl
 
     if response.stop_reason == 'refusal':
         raise ExtractionError('Claude declined to process this release')
+    if response.stop_reason == 'max_tokens':
+        # The tool call may be in the content but cut part-way: its input
+        # would fill the form with half the terms.
+        raise ExtractionError(f'The answer was cut off at max_tokens ({EXTRACTION_MAX_TOKENS})')
     for block in response.content:
         if block.type == 'tool_use' and block.name == EXTRACTION_TOOL['name']:
             # Always go through the parsed input, never the serialized string.

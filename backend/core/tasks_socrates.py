@@ -119,9 +119,10 @@ def due_recurring_dialogues(limit: int = MAX_RECURRING_PER_RUN, dialogue_id: Opt
     from core.models import SocratesDialogue
     week_start = week_start or recurring_week_start()
     qs = (SocratesDialogue.objects
-          # Never a published dialogue: its public page would gain
-          # unreviewed answers (publishing also switches the flag off).
-          .filter(recurring_weekly=True, user__is_active=True, is_public=False)
+          # A published dialogue too, since 2026-11-23: its public page shows
+          # the turns up to `published_at`, so the re-ask's answer is the
+          # reader's and stays off the page (core/socrates_publishing.py).
+          .filter(recurring_weekly=True, user__is_active=True)
           .filter(Q(recurring_last_run_at__isnull=True) | Q(recurring_last_run_at__lt=week_start))
           .select_related('user', 'company')
           .order_by(F('recurring_last_run_at').asc(nulls_first=True), 'id'))
@@ -176,7 +177,7 @@ def ask_recurring(dialogue, week_start: datetime) -> str:
     claimed_at = timezone.now()
     previous = dialogue.recurring_last_run_at
     claimed = (SocratesDialogue.objects
-               .filter(pk=dialogue.pk, recurring_weekly=True, is_public=False)
+               .filter(pk=dialogue.pk, recurring_weekly=True)
                .filter(Q(recurring_last_run_at__isnull=True) | Q(recurring_last_run_at__lt=week_start))
                .update(recurring_last_run_at=claimed_at))
     if not claimed:

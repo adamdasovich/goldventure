@@ -17,9 +17,13 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ||
   "http://localhost:8000/api";
 
-// Unpublish and delete revalidate the path at once (app/ask-socrates/actions.ts);
-// ten minutes is the backstop for a change made in the Django admin.
-export const revalidate = 600;
+// How long a page taken down can still be served. Unpublish and delete call
+// revalidatePath (app/ask-socrates/actions.ts), but that reaches only the
+// pm2 instance that ran it (Next 16 keeps invalidations in process memory),
+// and the editor's queue calls none: on 2026-11-22 ten of the 44 pages taken
+// down still answered minutes later. A minute, since 2026-11-23 (was ten);
+// at a few dozen pages the extra renders cost nothing worth counting.
+export const revalidate = 60;
 
 /* An answer is public only once the superuser publishes it on
    /admin/socrates-answers, so there is nothing to prerender at build time;
@@ -63,7 +67,7 @@ function longDate(iso: string) {
 async function fetchDialogue(slug: string): Promise<PublicDialogue | null> {
   return fetchJsonOr404<PublicDialogue>(
     `${API_BASE_URL}/socrates/public/${encodeURIComponent(slug)}/`,
-    { next: { revalidate: 600 } },
+    { next: { revalidate } },
   );
 }
 

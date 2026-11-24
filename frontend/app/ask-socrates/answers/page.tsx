@@ -7,6 +7,7 @@ import { jsonLd } from "@/lib/jsonLd";
 import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
 import type { SocratesPublicRow } from "@/lib/api";
 import AnswersList from "./AnswersList";
+import AnswerRowList from "./AnswerRowList";
 
 const BASE = "https://juniorminingintelligence.com";
 const API_BASE_URL =
@@ -122,7 +123,12 @@ export default async function PublishedAnswersPage() {
           </div>
         </header>
 
-        <Suspense fallback={null}>
+        {/* The fallback is the static HTML (AnswerRowList): the list reads
+            the URL's filter in the browser, so the server renders up to
+            here only. */}
+        <Suspense
+          fallback={rows.length > 0 ? <AnswerRowList rows={rows} /> : null}
+        >
           <AnswersList rows={rows} />
         </Suspense>
 

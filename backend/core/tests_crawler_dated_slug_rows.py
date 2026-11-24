@@ -223,6 +223,9 @@ class GamblingSpamTests(SimpleTestCase):
                       'Real Money Canada Bingo Online'):
             self.assertTrue(wc.is_gambling_spam(title), title)
         self.assertTrue(wc.is_gambling_spam('Pinco', 'https://www.bulgold.com/pinko-kazino-ofitsialnyi-sait/'))
+        # Stored by the 2026-11-23 crawl.
+        self.assertTrue(wc.is_gambling_spam('JW8 Official Website Bonus Guide for Bangladeshi Players',
+                                            'https://www.bulgold.com/jw8-official-website-bonus-guide-for-bangladeshi-players/'))
 
     def test_mining_headlines_are_not_spam(self):
         for title in ('Western Copper and Gold Announces Casino Project Feasibility Study',

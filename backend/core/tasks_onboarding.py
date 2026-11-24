@@ -29,7 +29,7 @@ endpoint `admin/companies/<id>/backfill/` (POST runs, GET reads), and
 import io
 import logging
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Callable, Dict, List, Optional
 
@@ -97,6 +97,30 @@ def _save(report: Dict) -> None:
 
 
 QUEUED_TTL = 30 * 60
+# Taken with cache.add by the click that queues a run, and dropped when the
+# run starts: two clicks (or two tabs) landing together cannot both queue.
+QUEUED_KEY = 'company-backfill-queued:{}'
+
+
+def busy(company_id: int) -> Optional[str]:
+    """'running' while a run holds the company's lock, 'waiting' while a run
+    is queued or the onboarding chain waits for the news crawl and that mark
+    is younger than QUEUED_TTL; None otherwise. The lock rather than the
+    report says 'running': a worker killed outright leaves the report at
+    'running' for the week it lives, the lock for its time limit only."""
+    if cache.get(LOCK_KEY.format(company_id)):
+        return 'running'
+    if cache.get(QUEUED_KEY.format(company_id)):
+        return 'waiting'
+    current = report_for(company_id) or {}
+    if current.get('status') == 'waiting':
+        try:
+            started = datetime.fromisoformat(current.get('started_at') or '')
+        except ValueError:
+            return None
+        if timezone.now() - started < timedelta(seconds=QUEUED_TTL):
+            return 'waiting'
+    return None
 
 
 def mark_queued(company_id: int) -> bool:
@@ -104,12 +128,15 @@ def mark_queued(company_id: int) -> bool:
     Show a manual run as 'waiting' from the click, not from the moment a
     worker picks it up: with the interactive worker busy (the onboarding job
     itself, on 2026-11-20) the task sat 80 s in the queue, the checklist
-    showed nothing, and the button was clicked five times. A run already in
-    progress keeps its own report. Short TTL: a task that never starts must
-    not pin the button for the week the report lives.
+    showed nothing, and the button was clicked five times. False, and
+    nothing is queued (the view answers 409), while a run is waiting or
+    running (`busy`): until 2026-11-23 only the button stopped a second run,
+    and Canuc got six full runs in 40 s. Short TTL: a task that never starts
+    must not pin the button for the week the report lives.
     """
-    current = report_for(company_id) or {}
-    if current.get('status') in ('running', 'waiting'):
+    if busy(company_id):
+        return False
+    if not cache.add(QUEUED_KEY.format(company_id), timezone.now().isoformat(), QUEUED_TTL):
         return False
     cache.set(CACHE_KEY.format(company_id), {
         'company_id': company_id, 'status': 'waiting', 'steps': {},
@@ -121,6 +148,7 @@ def mark_queued(company_id: int) -> bool:
 
 def clear_queued(company_id: int) -> None:
     """Take the mark back when the enqueue itself failed."""
+    cache.delete(QUEUED_KEY.format(company_id))
     cache.delete(CACHE_KEY.format(company_id))
 
 
@@ -361,6 +389,8 @@ def run_backfill(company_id: int, steps: Optional[List[str]] = None) -> Dict:
         return {'company_id': company_id, 'status': 'locked', 'requested': wanted, 'steps': {},
                 'error': f'another backfill for company {company_id} has run since '
                          f'{cache.get(LOCK_KEY.format(company_id))}'}
+    # The queued mark ends here: from now the lock says the run is on.
+    cache.delete(QUEUED_KEY.format(company_id))
     try:
         return _run_backfill_locked(company_id, wanted)
     finally:

@@ -89,6 +89,76 @@ class StreamCutOffTests(TestCase):
         self.assertTrue(done['partial'])
 
 
+class StreamReviewFixesTests(TestCase):
+    """The code review of 2026-11-23: a preamble alone stored as an answer,
+    a whole answer marked cut off for its follow-up line, and no event at
+    all while the model thinks."""
+
+    def test_a_preamble_then_an_empty_last_round_is_no_answer(self):
+        c = _client(web=False)
+        c.client.messages.stream.side_effect = [
+            _Stream(_resp('tool_use', _text('Let me look that up.'),
+                          SimpleNamespace(type='tool_use', id='t1', name='glossary_search', input={'term': 'PEA'})),
+                    ['Let me look that up.']),
+            _Stream(_resp('end_turn'), []),
+        ]
+        with mock.patch.object(c, '_route_tool_call', return_value={'results': []}):
+            text, done = _events(c)
+        self.assertEqual(text, f'Let me look that up.\n\n{co.NO_ANSWER_TEXT}')
+        self.assertTrue(done['partial'])
+        from core.socrates_publishing import answer_unwritten
+        self.assertTrue(answer_unwritten(SimpleNamespace(content=text, partial=done['partial'])))
+
+    def test_the_ceiling_in_the_follow_up_line_leaves_the_answer_whole(self):
+        answer = 'Hole AG-1 returned 10 m at 2 g/t.\n\n[[follow-up]] Which hole came bef'
+        c = _client(web=False)
+        c.client.messages.stream.return_value = _Stream(_resp('max_tokens', _text(answer)), [answer])
+        text, done = _events(c)
+        self.assertEqual(text, 'Hole AG-1 returned 10 m at 2 g/t.')
+        self.assertFalse(done['partial'])
+        self.assertIsNone(done.get('follow_up'))
+
+        c = _client(web=False)
+        c.client.messages.create.return_value = _resp('max_tokens', _text(answer))
+        out = c.chat('Q', system_prompt='S', turn_context='')
+        self.assertEqual(out['message'], 'Hole AG-1 returned 10 m at 2 g/t.')
+        self.assertFalse(out['partial'])
+        self.assertIsNone(out['follow_up'])
+
+        # Text after the follow-up line was cut: still cut off.
+        late = 'Hole AG-1 returned 10 m.\n\n[[follow-up]] Which hole?\nAnd the grade was'
+        c = _client(web=False)
+        c.client.messages.create.return_value = _resp('max_tokens', _text(late))
+        self.assertTrue(c.chat('Q', system_prompt='S', turn_context='')['partial'])
+
+    def test_thinking_keeps_the_stream_alive_and_is_never_shown(self):
+        c = _client(web=False)
+        c.client.messages.stream.return_value = _Stream(
+            _resp('end_turn', _text('Fine.')), ['Fine.'], thinking=3)
+        with mock.patch.object(co, 'KEEPALIVE_SECONDS', 0):
+            events = list(c.chat_stream('Q', system_prompt='S', turn_context=''))
+        kinds = [e['type'] for e in events]
+        self.assertEqual(kinds.count('keepalive'), 3)
+        self.assertEqual(''.join(e['text'] for e in events if e['type'] == 'text'), 'Fine.')
+        self.assertEqual(c.client.messages.stream.call_args.kwargs['thinking'], co.STREAM_THINKING)
+
+    def test_the_sse_view_sends_a_tick_as_a_comment(self):
+        from core.views import ai_chat
+        client = mock.Mock()
+        client.chat_stream.return_value = iter([
+            {'type': 'keepalive'}, {'type': 'text', 'text': 'Fine.'},
+            {'type': 'done', 'usage': {'total_tokens': 10}},
+        ])
+        usage = mock.Mock()
+        with mock.patch.object(ai_chat, '_usage_remaining', return_value=2), \
+                mock.patch.object(ai_chat, '_log_assistant_turn'):
+            response = ai_chat._sse_chat_response(client, usage, 'Q', [], 'S', 1, 'T')
+            body = b''.join(response.streaming_content).decode()
+        self.assertTrue(body.startswith(': keep-alive\n\n'))
+        self.assertNotIn('keepalive', body)
+        self.assertIn('"text": "Fine."', body)
+
+
 class BlockingCutOffTests(TestCase):
     def test_empty_and_cut_off_answers(self):
         c = _client(web=False)

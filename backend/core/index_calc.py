@@ -954,8 +954,12 @@ def apply_split_adjustments(index: IndexDefinition, rows, day: date) -> List[dic
     records itself, and no event is written. Until 2026-11-22 the count was
     divided regardless: restating Avalon's July 180:1 in November would have
     taken its count of 21 September from 4,642,336 to 25,790 at the next
-    run. A frozen spell is left to the rule above (its held price is in old
-    terms, and the release goes through the restatement), and so is a count
+    run. A frozen spell whose count is in new terms by the same test keeps
+    it too: its held price is in old terms, so it is released, returned with
+    the count unchanged for _absorb_restatements to absorb the switch from
+    the held price to the restated close (until 2026-11-23 its count was
+    divided as well, and the name sat at 1/ratio of its weight until the
+    next review; code review of that day). Left to the rule above are a count
     that is nearer the exchange's once restated (a consolidation in the
     days before the spell opened, on a count not yet caught up), a count
     not known to have been read after the consolidation
@@ -971,6 +975,18 @@ def apply_split_adjustments(index: IndexDefinition, rows, day: date) -> List[dic
     for r in rows:
         for marker, a, b, through in markers.get(r.company_id, []):
             if marker in (r.split_markers or []) or a <= 0 or b <= 0:
+                continue
+            if r.effective_from > through and r.held_price is not None \
+                    and _count_already_restated(r, a, b, through):
+                # Frozen on an old-terms price, on a new-terms count: only
+                # the price is to switch. The count is not touched, so no
+                # share_change event; the release writes its own.
+                r.split_markers = list(r.split_markers or []) + [marker]
+                r.save(update_fields=['split_markers'])
+                changed.append({'company_id': r.company_id, 'name': r.company.name, 'marker': marker,
+                                'shares_before': r.shares, 'shares_after': r.shares,
+                                'through': through.isoformat(), 'spell_from': r.effective_from.isoformat(),
+                                'count_kept': True})
                 continue
             if (r.effective_from > through and r.held_price is None
                     and _entered_after(r, through)

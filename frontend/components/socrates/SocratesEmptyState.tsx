@@ -3,7 +3,6 @@
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -171,8 +170,16 @@ export default function SocratesEmptyState({
   full = false,
   companyName,
 }: SocratesEmptyStateProps) {
-  // Picked once per mount; the dependency-free memo is the point.
-  const aphorism = useMemo(() => pickOne(APHORISMS), []);
+  /* Picked once per mount, after it: the server render and the browser's
+     first render must agree, and a pick in the render itself drew one
+     aphorism on the server and another in the browser, a hydration mismatch
+     on every load of /ask-socrates (2026-11-22). Both render the first;
+     the draw replaces it once mounted. */
+  const [aphorism, setAphorism] = useState(APHORISMS[0]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a random pick must happen after hydration, once per mount
+    setAphorism(pickOne(APHORISMS));
+  }, []);
   const [qotd, setQotd] = useState<SocratesQuestionOfTheDay | null>(null);
   const [agora, setAgora] = useState<SocratesAgoraRow[]>([]);
   const [agoraLoaded, setAgoraLoaded] = useState(false);

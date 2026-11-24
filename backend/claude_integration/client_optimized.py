@@ -31,6 +31,7 @@ import json
 from mcp_servers.tool_registry import get_registry, ToolCategory, DetailLevel
 from mcp_servers.data_filter import DataFilter, FilterConfig, TokenEstimator, check_prompt_injection
 from claude_integration.socrates import (
+    FOLLOW_UP_MARKER,
     FollowUpSplitter,
     checked_row,
     extract_sources,
@@ -67,6 +68,29 @@ CUT_OFF_NOTE = "_The answer was cut off here: it ran past its length limit._"
 
 def _fallback_answer(stop_reason) -> str:
     return RAN_OUT_TEXT if stop_reason == "max_tokens" else NO_ANSWER_TEXT
+
+
+def _ceiling_fell_in_follow_up(raw_text: str) -> bool:
+    """The answer stopped at the ceiling while writing its closing
+    ``[[follow-up]]`` line: the answer above it is whole, only the chip's
+    question is cut. Until 2026-11-23 such an answer got CUT_OFF_NOTE and was
+    stored partial, which the editor's queue flags (code review of that day).
+    False when text follows the marker's line: that text was cut instead."""
+    idx =(raw_text or "").rfind(FOLLOW_UP_MARKER)
+    if idx == -1 or not raw_text[:idx].strip():
+        return False
+    return "\n" not in raw_text[idx + len(FOLLOW_UP_MARKER):].strip()
+
+
+# The streaming answer asks for summarized thinking (2026-11-23). Sonnet 5's
+# default display is "omitted": the model reasons with no event reaching us
+# (the SDK drops the API's pings), and at the 16,000-token ceiling a round can
+# think for about 230 s against nginx's 300 s read timeout on /api/. With
+# summaries, thinking deltas arrive while it reasons; the stream turns them
+# into keep-alive ticks the SSE view sends as comments, and their text is
+# never shown. `display` changes what comes back, not what is billed.
+STREAM_THINKING = {"type": "adaptive", "display": "summarized"}
+KEEPALIVE_SECONDS = 15
 
 # --------------------------------------------------------------------------
 # Web search and web fetch (Anthropic's server-side tools), 2026-11-07.
@@ -767,12 +791,16 @@ class OptimizedClaudeClient:
 
         # The Socratic follow-up rides on the last line of the answer; the
         # client shows it as a chip, not as text (see claude_integration.socrates).
+        raw_message = final_message
         final_message, follow_up = split_follow_up(final_message)
 
         # Stopped at the ceiling (thinking and text together): say so rather
         # than hand back a blank or an answer that ends mid-row, and mark the
-        # turn so it is stored as cut off.
+        # turn so it is stored as cut off. Not when the ceiling fell in the
+        # follow-up line: the answer is whole, the cut question is dropped.
         cut_off = response.stop_reason == "max_tokens"
+        if cut_off and final_message.strip() and _ceiling_fell_in_follow_up(raw_message):
+            cut_off, follow_up = False, None
         if not final_message.strip():
             final_message = _fallback_answer(response.stop_reason)
             cut_off = True
@@ -1022,6 +1050,7 @@ class OptimizedClaudeClient:
         emitted_any_text = False
         rounds = 0
         pauses = 0
+        last_keepalive = time.monotonic()
         # Holds back the trailing "[[follow-up]] ..." line so it reaches the
         # client as its own field, never as bubble text.
         splitter = FollowUpSplitter()
@@ -1039,11 +1068,24 @@ class OptimizedClaudeClient:
                 system=_cached_system(system_prompt),
                 tools=tools,
                 messages=messages,
+                thinking=STREAM_THINKING,
                 extra_body={"cache_control": {"type": "ephemeral"}},
                 **self._round_cap_kwargs(rounds),
             ) as stream:
                 try:
-                    for delta in stream.text_stream:
+                    for event in stream:
+                        kind = getattr(event, "type", None)
+                        if kind == "thinking":
+                            # The model is reasoning: keep the connection
+                            # alive (see STREAM_THINKING). Never shown.
+                            now = time.monotonic()
+                            if now - last_keepalive >= KEEPALIVE_SECONDS:
+                                last_keepalive = now
+                                yield {"type": "keepalive"}
+                            continue
+                        if kind != "text":
+                            continue
+                        delta = event.text
                         if not delta:
                             continue
                         shown = splitter.feed(delta)
@@ -1101,22 +1143,31 @@ class OptimizedClaudeClient:
                 {"role": "user", "content": tool_results}
             ])
 
+        in_follow_up = splitter.capturing
         rest, follow_up = splitter.finish()
         if rest:
             yield {"type": "text", "text": rest}
             emitted_any_text = emitted_this_round = True
 
-        # The last call stopped at the ceiling, or nothing was written at
-        # all: the reader is told, and the turn is stored as cut off (the
-        # view passes `partial` to persist_turns). Before 2026-11-22 this
-        # ended as an ordinary answer with an empty bubble.
+        # The last call stopped at the ceiling, or its round wrote nothing:
+        # the reader is told, and the turn is stored as cut off (the view
+        # passes `partial` to persist_turns). Before 2026-11-22 this ended as
+        # an ordinary answer with an empty bubble. Keyed on the last round,
+        # not on the whole answer: an earlier round's "Let me look that up."
+        # had set emitted_any_text, and a final round that wrote nothing was
+        # stored as a complete answer reading only that preamble, where the
+        # blocking path answers NO_ANSWER_TEXT (code review of 2026-11-23).
         cut_off = response.stop_reason == "max_tokens"
-        if not emitted_any_text:
-            yield {"type": "text", "text": _fallback_answer(response.stop_reason)}
+        if cut_off and emitted_this_round and in_follow_up and not rest:
+            # The ceiling fell in the closing [[follow-up]] line: the answer
+            # is whole; the cut question is dropped (_ceiling_fell_in_follow_up).
+            cut_off, follow_up = False, None
+        if not emitted_this_round:
+            fallback = _fallback_answer(response.stop_reason)
+            yield {"type": "text", "text": f"\n\n{fallback}" if emitted_any_text else fallback}
             cut_off = True
         elif cut_off:
-            note = CUT_OFF_NOTE if emitted_this_round else RAN_OUT_TEXT
-            yield {"type": "text", "text": f"\n\n{note}"}
+            yield {"type": "text", "text": f"\n\n{CUT_OFF_NOTE}"}
 
         yield {
             "type": "done",

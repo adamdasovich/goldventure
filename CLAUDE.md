@@ -706,7 +706,11 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   count on file, unless the filing is over 270 days old or a restated
   consolidation explains the gap; nothing is applied from a filing.
   `manage.py share_count_filings [--all] [--company ID]` lists the
-  figures with their verdict (103 companies had one on 2026-10-19).
+  figures with their verdict (103 companies had one on 2026-10-19). Since
+  2026-11-23 the mail also lists every close that moved 5x or more from one
+  stored day to the next in 400 days, less moves accepted on
+  /admin/indexes (`core/price_jumps.py`): six consolidations had stayed
+  unrestated for months, found only from an answer quoting the move.
 - A company stored under another issuer's symbol collects that issuer's
   closes (Power Metallic under CRE, Mogotes under ISO, found 2026-10-15 by
   the refresh's issuer-name guard). `manage.py fix_listing --company ID
@@ -786,8 +790,11 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   divided the count by any marker the spell had not recorded (Avalon's July
   180:1, restated in November, would have taken its count from 4.6M to
   25,790 at the next run; that day the marker was written by hand onto the
-  eight open spells concerned). A frozen spell, and a count that is nearer
-  the exchange's once restated, still take the restatement; since
+  eight open spells concerned). A frozen spell whose count passes the same
+  test keeps it too, and is released (since 2026-11-23: its count was
+  divided as well and the name sat at 1/ratio of its weight), so only the
+  switch from the held price to the restated close is absorbed. A count that is nearer
+  the exchange's once restated still takes the restatement; since
   2026-11-23 so do a spell that entered on a close dated on or before
   `through` (a carried pre-consolidation close the restatement has just
   multiplied, `_entered_after`: keeping the count moved the level with
@@ -862,9 +869,10 @@ in `claude_integration/client_optimized.py` streams it.
   propose or run a bulk publish. The queue is the only place and it is
   superusers only (`IsSuperUser` on its three endpoints): the dialogue
   menu's "Publish as a public answer" item and its staff-level endpoint
-  (`socrates/dialogues/<id>/publish/`) were removed that day, and the Django
-  admin form leaves `is_public`, `public_slug` and `public_title` read-only
-  to anyone but a superuser. What the batches taught stays true for
+  (`socrates/dialogues/<id>/publish/`) were removed that day, and since
+  2026-11-23 the Django admin publishes nothing: the publishing fields and
+  `publish_consent` are read-only to everyone there, and to staff who are
+  not superusers the title, owner, company and turns too. What the batches taught stays true for
   whoever publishes: of 55 that looked fit by title and flags, eleven were
   not when read in full (an empty answer, an answer cut off mid-table, "not
   on the platform", a +7,643% move from an unadjusted consolidation, a
@@ -877,11 +885,19 @@ in `claude_integration/client_optimized.py` streams it.
   a dialogue with an empty answer is refused (blank, or the client's
   `RAN_OUT_TEXT` / `NO_ANSWER_TEXT` stand-in marked partial:
   `answer_unwritten`, which the Saturday email skips too); Publish sends
-  the newest turn the editor was shown (`seen_turn_id`) and a turn added
-  since is a 409; the public page shows the
+  the newest turn the editor was shown (`seen_turn_id`, required since
+  2026-11-23) and a turn added since is a 409, which opens a closed row's
+  transcript; the public page shows the
   turns that existed at `published_at` (publishing again takes in later
   ones); switching consent off takes down a page someone else published
-  (the publish and the consent change lock the same row; 2026-11-23).
+  (the publish and the consent change lock the same row; 2026-11-23), and
+  the owner can take down any public page of their dialogue from its menu
+  ("Take down the public page", PATCH `is_public: false`; only the editor
+  publishes). A publish fills `public_title` from the title when none is
+  typed, so renaming a public dialogue leaves the page's heading, and a
+  later question never sets a public dialogue's company. Publishing touches
+  neither `updated_at` nor the Saturday re-ask (its answers come after
+  `published_at`, so they stay off the page).
   The editor's queue is `/admin/socrates-answers`
   (`core/views/socrates_answers.py`, `admin/socrates-answers/`): To review /
   Published / Passed; a reader's dialogue never offered is counted and never
@@ -895,14 +911,24 @@ in `claude_integration/client_optimized.py` streams it.
   `/ask-socrates/answers` reads the API again on arrival: `revalidatePath`
   reaches only the pm2 instance that ran it (Next 16 keeps tag invalidations
   in process memory), so a Server Action cannot make a change show at once
-  on a two-instance site. Tests: `core/tests_socrates_publishing.py`.
+  on a two-instance site; the answer page's ISR is 60 s for that reason, so a
+  page taken down goes within a minute. The list's server HTML is the same
+  rows (`AnswerRowList`, the Suspense fallback), so crawlers get the links.
+  Tests: `core/tests_socrates_publishing.py`.
 - **Output ceiling (2026-11-22):** `ANSWER_MAX_TOKENS` (16,000) in
   `client_optimized.py` is `max_tokens` for both chat paths. Sonnet 5 thinks
   by default when no `thinking` field is sent and thinking counts toward
   `max_tokens`; the 2,000 kept from Sonnet 4.6 left four of the first 207
   answers empty and one cut off mid-table, none marked. An answer that stops
   at the ceiling, or ends with no text, now says so (`RAN_OUT_TEXT`,
-  `CUT_OFF_NOTE`) and is stored `partial`. How much the model thinks is
+  `CUT_OFF_NOTE`) and is stored `partial`; since 2026-11-23 that is judged
+  on the last round (a preamble from an earlier round followed by nothing is
+  no answer), and an answer cut inside its `[[follow-up]]` line is whole
+  (the cut question is dropped). The streamed answer asks for
+  `thinking: {type: adaptive, display: summarized}` (`STREAM_THINKING`): the
+  summary deltas, never shown, become an SSE `: keep-alive` comment every
+  15 s, so a long silent round stays inside nginx's 300 s read timeout;
+  `display` changes what comes back, not what is billed. How much the model thinks is
   `output_config.effort` (default high, not set here), the lever if output
   cost matters. Tests: `core/tests_socrates_answer_ceiling.py`.
 - **Analytics:** GA4 `socrates_*` events via `trackSocrates` in
@@ -931,7 +957,9 @@ in `claude_integration/client_optimized.py` streams it.
   `properties_search` (active listings), `reports_weekly` (the Weekly Snapshot
   by section) and `events_upcoming`. `import_guides` also copies the index
   methodology, each tool page's help text, pricing, the platform tour, the
-  board explainers and the privacy policy into `Guide` (`kind`), and the
+  board explainers, the privacy policy, and since 2026-11-23 the Core Shack
+  and media-kit pages (Socrates had told a reader the Core Shack was not a
+  feature) into `Guide` (`kind`), and the
   glossary's expanded text (`/glossary-extras.json`, from
   `lib/glossaryTermExtras.ts`) onto `GlossaryTerm`. Pages that mix live data
   with prose are read only where the markup has `data-socrates-content`.
@@ -1300,6 +1328,12 @@ vector. The report of the last run is cached a week.
 existing id), with a ticker/exchange box and "Run backfill" for a company
 the scraper found no symbol for; `admin/companies/<id>/backfill/` (GET
 status, POST run); `manage.py backfill_company --company ID [--steps a,b]`.
+Since 2026-11-23 the POST answers 409 while a run is waiting or running
+(`tasks_onboarding.busy`: the run's lock, or a waiting mark under 30
+minutes old, taken with `cache.add`); Canuc got six full runs in 40 s on
+2026-11-20. Onboarding queues the full news scrape once: the verification
+is told it was queued (`verify_onboarded_company(news_scrape_queued=True)`)
+and until then queued a second on both `interactive` slots.
 
 **New company 404s:** the company routes render ids outside the build's
 `generateStaticParams` on demand (`dynamicParams = true` since 2026-10-24;
@@ -1485,7 +1519,8 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
 - When slug deduplication fails: exclude generic filenames (default.aspx, index.html)
 - A listing item's date may sit in a bare text node with no "date" class (Q2 Metals: `<strong>10 November 2026</strong>` under "Published :"); `_extract_news_from_element` takes a short node that is a whole date by itself when its other steps find none (2026-11-22), with `_row_date`'s guards since 2026-11-23 (`_standalone_date_node`: it must stand alone, so a bold date in the excerpt's sentence is the story's, and not sit in a link to another address or in script text). A release read without a date is logged `| None` and not stored
 - A row's date may not be beside its link at all (seven sites, 2026-11-22; every release was read undated and none stored). The link pass and the Elementor pass looked in the anchor, its first block parent and "date" classes only. `_row_date` climbs to the largest block that is that row alone (no second headline, at most 1,500 characters, never a `ul` / `table` / `body`) and takes a date that stands alone in it: a sibling column levels up (Adnet: Talisker, Silver Hammer), a Wix repeater's other rich-text block (Arya), a `.date` split into day / month / year (Eloro), an Elementor heading widget (Epic Gold). A date element just before the row counts only where the container runs date, release, date, release (Juggernaut's `<h3>Sept 10,2026</h3>` before each `<p>`). Westward prints no dates: its hydration script holds `{slug:..., publishedAt:...}`, which the rendered page has dropped, so a page with three or more undated links is asked for once more, plainly (twice a crawl at most), and matched by slug (`_script_slug_dates`; the instant is read as a Toronto day, and only at the record's own level: a nested category or related post has a publishedAt of its own, taken for the release's until 2026-11-23). Tests: `core/tests_crawler_item_dates.py`
-- A crawl over more than six months (the 48-month scrape, the health check's 12) reads the older pages its known listing links to (2026-11-23, `_ArchiveWalk` in `website_crawler.py`). The sweep ends on the known page once that page is current and nothing followed the page's own links: after a 48-month scrape Talisker (25 numbered pages) had its ten newest releases on file, Silver Hammer one year of six. Followed: the listing's own address with a year (`/news/2025`, `/news-2025`, `?year=2025`, a year menu whose values are addresses) or a page number (`/page/2`, `/page2`, `?page=2`, the Webflow / Elementor / WordPress page keys, `?start=10`), and the numbered page a `rel="next"` names (K2 Gold's `/investors/news` continues at `/news/page/2/`). Numbered pages first, each read while the one before added a release inside the window; then the window's years; 40 pages a crawl at most; the sweep's time limit still applies. Only a known listing is followed, never a page the sweep guessed: `Company.news_url`, or the cached URL where the caller passes it (the health check and `scrape_company_news_task`). The 48-month task asks for a `thorough` crawl: nobody chose the cached page, so its older pages are read on their own time (300 s at most, not counted against the sweep's five minutes) and the sweep then runs in full, the cached page and a WordPress API answer ending nothing. Ending the sweep there once the page was current and its older pages were read was tried on 26 companies and lost Garibaldi two dated PDFs that only other pages of the site link; with the full sweep kept, ten companies run both ways lost nothing and eight gained history (New Found Gold 32 to 159, Dryden 16 to 115). The daily crawl is unchanged. A listing whose first page a feed or the WordPress API had already supplied adds nothing and is not followed. On 2026-11-23 a single read of 353 listings found links to older pages on 132, 20 of them with `news_url` set. Tests: `core/tests_crawler_archive_pages.py`
+- A crawl over more than six months (the 48-month scrape, the health check's 12) reads the older pages its known listing links to (2026-11-23, `_ArchiveWalk` in `website_crawler.py`). The sweep ends on the known page once that page is current and nothing followed the page's own links: after a 48-month scrape Talisker (25 numbered pages) had its ten newest releases on file, Silver Hammer one year of six. Followed: the listing's own address with a year (`/news/2025`, `/news-2025`, `?year=2025`, a year menu whose values are addresses) or a page number (`/page/2`, `/page2`, `?page=2`, the Webflow / Elementor / WordPress page keys, `?start=10`), and the numbered page a `rel="next"` names (K2 Gold's `/investors/news` continues at `/news/page/2/`). Numbered pages first, each read while the one before added a release inside the window; then the window's years; 40 pages a crawl at most; the sweep's time limit still applies. Only a known listing is followed, never a page the sweep guessed: `Company.news_url`, or the cached URL where the caller passes it (the health check and `scrape_company_news_task`); since 2026-11-23 a first history scrape that knows no address at all takes the first page that gave dated releases as its listing (`_ArchiveWalk.adopt`). The 48-month task asks for a `thorough` crawl: nobody chose the cached page, so its older pages are read on their own time (300 s at most, not counted against the sweep's five minutes) and the sweep then runs in full, the cached page and a WordPress API answer ending nothing. Ending the sweep there once the page was current and its older pages were read was tried on 26 companies and lost Garibaldi two dated PDFs that only other pages of the site link; with the full sweep kept, ten companies run both ways lost nothing and eight gained history (New Found Gold 32 to 159, Dryden 16 to 115). The daily crawl is unchanged. Until 2026-11-23 a listing whose first page a feed or the WordPress API had already supplied added nothing and was not followed; the first page is now judged on the dated releases it lists, new or not (older pages still on what they add, so a year that repeats the numbered run ends there), and an older page that failed with a 5xx, 408 or no status is asked once more. On 2026-11-23 a single read of 353 listings found links to older pages on 132, 20 of them with `news_url` set. Tests: `core/tests_crawler_archive_pages.py`
+- The address a crawl hands back (stored as `last_working_news_url`) since 2026-11-23: a cached listing that still lists a release of the last 90 days is kept (`CACHED_FRESH_DAYS`), whatever a feed or the WordPress API supplied first, and otherwise only a page that added dated releases names it (until then the first page to add anything won: Erdene's became its home page, Fitzroy's and Legacy's a `/news/all` that 404s). A known address that names a year before the current one (`/news/2025`, `news-2026`, `?current_year=2026`) has the same listing's newer year asked first (`_newer_year_pages`), so January does not end the sweep on last year's page; "the company's own news address" is `_same_listing` (host, path, other query), no longer a string prefix. An ambiguous numeric date whose other reading is inside the window is kept until `resolve_ambiguous_dates` has the site's order, then dropped if still outside (`drop_ambiguous_past_cutoff`). Headlines lose a leading "Read:" label and a leading month-and-day equal to the listing date (Lode Gold, Omai). Trialled beside the deployed crawler on 26 companies that day (`/root/crawler_trial_2026_11_23.log`): no date changed. Tests: `core/tests_crawler_cached_address.py`, `core/tests_crawler_ambiguous_cutoff.py`
 - A UIkit row (date column, headline column, links column) whose only link is its PDF is the release, where the same list has three or more rows with a page link in the same column layout (2026-11-23, strategy 5b-UIKIT, log tag `UIKIT-PDF`). Azimut gives a page to its 33 newest releases and a PDF alone to the 464 before them; the reader skipped every row without a page link, so 32 releases were on file. A dated list of PDFs with no such rows beside it may be filings and is left alone. Tried over saved pages of the 13 sites that reader handles: Azimut 33 to 98 releases inside 48 months, the other twelve unchanged. Tests: `core/tests_crawler_uikit_pdf_rows.py`
 - The daily crawl looks back 3 months (`NEWS_SCRAPE_MONTHS_DAILY`), so "0 new, 0 updated" and no item lines also describe a quiet company with a working crawl. To tell a blind crawl from a quiet one, call `crawl_news_releases(url, months=12, custom_news_url=...)` (it stores nothing) and compare with the rows on file. On 2026-11-22, 52 companies had logged no item in 18 days: Westhaven and Amarc had moved their news page (fix: `Company.news_url`), Q2 Metals had the undated cards above
 - Before changing `Company.website` to a domain a site redirects to, run the crawler from the new address: from dsvmining.com it returned 0 releases where discoverysilver.com returned 7 (2026-11-22)

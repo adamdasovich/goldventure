@@ -603,6 +603,14 @@ def _sse_chat_response(client, usage, message, conversation_history,
                 system_prompt=system_prompt,
                 turn_context=turn_context,
             ):
+                if event.get('type') == 'keepalive':
+                    # The model is thinking. An SSE comment, which readers
+                    # skip, keeps nginx's 300 s read timeout on /api/ from
+                    # closing a long silent round (client_optimized
+                    # STREAM_THINKING). Not `delivered`: a reader who leaves
+                    # before any answer still pays nothing, as before.
+                    yield ": keep-alive\n\n"
+                    continue
                 if event.get('type') == 'status':
                     tools_called.append(event.get('tool'))
                 elif event.get('type') == 'text':

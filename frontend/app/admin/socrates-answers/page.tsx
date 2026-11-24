@@ -175,15 +175,18 @@ export default function SocratesAnswersAdminPage() {
     setDetail(null);
   };
 
-  // The transcript of `id`, shown only while it is still the open row.
-  const loadDetail = async (id: number) => {
+  /* The transcript of `id`, shown only while it is still the open row.
+     `keepDraft` leaves the heading box as the editor typed it: a re-read
+     after a 409 put the stored heading back, often blank, and the next
+     Publish went out under the typed question (review of d8b6447c). */
+  const loadDetail = async (id: number, keepDraft = false) => {
     try {
       const res = await authorizedFetch(`/admin/socrates-answers/${id}/`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const row = (await res.json()) as Row;
       if (openRef.current !== id) return;
       setDetail(row);
-      setHeadingDraft(row.public_title);
+      if (!keepDraft) setHeadingDraft(row.public_title);
     } catch (err) {
       if (openRef.current !== id) return;
       setError(err instanceof Error ? err.message : "Failed to load");
@@ -206,8 +209,11 @@ export default function SocratesAnswersAdminPage() {
   /* One write, then the tab again: a published row leaves "To review", and
      the counts move with it. `keepOpen` re-reads the open row instead of
      closing it (saving a heading). A 409 is a turn the owner added since the
-     row was read: the transcript and the row are read again, and nothing is
-     published until the editor presses Publish having seen it. */
+     row was read: the transcript and the row are read again, and a row that
+     was closed is opened, so the new turn is on screen before the next
+     Publish. Until the review of d8b6447c a closed row only refreshed its
+     turn id, which shows the first exchange only, and a second click
+     published the new turn unread. */
   const act = async (
     id: number,
     path: string,
@@ -230,8 +236,9 @@ export default function SocratesAnswersAdminPage() {
       );
       const data = await res.json().catch(() => ({}));
       if (res.status === 409) {
+        if (openRef.current === id) loadDetail(id, true);
+        else open(id); // clears the error: set it after
         setError(data.error || "The dialogue has changed since you opened it.");
-        if (openRef.current === id) loadDetail(id);
         await fetchQueue();
         return;
       }

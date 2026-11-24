@@ -350,6 +350,29 @@ test("the two bars are separate: each page answers for itself", async () => {
   }
 });
 
+test("an event page takes its profile's noindex, and is otherwise left alone", async () => {
+  for (const [path, routes, expected] of [
+    [
+      "/companies/123-acme-gold/events/9",
+      company({ description: "" }),
+      "noindex, follow",
+    ],
+    [
+      "/companies/123/events/9",
+      company({ description: "" }),
+      "noindex, follow",
+    ],
+    ["/companies/123-stale-slug/events/9", company(FULL), undefined],
+    ["/companies/123-acme-gold/events/9", { "companies/123": 404 }, undefined],
+    ["/companies/123-acme-gold/events/9", { "companies/123": 503 }, undefined],
+  ]) {
+    const { res } = await run(path, routes);
+    // Never a redirect or a 404 rewrite: the event route decides those.
+    assert.deepEqual(res, NEXT, path);
+    assert.equal(robots(res), expected, `${path} ${JSON.stringify(routes)}`);
+  }
+});
+
 test("a failed lookup never adds the header", async () => {
   for (const path of [
     "/companies/123-acme-gold",

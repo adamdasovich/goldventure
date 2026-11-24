@@ -1471,11 +1471,14 @@ class InsiderFetchRunAdmin(admin.ModelAdmin):
 
 
 # ---------------------------------------------------------------------------
-# Ask Socrates: saved dialogues. Publishing one here (is_public + a slug) puts
-# it at /ask-socrates/q/<slug>. The working place is /admin/socrates-answers
-# (the queue reads the text, checks consent and refuses an empty answer; this
-# form does none of that). Which answers are public is the superuser's choice
-# (owner, 2026-11-22): the publishing fields are read-only to anyone else.
+# Ask Socrates: saved dialogues, to look at. Nothing is published here: the
+# only place is /admin/socrates-answers (the queue reads the text, checks
+# consent, refuses an empty answer and clears the list cache; this form did
+# none of that, and re-ticking `is_public` on a page taken down brought it
+# back without the turns asked since). Since 2026-11-23 the publishing fields
+# and the reader's consent are read-only to everyone (code review of that
+# day); a staff member who is not a superuser cannot change the dialogue or
+# its turns either, since a public page shows them.
 # ---------------------------------------------------------------------------
 from .models import SocratesDialogue, SocratesTurn
 
@@ -1486,6 +1489,17 @@ class SocratesTurnInline(admin.TabularInline):
     fields = ["role", "mode", "content", "follow_up", "created_at"]
     readonly_fields = ["created_at"]
 
+    def get_readonly_fields(self, request, obj=None):
+        if not request.user.is_superuser:
+            return list(self.fields)
+        return super().get_readonly_fields(request, obj)
+
+    def has_add_permission(self, request, obj=None):
+        return request.user.is_superuser and super().has_add_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return request.user.is_superuser and super().has_delete_permission(request, obj)
+
 
 @admin.register(SocratesDialogue)
 class SocratesDialogueAdmin(admin.ModelAdmin):
@@ -1493,34 +1507,22 @@ class SocratesDialogueAdmin(admin.ModelAdmin):
                     "listed_in_agora", "updated_at"]
     list_filter = ["is_public", "listed_in_agora"]
     search_fields = ["title", "user__username", "user__email", "company__name", "public_slug"]
-    readonly_fields = ["created_at", "updated_at", "published_at", "published_by"]
     raw_id_fields = ["user", "company"]
     list_select_related = ["user", "company"]
     inlines = [SocratesTurnInline]
-    prepopulated_fields = {"public_slug": ("title",)}
-    PUBLISHING_FIELDS = ["is_public", "public_slug", "public_title", "publish_passed_at"]
+    # The queue's, for everyone: publishing, the heading, the Pass mark. And
+    # the reader's consent, which is theirs alone to give (the privacy policy:
+    # a reader's dialogue is published only if they offered it).
+    PUBLISHING_FIELDS = ["is_public", "public_slug", "public_title", "publish_passed_at",
+                         "published_at", "published_by", "publish_consent"]
+    # What a public page shows, closed to staff who are not superusers.
+    CONTENT_FIELDS = ["title", "user", "company"]
 
     def get_readonly_fields(self, request, obj=None):
-        fields = list(super().get_readonly_fields(request, obj))
+        fields = ["created_at", "updated_at"] + self.PUBLISHING_FIELDS
         if not request.user.is_superuser:
-            fields += [f for f in self.PUBLISHING_FIELDS if f not in fields]
+            fields += self.CONTENT_FIELDS
         return fields
-
-    def get_prepopulated_fields(self, request, obj=None):
-        # A read-only field is not in the form, and Django's admin fails on a
-        # prepopulated field it cannot find.
-        if not request.user.is_superuser:
-            return {}
-        return super().get_prepopulated_fields(request, obj)
-
-    def save_model(self, request, obj, form, change):
-        # The API's publish path stamps these; the admin form must too, or a
-        # dialogue published here sorts first forever (NULL published_at).
-        if obj.is_public and not obj.published_at:
-            from django.utils import timezone
-            obj.published_at = timezone.now()
-            obj.published_by = request.user
-        super().save_model(request, obj, form, change)
 
 
 # ---------------------------------------------------------------------------
