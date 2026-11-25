@@ -749,6 +749,91 @@ class UrlRepairTests(TestCase):
         self.assertEqual(status, "not_found")
         self.assertEqual(self.release.url, "https://www.silvercomining.com/silverco-intercepts-silver")
 
+    def _listing(self, *addresses):
+        links = ''.join(f'<a href="{a}">Silverco Intercepts Silver</a>' for a in addresses)
+        return page("listing", html=f"<html><body>{links}</body></html>".encode())
+
+    def test_the_same_headline_on_another_day_is_another_release(self):
+        # Grizzly 16337 (2026-02-27) was moved onto the release of
+        # 2026-09-15 under the same words (2026-11-22).
+        moved = "https://www.silvercomining.com/press/silver-intercepts"
+        later = "Silverco Intercepts Silver\n" + STRONG.replace("October 10, 2026", "March 3, 2027")
+        from core import news_bodies
+        said = []
+        real = news_bodies.dated_otherwise
+
+        def spy(*args):
+            said.append(real(*args))
+            return said[-1]
+
+        with mock.patch("core.news_bodies.dated_otherwise", side_effect=spy):
+            status = self._fetch({"https://www.silvercomining.com/news": self._listing(moved), moved: page(later)})
+        self.assertEqual(said, ["dated 2027-03-03 by its dateline"])
+        self.assertEqual(status, "not_found")
+        self.assertEqual(self.release.url, "https://www.silvercomining.com/silverco-intercepts-silver")
+        self.assertEqual(self.release.full_text, "")
+
+    def test_the_link_whose_address_states_the_rows_day_is_tried_first(self):
+        # Lahontan's listing names each release's day in its address.
+        newer = "https://www.silvercomining.com/press/silverco-intercepts-silver-2027-03-03"
+        older = "https://www.silvercomining.com/press/silverco-intercepts-silver-2025-04-01"
+        own = "https://www.silvercomining.com/press/silverco-intercepts-silver-2026-10-10"
+        status = self._fetch({
+            "https://www.silvercomining.com/news": self._listing(newer, older, own),
+            newer: page("Silverco Intercepts Silver\n" + STRONG.replace("October 10, 2026", "March 3, 2027")),
+            older: page("Silverco Intercepts Silver\n" + STRONG.replace("October 10, 2026", "April 1, 2025")),
+            own: page("Silverco Intercepts Silver\n" + STRONG)})
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.url, own)
+
+    def test_a_misnamed_file_is_taken_on_its_dateline(self):
+        # Gemdale's release of 2026-02-23 is the file 2023-02-23_NR-Gemdale-1.pdf.
+        moved = "https://www.silvercomining.com/media/2023-10-10_silverco-intercepts-silver"
+        status = self._fetch({"https://www.silvercomining.com/news": self._listing(moved),
+                              moved: page("Silverco Intercepts Silver\n" + STRONG)})
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.url, moved)
+
+
+class MovedDayTests(TestCase):
+    """address_date / text_dateline: the day a page found by a link states."""
+
+    def test_the_day_an_address_states(self):
+        from core.news_bodies import address_date
+        cases = {
+            "https://metaleromining.com/news/metalero-closes-placement-2026-03-18-doc-89401": date(2026, 3, 18),
+            "https://www.grizzlydiscoveries.com/news/2026/rizzlynnouncesrivatelacement20260915060502": date(2026, 9, 15),
+            "https://westpointgold.com/2026/11/17/": date(2026, 11, 17),
+            "https://www.lahontangoldcorp.com/investors/announcements/x-2025-10-29-qm-5365726347678030/": date(2025, 10, 29),
+            "https://www.standarduranium.ca/news-releases/closes-final-tranche-20260804": date(2026, 8, 4),
+            "https://www.copperfoxmetals.com/news/151889": None,
+            "https://lahontangoldcorp.com/wp-content/uploads/2025/04/PR-Announce-Placement-08APR2025-v2.pdf": None,
+            "https://x.com/news/drills-20000-metres": None,
+            "https://x.com/news/2025-01-02-update-2025-03-04": None,   # two days: no answer
+        }
+        for url, expected in cases.items():
+            self.assertEqual(address_date(url), expected, url)
+
+    def test_the_dateline_past_the_headline(self):
+        from core.news_bodies import text_dateline
+        title = "Kainantu Closes First Tranche"
+        self.assertEqual(text_dateline(title, f"{title} Download PDF VANCOUVER, BC, Nov. 3, 2022 /CNW/ - Kainantu "
+                                              "Resources Ltd. closed the offering originally announced on October 19, 2022."),
+                         date(2022, 11, 3))
+        self.assertEqual(text_dateline(title, f"February 13, 2025 Press Release {title} White Rock, British Columbia , "
+                                              "February 13, 2025 – Honey Badger"), date(2025, 2, 13))
+        self.assertEqual(text_dateline(title, f"{title} Perth, 13 February 2025 - the Company"), date(2025, 2, 13))
+        self.assertEqual(text_dateline(title, f"{title} Vancouver, British Columbia (April 11, 2025) Goldgroup"),
+                         date(2025, 4, 11))
+
+    def test_a_date_the_release_refers_back_to_is_not_its_dateline(self):
+        from core.news_bodies import text_dateline
+        title = "Osisko Reports Fourth Quarter Results"
+        self.assertIsNone(text_dateline(title, f"{title} HIGHLIGHTS Q4 2025 (at December 31, 2025) Financial: the "
+                                               "suspension after the incident that occurred on January 22, 2026"))
+        self.assertIsNone(text_dateline(title, f"{title} further to its news release of May 27, 2025, the Company"))
+        self.assertIsNone(text_dateline(title, f"{title} for the year ended December 31, 2025"))
+
 
 class PasteBoxTests(TestCase):
     def setUp(self):

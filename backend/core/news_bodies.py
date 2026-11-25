@@ -606,7 +606,8 @@ class _Walk:
         else:
             self.landed = plain['final_url']
             if plain['html'] is not None:
-                self.links = headline_links(plain['html'], plain['final_url'], self.release.title, self.url)
+                self.links = headline_links(plain['html'], plain['final_url'], self.release.title, self.url,
+                                            limit=MAX_HEADLINE_LINKS)
             if 'page' in self.sources:
                 yield 'page', plain['text'] or '', 'plain', False
 
@@ -651,7 +652,8 @@ class _Walk:
             self.notes.append(f'browser: {type(exc).__name__}: {exc}')
             return
         self.landed = final_url
-        self.links = self.links or headline_links(html, final_url, self.release.title, self.url)
+        self.links = self.links or headline_links(html, final_url, self.release.title, self.url,
+                                                  limit=MAX_HEADLINE_LINKS)
         if 'browser' in self.sources:
             yield 'browser', html_to_text(html), 'browser', False
         if self._wants('browser_pdf'):
@@ -780,9 +782,111 @@ def alternate_urls(release) -> List[str]:
 
 
 MAX_LISTING_MATCHES = 2
+# Links read off a page before they are ordered by the day they state
+# (`_by_day`); MAX_LISTING_MATCHES of them are then tried.
+MAX_HEADLINE_LINKS = 8
+
+# A page found by a link under the headline must be the release of the row's
+# own day. A company uses a headline more than once ("Grizzly Announces
+# Private Placement" five times since 2024, "Lahontan Mobilizes Drill Rig to
+# Santa Fe" in 2023, 2024 and 2025), and the listing of a rebuilt site links
+# them all under the same words: on 2026-11-22 and 23 the moved-page search
+# put 19 older or newer rows onto another release's page and text (Grizzly
+# 16337, dated 2026-02-27, onto the release of 2026-09-15; Lahontan 6204 of
+# 2023 onto 2025's; Honey Badger's 2024 rows onto their 2023 namesakes).
+# The page states a day in its address (`-2026-03-18-doc-89401`,
+# `20260915060502`, `/2026/11/17/`) and in its dateline (the first full date
+# past the headline that is not a date the release refers to: "announced on
+# October 19, 2022", "(at December 31, 2025)"). Either one at the row's day
+# will do, each being wrong at times: Gemdale's file of 2026-02-23 is named
+# 2023-02-23, and a text's first date may be the one it refers to. A page
+# that states only other days is another release. Of the 270 moves made by a
+# link those two days, this refuses the 19 and one more: Oreterra 14395, the
+# right page under a stored date that is the meeting day its old address
+# named (the release is on file again as 23654).
+MOVED_DAY_TOLERANCE_DAYS = 14
+_ADDRESS_DATE = re.compile(r'(?<!\d)(20\d{2})([-_/]?)(\d{2})\2(\d{2})(?:\d{6})?(?!\d)')
+_TEXT_DATES = None   # built on first use from core.document_dates.MONTH_RE
+# A date the release points back to, not the day it is dated.
+_REFERS_BACK = re.compile(r'(?:\b(?:at|on|of|dated|to|by)|[Ee]ffective)\s*\(?\s*$')
 
 
-def headline_links(html, page_url: str, title: str, stored_url: str, pdfs: bool = False) -> List[str]:
+def address_date(url: str):
+    """The day an address states, or None (none, or two that disagree)."""
+    from datetime import date
+    from urllib.parse import unquote, urlparse
+    days = set()
+    for m in _ADDRESS_DATE.finditer(unquote(urlparse(url or '').path)):
+        try:
+            days.add(date(int(m.group(1)), int(m.group(3)), int(m.group(4))))
+        except ValueError:
+            continue
+    return days.pop() if len(days) == 1 else None
+
+
+def text_dateline(title: str, text: str):
+    """The first full date past the headline in a text's opening ("April
+    11, 2025", "Nov. 3, 2022 /CNW/", "13 February 2025") that is not one
+    the release refers back to, or None."""
+    global _TEXT_DATES
+    from datetime import date
+    from core.document_dates import BACKWARD_LOOKING, HEAD_SCAN_CHARS, MONTH_RE, MONTHS
+    if _TEXT_DATES is None:
+        m = r'(?<![A-Za-z])(?P<m{n}>' + MONTH_RE + r')\.?'
+        _TEXT_DATES = re.compile(
+            m.format(n=1) + r'\s+(?P<d1>\d{1,2})(?:st|nd|rd|th)?,?\s+(?P<y1>(?:19|20)\d{2})(?!\d)|'
+            r'(?<!\d)(?P<d2>\d{1,2})(?:st|nd|rd|th)?\s+' + m.format(n=2) + r',?\s+(?P<y2>(?:19|20)\d{2})(?!\d)',
+            re.I)
+    flat = ' '.join((text or '')[:_LINKED_PDF_HEAD_CHARS * 2].split())
+    head = ' '.join((title or '').split())
+    at = flat.lower().find(head.lower()) if head else -1
+    opening = (flat[at + len(head):] if at >= 0 else flat)[:HEAD_SCAN_CHARS]
+    for match in _TEXT_DATES.finditer(opening):
+        before = opening[max(0, match.start() - 30):match.start()]
+        if BACKWARD_LOOKING.search(before.rstrip()) or _REFERS_BACK.search(before):
+            continue
+        n = '1' if match.group('m1') else '2'
+        try:
+            return date(int(match.group('y' + n)), MONTHS[match.group('m' + n).lower()], int(match.group('d' + n)))
+        except ValueError:
+            continue
+    return None
+
+
+def _near(day, stated) -> bool:
+    return abs((stated - day).days) <= MOVED_DAY_TOLERANCE_DAYS
+
+
+def dated_otherwise(release, url: str, text: str) -> str:
+    """Why the page at `url` is the release of another day than this row's,
+    or ''. Its address's date or its dateline at the row's day will do; a
+    page that states no day at all is not refused on that account."""
+    day = getattr(release, 'release_date', None)
+    stated = [(d, where) for d, where in ((address_date(url), 'its address'),
+                                          (text_dateline(release.title, text), 'its dateline')) if d]
+    if not day or not stated or any(_near(day, d) for d, _where in stated):
+        return ''
+    return 'dated ' + ', '.join(f'{d} by {where}' for d, where in stated)
+
+
+def _by_day(release, urls) -> List[str]:
+    """Links under the headline in the order to try them: those whose
+    address states the row's day, then those that state none, then those
+    that state another (a misnamed file may still be the row's: its dateline
+    decides). Lahontan's listing names each release's day in its address."""
+    day = getattr(release, 'release_date', None)
+    same, unstated, other = [], [], []
+    for url in urls:
+        stated = address_date(url)
+        if stated is None or not day:
+            unstated.append(url)
+        else:
+            (same if _near(day, stated) else other).append(url)
+    return same + unstated + other
+
+
+def headline_links(html, page_url: str, title: str, stored_url: str, pdfs: bool = False,
+                   limit: int = MAX_LISTING_MATCHES) -> List[str]:
     """Pages that `html` links under this headline, the stored URL left
     out; PDFs too with `pdfs` (on the release's own page those are the pdf
     source's business). West Point Gold's stored URLs are day archives
@@ -799,7 +903,7 @@ def headline_links(html, page_url: str, title: str, stored_url: str, pdfs: bool 
         if p.scheme in ('http', 'https') and (pdfs or not p.path.lower().endswith('.pdf')) \
                 and url.rstrip('/') != stored and url.rstrip('/') != (page_url or '').rstrip('/') and url not in out:
             out.append(url)
-    return out[:MAX_LISTING_MATCHES]
+    return out[:limit]
 
 
 def listing_urls(release, proxy_url: str = '', allow_browser: bool = False) -> List[str]:
@@ -827,7 +931,7 @@ def listing_urls(release, proxy_url: str = '', allow_browser: bool = False) -> L
             html = None
     if not html:
         return []
-    return headline_links(html, base, release.title, release.url, pdfs=True)
+    return headline_links(html, base, release.title, release.url, pdfs=True, limit=MAX_HEADLINE_LINKS)
 
 
 def set_release_url(release, url: str) -> None:
@@ -871,9 +975,12 @@ def _moved(release, processor, proxy_url: str, allow_browser: bool, budget: floa
     with `guesses`, the alternates of a URL that answers 404 (plain
     requests only: they are guesses, six of them); the addresses the
     company's listing gives this headline. A text found by a link must
-    state the headline (`carries_headline`), one found by a guessed or
-    swapped address must not contradict it, and a candidate that itself
-    lands on another page is no candidate."""
+    state the headline (`carries_headline`) and be of the row's own day
+    (`dated_otherwise`; the links are tried in `_by_day` order), one found
+    by a guessed or swapped address must not contradict the headline (it
+    keeps the stored slug, which is the release's own: Thunder Gold's rows
+    carry the day each was posted, months after its dateline), and a
+    candidate that itself lands on another page is no candidate."""
     from urllib.parse import urlparse, urlunparse
     from core.news_summaries import headline_mismatch
     tried: List[str] = []
@@ -892,11 +999,14 @@ def _moved(release, processor, proxy_url: str, allow_browser: bool, budget: floa
             release, url, processor, proxy_url,
             allow_browser and evidence, SOURCES if evidence else QUICK_SOURCES,
             strong_only=strong_only, budget=MOVED_WALK_BUDGET_S)
+        other_day = dated_otherwise(release, walk.landed or url, chosen[1]) if chosen and by_link else ''
         if chosen and landed_elsewhere(url, walk.landed):
             tried.append(f'{url}: lands on another page')
         elif chosen and (carries_headline(release.title, chosen[1]) if by_link
                          else not headline_mismatch(release.title, chosen[1], company_name)):
-            return chosen, url, f'{how} from {release.url}'
+            if not other_day:
+                return chosen, url, f'{how} from {release.url}'
+            tried.append(f'{url}: {other_day}')
         else:
             if chosen:
                 why = 'another headline'
@@ -913,7 +1023,7 @@ def _moved(release, processor, proxy_url: str, allow_browser: bool, budget: floa
         found = attempt(swapped, 'same path on the host it redirects to', True)
         if found:
             return found
-    for url in links:
+    for url in _by_day(release, links)[:MAX_LISTING_MATCHES]:
         found = attempt(url, 'linked under the headline', True, by_link=True)
         if found:
             return found
@@ -922,7 +1032,7 @@ def _moved(release, processor, proxy_url: str, allow_browser: bool, budget: floa
             found = attempt(url, 'repaired url', False)
             if found:
                 return found
-    for url in listing_urls(release, proxy_url, allow_browser):
+    for url in _by_day(release, listing_urls(release, proxy_url, allow_browser))[:MAX_LISTING_MATCHES]:
         found = attempt(url, 'found on the listing', True, by_link=True)
         if found:
             return found
