@@ -3267,6 +3267,74 @@ def headline_on_page(page_html, teaser: str, day: str = '') -> str:
     return best
 
 
+# An address spells a headline when this share of its slug's words are in
+# the headline, in order; a slug under five words spells nothing.
+SPELLED_SHARE = 0.8
+SPELLED_SLUG_MIN_WORDS = 5
+_PAGE_SUFFIX_RE = re.compile(r'\.(?:html?|php|aspx?|pdf)$')
+
+
+def _slug_words(url: str) -> List[str]:
+    return [w for w in re.split(r'[^a-z0-9]+', _PAGE_SUFFIX_RE.sub('', extract_url_slug(url or ''))) if w]
+
+
+def _spells_a_headline(slug_words: List[str]) -> bool:
+    """Five words or more that are words: "IVS_PR_2026-10-28_Final" and
+    "november-16-2026" spell nothing."""
+    return sum(1 for w in slug_words if w.isalpha() and len(w) >= 3) >= SPELLED_SLUG_MIN_WORDS
+
+
+def _spelled_share(slug_words: List[str], text: str) -> float:
+    """The share of an address's slug words that a headline has, in order.
+    "cueqrec1" meets "CuEqRec¹", and a "percent" the headline writes "%" is
+    simply not found."""
+    words = _folded(text).split()
+    at = found = 0
+    for slug_word in slug_words:
+        for i in range(at, len(words)):
+            word = words[i]
+            if word == slug_word or (min(len(word), len(slug_word)) >= 4
+                                     and (word.startswith(slug_word) or slug_word.startswith(word))):
+                found += 1
+                at = i + 1
+                break
+    return found / len(slug_words) if slug_words else 0.0
+
+
+def is_short_form_of_its_address(title: str, url: str) -> bool:
+    """A listing's words for a release whose address spells another, longer
+    headline: Power Metallic's card reads "Lion extends 25% deeper: 5.70 m @
+    14.00% CuEq Rec in hole 26-125" over
+    /power_metallic_extends_lion_25_percent_deeper_as_power_metallic_intercepts_5_70_meters_of_14_00/."""
+    slug_words = _slug_words(url)
+    return _spells_a_headline(slug_words) and _spelled_share(slug_words, title) < SPELLED_SHARE
+
+
+def headline_spelled_by_address(page_html, url: str) -> str:
+    """The heading of a release page that the page's own address spells, ''
+    when none does. The address is the evidence that the heading is this
+    release's headline and not the section's name or the site's motto: a
+    slug is made from the headline the release was posted under."""
+    slug_words = _slug_words(url)
+    if not page_html or not _spells_a_headline(slug_words):
+        return ''
+    soup = BeautifulSoup(page_html, 'html.parser')
+    for raised in soup.find_all(['sup', 'sub']):
+        raised.unwrap()
+    soup.smooth()
+    candidates = [h.get_text(' ', strip=True) for h in soup.find_all(['h1', 'h2'])]
+    candidates += [m.get('content') or '' for m in soup.find_all('meta', attrs={'property': 'og:title'})]
+    best, best_rank = '', (0.0, 0)
+    for candidate in candidates:
+        candidate = re.sub(r'\s+', ' ', candidate).strip()
+        if not (HEADLINE_MIN <= len(candidate) <= HEADLINE_MAX):
+            continue
+        rank = (_spelled_share(slug_words, candidate), len(candidate))
+        if rank[0] >= SPELLED_SHARE and rank > best_rank:
+            best, best_rank = candidate, rank
+    return best
+
+
 def _avada_post_card_items(soup, news_url: str) -> List[Dict]:
     """News items from Avada's post-card grid: each
     `.fusion-post-cards-grid-column` holding a bare date and a headline
@@ -7486,6 +7554,22 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                       ("AVADA-POST-CARD", _avada_post_card_items)):
                     try:
                         for news in finder(soup, news_url):
+                            # Power Metallic's cards carry a short form the
+                            # site wrote, not the release's headline, which
+                            # is the heading of its page and what its
+                            # address spells. Read for a row inside the
+                            # window whose own words the address does not
+                            # spell; the daily crawl put the short forms
+                            # back over 14 headlines corrected by hand.
+                            if (label == "YEAR-GROUP-ROW" and headline_reads < HEADLINE_READS_PER_CRAWL
+                                    and news['url'].rstrip('/') not in news_by_url
+                                    and datetime.strptime(news['date'], '%Y-%m-%d') >= cutoff_date
+                                    and is_short_form_of_its_address(news['title'], news['url'])):
+                                headline_reads += 1
+                                spelled = headline_spelled_by_address(
+                                    await _raw_page_html(http_session, news['url']), news['url'])
+                                if spelled:
+                                    news['title'] = clean_news_title(spelled, news['url'])
                             _add_news_item(news_by_url, news, cutoff_date, label)
                     except Exception as e:
                         logger.debug(f"Skipping {label} items: {e}")
