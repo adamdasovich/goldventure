@@ -2627,6 +2627,142 @@ def _squarespace_item_pdf(date_span) -> Optional[str]:
     return None
 
 
+_HEADING_TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']
+# A heading that is only a year: "2026" over that year's releases.
+_YEAR_ONLY_RE = re.compile(r'^\s*(20\d{2})\s*$')
+# ".fe-block-<id> { grid-area: 4/2/9/10; ...": the grid row a block of
+# Squarespace's Fluid Engine starts on. The phone layout's rule is written
+# first and the desktop's, inside its media query, second.
+_FE_GRID_ROW_RE = re.compile(r'\.(fe-block-[A-Za-z0-9_-]+)\s*\{\s*grid-area:\s*(\d+)\s*/')
+_PATH_YEAR_RE = re.compile(r'(?<!\d)(20\d{2})(?!\d)')
+
+
+def _fluid_engine_rows(soup) -> Dict[str, int]:
+    """Block class -> the grid row it starts on in the desktop layout."""
+    rows: Dict[str, int] = {}
+    for style in soup.find_all('style'):
+        for m in _FE_GRID_ROW_RE.finditer(style.get_text()):
+            rows[m.group(1)] = int(m.group(2))  # the later rule is the desktop's
+    return rows
+
+
+def _fluid_engine_place(tag, rows: Dict[str, int]) -> Optional[Tuple[int, int]]:
+    """(grid, row) of the Fluid Engine block a tag sits in, or None."""
+    for parent in tag.parents:
+        for name in (parent.get('class') or []) if hasattr(parent, 'get') else []:
+            if name.startswith('fe-block-'):
+                if name not in rows:
+                    return None
+                grid = parent.find_parent(class_='fluid-engine')
+                return (id(grid), rows[name])
+    return None
+
+
+def _years_over_links(soup, links, page_url: str) -> Dict[int, str]:
+    """id(link) -> the year of the year-only heading the link sits under.
+
+    Inventus prints each release as a button, "Aug 18 - Inventus Selects SRK
+    ...", and the year once, as a heading over that year's buttons. The page
+    is Squarespace's Fluid Engine, where a block's place is its grid row and
+    not its place in the markup: the "Nov 25" button of 2024 comes before the
+    "2024" heading in the document and sits under it on the page. So the
+    blocks are read in grid order where every heading and link has a row, in
+    document order otherwise.
+
+    A heading alone is not taken at its word. No link that its own file name
+    dates (date_from_lead_and_url) may sit under another year, and something
+    besides the headings has to name a year: such a link under the same
+    year, or the page's address naming the page's only year (/news-2022).
+    Anything else gives no years at all.
+    """
+    wanted = {id(link) for link in links}
+    rows = _fluid_engine_rows(soup)
+    entries = []
+    for position, tag in enumerate(soup.find_all(_HEADING_TAGS + ['a'])):
+        if tag.name == 'a':
+            if id(tag) not in wanted:
+                continue
+            year = None
+        else:
+            m = _YEAR_ONLY_RE.match(tag.get_text(' ', strip=True))
+            if not m:
+                continue
+            year = m.group(1)
+        entries.append((position, year, tag, _fluid_engine_place(tag, rows)))
+    if not any(year for _, year, _, _ in entries):
+        return {}
+
+    gridded = all(place is not None for _, _, _, place in entries)
+    if gridded:
+        first_seen: Dict[int, int] = {}
+        for position, _, _, place in entries:
+            first_seen.setdefault(place[0], position)
+        # A heading on the row a button starts on is that button's heading.
+        entries.sort(key=lambda e: (first_seen[e[3][0]], e[3][1], e[1] is None, e[0]))
+
+    years: Dict[int, str] = {}
+    current, current_grid = None, None
+    for _, year, tag, place in entries:
+        grid = place[0] if gridded else None
+        if grid != current_grid:
+            current, current_grid = None, grid
+        if year:
+            current = year
+        elif current:
+            years[id(tag)] = current
+    if not years:
+        return {}
+
+    agreeing = 0
+    for link in links:
+        year = years.get(id(link))
+        if not year:
+            continue
+        own = date_from_lead_and_url(link_headline(link), link.get('href'))
+        if not own:
+            continue
+        if own[0][:4] != year:
+            logger.info(f"[YEAR-HEADING] {page_url}: a file named for {own[0]} sits under the heading "
+                        f"{year}; the headings are not used")
+            return {}
+        agreeing += 1
+    if not agreeing:
+        try:
+            named = set(_PATH_YEAR_RE.findall(urlparse(page_url).path))
+        except ValueError:
+            named = set()
+        found = set(years.values())
+        if len(found) != 1 or not found <= named:
+            return {}
+    return years
+
+
+def _lead_rows_under_year_headings(soup, links, page_url: str) -> Dict[int, Tuple[str, str]]:
+    """id(link) -> (date, headline) for the links whose text opens with a
+    month and day and whose year is the heading they sit under.
+
+    The month and day are the page's: a file name that says another day
+    ("Mar 25 - ..." over IVS_PR_2025-03-24_Final.pdf) was named when the
+    release was drafted. A link its file name dates by itself gets that
+    same date here, _years_over_links having refused a page where the two
+    disagree on the year."""
+    years = _years_over_links(soup, links, page_url)
+    found: Dict[int, Tuple[str, str]] = {}
+    for link in links:
+        year = years.get(id(link))
+        if not year:
+            continue
+        text = link_headline(link)
+        lead = _LEAD_MONTH_DAY_RE.match(text)
+        if not lead:
+            continue
+        headline = text[lead.end():].strip()
+        day = reject_if_future(_month_day_year(lead.group(1), lead.group(2), year))
+        if day and len(headline) >= 15:
+            found[id(link)] = (day, headline)
+    return found
+
+
 # Slugs seen so far in THIS crawl (slug -> first URL seen), for deduplication
 # across different URL paths. A ContextVar like _DATE_ORDER_EVIDENCE, not a
 # module global: the onboarding view runs the crawl in a gunicorn gthread
@@ -7835,6 +7971,11 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 # ============================================================
                 squarespace_pdfs = soup.select('a[href*="/s/"][href$=".pdf"], a.sqs-button-element[href$=".pdf"], a.sqs-block-button-element[href$=".pdf"]')
                 if len(squarespace_pdfs) >= 3:  # At least 3 PDF links to consider this a PDF news page
+                    # Buttons that read "Aug 18 - Headline" under a heading
+                    # that is the year (Inventus): the headline and the day
+                    # are the button's, not the file name's ("IVS_PR_..."
+                    # leaves no title at all and the link was skipped).
+                    lead_rows = _lead_rows_under_year_headings(soup, squarespace_pdfs, news_url)
                     for pdf_link in squarespace_pdfs:
                         try:
                             href = pdf_link.get('href', '')
@@ -7848,6 +7989,18 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             # Skip if already found
                             url_norm = href.split('?')[0].rstrip('/')
                             if any(url_norm in str(existing.get('url', '')) for existing in news_by_url.values()):
+                                continue
+
+                            led = lead_rows.get(id(pdf_link))
+                            if led:
+                                news = {
+                                    'title': clean_news_title(led[1], href),
+                                    'url': href,
+                                    'date': led[0],
+                                    'document_type': 'news_release',
+                                    'year': led[0][:4]
+                                }
+                                _add_news_item(news_by_url, news, cutoff_date, "YEAR-HEADING")
                                 continue
 
                             # Extract filename for date/title parsing
