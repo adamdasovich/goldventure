@@ -3896,22 +3896,55 @@ def _dated_slug_row_items(soup, news_url: str) -> List[Dict]:
     if not any(ROOT_NEWS_HREF_RE.match(a['href'].strip()) for a in anchors):
         return []
     root = urljoin(news_url, '/')
-    items = []
+    items, seen = [], set()
     for a in anchors:
         href = a['href'].strip()
-        if not DATED_SLUG_RE.match(href):
+        if not DATED_SLUG_RE.match(href) or href in seen:
             continue
         date_str = _date_inside_link(a)
         title_el = a.find(['div', 'span', 'p', 'h2', 'h3', 'h4'], class_=_has_title_class)
-        if not date_str or title_el is None:
+        if date_str and title_el is not None:
+            title = re.sub(r'\s+', ' ', title_el.get_text(' ', strip=True))
+        else:
+            date_str, title = _dated_slug_heading_row(a, href)
+        if not date_str or len(title) < 10:
             continue
-        title = re.sub(r'\s+', ' ', title_el.get_text(' ', strip=True))
-        if len(title) < 10:
-            continue
+        seen.add(href)
         url = urljoin(root, href)
         items.append({'title': clean_news_title(title, url), 'url': url, 'date': date_str,
                       'document_type': 'news_release', 'year': date_str[:4]})
     return items if len(items) >= DATED_SLUG_MIN_ITEMS else []
+
+
+def _dated_slug_heading_row(a, href: str) -> Tuple[Optional[str], str]:
+    """(date, headline) for the same site's rows since November 2026:
+
+        <div class="nr-row"><time class="nr-date" datetime="2026-11-24">Nov 24, 2026</time>
+          <h3 class="nr-title"><a href="20261124-metalsource-...">Metalsource ...</a></h3>
+          <div class="nr-actions"><a class="nr-btn" href="20261124-...">Read</a> ...
+
+    The link in the heading is the headline; the date is the <time> of the
+    smallest block around it that holds no other release. With the old
+    shape gone, nothing read /news or its year pages (news-2025 to
+    news-2022) and the list was stored from /news-releases/, where the bare
+    hrefs resolve into a directory: 32 releases, all of 2026 (2026-11-24)."""
+    if a.find_parent(['h1', 'h2', 'h3', 'h4', 'h5']) is None:
+        return None, ''
+    title = re.sub(r'\s+', ' ', a.get_text(' ', strip=True))
+    node = a
+    for _ in range(4):
+        node = node.parent
+        if node is None or node.name in ('body', 'html', 'main', 'ul', 'ol', 'table', 'tbody'):
+            break
+        slugs = {x['href'].strip() for x in node.find_all('a', href=True) if DATED_SLUG_RE.match(x['href'].strip())}
+        if slugs != {href}:
+            break   # past the row: the block holds another release
+        stamped = node.find('time', datetime=True)
+        if stamped is not None:
+            found = _time_element_date(stamped)
+            if found:
+                return found, title
+    return None, ''
 
 
 def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: datetime, source: str) -> bool:

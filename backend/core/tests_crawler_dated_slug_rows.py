@@ -235,3 +235,63 @@ class GamblingSpamTests(SimpleTestCase):
                       'Western Copper and Gold Provides Update on Casino Review Panel',
                       'BULGOLD Announces Closing of Private Placement'):
             self.assertFalse(wc.is_gambling_spam(title), title)
+
+
+# ── The same site's rows since November 2026: a <time> beside a heading ─────
+
+def _heading_row(day, label, slug, title):
+    return (f'<div class="nr-row" data-reveal="up"><time class="nr-date" datetime="{day}">{label}</time>'
+            f'<h3 class="nr-title"><a href="{slug}">{title}</a></h3>'
+            f'<div class="nr-actions"><a class="nr-btn nr-btn--read" href="{slug}" aria-label="Read release">Read</a>'
+            f'<a class="nr-btn" href="/pdf/{slug}.pdf">PDF</a></div></div>')
+
+
+HEADING_ROWS = [
+    ('2026-11-12', 'Nov 12, 2026', '20261112-metalsource-mining-announces-management-transition',
+     'Metalsource Mining Announces Management Transition as Silver Hill Exploration Advances'),
+    ('2026-03-06', 'Mar 6, 2026', '20260306-metalsource-mining-closes-6-million-private-placement',
+     'Metalsource Mining Closes $6 Million Private Placement'),
+    ('2026-02-10', 'Feb 10, 2026', '20260210-metalsource-mining-announces-increase-to-private-placement',
+     'Metalsource Mining Announces Increase to Private Placement'),
+]
+YEAR_MENU = ('<nav class="nr-years"><a href="news-2026" class="is-active">2026</a><a href="news-2025">2025</a>'
+             '<a href="news-2024">2024</a></nav>')
+
+
+def _heading_page(rows=HEADING_ROWS, menu=YEAR_MENU):
+    return BeautifulSoup(
+        f'<html><body>{menu}<div class="nr-list">' + ''.join(_heading_row(*r) for r in rows) + '</div></body></html>',
+        'html.parser')
+
+
+class HeadingRowTests(Frozen):
+    def test_each_row_is_read_once_with_its_own_date_and_a_root_url(self):
+        items = wc._dated_slug_row_items(_heading_page(), 'https://www.metalsourcemining.com/news')
+        self.assertEqual([i['date'] for i in items], ['2026-11-12', '2026-03-06', '2026-02-10'])
+        self.assertEqual(items[1]['url'], 'https://www.metalsourcemining.com/'
+                                          '20260306-metalsource-mining-closes-6-million-private-placement')
+        self.assertEqual(items[1]['title'], 'Metalsource Mining Closes $6 Million Private Placement')
+
+    def test_a_year_page_and_the_directory_address_give_root_urls_too(self):
+        at_news = [i['url'] for i in wc._dated_slug_row_items(_heading_page(), 'https://www.metalsourcemining.com/news')]
+        for address in ('https://www.metalsourcemining.com/news-2025', LISTING):
+            self.assertEqual([i['url'] for i in wc._dated_slug_row_items(_heading_page(), address)], at_news)
+
+    def test_the_read_button_alone_is_not_a_row(self):
+        html = ('<html><body>' + YEAR_MENU + '<div class="nr-row"><time datetime="2026-03-06">Mar 6</time>'
+                '<a class="nr-btn" href="20260306-metalsource-mining-closes-6-million-private-placement">Read</a>'
+                '</div></body></html>')
+        self.assertEqual(wc._dated_slug_row_items(BeautifulSoup(html, 'html.parser'), LISTING), [])
+
+    def test_a_heading_with_no_time_of_its_own_borrows_none(self):
+        # Two releases in one block: the block's <time> belongs to neither for sure.
+        html = ('<html><body>' + YEAR_MENU + '<div class="nr-list"><time datetime="2026-03-06">Mar 6</time>'
+                '<h3><a href="20260306-metalsource-mining-closes-6-million-private-placement">Metalsource Mining '
+                'Closes $6 Million Private Placement</a></h3>'
+                '<h3><a href="20260210-metalsource-mining-announces-increase-to-private-placement">Metalsource '
+                'Mining Announces Increase to Private Placement</a></h3></div></body></html>')
+        self.assertEqual(wc._dated_slug_row_items(BeautifulSoup(html, 'html.parser'), LISTING), [])
+
+    def test_the_old_rows_are_read_as_before(self):
+        items = wc._dated_slug_row_items(_page(), LISTING)
+        self.assertEqual([i['date'] for i in items], ['2026-11-12', '2026-03-06', '2026-02-10', '2026-02-10'])
