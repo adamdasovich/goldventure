@@ -3720,7 +3720,7 @@ def _row_profile(container, cache: Optional[Dict]) -> tuple:
     once a page: every link of a list asks about the list itself."""
     profile = cache.get(id(container)) if cache is not None else None
     if profile is None:
-        anchors = [((a.get('href') or '').strip(), len(a.get_text(' ', strip=True)))
+        anchors = [((a.get('href') or '').strip(), re.sub(r'\s+', ' ', a.get_text(' ', strip=True)))
                    for a in container.find_all('a', href=True)]
         profile = (anchors, len(container.get_text(' ', strip=True)))
         if cache is not None:
@@ -3730,6 +3730,19 @@ def _row_profile(container, cache: Optional[Dict]) -> tuple:
     return profile
 
 
+def _reads_as_headline(words: str) -> bool:
+    """A link's words that may be another row's headline, as against the
+    row's own button. EraNova (2026-11-25) puts "Click here to watch webcast
+    replay" beside the headline of the release it has a webcast for; that
+    made the block two rows' and the release, the newest on the page, came
+    back with no date. Words long enough to be judged as a headline
+    (is_valid_news_title's twenty characters) count only if they pass as
+    one; shorter ones count as they always did."""
+    if len(words) < ROW_HEADLINE_MIN:
+        return False
+    return len(words) < 20 or is_valid_news_title(words)
+
+
 def _is_one_row(container, link, cache: Optional[Dict]) -> bool:
     """True while `container` is `link`'s row alone: no second headline in
     it, and no more text than a row has."""
@@ -3737,7 +3750,7 @@ def _is_one_row(container, link, cache: Optional[Dict]) -> bool:
     if chars > ROW_TEXT_MAX:
         return False
     own = (link.get('href') or '').strip()
-    return not any(href != own and words >= ROW_HEADLINE_MIN for href, words in anchors)
+    return not any(href != own and _reads_as_headline(words) for href, words in anchors)
 
 
 def _row_block(link, cache: Optional[Dict] = None):
