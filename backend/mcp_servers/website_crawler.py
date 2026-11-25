@@ -27,7 +27,7 @@ from core.security_utils import check_url_safety as is_safe_url
 # extract_url_slug so the slug and the URL normaliser agree on them.
 from core.api_utils import extract_url_slug, is_script_slug, ID_PARAM_WORDS
 from mcp_servers.egress_proxy import aiohttp_proxy, crawl4ai_proxy_config
-from mcp_servers import next_flight
+from mcp_servers import duda_collection, next_flight
 
 try:
     # RSS comes from third-party servers; the stdlib parser expands entities
@@ -2835,6 +2835,60 @@ def _next_flight_items(page_html, page_url: str) -> List[Dict]:
     return items
 
 
+# The widget on Cosa's page stops at 300 items; 12 answers of 25.
+DUDA_MAX_PAGES = 12
+# The collections this crawl has asked for: a crawl reads its known page more
+# than once, and one answer is enough.
+_duda_read: contextvars.ContextVar = contextvars.ContextVar('_duda_read', default=None)
+
+
+async def _duda_collection_items(http_session, page_html, page_url: str, cutoff_date: datetime) -> List[Dict]:
+    """News items from the collection a Duda page draws its list from
+    (duda_collection.py), asked for plainly on the page's own host: nothing
+    for a page that is not such a page. Newest first where the page's script
+    names the field it sorts on, and then an older answer is asked for only
+    while the one before ended inside the window."""
+    spec = duda_collection.page_spec(page_html)
+    if not spec:
+        return []
+    asked = _duda_read.get()
+    if asked is not None:
+        if (spec['alias'], spec['collection']) in asked:
+            return []
+        asked.add((spec['alias'], spec['collection']))
+    oldest_wanted = cutoff_date.strftime('%Y-%m-%d')
+    items, seen = [], set()
+    for number in range(DUDA_MAX_PAGES):
+        address = duda_collection.query_url(page_url, spec, number)
+        if not is_safe_url(address):
+            break
+        async with http_session.get(
+            address, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; NewsBot/1.0)"},
+        ) as response:
+            if response.status != 200 or 'json' not in response.headers.get('Content-Type', ''):
+                logger.info(f"[DUDA-COLLECTION] {address}: HTTP {response.status}, not read")
+                break
+            payload = await _read_json_capped(response)
+        rows = duda_collection.items(payload, spec)
+        for row in rows:
+            full = _safe_urljoin(page_url, row['href'])
+            if not full or full in seen:
+                continue
+            seen.add(full)
+            items.append({
+                'title': clean_news_title(row['title'], full),
+                'url': full,
+                'date': row['date'],
+                'document_type': 'news_release',
+                'year': row['date'][:4],
+            })
+        if not rows or number + 1 >= duda_collection.total_pages(payload):
+            break
+        if spec['sort_field'] and rows[-1]['date'] < oldest_wanted:
+            break
+    return items
+
+
 def _dated_seen_count(fresh: bool = True) -> int:
     box = _dated_seen.get()
     return (box[0] if fresh else box[1]) if box else 0
@@ -4655,6 +4709,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
     """
     _seen_slugs.set({})  # Fresh slug tracker for this crawl (this task's context only)
     _non_release_urls.set(set())
+    _duda_read.set(set())
     _dated_seen.set([0, 0])
 
     news_by_url: Dict[str, Dict] = {}  # Map URL -> news item (prefer items with dates)
@@ -5840,6 +5895,22 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                     f"{added} inside the window: {news_url}")
                 except Exception as e:
                     logger.debug(f"Next.js payload read failed ({news_url}): {e}")
+
+                # ============================================================
+                # SPECIAL CASE: a Duda page whose list a widget draws from a
+                # collection once the page has loaded (Cosa, 2026-11-25): the
+                # browser's copy usually has no release in it yet. The
+                # collection is asked for itself, plainly.
+                # ============================================================
+                try:
+                    duda_items = await _duda_collection_items(http_session, result.html, news_url, cutoff_date)
+                    if duda_items:
+                        added = sum(1 for item in duda_items
+                                    if _add_news_item(news_by_url, item, cutoff_date, "DUDA-COLLECTION"))
+                        logger.info(f"[DUDA-COLLECTION] {len(duda_items)} releases in the page's collection, "
+                                    f"{added} inside the window: {news_url}")
+                except Exception as e:
+                    logger.debug(f"Duda collection read failed ({news_url}): {e}")
 
                 # ============================================================
                 # SPECIAL CASE: Investi Widget (Australian ASX announcements)
