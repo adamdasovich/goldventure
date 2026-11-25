@@ -407,6 +407,17 @@ class ExtractUrlSlugTests(TestCase):
             "drill-results"
         )
 
+    def test_an_id_param_is_the_slug_on_any_page(self):
+        # Fireweed (2026-11-25): 32 releases at /news-release?id=N.
+        self.assertEqual(extract_url_slug("https://fireweedmetals.com/news-release?id=122531"),
+                         "news-release?id=122531")
+        self.assertEqual(extract_url_slug("https://x.com/news/article.aspx?id=17&utm=x"), "article.aspx?id=17")
+
+    def test_a_mail_campaign_tag_is_not_an_id(self):
+        self.assertEqual(
+            extract_url_slug("https://goldcorp.com/news/drill-results?utm_content=284454909&utm_source=hs_email"),
+            "drill-results")
+
 
 # ============================================================================
 # NEWS ITEM DEDUPLICATION TESTS
@@ -443,6 +454,15 @@ class AddNewsItemTests(TestCase):
         result = _add_news_item(self.news_by_url, news, self.cutoff_date, "TEST")
         self.assertTrue(result)
         self.assertEqual(len(self.news_by_url), 1)
+
+    def test_releases_told_apart_by_their_id_alone_are_all_kept(self):
+        # Fireweed's list links every release as /news-release?id=N; until
+        # 2026-11-25 each after the first was dropped as the same slug.
+        for n, day in ((122531, '2026-11-16'), (122530, '2026-11-02'), (122529, '2026-10-29')):
+            news = {'title': f'Fireweed Receives Approval Number {n} for Mactung', 'document_type': 'news_release',
+                    'url': f'https://fireweedmetals.com/news-release?id={n}', 'date': day}
+            self.assertTrue(_add_news_item(self.news_by_url, news, self.cutoff_date, "LINK"), n)
+        self.assertEqual(len(self.news_by_url), 3)
 
     def test_rejects_third_party_media_url_from_any_strategy(self):
         # Highland Copper's investors page listed Crux Investor interviews on

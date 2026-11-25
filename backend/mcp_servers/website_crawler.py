@@ -9339,7 +9339,14 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             1 for item in news_by_url.values()
                             if (_news_date(item.get('date')) or datetime.min) > cutoff
                         )
-                        current = len(news_by_url) >= 15 or (recent >= 1 and len(news_by_url) >= 3)
+                        # Dated items only: an undated one is never stored,
+                        # so it says nothing of whether this is the news list.
+                        # Fireweed's cached address became its filings page,
+                        # 82 undated statements and MD&As, and the sweep ended
+                        # there every morning from September to November 2026
+                        # while /news/ listed four new releases.
+                        dated = sum(1 for item in news_by_url.values() if item.get('date'))
+                        current = dated >= 15 or (recent >= 1 and dated >= 3)
                         if thorough and not is_custom:
                             # A history crawl and a page nobody chose: the
                             # sweep runs whatever the page holds (see the

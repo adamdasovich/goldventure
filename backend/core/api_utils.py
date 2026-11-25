@@ -97,6 +97,8 @@ def _id_params(url: str) -> list:
         if '=' not in param:
             continue
         key, value = param.split('=', 1)
+        if key.lower().startswith('utm_'):
+            continue   # utm_content is a mail campaign's tag, not the release's id
         if any(part in ID_PARAM_WORDS for part in re.split(r'[^a-z0-9]+', key.lower())):
             found.append(f"{key.lower()}={value}")
     return sorted(found)
@@ -119,9 +121,12 @@ def extract_url_slug(url: str) -> str:
       /press-releases/2026/01/some-news -> some-news
       /news/article.aspx?id=17&utm=x -> article.aspx?id=17
 
-    Query params are dropped, except the id-like ones (ID_PARAM_WORDS) when
-    the last segment is a script name: on those sites the id IS the slug.
-    On 2026-10-24 the audit found such sites collapsing to one release.
+    Query params are dropped, except the id-like ones (ID_PARAM_WORDS): when
+    an address carries one, the id IS the slug. On 2026-10-24 the audit
+    found script-named pages (article.aspx?id=) collapsing to one release;
+    on 2026-11-25 Fireweed's rebuilt site (/news-release?id=122531, 32
+    releases under one path) kept only its newest, the rest dropped as
+    copies of the slug "news-release", and nothing was stored for ten weeks.
 
     Args:
         url: The URL to extract slug from
@@ -136,8 +141,7 @@ def extract_url_slug(url: str) -> str:
     if slug.isdigit() and len(slug) == 4 and len(parts) > 1:
         slug = parts[-2]
     slug = slug.lower()
-    if slug.endswith(_SCRIPT_SUFFIXES):
-        ids = _id_params(url)
-        if ids:
-            slug = f"{slug}?{'&'.join(ids)}"
+    ids = _id_params(url)
+    if ids:
+        slug = f"{slug}?{'&'.join(ids)}"
     return slug
