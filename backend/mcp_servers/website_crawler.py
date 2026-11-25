@@ -1203,6 +1203,15 @@ def is_valid_news_url(url):
     parsed = urlparse(url.lower())
     path = parsed.path.rstrip('/')
 
+    # A link a syndicated release carries inside its own text
+    # (api.newsfilecorp.com/redirect/<id>). It goes wherever the sentence
+    # pointed, a web site, a chart, an earlier release, and its words are
+    # the sentence's: Athena's year page prints each release in full, and
+    # "see Company press release dated July 2, 2026" was stored as a release
+    # of that day (11 such rows at five companies by 2026-11-25).
+    if parsed.netloc.endswith('newsfilecorp.com') and path.startswith('/redirect/'):
+        return False
+
     has_id_param = bool(
         re.search(r'\b(id|content_id|news_id|article|post|release)=', parsed.query or '')
     )
