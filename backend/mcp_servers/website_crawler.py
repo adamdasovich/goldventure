@@ -3730,6 +3730,18 @@ def _row_profile(container, cache: Optional[Dict]) -> tuple:
     return profile
 
 
+def _links_its_own_page(row) -> bool:
+    """`row` links a page (not a file) under words that pass as a headline:
+    the release has a page, and a PDF in the same row is its attachment."""
+    for a in row.find_all('a', href=True):
+        href = a['href'].strip().lower()
+        if not href or href.startswith(('#', 'javascript:', 'mailto:', 'tel:')) or '.pdf' in href:
+            continue
+        if is_valid_news_title(a.get_text(' ', strip=True)):
+            return True
+    return False
+
+
 def _reads_as_headline(words: str) -> bool:
     """A link's words that may be another row's headline, as against the
     row's own button. EraNova (2026-11-25) puts "Click here to watch webcast
@@ -8200,6 +8212,16 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
                         href = pdf_link.get('href', '')
                         if not href or '.pdf' not in href.lower():
+                            continue
+
+                        # A row that links its release's own page under the
+                        # headline is that page's, and the PDF beside it is
+                        # the same release's file. Yukon Metals (2026-11-25)
+                        # puts the headline link and an empty PDF icon in each
+                        # <li>; the file was stored a second time under its
+                        # file name ("24 07 17 Star River Nr Final") or the
+                        # list's run-together text, 35 rows.
+                        if _links_its_own_page(li):
                             continue
 
                         # Skip if already found this URL
