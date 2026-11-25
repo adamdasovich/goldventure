@@ -3621,6 +3621,8 @@ ARCHIVE_MIN_MONTHS = 7
 ARCHIVE_PAGES_MAX = 40
 ARCHIVE_SECONDS_MAX = 300
 ARCHIVE_YEAR_KEYS = frozenset(('year', 'post_year', 'current_year'))
+ROW_CAP_DAILY = 50
+ROW_CAP_HISTORY = 600
 ARCHIVE_PAGE_TOKENS = frozenset(('page', 'paged', 'pg', 'start', 'offset'))
 SQUARESPACE_CURSOR_TOP = 10 ** 14
 _PAGE_SEGMENT_RE = re.compile(r'/page[-/]?(\d{1,3})$', re.IGNORECASE)
@@ -4418,6 +4420,13 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
     # cached URL is redundant -- never to skip it. See the [UNION-EXIT] check.
     structured_api_items = 0
     cutoff_date = datetime.now() - timedelta(days=months * 30)
+    # Rows one page's list is read to. The daily crawl's three months never
+    # need more than the first 50; a crawl for a company's history does:
+    # Troilus keeps all its years in one document behind tabs (240 rows,
+    # 2018 to 2026), the reader stopped at the 50th, and the 48-month scrape
+    # stored nothing before 2024 (2026-11-25). Rows before the window are
+    # dropped by the shared gate either way.
+    row_cap = ROW_CAP_DAILY if months <= 6 else ROW_CAP_HISTORY
 
     browser_config = _news_browser_config(proxy_url)
     # The structured sources (WordPress REST, RSS, Strapi) are read with
@@ -8453,7 +8462,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 # Handles: Laurion (.news-item .date), 1911 Gold, Troilus (<a class='news-item'>), etc.
                 # ============================================================
                 for selector in ['.news-item', '.news_item', '.press-release', '.news-release', 'article.post', 'div.post', 'article', 'a.news-item']:
-                    for item in soup.select(selector)[:50]:
+                    for item in soup.select(selector)[:row_cap]:
                         news = _extract_news_from_element(item, news_url, url)
                         if news:
                             _add_news_item(news_by_url, news, cutoff_date, "ITEM")
@@ -8558,7 +8567,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 # STRATEGY 4: Elementor-based news layouts
                 # ============================================================
                 elementor_headings = soup.find_all(['h2', 'h3'], class_=re.compile(r'elementor-heading-title'))
-                for heading in elementor_headings[:50]:
+                for heading in elementor_headings[:row_cap]:
                     heading_link = heading.find('a', href=True)
                     if not heading_link:
                         continue
