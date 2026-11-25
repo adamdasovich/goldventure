@@ -1107,6 +1107,17 @@ in `claude_integration/client_optimized.py` streams it.
     release with a like headline) and the row is repointed. Read without the
     browser, only a text that reads like a release is taken at another
     address, as at the stored one (`_moved(strong_only=)`, 2026-11-23).
+    A page found by a link must also be of the row's own day (2026-11-25,
+    `day_gap` / `dated_otherwise`): its address's date or its dateline (the
+    first full date past the headline that is not one it refers back to)
+    within 14 days; one 4 to 14 days off is held while the other links are
+    tried, and the link whose address states the row's day goes first
+    (`_by_day`). Companies reuse headlines: 19 rows had been moved onto
+    another release under the same words (Grizzly's five "Announces Private
+    Placement", Lahontan's yearly drill-rig release). A move that keeps the
+    stored slug (repaired url, same path on a new host) is not checked:
+    Thunder Gold's rows carry the day each was posted, months after the
+    dateline.
   - **Retries:** daily up to `MAX_ATTEMPTS` (3), weekly to 6, monthly to 9
     (`retry_due`); `not_found` on the weekly and monthly steps only. A read
     made without its browser slot, and a chat tool's quick read, is not an
