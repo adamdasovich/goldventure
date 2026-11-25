@@ -3022,6 +3022,115 @@ def _article_button_items(soup, news_url: str) -> List[Dict]:
     return items if len(items) >= ARTICLE_MIN_ITEMS else []
 
 
+_DAY_PERMALINK_RE = re.compile(
+    r'^/(?:[a-z]{2}/)?(20\d{2})/(0[1-9]|1[0-2])/(0[1-9]|[12]\d|3[01])/([^/.]{8,})/?$', re.IGNORECASE)
+
+
+def _day_permalink_items(soup, news_url: str) -> List[Dict]:
+    """News items from headings that link to a WordPress day permalink on the
+    company's own site: /2026/10/06/<slug>/ is the post and its day.
+
+    Carolina Rush's list (2026-11-25) shows each release as a heading linked
+    that way beside a date split into a day and a month, with no year
+    anywhere on the page:
+
+        <div class="date-time"><span class="date">06</span> <span class="month">Oct</span></div>
+        <h4><a href="https://thecarolinarush.com/2026/10/06/carolina-rush-expands-...">...</a></h4>
+
+    The address has no "news" in it, so the link pass never considered it,
+    and the crawl read nothing from the page. A heading with one link, a
+    headline of 15 characters or more, three such headings on the page; an
+    item another strategy already dated keeps that date."""
+    try:
+        own = urlparse(news_url).netloc.lower().removeprefix('www.')
+    except ValueError:
+        return []
+    items, seen = [], set()
+    for heading in soup.find_all(['h1', 'h2', 'h3', 'h4', 'h5']):
+        links = heading.find_all('a', href=True)
+        if len(links) != 1:
+            continue
+        full = _safe_urljoin(news_url, links[0]['href'].strip())
+        if not full:
+            continue
+        try:
+            parsed = urlparse(full.split('#', 1)[0])
+        except ValueError:
+            continue
+        if parsed.netloc.lower().removeprefix('www.') != own:
+            continue
+        m = _DAY_PERMALINK_RE.match(parsed.path)
+        if not m:
+            continue
+        day = reject_if_future(f'{m.group(1)}-{m.group(2)}-{m.group(3)}')
+        title = re.sub(r'\s+', ' ', heading.get_text(' ', strip=True))
+        url = f'{parsed.scheme}://{parsed.netloc}{parsed.path}'
+        if not day or len(title) < 15 or url in seen:
+            continue
+        seen.add(url)
+        items.append({'title': clean_news_title(title, url), 'url': url, 'date': day,
+                      'document_type': 'news_release', 'year': day[:4]})
+    return items if len(items) >= ARTICLE_MIN_ITEMS else []
+
+
+ELEMENTOR_ROW_CLIMB = 8
+ELEMENTOR_ROW_MAX_CHARS = 700
+
+
+def _elementor_button_row_items(soup, news_url: str) -> List[Dict]:
+    """News items from rows an Elementor page builds by hand: a text widget
+    with the headline, a text widget that is only the date, and a button
+    widget to the release. Omega Pacific's news page (2026-11-25; 38 rows,
+    none on file, each button to the release at its newswire):
+
+        <section class="elementor-inner-section">
+          <div class="elementor-widget-container"><p>Omega Pacific Closes First Tranche ...</p></div>
+          <div class="elementor-widget-container"><p>November 12, 2026</p></div>
+          <a class="elementor-button" href="https://www.newsfilecorp.com/release/323829/...">Read More</a>
+
+    The link's own words are "Read More", so the link pass had no headline.
+    The row is the smallest block around the button that holds a date widget
+    and no other release button; the headline is its other text widget.
+    Narrow like the article reader: a release button by its words, exactly
+    one date and one headline in the row, three such rows on the page."""
+    def is_release_button(a) -> bool:
+        return ('elementor-button' in (a.get('class') or [])
+                and bool(RELEASE_BUTTON_RE.search(a.get_text(' ', strip=True))))
+
+    items, seen = [], set()
+    for button in soup.find_all('a', href=True):
+        if not is_release_button(button):
+            continue
+        row, node = None, button
+        for _ in range(ELEMENTOR_ROW_CLIMB):
+            node = node.parent
+            if node is None or node.name in ('body', 'html', 'main'):
+                break
+            if len([a for a in node.find_all('a', href=True) if is_release_button(a)]) != 1:
+                break   # past the row: the block holds another release's button
+            if len(node.get_text(' ', strip=True)) > ELEMENTOR_ROW_MAX_CHARS:
+                break
+            widgets = [w for w in node.find_all(class_='elementor-widget-container') if button not in w.descendants]
+            dates = [d for d in (_only_a_date(w) for w in widgets) if d]
+            if dates:
+                row = (widgets, dates)
+                break
+        if row is None:
+            continue
+        widgets, dates = row
+        headlines = [re.sub(r'\s+', ' ', w.get_text(' ', strip=True)) for w in widgets if not _only_a_date(w)]
+        headlines = [h for h in headlines if len(h) >= 15]
+        if len(dates) != 1 or len(headlines) != 1:
+            continue
+        href = urljoin(news_url, button['href'].strip())
+        if href in seen or not is_valid_news_url(href):
+            continue
+        seen.add(href)
+        items.append({'title': clean_news_title(headlines[0], href), 'url': href, 'date': dates[0],
+                      'document_type': 'news_release', 'year': dates[0][:4]})
+    return items if len(items) >= ARTICLE_MIN_ITEMS else []
+
+
 def _has_date_class(c) -> bool:
     return bool(c) and 'date' in str(c).lower()
 
@@ -7028,6 +7137,15 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 except Exception as e:
                     logger.debug(f"Skipping article-button items: {e}")
 
+                # STRATEGY 4d.7c2: rows an Elementor page builds from a
+                # headline widget, a date widget and a "Read More" button
+                # (Omega Pacific).
+                try:
+                    for news in _elementor_button_row_items(soup, news_url):
+                        _add_news_item(news_by_url, news, cutoff_date, "ELEMENTOR-BTN")
+                except Exception as e:
+                    logger.debug(f"Skipping Elementor button rows: {e}")
+
                 # STRATEGY 4d.7d: rows that are one <a href="YYYYMMDD-slug">
                 # around a date and a title, on a site whose bare hrefs mean
                 # the site root (MetalSource). Before the generic link pass,
@@ -8562,6 +8680,19 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         if found:
                             _add_news_item(news_by_url, {**undated, 'date': found, 'year': found[:4]},
                                            cutoff_date, "SCRIPT-DATA")
+
+                # ============================================================
+                # STRATEGY 3b: headings linked to a WordPress day permalink
+                # (/2026/10/06/<slug>/), which the link pass above does not
+                # consider when the address has no "news" in it (Carolina
+                # Rush). After the other readers: an item one of them dated
+                # keeps that date.
+                # ============================================================
+                try:
+                    for news in _day_permalink_items(soup, news_url):
+                        _add_news_item(news_by_url, news, cutoff_date, "DAY-PERMALINK")
+                except Exception as e:
+                    logger.debug(f"Skipping day-permalink headings: {e}")
 
                 # ============================================================
                 # STRATEGY 4: Elementor-based news layouts
