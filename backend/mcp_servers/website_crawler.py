@@ -3474,6 +3474,89 @@ SCRIPT_DATA_MIN_ITEMS = 3
 RAW_READS_PER_CRAWL = 2
 
 
+_NOT_A_RELATIVE_PATH = ('#', '?', '/', 'mailto:', 'tel:', 'javascript:', 'data:')
+
+
+def _apply_base_href(soup, page_url: str) -> int:
+    """Make the page's relative links absolute where it declares <base href>;
+    returns how many were rewritten.
+
+    A browser resolves a relative link against the page's <base>, not its
+    address. Kobo's news page, /en/news, declares
+    <base href="https://www.koboresources.com" /> and links each release as
+    "en/news/press-releases/<slug>": every strategy joined that to the
+    page's address and got /en/en/news/press-releases/<slug>, which answers
+    404, so the company had no release on file (2026-11-24). Rewriting the
+    anchors once, here, serves every strategy. Only a base on the page's own
+    host, and only links written as a relative path."""
+    tag = soup.find('base', href=True)
+    if tag is None:
+        return 0
+    base = _safe_urljoin(page_url, (tag.get('href') or '').strip())
+    if not base:
+        return 0
+    try:
+        if urlparse(base).netloc.lower() != urlparse(page_url).netloc.lower():
+            return 0
+    except ValueError:
+        return 0
+    rewritten = 0
+    for a in soup.find_all('a', href=True):
+        href = a['href'].strip()
+        if not href or href.startswith(_NOT_A_RELATIVE_PATH) or re.match(r'^[a-zA-Z][a-zA-Z0-9+.-]*:', href):
+            continue
+        by_base = _safe_urljoin(base, href)
+        if by_base and by_base != _safe_urljoin(page_url, href):
+            a['href'] = by_base
+            rewritten += 1
+    return rewritten
+
+
+_RELEASE_DIRS = frozenset(('press-releases', 'news-releases', 'press-release', 'news-release'))
+MEDIA_SIBLING_MIN_RELEASES = 3
+
+
+def _name_media_siblings(soup, page_url: str) -> int:
+    """Where one page's news section files press releases in a directory of
+    their own and other items beside them under "news", name the others as
+    not releases; returns how many.
+
+    Kobo's /en/news links 75 releases as /en/news/press-releases/<slug> and
+    30 pieces of media coverage as /en/news/news/<slug> ("Kobo Resources on
+    the fast lane ...") on the same page. Narrow on purpose: the section
+    itself is called news, it holds three or more links in a releases
+    directory, and only its "news" directory is named. Kuya files its
+    releases under /news/news/ and has no releases directory beside it, so
+    nothing is named there."""
+    by_section = {}
+    for a in soup.find_all('a', href=True):
+        full = _safe_urljoin(page_url, a['href'].strip())
+        if not full:
+            continue
+        try:
+            parsed = urlparse(full.split('#', 1)[0])
+        except ValueError:
+            continue
+        parts = [p for p in parsed.path.split('/') if p]
+        if len(parts) < 3 or parts[-3].lower() != 'news':
+            continue
+        section = (parsed.netloc.lower(), '/'.join(parts[:-2]).lower())
+        kind = 'release' if parts[-2].lower() in _RELEASE_DIRS else ('media' if parts[-2].lower() == 'news' else None)
+        if kind:
+            by_section.setdefault(section, {'release': set(), 'media': set()})[kind].add(
+                f'{parsed.scheme}://{parsed.netloc}{parsed.path}'.rstrip('/'))
+    named = _non_release_urls.get()
+    if named is None:
+        named = set()
+        _non_release_urls.set(named)
+    count = 0
+    for found in by_section.values():
+        if len(found['release']) >= MEDIA_SIBLING_MIN_RELEASES and found['media']:
+            count += len(found['media'] - named)
+            named |= found['media']
+    return count
+
+
 # ?72ef64b7_page=2: the page key of one Webflow list.
 _WEBFLOW_PAGE_RE = re.compile(r'(?:^|&)[0-9a-f]{6,10}_page=[0-9]+(?:&|$)', re.IGNORECASE)
 
@@ -5472,6 +5555,13 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
                 soup = BeautifulSoup(result.html, 'html.parser')
                 logger.info(f"[SCAN] {news_url}")
+                based = _apply_base_href(soup, news_url)
+                if based:
+                    logger.info(f"[BASE-HREF] {based} relative links resolved against the page's <base>: {news_url}")
+                media_named = _name_media_siblings(soup, news_url)
+                if media_named:
+                    logger.info(f"[MEDIA-SIBLINGS] {media_named} links beside the page's press-releases directory "
+                                f"are not stored: {news_url}")
 
                 # ============================================================
                 # SPECIAL CASE: a Next.js page whose list is in its flight
