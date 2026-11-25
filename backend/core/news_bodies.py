@@ -853,20 +853,41 @@ def text_dateline(title: str, text: str):
     return None
 
 
+# A page within this many days of the row's date is the row's (a listing's
+# day and the dateline differ by a day or two); one further off but inside
+# MOVED_DAY_TOLERANCE_DAYS is held while the other links are tried. Goldgroup
+# revised one placement's terms on August 22 and again on August 28, 2025,
+# under the same headline, and 8314 (the 22nd) had been moved onto the 28th.
+SAME_DAY_DAYS = 3
+
+
 def _near(day, stated) -> bool:
     return abs((stated - day).days) <= MOVED_DAY_TOLERANCE_DAYS
+
+
+def _stated_days(release, url: str, text: str) -> list:
+    return [(d, where) for d, where in ((address_date(url), 'its address'),
+                                        (text_dateline(release.title, text), 'its dateline')) if d]
+
+
+def day_gap(release, url: str, text: str) -> Optional[int]:
+    """Days between the row's date and the nearest day the page states
+    (its address's date, its dateline); None when either is missing."""
+    day = getattr(release, 'release_date', None)
+    stated = _stated_days(release, url, text)
+    if not day or not stated:
+        return None
+    return min(abs((d - day).days) for d, _where in stated)
 
 
 def dated_otherwise(release, url: str, text: str) -> str:
     """Why the page at `url` is the release of another day than this row's,
     or ''. Its address's date or its dateline at the row's day will do; a
     page that states no day at all is not refused on that account."""
-    day = getattr(release, 'release_date', None)
-    stated = [(d, where) for d, where in ((address_date(url), 'its address'),
-                                          (text_dateline(release.title, text), 'its dateline')) if d]
-    if not day or not stated or any(_near(day, d) for d, _where in stated):
+    gap = day_gap(release, url, text)
+    if gap is None or gap <= MOVED_DAY_TOLERANCE_DAYS:
         return ''
-    return 'dated ' + ', '.join(f'{d} by {where}' for d, where in stated)
+    return 'dated ' + ', '.join(f'{d} by {where}' for d, where in _stated_days(release, url, text))
 
 
 def _by_day(release, urls) -> List[str]:
@@ -987,6 +1008,7 @@ def _moved(release, processor, proxy_url: str, allow_browser: bool, budget: floa
     seen = {(release.url or '').rstrip('/')}
     started = time.monotonic()
     company_name = release.company.name if release.company_id else ''
+    held: list = []   # a linked page a few days off the row's date, while a closer one may follow
 
     def attempt(url: str, how: str, evidence: bool, by_link: bool = False):
         if url.rstrip('/') in seen:
@@ -999,14 +1021,19 @@ def _moved(release, processor, proxy_url: str, allow_browser: bool, budget: floa
             release, url, processor, proxy_url,
             allow_browser and evidence, SOURCES if evidence else QUICK_SOURCES,
             strong_only=strong_only, budget=MOVED_WALK_BUDGET_S)
-        other_day = dated_otherwise(release, walk.landed or url, chosen[1]) if chosen and by_link else ''
         if chosen and landed_elsewhere(url, walk.landed):
             tried.append(f'{url}: lands on another page')
         elif chosen and (carries_headline(release.title, chosen[1]) if by_link
                          else not headline_mismatch(release.title, chosen[1], company_name)):
-            if not other_day:
+            gap = day_gap(release, walk.landed or url, chosen[1]) if by_link else None
+            if gap is None or gap <= SAME_DAY_DAYS:
                 return chosen, url, f'{how} from {release.url}'
-            tried.append(f'{url}: {other_day}')
+            if gap <= MOVED_DAY_TOLERANCE_DAYS:
+                if not held:
+                    held.append((chosen, url, f'{how} from {release.url}, {gap} days off'))
+                tried.append(f'{url}: {gap} days off, held')
+            else:
+                tried.append(f'{url}: {dated_otherwise(release, walk.landed or url, chosen[1])}')
         else:
             if chosen:
                 why = 'another headline'
@@ -1036,6 +1063,8 @@ def _moved(release, processor, proxy_url: str, allow_browser: bool, budget: floa
         found = attempt(url, 'found on the listing', True, by_link=True)
         if found:
             return found
+    if held:
+        return held[0]
     return None, None, '; '.join(tried)
 
 

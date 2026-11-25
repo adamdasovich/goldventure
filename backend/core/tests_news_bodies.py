@@ -786,6 +786,27 @@ class UrlRepairTests(TestCase):
         self.assertEqual(status, "stored")
         self.assertEqual(self.release.url, own)
 
+    def test_a_page_a_few_days_off_waits_for_the_rows_own(self):
+        # Goldgroup revised one placement's terms on August 22 and again on
+        # August 28, 2025, under the same headline; 8314 (the 22nd) had been
+        # moved onto the 28th, the first link under those words.
+        later = "https://www.silvercomining.com/press/silverco-intercepts-silver-1-1-1"
+        own = "https://www.silvercomining.com/press/silverco-intercepts-silver-1-1"
+        status = self._fetch({
+            "https://www.silvercomining.com/news": self._listing(later, own),
+            later: page("Silverco Intercepts Silver\n" + STRONG.replace("October 10, 2026", "October 16, 2026")),
+            own: page("Silverco Intercepts Silver\n" + STRONG)})
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.url, own)
+
+    def test_a_page_a_few_days_off_is_taken_when_nothing_closer_is_found(self):
+        near = "https://www.silvercomining.com/press/silverco-intercepts-silver"
+        status = self._fetch({
+            "https://www.silvercomining.com/news": self._listing(near),
+            near: page("Silverco Intercepts Silver\n" + STRONG.replace("October 10, 2026", "October 16, 2026"))})
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.url, near)
+
     def test_a_misnamed_file_is_taken_on_its_dateline(self):
         # Gemdale's release of 2026-02-23 is the file 2023-02-23_NR-Gemdale-1.pdf.
         moved = "https://www.silvercomining.com/media/2023-10-10_silverco-intercepts-silver"
