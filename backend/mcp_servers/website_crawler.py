@@ -3121,6 +3121,143 @@ def _date_link_title_items(soup, news_url: str) -> List[Dict]:
     return found if len(found) >= LISTED_MIN_ITEMS else []
 
 
+# A row's words past its date, when they are the release's opening lines and
+# not a headline: shorter than this and there is nothing to check a heading
+# against.
+TEASER_MIN = 40
+# Release pages one crawl may read for their heading (a history crawl of
+# Metals Creek reads about a hundred).
+HEADLINE_READS_PER_CRAWL = 150
+HEADLINE_MIN, HEADLINE_MAX = 20, 300
+HEADLINE_MIN_WORDS = 5
+_TITLE_SEPARATOR_RE = re.compile(r'\s+[-–—|:]\s+')
+
+
+def _date_link_teaser_rows(soup, news_url: str) -> List[Dict]:
+    """Rows whose only link reads as a date and whose other words open the
+    release itself: {'url', 'date', 'teaser'}, the headline still to find.
+
+    Metals Creek (2026-11-25): <article class="news-post"><p><a
+    href="/november-16-2026">November 16, 2026</a></p><p>Metals Creek Reports
+    Encouraging Visuals in First Hole at the Ogden Gold Project Thunder Bay
+    Ontario, November 16, 2026 - Metals Creek Resources Corp. (the ...</p>
+    </article>. The headline runs into the dateline with nothing between
+    them, so where it ends is on the release's own page only (see
+    headline_on_page). A row whose date link shares its block with the words
+    is DATE-LINK-TITLE's. A page counts only with LISTED_MIN_ITEMS such rows."""
+    found = []
+    for a in soup.find_all('a', href=True):
+        text = re.sub(r'\s+', ' ', a.get_text(' ', strip=True))
+        if not (6 <= len(text) <= ARTICLE_DATE_MAX) or not re.search(r'\d', text):
+            continue
+        block = a.parent
+        if block is None or re.sub(r'\s+', ' ', block.get_text(' ', strip=True)) != text:
+            continue
+        row = block.parent
+        if row is None or row.name not in ('article', 'li', 'div', 'section', 'tr'):
+            continue
+        if len(row.find_all('a', href=True)) != 1:
+            continue
+        href = _own_href(a, news_url)
+        date_str = parse_date_standalone(text) if href else None
+        if not date_str:
+            continue
+        whole = re.sub(r'\s+', ' ', row.get_text(' ', strip=True))
+        teaser = whole.replace(text, '', 1).strip(' -–—:|')
+        if len(teaser) < TEASER_MIN:
+            continue
+        found.append({'url': href, 'date': date_str, 'teaser': teaser})
+    return found if len(found) >= LISTED_MIN_ITEMS else []
+
+
+def _folded(text: str) -> str:
+    return re.sub(r'[^a-z0-9]+', ' ', (text or '').lower()).strip()
+
+
+def headline_on_page(page_html, teaser: str, day: str = '') -> str:
+    """The headline of a release page, known by the teaser its listing shows:
+    the longest of the page's headings, or of the parts of its <title> past
+    the site's name, that the teaser opens with ('' when none does).
+
+    A heading is taken only on that evidence, and Metals Creek's pages show
+    why. The <h1> is the name the page was given: the section's ("News
+    Updates"), a shorter wording ("... Hydrogen Property" where the release
+    says "... Hydrogen Property to Brutus Mining Inc."), or the teaser's
+    first hundred characters, dateline and all; the release's own headline
+    is an <h6> or an <h3> further down, on two lines that are a heading each
+    ("... Files with the TSXV," / "Closes First Tranche of Private
+    Placement"), or a bold paragraph. So every heading and every paragraph
+    that is all bold is a candidate, and neighbouring headings joined; one
+    that carries the row's
+    date (`day`, the dateline) is not, nor one that stops at a comma, nor
+    one under five words: the teaser of "Metals Creek Resources Corp. Closes
+    ..." opens with the company's name too."""
+    if not page_html or not teaser:
+        return ''
+    soup = BeautifulSoup(page_html, 'html.parser')
+    for br in soup.find_all('br'):
+        br.replace_with(' ')
+    # "1<sup>st</sup> Anniversary" is "1st", which a listing may write "1 st".
+    for raised in soup.find_all(['sup', 'sub']):
+        raised.unwrap()
+    soup.smooth()
+    candidates = []
+    # A paragraph that is bold from end to end, in however many runs: one
+    # run of it may be half the headline ("Metals Creek Samples 2.3%
+    # Antimony" / "at Careless Cove in Newfoundland").
+    for block in soup.find_all(['p', 'div']):
+        children = [c for c in block.children if not (isinstance(c, str) and not c.strip())]
+        if children and all(getattr(c, 'name', None) in ('strong', 'b') for c in children):
+            candidates.append(block.get_text(' ', strip=True))
+    for tag in soup.find_all(_HEADING_TAGS):
+        lines = [tag.get_text(' ', strip=True)]
+        candidates.append(lines[0])
+        sibling = tag.find_next_sibling()
+        while sibling is not None and sibling.name == tag.name and len(lines) < 3:
+            words = sibling.get_text(' ', strip=True)
+            if words:
+                lines.append(words)
+                candidates.append(' '.join(lines))
+            sibling = sibling.find_next_sibling()
+    title = soup.find('title')
+    if title is not None:
+        words = title.get_text(' ', strip=True)
+        candidates.append(words)
+        # "Metals Creek Resources - Metals Creek Reports Encouraging ..."
+        candidates += [words[m.end():] for m in _TITLE_SEPARATOR_RE.finditer(words)]
+    dateline = None
+    if len(day) == 10:
+        month = next((name for name, number in MONTH_MAP.items() if number == day[5:7] and len(name) == 3), '')
+        if month:
+            # "November 18", "Nov. 18" or "18 November".
+            number = int(day[8:10])
+            dateline = re.compile(rf'\b{month}[a-z]*\.?\s+0?{number}(?!\d)|(?<!\d)0?{number}\s+{month}[a-z]*',
+                                  re.IGNORECASE)
+    # Letters and digits alone are compared, so "1st" meets "1 st"; the
+    # headline still has to end where a word of the teaser ends.
+    words = _folded(re.sub(r'(\.\.\.|…)\s*$', '', teaser)).split()
+    opening = ''.join(words)
+    word_ends, length = set(), 0
+    for word in words:
+        length += len(word)
+        word_ends.add(length)
+    best, best_size = '', 0
+    for candidate in candidates:
+        candidate = re.sub(r'\s+', ' ', candidate).strip()
+        folded = _folded(candidate)
+        if not (HEADLINE_MIN <= len(candidate) <= HEADLINE_MAX) or len(folded.split()) < HEADLINE_MIN_WORDS:
+            continue
+        if candidate.endswith((',', ';', ':')) or (dateline is not None and dateline.search(candidate)):
+            continue
+        key = folded.replace(' ', '')
+        # The teaser goes on past the headline, or was cut inside a long one.
+        if ((opening.startswith(key) and len(key) in word_ends)
+                or (len(opening) >= TEASER_MIN and key.startswith(opening))):
+            if len(key) > best_size:
+                best, best_size = candidate, len(key)
+    return best
+
+
 def _avada_post_card_items(soup, news_url: str) -> List[Dict]:
     """News items from Avada's post-card grid: each
     `.fusion-post-cards-grid-column` holding a bare date and a headline
@@ -5772,6 +5909,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
         rate_limited_pages = 0
         raw_reads = 0  # plain re-reads of a page for its script data (RAW_READS_PER_CRAWL)
+        headline_reads = 0  # release pages read for their heading (HEADLINE_READS_PER_CRAWL)
         # A crawl over more than six months also reads the older pages the
         # known listing links to, each one right after the page that gave it
         # and before the next guessed pattern (_ArchiveWalk).
@@ -7342,6 +7480,30 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             _add_news_item(news_by_url, news, cutoff_date, label)
                     except Exception as e:
                         logger.debug(f"Skipping {label} items: {e}")
+
+                # STRATEGY 4d.7b4: rows whose link is their date and whose
+                # words open the release (Metals Creek). The headline is on
+                # the release's own page, read plainly, and only for a row
+                # inside the window that no other reader has taken.
+                try:
+                    for row in _date_link_teaser_rows(soup, news_url):
+                        if row['url'].rstrip('/') in news_by_url:
+                            continue
+                        if datetime.strptime(row['date'], '%Y-%m-%d') < cutoff_date:
+                            continue
+                        if headline_reads >= HEADLINE_READS_PER_CRAWL:
+                            break
+                        headline_reads += 1
+                        headline = headline_on_page(await _raw_page_html(http_session, row['url']),
+                                                    row['teaser'], row['date'])
+                        if not headline:
+                            logger.info(f"[DATE-LINK-TEASER] no heading on the page opens its teaser: {row['url']}")
+                            continue
+                        news = {'title': clean_news_title(headline, row['url']), 'url': row['url'],
+                                'date': row['date'], 'document_type': 'news_release', 'year': row['date'][:4]}
+                        _add_news_item(news_by_url, news, cutoff_date, "DATE-LINK-TEASER")
+                except Exception as e:
+                    logger.debug(f"Skipping date-link teaser rows: {e}")
 
                 # STRATEGY 4d.7c: articles of a bare date, an unlinked heading
                 # and a "View Release" button (Fortune Bay's news page).
