@@ -182,6 +182,47 @@ def reconcile_day_month_with_url(date_str: Optional[str], url: Optional[str]) ->
     return date_str
 
 
+_LEAD_MONTH_DAY_RE = re.compile(
+    r'^\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\s*[-–—:|]\s*(?=\S)',
+    re.IGNORECASE,
+)
+
+
+def date_from_lead_and_url(title: Optional[str], url: Optional[str]) -> Optional[Tuple[str, str]]:
+    """(date, headline) for an undated link whose text opens with a month and
+    day and whose own file name carries that same day with its year.
+
+    Inventus lists each release as one button, "October 22 -Inventus to
+    showcase Pardo ...", to /s/IVS_PR_2026-10-22-Final.pdf: no year on the
+    page, so all 31 came back undated and two were on file (2026-11-24).
+    Both signs are wanted. A date in a file name alone may be a statement's
+    period end or a meeting's day; a month and day alone have no year."""
+    if not title or not url:
+        return None
+    lead = _LEAD_MONTH_DAY_RE.match(title)
+    if not lead:
+        return None
+    try:
+        name = unquote(urlparse(url).path).rstrip('/').rsplit('/', 1)[-1]
+    except ValueError:
+        return None
+    m = _URL_FULL_DATE_RE.search(name)
+    if m:
+        year, month, day = m.groups()
+    else:
+        m = _URL_NAMED_DATE_RE.search(name)
+        if not m:
+            return None
+        month, day, year = MONTH_MAP[m.group(1).lower()], m.group(2).zfill(2), m.group(3)
+    if MONTH_MAP.get(lead.group(1).lower()) != month or lead.group(2).zfill(2) != day:
+        return None
+    found = reject_if_future(f'{year}-{month}-{day}')
+    headline = title[lead.end():].strip()
+    if not found or len(headline) < 15:
+        return None
+    return found, headline
+
+
 _TITLE_DATE_RE = re.compile(
     r'\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(20\d{2})\b',
     re.IGNORECASE,
@@ -4036,6 +4077,14 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
         # the event's ("Meeting to be Held Thursday, June 12, 2026").
         news['date'] = title_date
         news['year'] = title_date[:4]
+    else:
+        # "October 22 -Headline" over a file named for 2026-10-22.
+        dated = date_from_lead_and_url(news.get('title'), news.get('url'))
+        if dated:
+            news['date'], news['title'] = dated
+            news['year'] = dated[0][:4]
+            logger.info(f"[{source}] date from the link's month and day and its file name: "
+                        f"{dated[0]} | {news['url'][-60:]}")
 
     # Check date range first
     if news.get('date'):
