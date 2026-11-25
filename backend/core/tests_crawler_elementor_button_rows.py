@@ -80,3 +80,35 @@ class ElementorButtonRowTests(SimpleTestCase):
                        'href="https://omega.test/investors/">Read More</a></div>', 'button')
         items = wc._elementor_button_row_items(page(row(0), row(1), row(2), before=intro), PAGE)
         self.assertEqual([i['url'].rsplit('-', 1)[-1] for i in items], ['0', '1', '2'])
+
+
+class CommaAfterTheMonthTests(SimpleTestCase):
+    """Six of Omega Pacific's rows are dated "April, 16, 2024"."""
+
+    def test_a_comma_after_the_month_is_read(self):
+        for text, day in (('April, 16, 2024', '2024-04-16'), ('March, 27, 2024', '2024-03-27'),
+                          ('Feb, 26, 2024', '2024-02-26'), ('Aug, 10, 2023', '2023-08-10'),
+                          ('Sept., 9, 2025', '2025-09-09')):
+            self.assertEqual(wc.parse_date_standalone(text), day, text)
+
+    def test_the_usual_forms_read_as_before(self):
+        for text, day in (('April 16, 2024', '2024-04-16'), ('Nov 19, 2024', '2024-11-19'),
+                          ('November 12, 2026', '2026-11-12'), ('2026-03-06', '2026-03-06')):
+            self.assertEqual(wc.parse_date_standalone(text), day, text)
+        for text in ('Maybe, 16 things', 'April, sixteen', 'Update, 2024'):
+            self.assertIsNone(wc.parse_date_standalone(text), text)
+
+    def test_such_a_row_is_read(self):
+        rows = [row(n) for n in range(2)] + [row(7, date='April, 16, 2024'), row(8, date='Feb, 26, 2024')]
+        dates = [i['date'] for i in wc._elementor_button_row_items(page(*rows), PAGE)]
+        self.assertEqual(dates[2:], ['2024-04-16', '2024-02-26'])
+
+
+class NestedWidgetTests(SimpleTestCase):
+    def test_a_headline_widget_inside_another_container_is_one_headline(self):
+        # Three of Omega Pacific's rows: the text widget sits in a second widget container.
+        nested = ('<div class="elementor-widget-container">'
+                  + widget('<p>Omega Pacific Earns 51% Interest in Williams Property</p>') + '</div>')
+        rows = [row(0), row(1), row(9, headline='', extra=nested)]
+        items = wc._elementor_button_row_items(page(*rows), PAGE)
+        self.assertEqual(items[-1]['title'], 'Omega Pacific Earns 51% Interest in Williams Property')

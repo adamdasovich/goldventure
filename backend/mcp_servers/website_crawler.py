@@ -617,6 +617,12 @@ def _parse_date_standalone_raw(text: str) -> Optional[str]:
     # month pattern below knows "Sep" only.
     text = re.sub(r'^Sept(?=[.\s])', 'Sep', text, flags=re.IGNORECASE)
 
+    # A comma after the month ("April, 16, 2024", "Feb, 26, 2024": six of
+    # Omega Pacific's hand-typed rows, 2026-11-25) is a typing habit, not
+    # another format.
+    text = re.sub(r'^((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]{0,6})\.?,\s*(?=\d{1,2}\b)',
+                  r'\1 ', text, flags=re.IGNORECASE)
+
     # YYYY-MM-DD - a bare ISO date (also with dots or slashes); year first
     # is never ambiguous.
     match = re.match(r'^(20\d{2})([.\-/])(\d{1,2})\2(\d{1,2})$', text)
@@ -3119,7 +3125,8 @@ def _elementor_button_row_items(soup, news_url: str) -> List[Dict]:
             continue
         widgets, dates = row
         headlines = [re.sub(r'\s+', ' ', w.get_text(' ', strip=True)) for w in widgets if not _only_a_date(w)]
-        headlines = [h for h in headlines if len(h) >= 15]
+        # A widget set inside another widget's container is the same text twice.
+        headlines = list(dict.fromkeys(h for h in headlines if len(h) >= 15))
         if len(dates) != 1 or len(headlines) != 1:
             continue
         href = urljoin(news_url, button['href'].strip())
