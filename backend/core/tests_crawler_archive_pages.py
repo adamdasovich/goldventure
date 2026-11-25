@@ -59,8 +59,12 @@ class ArchivePlaceTests(SimpleTestCase):
             self.assertFalse(wc._is_page_key(key), key)
         # A WordPress page id stays part of the address: another page altogether.
         self.assertEqual(place('https://junior.test/?page_id=326').rest, (('page_id', '326'),))
-        # Squarespace's cursor is a timestamp, not a page number.
-        self.assertIsNone(place('https://junior.test/news?offset=1745812860449').chain)
+        # Squarespace's cursor is a timestamp, not a page number: since
+        # 2026-11-24 it is followed as its own run (tests_crawler_squarespace_cursor),
+        # and it never reads as page 1,745,812,860,449 of a numbered one.
+        cursor = place('https://junior.test/news?offset=1745812860449')
+        self.assertEqual(cursor.chain, 'offset')
+        self.assertNotEqual(cursor.number, 1745812860449)
 
     def test_a_query_that_is_not_about_pages_keeps_listings_apart(self):
         self.assertNotEqual(place('https://junior.test/news?category=media')[:3],

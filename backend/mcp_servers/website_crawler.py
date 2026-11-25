@@ -3539,6 +3539,7 @@ ARCHIVE_PAGES_MAX = 40
 ARCHIVE_SECONDS_MAX = 300
 ARCHIVE_YEAR_KEYS = frozenset(('year', 'post_year', 'current_year'))
 ARCHIVE_PAGE_TOKENS = frozenset(('page', 'paged', 'pg', 'start', 'offset'))
+SQUARESPACE_CURSOR_TOP = 10 ** 14
 _PAGE_SEGMENT_RE = re.compile(r'/page[-/]?(\d{1,3})$', re.IGNORECASE)
 _YEAR_TAIL_RE = re.compile(r'[-/]((?:19|20)\d{2})$')
 _YEAR_VALUE_RE = re.compile(r'(?:19|20)\d{2}')
@@ -3577,6 +3578,17 @@ def _archive_place(url: str) -> Optional[ArchivePlace]:
             if chain is not None:
                 return None
             chain, number = key.lower(), int(value)
+        elif key.lower() == 'offset' and value.isdigit() and 12 <= len(value) <= 14:
+            # Squarespace pages a list by a cursor, the time of the last
+            # post shown in milliseconds: "?offset=1745812860449" under
+            # rel="next". The older the page, the smaller the cursor, so it
+            # is counted down from SQUARESPACE_CURSOR_TOP to give a page
+            # number that grows with age. Until 2026-11-24 the cursor read
+            # as part of another listing's address and Palamina's older
+            # pages were never followed (nothing on file before August 2024).
+            if chain is not None:
+                return None
+            chain, number = 'offset', SQUARESPACE_CURSOR_TOP - int(value)
         elif key.lower() in ARCHIVE_YEAR_KEYS and _YEAR_VALUE_RE.fullmatch(value):
             if year is not None:
                 return None
