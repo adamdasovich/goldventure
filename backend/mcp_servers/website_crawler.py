@@ -27,6 +27,7 @@ from core.security_utils import check_url_safety as is_safe_url
 # extract_url_slug so the slug and the URL normaliser agree on them.
 from core.api_utils import extract_url_slug, is_script_slug, ID_PARAM_WORDS
 from mcp_servers.egress_proxy import aiohttp_proxy, crawl4ai_proxy_config
+from mcp_servers import next_flight
 
 try:
     # RSS comes from third-party servers; the stdlib parser expands entities
@@ -2609,6 +2610,47 @@ CACHED_FRESH_DAYS = 90
 # supplied still leads to the pages after it.
 _dated_seen: contextvars.ContextVar = contextvars.ContextVar('_dated_seen', default=None)
 
+# Addresses a page's own data names as something other than a press release
+# (a Next.js payload's `type`: video, article, interview). No strategy stores
+# them in this crawl: Nicola's news page links its videos beside its
+# releases, and 25 of them were on file as releases with no text.
+_non_release_urls: contextvars.ContextVar = contextvars.ContextVar('_non_release_urls', default=None)
+
+
+def _is_named_non_release(url: Optional[str]) -> bool:
+    named = _non_release_urls.get()
+    return bool(named) and bool(url) and url.split('#', 1)[0].rstrip('/') in named
+
+
+def _next_flight_items(page_html, page_url: str) -> List[Dict]:
+    """News items from a Next.js page's flight payload (next_flight.py): the
+    press releases, each with the date its record carries. Records typed as
+    something else are remembered for `_is_named_non_release`."""
+    records = next_flight.news_records(page_html)
+    if not records:
+        return []
+    named = _non_release_urls.get()
+    if named is None:
+        named = set()
+        _non_release_urls.set(named)
+    items = []
+    for record in records:
+        full = _safe_urljoin(page_url, record['href'])
+        if not full:
+            continue
+        full = full.split('#', 1)[0]
+        if not record['is_release']:
+            named.add(full.rstrip('/'))
+            continue
+        items.append({
+            'title': clean_news_title(record['title'], full),
+            'url': full,
+            'date': record['date'],
+            'document_type': 'news_release',
+            'year': record['date'][:4],
+        })
+    return items
+
 
 def _dated_seen_count(fresh: bool = True) -> int:
     box = _dated_seen.get()
@@ -3911,6 +3953,9 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
     if is_gambling_spam(news.get("title"), news.get("url")):
         logger.warning("Rejected news item, gambling spam (compromised site?): %r", news.get("url"))
         return False
+    if _is_named_non_release(news.get("url")):
+        logger.debug("Rejected news item, the page's own data types it as not a release: %r", news.get("url"))
+        return False
 
     # URL normalization: preserve ID-like query params, strip tracking params
     # PHP sites often use ?content_id=123, ?id=456, ?news_id=789 for unique content
@@ -4178,6 +4223,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         Tuple of (List of news releases, successful_url or None)
     """
     _seen_slugs.set({})  # Fresh slug tracker for this crawl (this task's context only)
+    _non_release_urls.set(set())
     _dated_seen.set([0, 0])
 
     news_by_url: Dict[str, Dict] = {}  # Map URL -> news item (prefer items with dates)
@@ -5332,6 +5378,23 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
                 soup = BeautifulSoup(result.html, 'html.parser')
                 logger.info(f"[SCAN] {news_url}")
+
+                # ============================================================
+                # SPECIAL CASE: a Next.js page whose list is in its flight
+                # payload (Nicola Mining, 2026-11-24): every release with its
+                # date, where the page shows one year behind a script-run
+                # menu. Read before the strategies, so the records typed as
+                # videos or articles are known when the links are read.
+                # ============================================================
+                try:
+                    flight_items = _next_flight_items(result.html, news_url)
+                    if flight_items:
+                        added = sum(1 for item in flight_items
+                                    if _add_news_item(news_by_url, item, cutoff_date, "NEXT-DATA"))
+                        logger.info(f"[NEXT-DATA] {len(flight_items)} releases in the page's data, "
+                                    f"{added} inside the window: {news_url}")
+                except Exception as e:
+                    logger.debug(f"Next.js payload read failed ({news_url}): {e}")
 
                 # ============================================================
                 # SPECIAL CASE: Investi Widget (Australian ASX announcements)

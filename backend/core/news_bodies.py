@@ -326,6 +326,19 @@ def _plain(url: str, proxy_url: str = '') -> dict:
         out['kind'], out['text'] = 'binary', ''
     else:
         out['kind'], out['html'], out['text'] = 'html', body, html_to_text(body)
+        # A Next.js page may keep the release in its data, not its markup:
+        # Nicola's release pages give 2,169 characters of menu and ticker as
+        # text and the whole release as an HTML block in the flight payload
+        # (2026-11-24; 27 of its releases had no body). That block is the
+        # page's text when it reads like a release and the markup does not.
+        try:
+            from mcp_servers.next_flight import article_html
+            article = article_html(body)
+            article_text = html_to_text(article) if article else ''
+        except Exception:  # noqa: BLE001  (a malformed payload is no reason to lose the page)
+            article_text = ''
+        if article_text and reads_like_release(article_text) and not reads_like_release(out['text'] or ''):
+            out['text'] = article_text
     return out
 
 
