@@ -1083,7 +1083,9 @@ in `claude_integration/client_optimized.py` streams it.
     2025, and 23 were stored as text that morning (cleared, marked
     `duplicate`). Replayed over the 1,472 stored texts that do not read like
     a release, it refused 6 more, all stubs (Hercules 3, Viva Gold 2, Puma 1;
-    left as they are).
+    cleared that morning, backup `stub_rows_clear-20261126-064135-665635.json`:
+    Viva Gold's two were then read from the PDF their pages link, the other
+    four have no text anywhere on their sites and are `short`).
   - **A summariser verdict judges the text, not the release:** `apply()`
     calls `on_verdict`, the row goes to `reread` and the sources after
     `body_source` are queued; after a verdict only a text that reads like a
