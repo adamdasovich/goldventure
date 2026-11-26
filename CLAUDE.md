@@ -866,7 +866,10 @@ in `claude_integration/client_optimized.py` streams it.
   press on a phone) vibrates and plays `public/sounds/fart.mp3`.
 - **Wire format additions:** SSE `sources` events (per tool result), and
   `follow_up`, `sources`, `tools_called`, `dialogue_id` on `done` / the
-  blocking response. Request body takes `mode` (`cross_examine`),
+  blocking response; since 2026-11-26 also `first_question`, true on the
+  answer that takes the account's `UserAIUsage.total_messages` from 0 to 1
+  (`_is_first_question` in `core/views/ai_chat.py`, both chat paths; tests
+  `core/tests_socrates_first_question.py`). Request body takes `mode` (`cross_examine`),
   `dialogue_id`, `save`. The model ends answers with a
   `[[follow-up]] <question>` line; `FollowUpSplitter` strips it from the
   stream so it only ever renders as the chip.
@@ -953,7 +956,27 @@ in `claude_integration/client_optimized.py` streams it.
   `output_config.effort` (default high, not set here), the lever if output
   cost matters. Tests: `core/tests_socrates_answer_ceiling.py`.
 - **Analytics:** GA4 `socrates_*` events via `trackSocrates` in
-  `lib/analytics.ts`.
+  `lib/analytics.ts`. Since 2026-11-26 (item 12 of the engagement plan,
+  claude.ai/artifact/DKNJkr6QxCYMEATADzMc83): every launcher's
+  `socrates_open` carries `via` (`header`, `mobile_menu`, `shortcut`,
+  `guide_chip`, `guide_link`, `platform_preset`, `platform_panel`,
+  `company_dock`, beside the older `mascot`, `home_hero` and chip names);
+  until then the header button and the phone menu sent the same bare event
+  and Cmd/Ctrl+K, the company dock and the guides' two links sent none.
+  `socrates_first_question` fires once per account, when the final event
+  says `first_question`: the trial itself, and the event Google Ads can
+  import. A browser that has held a superuser session tags all it sends
+  with `traffic_type: internal` and `internal_traffic: 1`
+  (`markInternalTraffic`, read at each page load by
+  `components/GoogleAnalytics.tsx`; flag `jmi_internal` in localStorage,
+  removed by hand): the owner's questions were 69 of the 114 answers in the
+  28 days to 2026-11-25. GA4 shows an event parameter in reports only once
+  it is registered as a custom dimension (Admin → Custom definitions:
+  `via`, `surface`, `guide`, `label`, `key`, `tool`, `step`, `user_type`,
+  `internal_traffic`); until 2026-11-26 none was, so `via` and `surface`
+  had been collected and unreadable since October. `User.last_login` is
+  never set (neither registration nor the JWT refresh writes it): read
+  return visits from `last_briefing_seen` or the outstanding-token table.
 - Markdown in answers is rendered by `components/socrates/SocratesMarkdown.tsx`
   (no dependency; bold, lists, tables, links, glossary underlines).
 - **Tools (2026-10-14 consolidation):** 39 tools (with the two `services_`

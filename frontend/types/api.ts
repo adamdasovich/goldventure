@@ -180,6 +180,8 @@ export interface ChatResponse {
     tokens_today: number;
     token_limit: number;
   };
+  /** True on the answer that was this account's first ever. */
+  first_question?: boolean;
 }
 
 export type ChatMode = "" | "cross_examine";

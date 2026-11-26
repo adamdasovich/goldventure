@@ -274,6 +274,7 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
         _log_assistant_turn(log_tag, user.id, tools_called, result.get('usage', {}))
 
         result['usage_remaining'] = _usage_remaining(usage)
+        result['first_question'] = _is_first_question(usage)
         saved = persist_turns(
             user, options, company, message, result.get('message', ''),
             result.get('sources'), result.get('follow_up'), tools_called,
@@ -468,6 +469,20 @@ def _usage_remaining(usage) -> dict:
     }
 
 
+def _is_first_question(usage) -> bool:
+    """True on the answer that takes an account's lifetime count from 0 to 1.
+
+    Read after record_usage(), which refreshes total_messages. It rides on
+    the final payload of both chat paths, and the browser turns it into the
+    GA4 event socrates_first_question: the moment an account has tried
+    Socrates, and the conversion Google Ads can import (2026-11-26). An
+    answer the reader abandoned mid-stream is counted by record_usage() and
+    sends no final event, so an account whose first stream was cut short
+    never fires it; the database remains the measure of record.
+    """
+    return getattr(usage, 'total_messages', None) == 1
+
+
 def _log_assistant_turn(tag, user_id, tools_called, usage_dict):
     """
     One log line per answered message: which tools ran, and the tokens.
@@ -625,6 +640,7 @@ def _sse_chat_response(client, usage, message, conversation_history,
                     _log_assistant_turn(log_tag, user_id, tools_called,
                                         event.get('usage', {}))
                     event['usage_remaining'] = _usage_remaining(usage)
+                    event['first_question'] = _is_first_question(usage)
                     saved = persist(''.join(answer_parts), event) if persist else None
                     persisted = True
                     event['dialogue'] = saved

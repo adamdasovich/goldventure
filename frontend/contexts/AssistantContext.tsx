@@ -24,8 +24,9 @@ const ChatInterface = dynamic(() => import("@/components/ChatInterface"), {
 });
 
 interface AssistantContextValue {
-  /** Open the assistant. Pass a question to send it immediately. */
-  open: (prompt?: string) => void;
+  /** Open the assistant. Pass a question to send it immediately, and
+   *  `via` to say which launcher it was (GA4 `socrates_open`). */
+  open: (prompt?: string, via?: string) => void;
   close: () => void;
   isOpen: boolean;
 }
@@ -54,11 +55,17 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
     companyName: string;
   } | null>(null);
 
-  const open = useCallback((next?: string) => {
+  /* `via` names the launcher (header, mobile_menu, guide_chip, ...). Until
+     2026-11-26 every launcher sent the same bare event, so GA4 could not
+     tell the header button from the phone menu. */
+  const open = useCallback((next?: string, via?: string) => {
     setPrompt(next);
     setPromptScope(null);
     setIsOpen(true);
-    trackSocrates("open", { surface: "modal" });
+    trackSocrates(
+      "open",
+      via ? { surface: "modal", via } : { surface: "modal" },
+    );
   }, []);
 
   const close = useCallback(() => setIsOpen(false), []);
@@ -98,12 +105,17 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         if (pathname?.startsWith(ASK_SOCRATES_PATH)) return;
         e.preventDefault();
-        setIsOpen((o) => !o);
+        // Only the press that opens it is an "open". The shortcut sent no
+        // event at all until 2026-11-26.
+        if (!isOpen) {
+          trackSocrates("open", { surface: "modal", via: "shortcut" });
+        }
+        setIsOpen(!isOpen);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pathname]);
+  }, [pathname, isOpen]);
 
   const value = useMemo(() => ({ open, close, isOpen }), [open, close, isOpen]);
 

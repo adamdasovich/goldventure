@@ -49,8 +49,13 @@ export function AskSocratesBlock({
 
   const ask = (p: GuidePrompt) => {
     trackSocrates("guide_prompt", { guide, label: p.label });
-    open(p.prompt);
+    open(p.prompt, "guide_chip");
   };
+
+  // The block's two plain links to the full page sent no event until
+  // 2026-11-26, so a guide reader who took one was invisible in GA4.
+  const openPage = () =>
+    trackSocrates("open", { surface: "guide", via: "guide_link", guide });
 
   if (compact) {
     return (
@@ -78,6 +83,7 @@ export function AskSocratesBlock({
           ))}
           <Link
             href={ASK_SOCRATES_PATH}
+            onClick={openPage}
             className="inline-flex min-h-11 items-center px-2 text-sm text-slate-400 transition-colors hover:text-gold-300"
           >
             Ask your own &rarr;
@@ -126,6 +132,7 @@ export function AskSocratesBlock({
         minute: he reads before he speaks.{" "}
         <Link
           href={ASK_SOCRATES_PATH}
+          onClick={openPage}
           className="text-gold-400 hover:underline"
         >
           Open Ask Socrates

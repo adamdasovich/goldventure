@@ -26,6 +26,30 @@ function track(
   }
 }
 
+/**
+ * The owner's own visits. A browser that has held a superuser session tags
+ * everything it sends to GA4 from then on, signed in or not: `traffic_type:
+ * internal`, which GA4's Internal Traffic data filter reads, and
+ * `internal_traffic: 1`, an event-scoped custom dimension a report can
+ * exclude. Without it the owner's questions were 69 of the 114 answers in
+ * the 28 days to 2026-11-25, in every Socrates count. The flag lives in
+ * localStorage; components/GoogleAnalytics.tsx reads it before the first
+ * event of each page load, and this covers a session that arrives without
+ * one. To untag a browser: sign out, then
+ * localStorage.removeItem("jmi_internal").
+ */
+export const INTERNAL_TRAFFIC_KEY = "jmi_internal";
+
+export function markInternalTraffic(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(INTERNAL_TRAFFIC_KEY, "1");
+  } catch {
+    // Storage blocked: this page load is still tagged below.
+  }
+  callGtag("set", { traffic_type: "internal", internal_traffic: 1 });
+}
+
 /** Free-account registration completed. `userType` is what the visitor
  *  picked at sign-up (investor, prospector, mining_company, broker). */
 export function trackSignUp(method = "email", userType?: string): void {
@@ -84,6 +108,10 @@ export type SocratesEvent =
   | "publish_consent"
   /* An owner took their dialogue's public page down from the menu. */
   | "public_page_taken_down"
+  /* The answer that took an account's lifetime count from 0 to 1. The
+     server says so on the final event, so it is sent once per account:
+     the account has now tried Socrates. */
+  | "first_question"
   | "fart";
 
 export function trackSocrates(

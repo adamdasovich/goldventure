@@ -44,7 +44,7 @@ export default function AskSocratesPanel() {
               // Until 2026-11-03 a preset fired no event of its own, so GA4
               // could not tell it from a question typed in the modal.
               trackSocrates("preset", { via: "platform" });
-              open(q);
+              open(q, "platform_preset");
             }}
             className="min-h-11 rounded-lg border border-slate-600 px-4 py-2.5 text-left text-sm text-slate-200 transition-colors hover:border-gold-500/50 hover:bg-gold-500/10"
           >
@@ -54,7 +54,7 @@ export default function AskSocratesPanel() {
       </div>
       <button
         type="button"
-        onClick={() => open()}
+        onClick={() => open(undefined, "platform_panel")}
         className="mt-3 min-h-11 text-sm font-medium text-gold-400 hover:text-gold-300"
       >
         Ask something else &rarr;

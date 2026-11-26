@@ -240,6 +240,11 @@ export function useSocrates(options: UseSocratesOptions) {
             followUp: outcome.followUp,
             toolsCalled: outcome.toolsCalled,
           });
+          if (outcome.firstQuestion) {
+            // Once per account, decided by the server: the account has
+            // now tried Socrates.
+            trackSocrates("first_question", { surface: options.surface });
+          }
           if (outcome.dialogue) setDialogueMeta(outcome.dialogue);
           if (outcome.dialogueId && outcome.dialogueId !== dialogueId) {
             // A new dialogue: the rail needs its row. Later answers only

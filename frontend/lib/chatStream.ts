@@ -43,6 +43,8 @@ export type ChatOutcome =
       toolsCalled: string[];
       dialogueId: number | null;
       dialogue: SocratesDialogueBrief | null;
+      /** The server marked this answer as the account's first ever. */
+      firstQuestion: boolean;
     }
   | { kind: "session-expired" }
   | {
@@ -185,6 +187,7 @@ export async function sendChatMessage(
       toolsCalled: (response.tool_calls ?? []).map((t) => t.tool),
       dialogueId: response.dialogue_id ?? null,
       dialogue: response.dialogue ?? null,
+      firstQuestion: response.first_question === true,
     };
   };
 
@@ -199,6 +202,7 @@ export async function sendChatMessage(
     toolsCalled: result.tools_called ?? [],
     dialogueId: result.dialogue_id ?? null,
     dialogue: result.dialogue ?? null,
+    firstQuestion: result.first_question === true,
   });
 
   const aborted = (): ChatOutcome => ({ kind: "aborted", partialText: text });

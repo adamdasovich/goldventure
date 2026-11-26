@@ -9,7 +9,7 @@ import {
   useCallback,
   ReactNode,
 } from "react";
-import { trackSignUp } from "@/lib/analytics";
+import { markInternalTraffic, trackSignUp } from "@/lib/analytics";
 import { hasPendingAction } from "@/lib/pendingAction";
 import {
   refreshAccessToken as refreshStoredSession,
@@ -223,6 +223,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // sessionStorage unavailable — nothing to do.
     }
   }, []);
+
+  // The owner's own visits are tagged for GA4. A sign-in reloads the page
+  // and components/GoogleAnalytics.tsx picks the session up there; this
+  // covers a session adopted from another tab, where nothing reloads.
+  useEffect(() => {
+    if (user?.is_superuser) markInternalTraffic();
+  }, [user?.is_superuser]);
 
   /* eslint-disable react-hooks/set-state-in-effect -- the session is restored
      from localStorage after mount: reading it during render would differ from

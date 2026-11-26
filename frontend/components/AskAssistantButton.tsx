@@ -28,7 +28,7 @@ export default function AskAssistantButton({
   return (
     <button
       type="button"
-      onClick={() => open()}
+      onClick={() => open(undefined, "header")}
       className={`${base} ${styles} ${className}`}
       aria-label="Ask Socrates"
       title="Ask Socrates"

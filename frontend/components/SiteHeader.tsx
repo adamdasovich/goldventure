@@ -537,7 +537,7 @@ export default function SiteHeader({
               <button
                 type="button"
                 onClick={() => {
-                  openAssistant();
+                  openAssistant(undefined, "mobile_menu");
                   closeMenu();
                 }}
                 className="mb-2 flex w-full items-center gap-2 rounded-lg border border-gold-500/50 bg-gold-500/10 px-4 py-3 min-h-11 text-gold-300 transition-colors hover:bg-gold-500/20"

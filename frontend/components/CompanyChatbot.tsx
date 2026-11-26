@@ -61,7 +61,16 @@ export default function CompanyChatbot({
   if (!isOpen) {
     return (
       <button
-        onClick={() => setIsOpen(true)}
+        onClick={() => {
+          // Opening the dock sent no event until 2026-11-26: only a
+          // question or the account card showed it had been used.
+          trackSocrates("open", {
+            surface: "dock",
+            via: "company_dock",
+            company_id: companyId,
+          });
+          setIsOpen(true);
+        }}
         className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] right-4 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full bg-gradient-to-r from-gold-500 to-copper-500 px-4 py-2.5 font-semibold text-black shadow-lg transition-all hover:scale-105 hover:from-gold-600 hover:to-copper-600 sm:right-6 sm:px-5"
         aria-label={`Ask Socrates about ${companyName}`}
       >

@@ -607,6 +607,8 @@ export interface ChatStreamResult {
   tools_called?: string[];
   dialogue_id?: number | null;
   dialogue?: SocratesDialogueBrief | null;
+  /** True on the answer that was this account's first ever. */
+  first_question?: boolean;
 }
 
 /** The saved dialogue's flags, returned with every answer. */
