@@ -2912,6 +2912,24 @@ def _note_dated_seen(date_value: datetime) -> None:
         box[0] += 1
 
 
+# Dated items handed to _add_news_item at any date, before the window's
+# cut: a quiet company's page still lists releases, only older ones. The
+# sweep reads it to tell such a page from one whose list had not arrived
+# when the browser returned (LATE-LIST).
+_dated_read: contextvars.ContextVar = contextvars.ContextVar('_dated_read', default=None)
+
+
+def _note_dated_read() -> None:
+    box = _dated_read.get()
+    if box is not None:
+        box[0] += 1
+
+
+def _dated_read_count() -> int:
+    box = _dated_read.get()
+    return box[0] if box else 0
+
+
 # A table cell that holds only a date: "October 5, 2026", "2026-10-05".
 TABLE_DATE_CELL_MAX = 25
 TABLE_TITLE_MIN = 15
@@ -3542,6 +3560,90 @@ def _elementor_button_row_items(soup, news_url: str) -> List[Dict]:
     return items if len(items) >= ARTICLE_MIN_ITEMS else []
 
 
+CARD_CLIMB = 6
+CARD_MAX_CHARS = 900
+CARD_HEADINGS = ['h1', 'h2', 'h3', 'h4']
+# "October 26, 2026 at 7:00 AM EDT": the time of day after a card's date,
+# which parse_date_standalone does not read.
+_CARD_TIME_OF_DAY = re.compile(
+    r'\s*(?:,|\bat\b|@|-|–)?\s*\d{1,2}:\d{2}(?:\s*[ap]\.?\s?m\.?)?(?:\s+[A-Z]{2,4})?\s*$', re.IGNORECASE)
+
+
+def _card_date(el) -> Optional[str]:
+    """The date of an element whose whole text is one, a time of day after
+    it allowed; a <time datetime> by its attribute first."""
+    if el.name == 'time':
+        stamped = _time_element_date(el)
+        if stamped:
+            return stamped
+    text = _CARD_TIME_OF_DAY.sub('', ' '.join(el.get_text(' ', strip=True).split()))
+    if 6 <= len(text) <= ARTICLE_DATE_MAX:
+        return parse_date_standalone(text)
+    return None
+
+
+def _button_card_items(soup, news_url: str) -> List[Dict]:
+    """News items from cards of a date, an unlinked heading and one button to
+    the release, set in plain <div>s with no class that names them. Rocky
+    Shore's and Adyton's news pages (2026-11-25, both built with Lovable):
+
+        <div class="rounded-lg ..."><time>October 26, 2026 at 7:00 AM EDT</time>
+          <h3>Rocky Shore Discovers New Bulk-Scale MTH Gold Zone ...</h3>
+          <a href="/news/2026-10-26/rocky-shore-discovers-...">Read Full Release</a></div>
+
+    The article reader wants an <article> and a button class, the Elementor
+    reader Elementor's widgets, and the link pass has only "Read Full
+    Release" for a headline: nothing was read from either page. The card is
+    the smallest block around the button that holds a heading and no other
+    release button; it must hold exactly one heading (no link in or around
+    it, 15 characters or more) and one date, which may carry a time of day.
+    Three cards a page; items still pass _add_news_item's gates."""
+    buttons = [a for a in soup.find_all('a', href=True)
+               if RELEASE_BUTTON_RE.search(a.get_text(' ', strip=True))]
+    if len(buttons) < ARTICLE_MIN_ITEMS:
+        return []
+    button_ids = {id(b) for b in buttons}
+    items, seen = [], set()
+    for button in buttons:
+        card, node = None, button
+        for _ in range(CARD_CLIMB):
+            node = node.parent
+            if node is None or node.name in ('body', 'html', 'main'):
+                break
+            if sum(1 for a in node.find_all('a', href=True) if id(a) in button_ids) != 1:
+                break   # past the card: the block holds another release's button
+            if len(node.get_text(' ', strip=True)) > CARD_MAX_CHARS:
+                break
+            if node.find(CARD_HEADINGS):
+                card = node
+                break
+        if card is None:
+            continue
+        headings = card.find_all(CARD_HEADINGS)
+        if len(headings) != 1 or headings[0].find('a') or headings[0].find_parent('a'):
+            continue
+        title = re.sub(r'\s+', ' ', headings[0].get_text(' ', strip=True))
+        if len(title) < 15:
+            continue
+        dates = set()
+        for el in card.find_all(['time', 'p', 'span', 'div']):
+            if el.find(CARD_HEADINGS + ['a']) or el.find_parent('a'):
+                continue
+            found = _card_date(el)
+            if found:
+                dates.add(found)
+        if len(dates) != 1:
+            continue
+        date_str = dates.pop()
+        href = _safe_urljoin(news_url, button['href'].strip())
+        if not href or href in seen or not is_valid_news_url(href):
+            continue
+        seen.add(href)
+        items.append({'title': clean_news_title(title, href), 'url': href, 'date': date_str,
+                      'document_type': 'news_release', 'year': date_str[:4]})
+    return items if len(items) >= ARTICLE_MIN_ITEMS else []
+
+
 def _has_date_class(c) -> bool:
     return bool(c) and 'date' in str(c).lower()
 
@@ -4168,6 +4270,12 @@ ARCHIVE_SECONDS_MAX = 300
 ARCHIVE_YEAR_KEYS = frozenset(('year', 'post_year', 'current_year'))
 ROW_CAP_DAILY = 50
 ROW_CAP_HISTORY = 600
+# The known page's second read (LATE-LIST): the page's load event, then this
+# long for its script to draw the list. Not "network idle": Mayfair's page
+# never goes quiet and that read failed at its timeout (30 s) with nothing
+# (2026-11-25); Rocky Shore's list is drawn about two seconds after load.
+LATE_LIST_DELAY_S = 4
+LATE_LIST_TIMEOUT_MS = 20000
 ARCHIVE_PAGE_TOKENS = frozenset(('page', 'paged', 'pg', 'start', 'offset'))
 SQUARESPACE_CURSOR_TOP = 10 ** 14
 _PAGE_SEGMENT_RE = re.compile(r'/page[-/]?(\d{1,3})$', re.IGNORECASE)
@@ -4630,6 +4738,32 @@ def _dated_slug_heading_row(a, href: str) -> Tuple[Optional[str], str]:
     return None, ''
 
 
+# A directory of the path that is a day: /news/2026-02-20/<slug>,
+# /2026/02/20/<slug>/.
+_PATH_DAY_RE = re.compile(r'/(20\d{2})([-/])(0[1-9]|1[0-2])\2(0[1-9]|[12]\d|3[01])(?=/)')
+
+
+def _paths_name_other_days(first: str, second: str) -> bool:
+    """Both addresses put the release under a day, and not the same day: two
+    releases that share a headline, not one release at two addresses. Rocky
+    Shore files each release under its day and reuses headlines ("Closes
+    First Tranche of Non-Brokered Private Placement" in September 2025 and
+    February 2026); the slug de-duplication kept the first it met of each
+    set, and 9 of its 72 releases inside 48 months were read as copies
+    (2026-11-25). An address with no day in its path is still a copy of one
+    that has."""
+    days = []
+    for url in (first, second):
+        try:
+            m = _PATH_DAY_RE.search(urlparse(url).path)
+        except ValueError:
+            return False
+        if not m:
+            return False
+        days.append((m.group(1), m.group(3), m.group(4)))
+    return days[0] != days[1]
+
+
 def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: datetime, source: str) -> bool:
     """
     Add news item to collection, preferring items WITH dates over items WITHOUT dates.
@@ -4732,6 +4866,7 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
     if news.get('date'):
         try:
             parsed_date = datetime.strptime(news['date'], '%Y-%m-%d')
+            _note_dated_read()
             if parsed_date < cutoff_date:
                 # An ambiguous numeric date whose other reading is inside the
                 # window is kept for now: resolve_ambiguous_dates reads the
@@ -4761,7 +4896,8 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
     # the release: is_script_slug skips it, or the site collapses to one row.
     generic_slugs = {'default.aspx', 'index.html', 'index.php', 'index.htm', 'news.aspx', 'default.asp'}
     if slug and len(slug) > 10 and slug.lower() not in generic_slugs and not is_script_slug(slug):
-        if slug in seen_slugs and seen_slugs[slug] != url_norm:
+        if (slug in seen_slugs and seen_slugs[slug] != url_norm
+                and not _paths_name_other_days(seen_slugs[slug], url_norm)):
             # Same slug, different URL - skip this duplicate
             return False
         seen_slugs[slug] = url_norm
@@ -4950,6 +5086,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
     _non_release_urls.set(set())
     _duda_read.set(set())
     _dated_seen.set([0, 0])
+    _dated_read.set([0])
 
     news_by_url: Dict[str, Dict] = {}  # Map URL -> news item (prefer items with dates)
     successful_news_url = None  # Track which URL pattern found news
@@ -4986,6 +5123,13 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
     crawler_config = CrawlerRunConfig(
         cache_mode="bypass",
         page_timeout=15000,  # 15 seconds max per URL (was 60s default)
+    )
+    # The known page read again, given time to draw its list (LATE-LIST).
+    late_config = CrawlerRunConfig(
+        cache_mode="bypass",
+        page_timeout=LATE_LIST_TIMEOUT_MS,
+        wait_until="load",
+        delay_before_return_html=LATE_LIST_DELAY_S,
     )
 
     # Track scrape start time for time-based early exit
@@ -6023,6 +6167,10 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         # the minutes it had before they were read.
         archive_seconds = 0.0
         archive_started = None
+        # The company's own news page(s), and those already asked for again
+        # to let their list arrive (one re-read each a crawl).
+        known_pages = {u.rstrip('/') for u in (custom_news_url, cached_news_url) if u}
+        late_pending, late_tried = set(), set()
         pattern_queue = deque(news_page_patterns)
         while archive.queue or pattern_queue:
             if archive_started is not None:
@@ -6077,6 +6225,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
             dated_before = sum(1 for item in news_by_url.values() if item.get('date'))
             dated_seen_before = _dated_seen_count()
             listed_before = _dated_seen_count(fresh=False)
+            read_before = _dated_read_count()
 
             try:
                 result = prefetched_pages.pop(news_url, None)
@@ -6091,7 +6240,9 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                     if sent_html:
                         result = _SentPage(sent_html)
                 if result is None:
-                    result = await crawler.arun(url=news_url, config=crawler_config)
+                    waited = news_url.rstrip('/') in late_pending
+                    late_pending.discard(news_url.rstrip('/'))
+                    result = await crawler.arun(url=news_url, config=late_config if waited else crawler_config)
                 if not result.success:
                     if _is_rate_limit_answer(result):
                         rate_limited_pages += 1
@@ -7639,6 +7790,15 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         _add_news_item(news_by_url, news, cutoff_date, "ELEMENTOR-BTN")
                 except Exception as e:
                     logger.debug(f"Skipping Elementor button rows: {e}")
+
+                # STRATEGY 4d.7c3: cards of a date, an unlinked heading and a
+                # "Read Full Release" button in plain <div>s (Rocky Shore,
+                # Adyton).
+                try:
+                    for news in _button_card_items(soup, news_url):
+                        _add_news_item(news_by_url, news, cutoff_date, "BUTTON-CARD")
+                except Exception as e:
+                    logger.debug(f"Skipping button cards: {e}")
 
                 # STRATEGY 4d.7d: rows that are one <a href="YYYYMMDD-slug">
                 # around a date and a title, on a site whose bare hrefs mean
@@ -9276,6 +9436,27 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                     _add_news_item(news_by_url, news, cutoff_date, "ELEMENTOR")
 
                 # ============================================================
+                # LATE-LIST: the company's own news page listed no dated
+                # release at any date, so its list may be drawn by a script
+                # that had not finished when the browser returned. Rocky
+                # Shore's page (2026-11-25) is a React app that asks its API
+                # for every release after load: read without waiting, it
+                # held no release at all, read a few seconds later it held
+                # all 95. Read once more that way, before any guessed page
+                # (LATE_LIST_DELAY_S); a quiet company's page still lists
+                # older releases and is not read again.
+                # ============================================================
+                page_key = news_url.rstrip('/')
+                if (archive_page is None and page_key in known_pages
+                        and page_key not in late_tried and _dated_read_count() == read_before):
+                    late_tried.add(page_key)
+                    late_pending.add(page_key)
+                    pattern_queue.appendleft(news_url)
+                    logger.info(f"[LATE-LIST] the known page listed no dated release; read again "
+                                f"{LATE_LIST_DELAY_S} s after it loads: {news_url}")
+                    continue
+
+                # ============================================================
                 # TRACK SUCCESSFUL URL - for caching to speed up future scrapes
                 # ============================================================
                 found_here = len(news_by_url) > news_count_before
@@ -9473,6 +9654,9 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         if slug and len(slug) > 10 and slug.lower() not in generic_slugs_final and not is_script_slug(slug):  # Only for meaningful slugs
             if slug not in seen_slugs_final:
                 seen_slugs_final[slug] = news
+            elif _paths_name_other_days(seen_slugs_final[slug]['url'], news['url']):
+                # Another release under the same headline (Rocky Shore).
+                seen_slugs_final[news['url']] = news
             else:
                 # Keep the one with the simpler/shorter URL path (usually the canonical one)
                 existing_url = seen_slugs_final[slug]['url']
