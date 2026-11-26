@@ -19,12 +19,18 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { LoginModal, RegisterModal } from "@/components/auth";
-import type { SocratesGlossaryRow } from "@/lib/api";
 import {
+  socratesAPI,
+  type SocratesGlossaryRow,
+  type SocratesPublicRow,
+} from "@/lib/api";
+import {
+  ASK_SOCRATES_PATH,
   CITES_NOT_RECOMMENDS,
   ERROR_LINE,
   RETRY_HINT,
   LIMIT_REACHED_LINE,
+  QUESTION_SAVED_LINE,
   SIGN_IN_LINE,
   THINKING_LINES,
   pickOne,
@@ -175,6 +181,7 @@ export default function SocratesConversation({
     limitReached,
     paused,
     needsAccount,
+    questionSaved,
     offer,
     tier,
     scope,
@@ -190,6 +197,36 @@ export default function SocratesConversation({
 
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
+
+  /* One answer he has already given, linked from the account card: what
+     the visitor's own question will get, readable without an account.
+     About the company the question is scoped to when one is published,
+     else the newest. Fetched only once the card shows. */
+  const [proofAnswer, setProofAnswer] = useState<SocratesPublicRow | null>(
+    null,
+  );
+  const scopeCompanyId = scope?.companyId;
+  useEffect(() => {
+    if (!needsAccount || !questionSaved) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const own = scopeCompanyId
+          ? (await socratesAPI.publicList(scopeCompanyId)).results
+          : [];
+        const rows = own?.length
+          ? own
+          : (await socratesAPI.publicList()).results;
+        if (!cancelled) setProofAnswer(rows?.[0] ?? null);
+      } catch {
+        // No link: the card as it was.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [needsAccount, questionSaved, scopeCompanyId]);
+
   const listRef = useRef<HTMLDivElement>(null);
   const localComposer = useRef<HTMLTextAreaElement | null>(null);
   const composer = composerRef ?? localComposer;
@@ -763,7 +800,9 @@ export default function SocratesConversation({
 
             {needsAccount && (
               <div className="rounded-xl border border-gold-500/40 bg-slate-900/70 p-5 animate-slide-in-up">
-                <p className="mb-1 font-semibold text-white">{SIGN_IN_LINE}</p>
+                <p className="mb-1 font-semibold text-white">
+                  {questionSaved ? QUESTION_SAVED_LINE : SIGN_IN_LINE}
+                </p>
                 <p className="mb-4 text-sm leading-relaxed text-slate-300">
                   {offer.beta_free_access
                     ? `Free during the open beta: ${questionsADay(offer.signup_chat_limit).toLowerCase()} for Socrates, plus every company, every investor tool and every open financing. No credit card.`
@@ -773,10 +812,10 @@ export default function SocratesConversation({
                 </p>
                 <div className="flex flex-col gap-3 sm:flex-row">
                   <Button variant="primary" onClick={openRegister}>
-                    {offer.beta_free_access
-                      ? "Create free account"
-                      : offer.free_trial_enabled
-                        ? "Start free trial"
+                    {offer.free_trial_enabled && !offer.beta_free_access
+                      ? "Start free trial"
+                      : questionSaved
+                        ? "Create free account and get my answer"
                         : "Create free account"}
                   </Button>
                   <button
@@ -787,6 +826,30 @@ export default function SocratesConversation({
                     Already have an account? Sign in
                   </button>
                 </div>
+                {proofAnswer && (
+                  <a
+                    href={`${ASK_SOCRATES_PATH}/q/${proofAnswer.slug}`}
+                    target="_blank"
+                    rel="noopener"
+                    onClick={() =>
+                      trackSocrates("answer_click", {
+                        slug: proofAnswer.slug,
+                        via: "account_card",
+                      })
+                    }
+                    className="mt-1 block min-h-11 py-2 text-sm leading-relaxed text-slate-400 transition-colors hover:text-gold-300"
+                  >
+                    {/* Wraps rather than truncates: on a phone one line
+                        left eleven characters of the title. The arrow is
+                        tied to the last word so it never wraps alone. */}
+                    Read an answer he gave:{" "}
+                    <span className="text-slate-300">
+                      {proofAnswer.title}
+                      {"\u00a0"}
+                      <span aria-hidden="true">&rarr;</span>
+                    </span>
+                  </a>
+                )}
               </div>
             )}
           </div>

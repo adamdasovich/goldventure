@@ -67,6 +67,10 @@ export function useSocrates(options: UseSocratesOptions) {
   const [paused, setPaused] = useState(false);
   const [streamStatus, setStreamStatus] = useState<string | null>(null);
   const [needsAccount, setNeedsAccount] = useState(false);
+  /* Whether the account card follows a question that was kept for after
+     sign-up (true) or an expired session, where nothing was kept (false):
+     the card only says "your question is saved" when it is. */
+  const [questionSaved, setQuestionSaved] = useState(false);
   const [usageRemaining, setUsageRemaining] = useState<UsageRemaining | null>(
     null,
   );
@@ -153,6 +157,7 @@ export function useSocrates(options: UseSocratesOptions) {
           { id: mid(), role: "user", content: msg },
         ]);
         setNeedsAccount(true);
+        setQuestionSaved(true);
         setInput("");
         // Registration and sign-in end in a full reload, which used to
         // wipe this question; it is kept and sent once they are signed in
@@ -281,6 +286,7 @@ export function useSocrates(options: UseSocratesOptions) {
             content: "Your session has expired — please sign in again.",
             error: true,
           });
+          setQuestionSaved(false);
           setNeedsAccount(true);
         } else {
           if (outcome.limitReached) {
@@ -464,6 +470,7 @@ export function useSocrates(options: UseSocratesOptions) {
     limitReached,
     paused,
     needsAccount,
+    questionSaved,
     setNeedsAccount,
     usageRemaining,
     dialogueId,

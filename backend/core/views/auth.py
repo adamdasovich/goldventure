@@ -3,7 +3,10 @@ API Views for GoldVenture Platform
 """
 
 import logging
+import secrets
 from django.contrib.auth import authenticate
+from django.db import IntegrityError, transaction
+from django.utils.text import slugify
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from rest_framework import viewsets, status, permissions
@@ -95,6 +98,45 @@ from ..serializers import (
 
 
 
+# Handles a new account may not take bare: a visitor who types one of these
+# as their name gets it with a number, as a name already taken does.
+_RESERVED_HANDLES = frozenset({
+    'admin', 'administrator', 'editor', 'moderator', 'staff', 'support',
+    'socrates', 'system', 'root', 'member',
+})
+
+
+def _username_candidates(full_name: str):
+    """
+    Usernames to try, in order, for an account whose form asked for none.
+
+    Since 2026-11-26 the sign-up form asks for a name, an email and a
+    password: 27 of the 38 visitors who reached the six-field form with a
+    question saved for Socrates left without finishing. The username is
+    still the public @handle (forums, events), so it is built from the name
+    the visitor typed, which those pages show beside it anyway, and never
+    from the email address, which they do not show.
+
+    "Jane Doe" -> jane-doe, then jane-doe-2, jane-doe-3 ... for the next
+    people of that name; a name with no Latin letters, and a reserved word,
+    get a number from the start (member-48213). Taken handles are compared
+    without case, as login matches them.
+    """
+    base = slugify(full_name)[:30].strip('-') or 'member'
+    taken = {
+        name.lower() for name in
+        User.objects.filter(username__istartswith=base).values_list('username', flat=True)
+    }
+    if base not in _RESERVED_HANDLES:
+        if base not in taken:
+            yield base
+        for n in range(2, 30):
+            if f'{base}-{n}' not in taken:
+                yield f'{base}-{n}'
+    for _ in range(30):
+        yield f'{base}-{secrets.randbelow(90000) + 10000}'
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def register_user(request):
@@ -102,11 +144,12 @@ def register_user(request):
     Register a new user account
     POST /api/auth/register/
     Body: {
-        "username": "string",
         "email": "string",
         "password": "string",
         "full_name": "string",
-        "user_type": "investor|mining_company|prospector|broker|student" (required)
+        "user_type": "investor|mining_company|prospector|broker|student" (required),
+        "username": "string"  (optional since 2026-11-26: the form no longer
+                               asks; built from full_name when absent)
     }
     Returns: {
         "user": {...},
@@ -123,12 +166,23 @@ def register_user(request):
         email = email.strip().lower()
     password = request.data.get('password')
     full_name = request.data.get('full_name', '')
+    # One space between words, none around: the name is shown in forums and
+    # at events, and the handle is built from it when no username is sent.
+    full_name = ' '.join(full_name.split()) if isinstance(full_name, str) else ''
+    username = username.strip() if isinstance(username, str) else ''
     user_type = request.data.get('user_type', '')
 
-    # Validation
-    if not username or not email or not password:
+    # Validation. A username is optional: the form stopped asking for one on
+    # 2026-11-26 (see _username_candidates). One sent by a page that was open
+    # in a browser before that deploy, or by a script, is used as before.
+    if not email or not password or not (username or full_name):
         return Response(
-            {'error': 'Username, email, and password are required'},
+            {'error': 'Name, email and password are required'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+    if len(full_name) > 100:
+        return Response(
+            {'error': 'That name is too long. Please use 100 characters or fewer.'},
             status=status.HTTP_400_BAD_REQUEST
         )
 
@@ -145,8 +199,9 @@ def register_user(request):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    # Check if username already exists
-    if User.objects.filter(username=username).exists():
+    # Check if username already exists (only one the caller chose: a built
+    # one moves on to the next candidate instead)
+    if username and User.objects.filter(username=username).exists():
         return Response(
             {'error': 'Username already exists'},
             status=status.HTTP_400_BAD_REQUEST
@@ -172,12 +227,24 @@ def register_user(request):
 
     # Create user
     try:
-        user = User.objects.create_user(
-            username=username,
-            email=email,
-            password=password,
-            user_type=user_type
-        )
+        user = None
+        for candidate in ([username] if username else _username_candidates(full_name)):
+            try:
+                # A savepoint, so a handle taken between the check above and
+                # the insert costs one more candidate, not the request.
+                with transaction.atomic():
+                    user = User.objects.create_user(
+                        username=candidate,
+                        email=email,
+                        password=password,
+                        user_type=user_type
+                    )
+                break
+            except IntegrityError:
+                if username:
+                    raise
+        if user is None:
+            raise RuntimeError('no free username for a new account')
 
         # Set full name (split into first and last name)
         if full_name:

@@ -1,10 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { peekPendingAction, type PendingAction } from "@/lib/pendingAction";
+import { fetchSignupOfferClient, type SignupOffer } from "@/lib/signupOffer";
+import { questionsADay } from "@/lib/socrates";
 
 interface RegisterModalProps {
   onClose: () => void;
@@ -99,24 +102,65 @@ function PasswordVisibilityToggle({
   );
 }
 
+/** What the account gives, in one line under the heading. Read from the offer
+ *  payload, as the Socrates account card does, so the form cannot promise a
+ *  trial or a number of questions the server no longer grants. */
+function benefitLine(offer: SignupOffer): string {
+  if (offer.beta_free_access) {
+    return `Free: ${questionsADay(offer.signup_chat_limit).toLowerCase()} for Socrates, every company and every investor tool. No credit card.`;
+  }
+  if (offer.free_trial_enabled) {
+    return `Free for ${offer.free_trial_days} days: ${questionsADay(offer.signup_chat_limit).toLowerCase()} for Socrates, every company and every investor tool. No credit card.`;
+  }
+  return `Free: ${questionsADay(offer.fallback_chat_limit).toLowerCase()} for Socrates. No credit card.`;
+}
+
 export function RegisterModal({
   onClose,
   onSwitchToLogin,
 }: RegisterModalProps) {
-  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [userType, setUserType] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const { register } = useAuth();
 
+  /* What the visitor was doing when the account wall stopped them: a
+     question for Socrates, or a company to watch (lib/pendingAction.ts). The
+     form names it. Until 2026-11-26 it was headed "Create Account", asked
+     for six things (role, full name, username, email, password, the
+     password again) and said nothing of the question; 27 of the 38 visitors
+     who reached it with one saved left (GA4, 28 days to 2026-11-25). It now
+     asks for a name, an email and a password, and the server builds the
+     @handle from the name. Read once: the form only ever renders in the
+     browser, after a click. */
+  const [pending] = useState<PendingAction | null>(() => peekPendingAction());
+  const pendingQuestion =
+    pending?.kind === "socrates" ? pending.question : null;
+  const pendingWatch =
+    pending?.kind === "watch" ? pending.companyName || "this company" : null;
+  const heading = pendingQuestion
+    ? "Create a free account to get your answer"
+    : pendingWatch
+      ? `Create a free account to watch ${pendingWatch}`
+      : "Create your free account";
+
+  // Null until it arrives, so the line is written once and not rewritten.
+  const [offer, setOffer] = useState<SignupOffer | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetchSignupOfferClient().then((o) => {
+      if (!cancelled) setOffer(o);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const passwordLongEnough = password.length >= MIN_PASSWORD_LENGTH;
-  const passwordsMatch = password === confirmPassword;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -124,7 +168,7 @@ export function RegisterModal({
 
     // Validation
     if (!userType) {
-      setError("Please select a user type");
+      setError('Please choose one under "I am a..."');
       return;
     }
 
@@ -133,15 +177,10 @@ export function RegisterModal({
       return;
     }
 
-    if (!passwordsMatch) {
-      setError("Passwords do not match");
-      return;
-    }
-
     setLoading(true);
 
     try {
-      await register(username, email, password, fullName, userType);
+      await register(email, password, fullName, userType);
       onClose();
     } catch (err) {
       setError(
@@ -158,12 +197,12 @@ export function RegisterModal({
     <Modal onClose={onClose} size="md" labelledBy="register-modal-title">
       <Card variant="glass-card">
         <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle id="register-modal-title">Create Account</CardTitle>
+          <div className="flex items-start justify-between gap-3">
+            <CardTitle id="register-modal-title">{heading}</CardTitle>
             <button
               onClick={onClose}
               aria-label="Close registration"
-              className="-mr-2 p-2 text-slate-400 hover:text-white transition-colors"
+              className="-mr-2 -mt-1 shrink-0 p-2 text-slate-400 hover:text-white transition-colors"
             >
               <svg
                 className="w-6 h-6"
@@ -182,6 +221,15 @@ export function RegisterModal({
           </div>
         </CardHeader>
         <CardContent>
+          {pendingQuestion && (
+            <blockquote className="mb-3 line-clamp-3 border-l-2 border-gold-500/60 pl-3 text-sm italic leading-relaxed text-slate-300">
+              &ldquo;{pendingQuestion}&rdquo;
+            </blockquote>
+          )}
+          <p className="mb-4 min-h-10 text-sm leading-relaxed text-slate-400">
+            {offer ? benefitLine(offer) : ""}
+          </p>
+
           <form onSubmit={handleSubmit} className="space-y-4">
             {error && (
               <div className="bg-red-500/10 border border-red-500/30 text-red-400 px-4 py-3 rounded-lg text-sm">
@@ -191,41 +239,10 @@ export function RegisterModal({
 
             <div>
               <label
-                htmlFor="userType"
-                className="block text-sm font-medium text-slate-300 mb-2"
-              >
-                I am a... <span className="text-red-400">*</span>
-              </label>
-              <div className="space-y-2">
-                {USER_TYPE_OPTIONS.map((option) => (
-                  <label
-                    key={option.value}
-                    className={`flex items-center p-3 rounded-lg cursor-pointer transition-all border ${
-                      userType === option.value
-                        ? "bg-gold-500/20 border-gold-500 text-gold-400"
-                        : "bg-slate-800/50 border-slate-700 hover:border-slate-600"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="userType"
-                      value={option.value}
-                      checked={userType === option.value}
-                      onChange={(e) => setUserType(e.target.value)}
-                      className="w-4 h-4 text-gold-500 bg-slate-800 border-slate-700 focus:ring-gold-500 focus:ring-2"
-                    />
-                    <span className="ml-3 text-white">{option.label}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label
                 htmlFor="fullName"
                 className="block text-sm font-medium text-slate-300 mb-2"
               >
-                Full Name
+                Full name
               </label>
               <input
                 type="text"
@@ -234,24 +251,8 @@ export function RegisterModal({
                 onChange={(e) => setFullName(e.target.value)}
                 className="w-full px-4 py-2 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-gold-500"
                 placeholder="Enter your full name"
-                required
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="username"
-                className="block text-sm font-medium text-slate-300 mb-2"
-              >
-                Username
-              </label>
-              <input
-                type="text"
-                id="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                className="w-full px-4 py-2 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-gold-500"
-                placeholder="Choose a username"
+                autoComplete="name"
+                maxLength={100}
                 required
               />
             </div>
@@ -270,6 +271,7 @@ export function RegisterModal({
                 onChange={(e) => setEmail(e.target.value)}
                 className="w-full px-4 py-2 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-gold-500"
                 placeholder="Enter your email"
+                autoComplete="email"
                 required
               />
             </div>
@@ -289,6 +291,7 @@ export function RegisterModal({
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full pl-4 pr-11 py-2 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-gold-500"
                   placeholder={`At least ${MIN_PASSWORD_LENGTH} characters`}
+                  autoComplete="new-password"
                   required
                   minLength={MIN_PASSWORD_LENGTH}
                 />
@@ -309,35 +312,35 @@ export function RegisterModal({
               </p>
             </div>
 
-            <div>
-              <label
-                htmlFor="confirmPassword"
-                className="block text-sm font-medium text-slate-300 mb-2"
-              >
-                Confirm Password
-              </label>
-              <div className="relative">
-                <input
-                  type={showConfirmPassword ? "text" : "password"}
-                  id="confirmPassword"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full pl-4 pr-11 py-2 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-gold-500"
-                  placeholder="Confirm your password"
-                  required
-                />
-                <PasswordVisibilityToggle
-                  visible={showConfirmPassword}
-                  onToggle={() => setShowConfirmPassword((v) => !v)}
-                  label="confirmed password"
-                />
+            {/* Required and never preselected: the choice is the audience
+                count by role, and a default would be most people's answer. */}
+            <fieldset>
+              <legend className="block text-sm font-medium text-slate-300 mb-2">
+                I am a... <span className="text-red-400">*</span>
+              </legend>
+              <div className="grid grid-cols-2 gap-2">
+                {USER_TYPE_OPTIONS.map((option) => (
+                  <label
+                    key={option.value}
+                    className={`flex min-h-11 cursor-pointer items-center justify-center rounded-lg border px-3 py-2 text-center text-sm transition-all has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gold-500 ${
+                      userType === option.value
+                        ? "bg-gold-500/20 border-gold-500 text-gold-400"
+                        : "bg-slate-800/50 border-slate-700 text-white hover:border-slate-600"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="userType"
+                      value={option.value}
+                      checked={userType === option.value}
+                      onChange={(e) => setUserType(e.target.value)}
+                      className="sr-only"
+                    />
+                    {option.label}
+                  </label>
+                ))}
               </div>
-              {confirmPassword.length > 0 && !passwordsMatch && (
-                <p className="mt-2 text-xs text-red-400">
-                  Passwords do not match
-                </p>
-              )}
-            </div>
+            </fieldset>
 
             <Button
               type="submit"
@@ -345,7 +348,11 @@ export function RegisterModal({
               className="w-full"
               disabled={loading}
             >
-              {loading ? "Creating Account..." : "Create Account"}
+              {loading
+                ? "Creating account..."
+                : pendingQuestion
+                  ? "Create account and get my answer"
+                  : "Create free account"}
             </Button>
 
             <div className="text-center text-sm text-slate-400">
@@ -355,7 +362,7 @@ export function RegisterModal({
                 onClick={onSwitchToLogin}
                 className="text-gold-400 hover:text-gold-300 transition-colors"
               >
-                Login
+                Sign in
               </button>
             </div>
           </form>

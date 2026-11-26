@@ -55,8 +55,9 @@ interface AuthContextType {
   isLoading: boolean;
   subscription: SubscriptionInfo;
   login: (username: string, password: string) => Promise<void>;
+  /** No username: since 2026-11-26 the form does not ask for one and the
+   *  server builds the @handle from the name. */
   register: (
-    username: string,
     email: string,
     password: string,
     fullName: string,
@@ -367,7 +368,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const register = async (
-    username: string,
     email: string,
     password: string,
     fullName: string,
@@ -386,7 +386,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        username,
         email,
         password,
         full_name: fullName,

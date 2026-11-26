@@ -101,6 +101,14 @@ export const RETRY_HINT = "Try again in a moment.";
 export const SIGN_IN_LINE =
   "Socrates answers those he can recognise. Create a free account to get your answer.";
 
+/* The account card's headline when the question the visitor pressed Ask on
+   was kept for after sign-up (lib/pendingAction.ts): every time but an
+   expired session, which keeps SIGN_IN_LINE. It leads with that because 27
+   of the 38 visitors who saw the card in the 28 days to 2026-11-25 left
+   without an account, and nothing on it said the question was not lost. */
+export const QUESTION_SAVED_LINE =
+  "Your question is saved. Create a free account and Socrates answers it straight away.";
+
 export const CITES_NOT_RECOMMENDS = "Socrates cites. He does not recommend.";
 
 export const MASCOT_TOOLTIP = "Ask Socrates. (Right-click at your own risk.)";

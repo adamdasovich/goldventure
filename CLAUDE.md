@@ -1218,6 +1218,29 @@ in `claude_integration/client_optimized.py` streams it.
     goes to `/dashboard` when nothing is pending. After the reload, the same
     surface (page, modal via `AssistantProvider`, a company's dock, the
     NI 43-101 embed) sends it, counted against the cap.
+  - The account card and the sign-up form (2026-11-26, item 2 of the
+    engagement plan): of the 38 visitors who pressed Ask signed out in the
+    28 days to 2026-11-25, 27 left at a six-field form headed "Create
+    Account".
+    - The card opens "Your question is saved..." (`QUESTION_SAVED_LINE`).
+      `questionSaved` from `useSocrates` is false after an expired session,
+      where nothing was kept and the card keeps `SIGN_IN_LINE`. Its button
+      reads "Create free account and get my answer", and it links the newest
+      published answer, the scoped company's when one exists
+      (`answer_click`, `via: account_card`).
+    - `RegisterModal` reads the pending action itself (`peekPendingAction`),
+      so every page that renders it gets the heading for a saved question or
+      Watch, the question quoted, and one line from the offer payload. It
+      asks for a full name, an email and a password, then the role as a 2x2
+      grid: required and never preselected, because it is the audience count.
+    - No username and no confirm-password. `register_user` builds the public
+      @handle from the name (`_username_candidates` in `core/views/auth.py`:
+      jane-doe, jane-doe-2; a number from the start for a reserved word or a
+      name with no Latin letters), never from the email address, which forums
+      and events do not show. A username that is sent is still used. No page
+      lets a member change a name or a handle afterwards.
+    - Tests: `core/tests_registration.py`; `tests/mobile/modals.spec.ts`
+      measures the dialog at every width.
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
     `?company=` filter). It is linked from the empty state, the dock, under
     the homepage's platform map, the map's Ask Socrates card (shown on
