@@ -37,6 +37,7 @@ import {
   questionsADay,
   receiptLine,
   type SocratesMessage,
+  type SocratesWelcomeOffer,
 } from "@/lib/socrates";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import { trackSocrates } from "@/lib/analytics";
@@ -45,6 +46,7 @@ import SocratesMarkdown from "./SocratesMarkdown";
 import EvidencePanel from "./EvidencePanel";
 import CompanyScope from "./CompanyScope";
 import SocratesEmptyState from "./SocratesEmptyState";
+import SocratesWelcome from "./SocratesWelcome";
 
 interface SocratesConversationProps {
   chat: SocratesChat;
@@ -70,6 +72,9 @@ interface SocratesConversationProps {
   /** The empty box's grey hint before the first question, in place of the
    *  default one (the homepage mascot's `?hint=`). Never typed or sent. */
   hint?: string | null;
+  /** The first-question offer for a new account, shown before the first
+   *  message in place of the example chips. One tap on it sends. */
+  welcome?: SocratesWelcomeOffer | null;
 }
 
 /** How close to the end (px) counts as "reading the tail": the stream is
@@ -105,6 +110,12 @@ function Avatar({ size = 28 }: { size?: number }) {
       alt=""
       width={size}
       height={size}
+      /* The size as a style, not only as attributes: Tailwind's preflight
+         gives every img `height: auto`, and an auto-height item in a flex
+         row is stretched to the row. Beside a long answer the mascot was a
+         strip 28px wide and as tall as the answer (419px measured on
+         production, 2026-11-26). */
+      style={{ width: size, height: size }}
       className="shrink-0 rounded-full bg-slate-800/60 object-cover"
       aria-hidden="true"
     />
@@ -171,6 +182,7 @@ export default function SocratesConversation({
   initialScope,
   composerRef,
   hint,
+  welcome,
 }: SocratesConversationProps) {
   const {
     messages,
@@ -660,7 +672,26 @@ export default function SocratesConversation({
             : "overflow-y-auto px-4 py-3"
         }`}
       >
-        {messages.length === 0 ? (
+        {messages.length === 0 && welcome ? (
+          <SocratesWelcome
+            question={welcome.question}
+            dailyLimit={dailyLimit}
+            onAsk={() => {
+              trackSocrates("first_offer_sent", { key: welcome.kind });
+              if (welcome.scope && !scopeLocked) {
+                // As a replayed question does: the chip shows the scope and
+                // the send uses it now, before the state update has landed.
+                setCompanyScope({
+                  id: welcome.scope.companyId,
+                  name: welcome.scope.companyName,
+                });
+                send(welcome.question, "", welcome.scope);
+              } else {
+                send(welcome.question);
+              }
+            }}
+          />
+        ) : messages.length === 0 ? (
           <SocratesEmptyState
             onAsk={(q) => {
               if (variant === "page") {

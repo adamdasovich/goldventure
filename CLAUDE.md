@@ -1315,6 +1315,64 @@ in `claude_integration/client_optimized.py` streams it.
       again (`firedInitial`), so a signed-in question opened with
       `open(question)` stays on "Thinking" in development only. Check that
       path against a production build.
+  - The first question after sign-up (2026-11-26, item 3 of the engagement
+    plan). Of the 35 accounts opened from 2026-11-03 to 2026-11-26, the 14
+    that asked anything all did so within ten minutes of signing up, seven
+    in the first minute; the other 21 never asked. 22 of the 26 sign-ups GA4
+    recorded in the 28 days to 2026-11-25 reloaded the page they were on
+    (/companies 8), where nothing mentioned Socrates.
+    - `register()` leaves a mark (`markNewAccount`, sessionStorage
+      `jmi_new_account`, good for 10 minutes) when the registration carried
+      no saved question and no Watch (a question is sent as before; a Watch
+      keeps its Saturday-email offer and gets no second prompt).
+      `components/socrates/FirstQuestionOffer.tsx` (in `ClientLayout`) takes
+      the mark on the page load that follows and opens the pop-up on the
+      offer (`openWelcome` in `contexts/AssistantContext.tsx`;
+      `SocratesWelcome` stands where the example chips do): "Your account is
+      ready. Ask your first question.", one question written out, one
+      button. One tap sends it and spends one of the three; the box under it
+      takes a question of their own. Once: the mark is taken at the first
+      look, offer or not, so a reload or the next page shows nothing.
+    - The question is the landing page's (`lib/firstQuestion.ts`):
+      /companies, a screen ("Which copper juniors in British Columbia ...
+      under C$50 million?"); a company's profile, the dossier on it, sent
+      under its scope (the dock publishes the company, `lib/pageCompany.ts`;
+      a company sub-route has no dock and takes the default); a tool page,
+      the tool's own sector question (`tools.ts`); everywhere else, "Which
+      companies had the most net insider buying in the last 90 days?" (the
+      owner's choice over the daily "Socrates asks today" question, whose
+      answer nobody reads before a new member gets it). No offer on
+      /ask-socrates, /pricing, /store, /account, /admin, /reset-password.
+      Each fixed question was asked on production that day: 7 to 12 s, one
+      or two tool calls, no web search. A new wording wants the same check
+      (`c:/tmp/decisions/socrates_item3_live_2026_11_26.py`).
+    - "Start here" on the dashboard has Socrates as step 1, with a button
+      that sends in the pop-up (`open(question, "start_here", scope)`) and
+      works with nothing watched; it was step 3 and only a sentence until a
+      company was watched, and 31 of those 35 accounts watched none. The
+      step ticks on `SOCRATES_ANSWERED_EVENT` (useSocrates, a saved answer).
+    - GA4: `socrates_first_offer_shown` / `_sent` / `_closed` with `key`
+      (companies, company, tool, default). The pop-up opening by itself is
+      not a `socrates_open`.
+    - The pop-up's list is what its header and composer leave: at 70dvh, 222px
+      of a 375x667 phone, and the first build's button sat 46px below it
+      (out of sight at 320px and on a phone held sideways). With the offer
+      up the card is `max(70dvh, min(100dvh - 2rem, 36rem))` tall and the
+      panel sheds lines by the screen's height, not its width. Two arbitrary
+      media variants that set the same property have no order to rely on:
+      their ranges must not overlap. `tests/mobile/first-question.spec.ts`
+      holds the button on screen at every width, with the site's longest
+      company name.
+    - Two live faults found on the way and fixed with it. Cmd/Ctrl+K after
+      a launcher's question (the hero box, a guide chip) had been sent
+      reopened the pop-up with that question and sent it again, a second of
+      the day's three: `close()` now clears the prompt. And the mascot
+      beside every answer was a strip 28px wide and as tall as the answer
+      (419px measured on production): Tailwind's preflight gives an `img`
+      `height: auto`, which a flex row stretches, so `Avatar` sets its size
+      as a style. Not fixed: after a question is sent the composer is
+      disabled, focus drops to the page, and Escape no longer closes the
+      pop-up until something inside it is clicked.
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
     `?company=` filter). It is linked from the empty state, the dock, under
     the homepage's platform map, the map's Ask Socrates card (shown on
@@ -1362,10 +1420,11 @@ default list per user).
   - `contexts/AuthModalContext.tsx` (`useAuthModal()`) opens sign-in or
     registration from anywhere.
 - **Dashboard:**
-  - "Start here" for new accounts: metals → watch suggestions
-    (`dashboard/suggestions/`), Saturday email, a prefilled Socrates
-    question. It is derived from the briefing's `onboarding` block, so it
-    needs no new fields.
+  - "Start here" for new accounts: a first Socrates question, sent in the
+    pop-up with one tap (step 1 since 2026-11-26, see "The first question
+    after sign-up"), metals → watch suggestions (`dashboard/suggestions/`),
+    Saturday email. It is derived from the briefing's `onboarding` block,
+    so it needs no new fields.
   - Role-aware order by `user_type`; `broker` was added to sign-up.
   - The property-exchange block shows only for sellers.
   - The briefing carries release summaries and insider conviction.

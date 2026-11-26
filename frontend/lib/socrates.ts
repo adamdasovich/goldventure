@@ -54,6 +54,33 @@ export function askSocratesHref(question: string, companyId?: number | null) {
 /** What the hero's "See what Socrates can do!" button prefills. */
 export const CAPABILITIES_QUESTION = "What are your capabilities?";
 
+/* The first-question offer a new account gets right after registering
+   (lib/firstQuestion.ts picks the question). The pop-up opens on these two
+   lines in place of the example chips; the box under it keeps its own
+   hint. */
+export const WELCOME_HEADLINE = "Your account is ready.";
+export const WELCOME_SUBLINE = "Ask your first question.";
+export const WELCOME_COMPOSER_HINT = "Or type your own question…";
+
+/** A company a question is sent under: the modal's replayed question, the
+ *  first-question offer on a company's page, Start here's watched company. */
+export interface SocratesPromptScope {
+  companyId: number;
+  companyName: string;
+}
+
+/** What the pop-up needs to make the first-question offer. `kind` is the
+ *  rule that chose the question (lib/firstQuestion.ts), for GA4. */
+export interface SocratesWelcomeOffer {
+  question: string;
+  scope?: SocratesPromptScope;
+  kind: string;
+}
+
+/** Fired on `window` when an answer has been saved to a dialogue, so the
+ *  dashboard's "Start here" can tick its Socrates step without a reload. */
+export const SOCRATES_ANSWERED_EVENT = "jmi:socrates-answered";
+
 /**
  * The homepage mascot's link. The page opens with an empty box whose grey
  * hint suggests the capabilities question; nothing is typed for the visitor

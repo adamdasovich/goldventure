@@ -112,6 +112,14 @@ export type SocratesEvent =
      server says so on the final event, so it is sent once per account:
      the account has now tried Socrates. */
   | "first_question"
+  /* The first-question offer a new account gets on the page load after its
+     registration (components/socrates/FirstQuestionOffer.tsx): the pop-up
+     opened by itself, its question was sent, or it was closed with nothing
+     asked. `key` is the rule that chose the question (companies, company,
+     tool, default). Not "open": no launcher was pressed. */
+  | "first_offer_shown"
+  | "first_offer_sent"
+  | "first_offer_closed"
   | "fart";
 
 export function trackSocrates(

@@ -53,6 +53,14 @@ check run at every width.
 | `touch-targets.spec.ts`   | 44px floor for controls that bypass `ui/Button`, a 16px floor on form controls so iOS Safari does not auto-zoom, and no two targets overlapping (see below).                                                                                                                                                                                          |
 | `editor-launcher.spec.ts` | The Message the Editor launcher (`AskEditorWidget`): scrolled through `/` and `/platform` in 40px steps it is never shown over a `data-editor-launcher-avoid` block and never hidden with none under it, covers no control at first paint, at the top or at the end, and survives a rotation; keyboard focus moves into the panel and back out again. |
 
+`first-question.spec.ts` guards the first-question offer a new account gets
+after sign-up (the Ask Socrates pop-up opening by itself): its button is on
+screen without scrolling at every width, on /companies and on the profile
+with the site's longest company name, and a reload does not show it again.
+It runs as a stand-in member: `/auth/me/` is answered in the spec, public
+GETs go out with no Authorization header, anything else is aborted, and the
+button is never tapped.
+
 **Overlap.** `touch-targets.spec.ts` also fails when two of the targets it
 measures (`button`, `a[href]`, not inline) overlap by more than 1px in both
 directions. On 2026-11-03 the homepage hero's "Ask Socrates →" label ran 6px

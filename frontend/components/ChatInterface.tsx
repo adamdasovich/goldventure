@@ -1,12 +1,17 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
 import { ExternalLink } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "./ui/Card";
 import { Badge } from "./ui/Badge";
 import { useSocrates } from "@/hooks/useSocrates";
 import { useGlossaryTerms } from "@/hooks/useGlossaryTerms";
-import { ASK_SOCRATES_PATH } from "@/lib/socrates";
+import {
+  ASK_SOCRATES_PATH,
+  WELCOME_COMPOSER_HINT,
+  type SocratesWelcomeOffer,
+} from "@/lib/socrates";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import SocratesConversation from "@/components/socrates/SocratesConversation";
 
@@ -18,6 +23,12 @@ interface ChatInterfaceProps {
   /** The company that prompt was scoped to (a question kept through
    *  sign-up), sent under that scope. */
   initialScope?: { companyId: number; companyName: string } | null;
+  /** The first-question offer for a new account (AssistantContext
+   *  openWelcome): shown before the first message, one tap sends it. */
+  welcome?: SocratesWelcomeOffer | null;
+  /** Called once a question has been put here, the offered one or the
+   *  reader's own, so the opener can tell an offer used from one closed. */
+  onAsked?: () => void;
   /** Rendered as a close control in the header when present. */
   onClose?: () => void;
   className?: string;
@@ -32,11 +43,20 @@ interface ChatInterfaceProps {
 export default function ChatInterface({
   initialPrompt,
   initialScope,
+  welcome,
+  onAsked,
   onClose,
   className = "",
 }: ChatInterfaceProps = {}) {
   const chat = useSocrates({ surface: onClose ? "modal" : "embed" });
   const glossary = useGlossaryTerms();
+  const asked = chat.messages.length > 0;
+  useEffect(() => {
+    if (asked) onAsked?.();
+    // The opener's callback may be a new function each render; the change
+    // that matters is the first message.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked]);
   const fullPage = chat.dialogueId
     ? `${ASK_SOCRATES_PATH}?dialogue=${chat.dialogueId}`
     : ASK_SOCRATES_PATH;
@@ -48,7 +68,15 @@ export default function ChatInterface({
       /* Height comes from the modal; the card just fills it. Opaque rather
          than glass: over a modal scrim the translucency let the page bleed
          through and the panel looked unfinished. */
-      className={`flex h-[70dvh] max-h-[70dvh] w-full flex-col !bg-slate-900 !backdrop-blur-none border border-slate-700 ${className}`}
+      /* With the first-question offer up, a short screen gets a taller card
+         (up to 36rem, never past the modal's own cap): at 70dvh a 375x667
+         phone left the list 222px and the offer's button sat below it. It
+         keeps that height once the question is sent, so nothing jumps. */
+      className={`flex w-full flex-col !bg-slate-900 !backdrop-blur-none border border-slate-700 ${
+        welcome
+          ? "h-[max(70dvh,min(calc(100dvh-2rem),36rem))] max-h-[calc(100dvh-2rem)]"
+          : "h-[70dvh] max-h-[70dvh]"
+      } ${className}`}
     >
       <CardHeader className="border-b border-slate-700/50 !py-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -129,7 +157,11 @@ export default function ChatInterface({
           inlineSources="always"
           initialPrompt={initialPrompt}
           initialScope={initialScope}
-          autoFocus={Boolean(onClose)}
+          welcome={welcome}
+          hint={welcome ? WELCOME_COMPOSER_HINT : undefined}
+          /* With the offer up the button is the first thing to press; an
+             open keyboard on a phone would cover it. */
+          autoFocus={Boolean(onClose) && !welcome}
         />
       </CardContent>
     </Card>

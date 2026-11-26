@@ -11,6 +11,7 @@ import {
 } from "react";
 import { markInternalTraffic, trackSignUp } from "@/lib/analytics";
 import { hasPendingAction } from "@/lib/pendingAction";
+import { markNewAccount } from "@/lib/firstQuestion";
 import {
   refreshAccessToken as refreshStoredSession,
   SESSION_EVENT,
@@ -417,16 +418,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       trackSignUp("email", userType);
     }
 
+    // A registration that carried no question (and no Watch, which has its
+    // own offer, the Saturday email) is offered a first question on the
+    // page load that follows: components/socrates/FirstQuestionOffer.tsx.
+    const pending = hasPendingAction();
+    if (!pending) markNewAccount();
+
     // Stay on the page when signing up was about it: a question or a Watch
     // the account wall interrupted is carried out there (lib/pendingAction
     // .ts), and on any other page the account is what unlocks it (a gated
     // tool, a financing, an event). Only from the front-door pages, where
     // registering is about the account itself, does a new account go to
     // the dashboard and its "Start here". Either way a full load.
-    if (
-      hasPendingAction() ||
-      !SIGNUP_TO_DASHBOARD_PATHS.has(window.location.pathname)
-    ) {
+    if (pending || !SIGNUP_TO_DASHBOARD_PATHS.has(window.location.pathname)) {
       window.location.reload();
     } else {
       // A full load on purpose, as the reload above: every provider starts

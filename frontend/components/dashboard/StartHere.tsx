@@ -3,11 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import WatchButton from "@/components/WatchButton";
-import AskSocratesLink from "@/components/socrates/AskSocratesLink";
 import EmailSwitch from "@/components/dashboard/EmailSwitch";
+import { Button } from "@/components/ui/Button";
 import ChipGroup, { type ChipClasses } from "@/components/ui/ChipGroup";
+import { useAssistant } from "@/contexts/AssistantContext";
 import { isWatchlistLoaded, useWatchedIds } from "@/hooks/useWatch";
 import { trackDashboard } from "@/lib/analytics";
+import { FIRST_QUESTION_DEFAULT } from "@/lib/firstQuestion";
+import { SOCRATES_ANSWERED_EVENT } from "@/lib/socrates";
 import { dashboardExtrasAPI, type SuggestedCompany } from "@/lib/accountApi";
 import type { Onboarding } from "@/components/dashboard/useBriefing";
 
@@ -94,11 +97,18 @@ function StepMarker({ n, done }: { n: number; done: boolean }) {
 
 /**
  * "Start here": three steps that turn a new account into one the platform
- * can serve. Watch a few companies (suggested per metal, largest first),
- * switch on the Saturday email, and ask Socrates about one of them. Each
+ * can serve. Ask Socrates one question, watch a few companies (suggested
+ * per metal, largest first), and switch on the Saturday email. Each
  * step's state comes from stored data (the daily-briefing response's
  * `onboarding`), so nothing new is recorded; the block hides itself once
  * all three are done.
+ *
+ * Socrates is first since 2026-11-26 and its button works with nothing
+ * watched. Until then it was the third step and only a sentence until a
+ * company was watched: 31 of the 35 accounts opened in the three weeks
+ * before watched none, so 31 had nothing to press. One tap sends the
+ * question in the pop-up; with a company watched it asks what changed
+ * there, otherwise the general first question (lib/firstQuestion.ts).
  */
 export default function StartHere({
   onboarding,
@@ -109,7 +119,17 @@ export default function StartHere({
   windowDays = 7,
 }: StartHereProps) {
   const watchedIds = useWatchedIds();
+  const assistant = useAssistant();
   const [eligible] = useState(() => startHereEligible(onboarding));
+  // An answer saved during this visit (the pop-up's): the step ticks
+  // without waiting for the next briefing fetch.
+  const [askedHere, setAskedHere] = useState(false);
+  useEffect(() => {
+    const onAnswered = () => setAskedHere(true);
+    window.addEventListener(SOCRATES_ANSWERED_EVENT, onAnswered);
+    return () =>
+      window.removeEventListener(SOCRATES_ANSWERED_EVENT, onAnswered);
+  }, []);
   const [metals, setMetals] = useState<string[]>([]);
   const [suggestions, setSuggestions] = useState<
     Record<string, SuggestedCompany[] | "loading" | "error">
@@ -125,7 +145,7 @@ export default function StartHere({
     : (onboarding?.watch_count ?? 0);
   const watchDone = watchCount > 0;
   const emailDone = briefingEmail;
-  const askDone = !!onboarding?.has_dialogue;
+  const askDone = !!onboarding?.has_dialogue || askedHere;
   const allDone = watchDone && emailDone && askDone;
 
   // The company the Socrates step asks about: the first one watched, or
@@ -185,6 +205,26 @@ export default function StartHere({
 
   const doneCount = [watchDone, emailDone, askDone].filter(Boolean).length;
 
+  // The Socrates step's question: about the first watched company when
+  // there is one (the same days the cards below cover), otherwise the
+  // general first question. One tap sends it in the pop-up.
+  const askQuestion = firstCompany
+    ? `What changed at ${firstCompany.name} in the past ${windowDays} days?`
+    : FIRST_QUESTION_DEFAULT;
+  const ask = () => {
+    trackDashboard("start_here_step", {
+      step: "ask",
+      ...(firstCompany ? { company_id: firstCompany.id } : {}),
+    });
+    assistant.open(
+      askQuestion,
+      "start_here",
+      firstCompany
+        ? { companyId: firstCompany.id, companyName: firstCompany.name }
+        : null,
+    );
+  };
+
   return (
     <section
       aria-labelledby="start-here-title"
@@ -202,9 +242,39 @@ export default function StartHere({
       </p>
 
       <ol className="mt-5 space-y-6">
-        {/* 1. metals -> companies to watch */}
+        {/* 1. one question to Socrates */}
         <li className="flex gap-3">
-          <StepMarker n={1} done={watchDone} />
+          <StepMarker n={1} done={askDone} />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-slate-100">
+              Ask Socrates your first question
+            </p>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Socrates answers from the platform&apos;s own filings, news and
+              prices. Three questions a day on a free account.
+            </p>
+            <div className="mt-3 flex max-w-2xl flex-col gap-3 rounded-xl border border-gold-500/30 bg-gold-500/5 p-3 sm:flex-row sm:items-center">
+              <p className="min-w-0 flex-1 text-sm leading-relaxed text-slate-100">
+                {askQuestion}
+              </p>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={ask}
+                className="shrink-0"
+              >
+                Ask Socrates
+                <span aria-hidden="true" className="ml-1.5">
+                  &rarr;
+                </span>
+              </Button>
+            </div>
+          </div>
+        </li>
+
+        {/* 2. metals -> companies to watch */}
+        <li className="flex gap-3">
+          <StepMarker n={2} done={watchDone} />
           <div className="min-w-0 flex-1">
             <p className="font-medium text-slate-100">
               Pick your metals, then watch a few companies
@@ -289,9 +359,9 @@ export default function StartHere({
           </div>
         </li>
 
-        {/* 2. the Saturday email */}
+        {/* 3. the Saturday email */}
         <li className="flex gap-3">
-          <StepMarker n={2} done={emailDone} />
+          <StepMarker n={3} done={emailDone} />
           <div className="min-w-0 flex-1">
             <EmailSwitch
               label="Email me my watchlist every Saturday"
@@ -306,44 +376,6 @@ export default function StartHere({
               }}
               name="Saturday watchlist briefing email"
             />
-          </div>
-        </li>
-
-        {/* 3. one question to Socrates */}
-        <li className="flex gap-3">
-          <StepMarker n={3} done={askDone} />
-          <div className="min-w-0 flex-1">
-            {firstCompany ? (
-              <>
-                <span
-                  className="inline-flex"
-                  onClick={() =>
-                    trackDashboard("start_here_step", {
-                      step: "ask",
-                      company_id: firstCompany.id,
-                    })
-                  }
-                >
-                  <AskSocratesLink
-                    question={`What changed at ${firstCompany.name} in the past ${windowDays} days?`}
-                    companyId={firstCompany.id}
-                    via="start_here"
-                    className="min-h-11 text-sm"
-                  >
-                    Ask Socrates what changed at {firstCompany.name}
-                  </AskSocratesLink>
-                </span>
-                <p className="mt-1.5 text-xs text-slate-500">
-                  Socrates answers from the platform&apos;s own filings, news
-                  and prices. Three questions a day on a free account.
-                </p>
-              </>
-            ) : (
-              <p className="text-sm text-slate-400">
-                Ask Socrates what changed at a company you watch. Watch one
-                first and the question is ready here.
-              </p>
-            )}
           </div>
         </li>
       </ol>

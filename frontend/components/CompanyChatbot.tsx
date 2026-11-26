@@ -10,6 +10,7 @@ import { useGlossaryTerms } from "@/hooks/useGlossaryTerms";
 import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
 import { socratesAPI } from "@/lib/api";
 import { trackSocrates } from "@/lib/analytics";
+import { usePublishPageCompany } from "@/lib/pageCompany";
 import SocratesConversation from "@/components/socrates/SocratesConversation";
 
 interface CompanyChatbotProps {
@@ -27,6 +28,8 @@ export default function CompanyChatbot({
   companyName,
 }: CompanyChatbotProps) {
   const [isOpen, setIsOpen] = useState(false);
+  // The root layout's first-question offer asks about this company by name.
+  usePublishPageCompany(companyId, companyName);
   const scope = useMemo(
     () => ({ companyId, companyName }),
     [companyId, companyName],

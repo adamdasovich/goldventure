@@ -9,6 +9,7 @@ import IdleWarningModal from "@/components/auth/IdleWarningModal";
 import { AssistantProvider } from "@/contexts/AssistantContext";
 import BetaBanner from "@/components/BetaBanner";
 import PendingActions from "@/components/PendingActions";
+import FirstQuestionOffer from "@/components/socrates/FirstQuestionOffer";
 
 export default function ClientLayout({
   children,
@@ -26,6 +27,7 @@ export default function ClientLayout({
               <CartSidebar />
               <IdleWarningModal />
               <PendingActions />
+              <FirstQuestionOffer />
             </AssistantProvider>
           </CartProvider>
         </IdleTimeoutProvider>

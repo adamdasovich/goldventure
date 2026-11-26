@@ -16,6 +16,7 @@ import {
 import type { ChatMessage, ChatMode } from "@/types/api";
 import {
   CROSS_EXAMINE_MESSAGE,
+  SOCRATES_ANSWERED_EVENT,
   mergeSources,
   type SocratesMessage,
   type SocratesSource,
@@ -251,6 +252,11 @@ export function useSocrates(options: UseSocratesOptions) {
             trackSocrates("first_question", { surface: options.surface });
           }
           if (outcome.dialogue) setDialogueMeta(outcome.dialogue);
+          if (outcome.dialogueId) {
+            // The account now has a dialogue: the dashboard's "Start
+            // here", if it is on this page, ticks its Socrates step.
+            window.dispatchEvent(new Event(SOCRATES_ANSWERED_EVENT));
+          }
           if (outcome.dialogueId && outcome.dialogueId !== dialogueId) {
             // A new dialogue: the rail needs its row. Later answers only
             // touch updated_at, which the rail does not need live.
