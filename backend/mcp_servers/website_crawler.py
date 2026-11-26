@@ -884,9 +884,11 @@ _MONTH_NAMES = (
 )
 # "C$12MRead →", "200mRead More →", "DirectorREAD MORE", "NVRead more",
 # "Latest News ReleaseArrow Right".
+# The arrow may be doubled: Kuya's list glues "READ MORE >>" to each headline
+# (three releases stored so on 2026-11-26).
 _TRAILING_LINK_RE = re.compile(
-    r'\s*(?:(?:read|learn|view)(?:\s*more)?\s*[→»›>]|(?:read|learn|view)\s*more'
-    r'|arrow\s*right|[→»›])\s*$',
+    r'\s*(?:(?:read|learn|view)(?:\s*more)?\s*[→»›>]+|(?:read|learn|view)\s*more'
+    r'|arrow\s*right|[→»›]+)\s*$',
     re.IGNORECASE,
 )
 # A date closing the headline. Glued to it ("SamplingSeptember 10, 2026") it
@@ -981,6 +983,25 @@ def link_headline(link) -> str:
                 parts.append(node)
     text = ''.join(parts)
     return re.sub(r'\s+', ' ', text).strip() or link.get_text(strip=True)
+
+
+_NEWS_LINK_DATE_RE = re.compile(r'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},\s+\d{4}')
+
+
+def _news_link_date(news_link) -> Optional[str]:
+    """The date of one `.news-link` row (strategy 4f): the row's own text
+    first, then its parent's, but the parent only when it holds no other
+    `.news-link`. Cosa's rows put the date beside the row in a wrapper of
+    its own; Golconda's home page puts three rows, each with its own date,
+    in one `#news-items`, and the parent's first date (Nov 19) dated the Q2
+    results of August 28 too (release 28926, stored 2026-11-26)."""
+    m = _NEWS_LINK_DATE_RE.search(news_link.get_text(' '))
+    if m is None:
+        parent = news_link.parent
+        if parent is None or len(parent.select('.news-link')) > 1:
+            return None
+        m = _NEWS_LINK_DATE_RE.search(parent.get_text(' '))
+    return parse_date_standalone(m.group(0)) if m else None
 
 
 def strip_title_furniture(title: str, listing_date=None) -> Tuple[str, Optional[str]]:
@@ -8215,15 +8236,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         if '/news' not in href.lower():
                             continue
 
-                        # Get date from parent element's text
-                        date_str = None
-                        parent = news_link.parent
-                        if parent:
-                            parent_text = parent.get_text()
-                            # Look for date pattern in parent text
-                            date_match = re.search(r'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},\s+\d{4}', parent_text)
-                            if date_match:
-                                date_str = parse_date_standalone(date_match.group(0))
+                        date_str = _news_link_date(news_link)
 
                         if not href.startswith('http'):
                             href = urljoin(news_url, href)

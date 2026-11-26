@@ -87,3 +87,20 @@ class LeadingMonthDayTests(SimpleTestCase):
         for listing in ('2026-11-13', None):
             title, _ = wc.strip_title_furniture('Nov 12 Annual General Meeting Results Announced Today', listing)
             self.assertEqual(title, 'Nov 12 Annual General Meeting Results Announced Today', listing)
+
+
+class TrailingReadMoreTests(SimpleTestCase):
+    """Kuya's /news/all/ glues "READ MORE >>" to each headline; the pattern
+    took one arrow only, so three releases were stored with it (2026-11-26)."""
+
+    def test_a_doubled_arrow_comes_off(self):
+        for raw in ('Kuya Silver Announces Grant of Stock OptionsREAD MORE >>',
+                    'Kuya Silver Announces Grant of Stock Options Read more»»',
+                    'Kuya Silver Announces Grant of Stock Options READ MORE >',
+                    'Kuya Silver Announces Grant of Stock Options →→'):
+            self.assertEqual(wc.strip_title_furniture(raw, '2026-10-19')[0],
+                             'Kuya Silver Announces Grant of Stock Options', raw)
+
+    def test_a_headline_with_no_link_text_is_unchanged(self):
+        title = 'Kuya Silver Reports Q3 2026 Financial Results, Updates Progress on Bethania Mine Ramp-Up'
+        self.assertEqual(wc.strip_title_furniture(title, '2026-11-23')[0], title)
