@@ -647,6 +647,9 @@ CELERY_TASK_ROUTES = {
     # queries and a few Claude reads, no browser.
     'core.tasks_financing_hygiene.financing_hygiene_task':      {'queue': 'default'},
     'core.tasks_socrates.socrates_quality_report_task':         {'queue': 'default'},
+    # The one-time note about Socrates to two-day-old accounts that have not
+    # asked (core/socrates_emails.py): a query and a few SendGrid calls.
+    'core.tasks_socrates.send_first_question_notes_task':       {'queue': 'default'},
     # "Ask this every Saturday": real Socrates answers, whose tools can build
     # the RAG manager (~780MB with torch), which does not fit under
     # celery-worker's 850M MemoryMax. Same reason as import_guides below.
@@ -1121,6 +1124,13 @@ CELERY_BEAT_SCHEDULE = {
     'socrates-quality-report': {
         'task': 'core.tasks_socrates.socrates_quality_report_task',
         'schedule': crontab(hour=7, minute=30, day_of_week=1),  # Mon 7:30 AM ET
+    },
+    # One note about Socrates, two days after sign-up, to an account that
+    # has not asked him anything (core/socrates_emails.py). Mid-morning, so
+    # it is read with the day ahead; sent once per account.
+    'socrates-first-question-notes': {
+        'task': 'core.tasks_socrates.send_first_question_notes_task',
+        'schedule': crontab(hour=10, minute=15),  # 10:15 AM ET daily
     },
     # Financing hygiene (core/tasks_financing_hygiene.py): link early-step
     # flags of closed rounds, flag missing closings, reopen confirmed flags

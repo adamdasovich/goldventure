@@ -392,3 +392,18 @@ def recurring_answers(user, since: Optional[datetime] = None) -> List[Dict]:
             'url': f'/ask-socrates?dialogue={d.pk}',
         })
     return rows
+
+
+# ---------------------------------------------------------------------------
+# The first-question note (core/socrates_emails.py)
+# ---------------------------------------------------------------------------
+
+@shared_task(queue='default', soft_time_limit=540, time_limit=600)
+def send_first_question_notes_task() -> Dict:
+    """Beat, 10:15 AM ET daily, `default` queue: the one-time note about
+    Socrates to accounts opened two days ago that have not asked him
+    anything. A handful a week; each send is logged, so a redelivery mails
+    nobody twice. Accounts older than socrates_emails.NOTE_START are not
+    this task's: `manage.py send_first_question_notes --existing`."""
+    from core.socrates_emails import run_first_question_notes
+    return run_first_question_notes(apply=True)

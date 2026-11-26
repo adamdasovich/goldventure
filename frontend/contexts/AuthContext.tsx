@@ -12,6 +12,7 @@ import {
 import { markInternalTraffic, trackSignUp } from "@/lib/analytics";
 import { hasPendingAction } from "@/lib/pendingAction";
 import { markNewAccount } from "@/lib/firstQuestion";
+import { noteEmailVisit } from "@/lib/emailVisit";
 import {
   refreshAccessToken as refreshStoredSession,
   SESSION_EVENT,
@@ -214,6 +215,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // before the reload drops it, because the reload wipes gtag's in-memory queue
   // before analytics.js can dispatch it.
   useEffect(() => {
+    // A visit from one of our emails is remembered for the tab, before
+    // /ask-socrates strips the query string it arrived with.
+    noteEmailVisit();
     try {
       const pending = sessionStorage.getItem("jmi_pending_signup");
       if (pending) {

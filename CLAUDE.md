@@ -1373,6 +1373,63 @@ in `claude_integration/client_optimized.py` streams it.
       as a style. Not fixed: after a question is sent the composer is
       disabled, focus drops to the page, and Escape no longer closes the
       pop-up until something inside it is clicked.
+  - Socrates in the emails (2026-11-26, item 4 of the engagement plan;
+    `core/socrates_emails.py`). In the 28 days to 2026-11-25 every email
+    together brought 19 visits from 12 people (Saturday briefing 13,
+    welcome 3, Friday Snapshot 2 from about 600 sends) and one of the 12
+    asked Socrates anything; 115 of 177 reader accounts had never asked.
+    Email is a small channel: read results in single digits.
+    - Every link is `/ask-socrates?q=...` (`ask_url`): the question typed
+      in, never sent, so a link cannot spend a question. Each carries its
+      own `utm_campaign` (`snapshot_socrates`, `welcome_socrates`,
+      `first_question`), which `add_utm` leaves alone.
+    - Friday Snapshot: one block under the summary, the page's full width,
+      put in at send time where `weekly_industry.html` has the comment
+      `<!-- socrates-block -->` (`inject_snapshot_block`), so the stored
+      report, its PDF and the browser view are unchanged and a report
+      stored before 2026-11-26 gets none. It was first built after Top
+      Developments: the report is two columns, and on a 390px phone that
+      put it 1,905px down in a column about 150px wide (406px down where
+      it is now; the owner moved it). The question is about the first
+      top development with a release, report or financing behind it, by
+      name and by the week's end date ("in the week ending November 20",
+      never "this week": Friday's email is opened on Monday), scoped to the
+      company, and never quotes the price move (a week's biggest mover is
+      sometimes an unrestated consolidation). No such development: the
+      insider-buying question. Nobody reads that answer before it is
+      mailed; the one for 2026-11-20 (Aurania) was asked on production:
+      11.8 s, two releases read.
+    - Welcome email: Socrates is the first box, above the watchlist, with
+      three questions as links (`welcome_box_html`; the dossier link
+      carries New Found Gold's id so the page scopes it). Built in Python
+      and passed as `socrates_box_html`: the templates are auto-formatted,
+      and a variable written inside their opening HTML comment is rendered
+      into every email.
+    - The first-question note: once per account, two days after sign-up,
+      to a reader account that has never asked (lifetime counter, a saved
+      dialogue or a ledger row) and whose Friday email is still on. From
+      info@, one question, one button. Daily 10:15 AM ET
+      (`tasks_socrates.send_first_question_notes_task`, `default`), for
+      accounts opened on or after `NOTE_START` (2026-11-27), with a
+      nine-day catch-up window. Older accounts are the owner's one send:
+      `manage.py send_first_question_notes --existing [--send] [--limit N]`
+      (a dry run by default; ids, never addresses). Logged as
+      `WeeklyMailLog(kind='first_question')` (migration 0144, choices
+      only), `week_ending` the day sent.
+    - Its unsubscribe link stops every email
+      (`email/unsubscribe/`, `all_email_unsubscribe` in
+      `views/dashboard.py`: the Friday, Saturday and alerts flags), and
+      the send is refused without `OUTREACH_POSTAL_ADDRESS` (CASL), as the
+      Friday report's is.
+    - A reader who follows an email link is usually signed out (the
+      session lasts three days). `lib/emailVisit.ts` notes
+      `utm_source=email` at page load, in sessionStorage because
+      /ask-socrates strips its query string, and the account card then
+      leads with "Sign in and get my answer"; creating an account is the
+      small link. Every other visitor sees the card as before.
+    - Not built: a one-tap sign-in link in emails (wants a security
+      review). Tests: `core/tests_socrates_emails.py`,
+      `tests/unit/emailVisit.test.mjs`.
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
     `?company=` filter). It is linked from the empty state, the dock, under
     the homepage's platform map, the map's Ask Socrates card (shown on
@@ -1668,6 +1725,7 @@ Googlebot from the sitemap, which then held it for months. Check with
 | `tasks_advertising.refresh_audience_snapshot_task`      | 1st of the month 5:20 AM ET (`default`) |
 | `tasks_news_bodies.fetch_missing_release_bodies_task`   | 2:15 AM ET (`scrape` queue)             |
 | `tasks_news_health.check_news_crawl_health_task`        | 10:30 AM ET daily (`scrape` queue)      |
+| `tasks_socrates.send_first_question_notes_task`         | 10:15 AM ET daily (`default` queue)     |
 
 ### Celery Workers — three queues, one worker each
 

@@ -770,10 +770,16 @@ class EmailService:
                 if getattr(django_settings, 'BETA_FREE_ACCESS', False)
                 else 'welcome_email_draft.html'
             )
+            # Socrates is the email's first box, with three questions as
+            # links (core/socrates_emails.py). Built in Python for the same
+            # reason as the greeting; its links carry their own campaign,
+            # which add_utm leaves alone.
+            from core.socrates_emails import welcome_box_html
             html_content = add_utm(
                 render_to_string(
                     template_name,
-                    {'first_name': first_name, 'welcome_heading': welcome_heading},
+                    {'first_name': first_name, 'welcome_heading': welcome_heading,
+                     'socrates_box_html': welcome_box_html(user)},
                 ),
                 'welcome',
             )
@@ -1072,6 +1078,23 @@ class EmailService:
 
         try:
             html_content = report.html or ''
+            # One question for Socrates about the week, under the summary
+            # (core/socrates_emails.py). In the email only: the
+            # stored report carries a comment there, which the PDF and the
+            # browser view do not show. Left out on any failure; the report
+            # still goes.
+            try:
+                from core.socrates_emails import inject_snapshot_block, snapshot_block_html
+                html_content = inject_snapshot_block(
+                    html_content, snapshot_block_html(report, user),
+                )
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as e:
+                logger.warning(
+                    f"Snapshot Socrates block left out for user "
+                    f"{getattr(user, 'id', '?')}: {e}"
+                )
             # What is new on the platform, per member: the Daily Briefing's
             # announcements, so a feature is in the Snapshot for the same
             # window and stops once this member has used it.
@@ -1277,6 +1300,63 @@ class EmailService:
         return EmailService._send_html(
             recipient_email, EmailService.watchlist_alerts_subject(digest),
             html_content, text_content, log_label=f'watchlist alerts to user {user.pk}',
+        )
+
+    # ----------------------------------------------------------------------
+    # The first-question note (core/socrates_emails.py)
+    # ----------------------------------------------------------------------
+
+    @staticmethod
+    def send_first_question_note(user, unsubscribe_url):
+        """
+        Send one account the note about Socrates: sent once, two days after
+        sign-up, to an account that has not asked him anything.
+
+        A commercial message to an account holder, so it needs what the
+        Friday report needs (CASL): an unsubscribe link, here one that stops
+        every email, and the sender's postal address. The send is refused
+        without either. From the monitored info@ inbox, as the welcome email
+        is: a reply lands with a person. Returns True on success.
+        """
+        from core import socrates_emails
+
+        if not EmailService.is_configured():
+            logger.warning("Email not configured, skipping first-question note")
+            return False
+
+        recipient_email = getattr(user, 'email', None)
+        if not recipient_email:
+            logger.warning(f"No email address for user {getattr(user, 'id', '?')}")
+            return False
+
+        postal_address = os.getenv('OUTREACH_POSTAL_ADDRESS', '').strip()
+        if not unsubscribe_url or not postal_address:
+            logger.error(
+                "First-question note not sent to user %s: an unsubscribe URL "
+                "and OUTREACH_POSTAL_ADDRESS are both required (CASL)",
+                getattr(user, 'id', '?'),
+            )
+            return False
+
+        try:
+            # Its links carry their own campaign; add_utm has nothing to add
+            # and leaves the unsubscribe link alone.
+            html_content = add_utm(
+                socrates_emails.note_html(user, unsubscribe_url, postal_address),
+                socrates_emails.CAMPAIGN_NOTE,
+            )
+            text_content = socrates_emails.note_text(user, unsubscribe_url, postal_address)
+            subject = socrates_emails.note_subject(user)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as e:
+            logger.error(f"Failed to render first-question note for user {user.pk}: {e}")
+            return False
+
+        return EmailService._send_html(
+            recipient_email, subject, html_content, text_content,
+            log_label=f'first-question note to user {user.pk}',
+            from_email=socrates_emails.NOTE_FROM,
         )
 
     @staticmethod

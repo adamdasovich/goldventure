@@ -1216,15 +1216,17 @@ def briefing_email_unsubscribe(request):
     )
 
 
-def _unsubscribe_response(request, salt: str, field: str, done_message: str) -> HttpResponse:
-    """Shared by both one-click unsubscribe routes: verify the signed token
-    for `salt`, clear `field` on that user, and render the confirmation page.
-    Each route has its own salt so a token for one flag cannot be replayed
-    against the other."""
+def _unsubscribe_response(request, salt: str, field, done_message: str) -> HttpResponse:
+    """Shared by the one-click unsubscribe routes: verify the signed token
+    for `salt`, clear `field` on that user (one flag's name, or several for
+    the unsubscribe-from-everything route), and render the confirmation
+    page. Each route has its own salt so a token for one flag cannot be
+    replayed against another."""
     token = request.GET.get('token', '')
+    fields = (field,) if isinstance(field, str) else tuple(field)
     try:
         payload = signing.loads(token, salt=salt, max_age=60 * 60 * 24 * 365)
-        User.objects.filter(pk=payload['uid']).update(**{field: False})
+        User.objects.filter(pk=payload['uid']).update(**{f: False for f in fields})
         message = done_message
     except Exception:
         message = "This unsubscribe link is invalid or has expired."
@@ -1308,4 +1310,45 @@ def alerts_email_unsubscribe(request):
         request, _ALERTS_UNSUBSCRIBE_SALT, 'email_alerts_enabled',
         "You've been unsubscribed from the daily watchlist alerts email. "
         "You can turn it back on any time in your notification settings.",
+    )
+
+
+# --------------------------------------------------------------------------
+# Every email at once — one-click unsubscribe
+#
+# For a message that belongs to none of the three switches: the one-time
+# first-question note (core/socrates_emails.py). Its unsubscribe link has to
+# stop what follows, and what follows by default is the Friday Snapshot, so
+# it clears all three. The note itself is only sent to an account whose
+# Friday email is still on.
+# --------------------------------------------------------------------------
+
+_ALL_EMAIL_UNSUBSCRIBE_SALT = 'all-email-unsubscribe'
+ALL_EMAIL_FLAGS = (
+    'email_weekly_industry_report_enabled',
+    'email_briefing_enabled',
+    'email_alerts_enabled',
+)
+
+
+def all_email_token(user):
+    """Signed token identifying a user for the unsubscribe-from-everything link."""
+    return signing.dumps({'uid': user.id}, salt=_ALL_EMAIL_UNSUBSCRIBE_SALT)
+
+
+@require_GET
+def all_email_unsubscribe(request):
+    """
+    GET /api/email/unsubscribe/?token=...
+    One-click unsubscribe from every email the platform sends on its own:
+    the Friday Weekly Snapshot, the Saturday briefing and the daily alerts.
+    No login required. Account mail a member asks for (a password reset)
+    is not a subscription and still goes.
+    """
+    return _unsubscribe_response(
+        request, _ALL_EMAIL_UNSUBSCRIBE_SALT, ALL_EMAIL_FLAGS,
+        "You've been unsubscribed from Junior Mining Intelligence emails: "
+        "the Weekly Snapshot, the Saturday briefing and the daily alerts. "
+        "Mail you ask for, such as a password reset, is still sent. You can "
+        "turn any of them back on from your dashboard.",
     )

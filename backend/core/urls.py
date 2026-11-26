@@ -151,6 +151,7 @@ urlpatterns = [
     path('dashboard/suggestions/', dashboard_views.dashboard_suggestions, name='dashboard_suggestions'),
     path('dashboard/since-last-visit/', dashboard_views.since_last_visit, name='dashboard_since_last_visit'),
     path('alerts-email/unsubscribe/', dashboard_views.alerts_email_unsubscribe, name='alerts_email_unsubscribe'),
+    path('email/unsubscribe/', dashboard_views.all_email_unsubscribe, name='all_email_unsubscribe'),
     path('account/notifications/', account_notifications_views.account_notifications, name='account_notifications'),
 
     # Company Forum Discussion endpoint

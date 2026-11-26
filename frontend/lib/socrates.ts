@@ -136,6 +136,16 @@ export const SIGN_IN_LINE =
 export const QUESTION_SAVED_LINE =
   "Your question is saved. Create a free account and Socrates answers it straight away.";
 
+/* The same card for a visit that came from one of our emails
+   (lib/emailVisit.ts): the reader has an account, so the card leads with
+   signing in and creating an account becomes the small link. */
+export const QUESTION_SAVED_MEMBER_LINE =
+  "Your question is saved. Sign in and Socrates answers it straight away.";
+export const SIGN_IN_MEMBER_LINE =
+  "Socrates answers those he can recognise. Sign in to get your answer.";
+export const MEMBER_CARD_BODY =
+  "You followed a link from one of our emails, so you already have an account. Sign in with the email address it was sent to.";
+
 export const CITES_NOT_RECOMMENDS = "Socrates cites. He does not recommend.";
 
 export const MASCOT_TOOLTIP = "Ask Socrates. (Right-click at your own risk.)";

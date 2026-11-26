@@ -86,6 +86,9 @@ class WeeklyMailLog(models.Model):
         ('industry_report', 'Weekly industry report'),
         # Daily: week_ending holds the digest's date.
         ('alerts', 'Daily watchlist alerts'),
+        # Once per account, ever: week_ending holds the day it was sent
+        # (core/socrates_emails.py).
+        ('first_question', 'First-question note'),
     ]
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='weekly_mail_logs')
     kind = models.CharField(max_length=20, choices=KINDS)

@@ -15,13 +15,15 @@
     - Soft-gold line under each feature shows what's free vs. what unlocks on a paid plan.
 
   Feature deep-links (verified against frontend/app/HomeClient.tsx routes):
-    Forums/Events -> /companies (live per-company)   AI chat -> /#chat-section
+    Forums/Events -> /companies (live per-company)   Ask Socrates -> the first box
     Database -> /companies   Tools -> /investor-tools   News -> /#news-section
     Financing -> /open-financings   Prospectors -> /properties
     Weekly Snapshot -> /reports/weekly   Metals -> /metals   Guides -> /guides
     Closed Financings -> /closed-financings   Placement Portal -> /financial-hub
     Start with a watchlist -> /dashboard
-  Links into the site get utm_campaign=welcome from email_service.add_utm().
+  Links into the site get utm_campaign=welcome from email_service.add_utm();
+  the Socrates box is built in core/socrates_emails.py (welcome_box_html) and
+  its three question links carry utm_campaign=welcome_socrates.
 -->
 <html>
   <head>
@@ -177,6 +179,9 @@
                   </div>
                 </div>
 
+                <!-- Ask Socrates first: three questions as links -->
+                {{ socrates_box_html|safe }}
+
                 <!-- Start with a watchlist -->
                 <div
                   style="
@@ -274,48 +279,7 @@
                     </td>
                   </tr>
 
-                  <!-- 2. Ask Socrates (LIMITED FREE) -->
-                  <tr>
-                    <td style="padding: 16px 0; border-top: 1px solid #334155">
-                      <a
-                        href="https://juniorminingintelligence.com/ask-socrates"
-                        style="
-                          color: #d4af37;
-                          font-size: 16px;
-                          font-weight: 600;
-                          text-decoration: none;
-                        "
-                      >
-                        🤖 Ask Socrates
-                        <span style="color: #b8860b">→</span>
-                      </a>
-                      <div
-                        style="
-                          color: #94a3b8;
-                          font-size: 14px;
-                          line-height: 1.6;
-                          margin-top: 4px;
-                        "
-                      >
-                        Ask questions in plain English and get answers grounded
-                        in our own data. Socrates reads across a
-                        database that grows every single day, so its answers
-                        keep getting sharper.
-                      </div>
-                      <div
-                        style="
-                          color: #c8a951;
-                          font-size: 12px;
-                          font-weight: 600;
-                          margin-top: 6px;
-                        "
-                      >
-                        ✓ 3 questions a day, free
-                      </div>
-                    </td>
-                  </tr>
-
-                  <!-- 3. Comprehensive Database (LIMITED FREE) -->
+                  <!-- 2. Comprehensive Database (LIMITED FREE) -->
                   <tr>
                     <td style="padding: 16px 0; border-top: 1px solid #334155">
                       <a
@@ -360,7 +324,7 @@
                     </td>
                   </tr>
 
-                  <!-- 4. Data Extraction Tools (LIMITED FREE) -->
+                  <!-- 3. Data Extraction Tools (LIMITED FREE) -->
                   <tr>
                     <td style="padding: 16px 0; border-top: 1px solid #334155">
                       <a
@@ -400,7 +364,7 @@
                     </td>
                   </tr>
 
-                  <!-- 5. Daily Mining News (FREE) -->
+                  <!-- 4. Daily Mining News (FREE) -->
                   <tr>
                     <td style="padding: 16px 0; border-top: 1px solid #334155">
                       <a
@@ -440,7 +404,7 @@
                     </td>
                   </tr>
 
-                  <!-- 6. Finance Opportunities (LIMITED FREE) -->
+                  <!-- 5. Finance Opportunities (LIMITED FREE) -->
                   <tr>
                     <td style="padding: 16px 0; border-top: 1px solid #334155">
                       <a
@@ -480,7 +444,7 @@
                     </td>
                   </tr>
 
-                  <!-- 7. Upcoming Events (FREE) -->
+                  <!-- 6. Upcoming Events (FREE) -->
                   <tr>
                     <td style="padding: 16px 0; border-top: 1px solid #334155">
                       <a
@@ -520,7 +484,7 @@
                     </td>
                   </tr>
 
-                  <!-- 8. Prospectors Section (FREE) -->
+                  <!-- 7. Prospectors Section (FREE) -->
                   <tr>
                     <td style="padding: 16px 0; border-top: 1px solid #334155">
                       <a
@@ -560,7 +524,7 @@
                     </td>
                   </tr>
 
-                  <!-- 9. Weekly Snapshot (FREE, on by default) -->
+                  <!-- 8. Weekly Snapshot (FREE, on by default) -->
                   <tr>
                     <td style="padding: 16px 0; border-top: 1px solid #334155">
                       <a

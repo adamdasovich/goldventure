@@ -30,8 +30,11 @@ import {
   ERROR_LINE,
   RETRY_HINT,
   LIMIT_REACHED_LINE,
+  MEMBER_CARD_BODY,
   QUESTION_SAVED_LINE,
+  QUESTION_SAVED_MEMBER_LINE,
   SIGN_IN_LINE,
+  SIGN_IN_MEMBER_LINE,
   THINKING_LINES,
   pickOne,
   questionsADay,
@@ -40,6 +43,7 @@ import {
   type SocratesWelcomeOffer,
 } from "@/lib/socrates";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
+import { isEmailVisit } from "@/lib/emailVisit";
 import { trackSocrates } from "@/lib/analytics";
 import type { SocratesChat } from "@/hooks/useSocrates";
 import SocratesMarkdown from "./SocratesMarkdown";
@@ -238,6 +242,14 @@ export default function SocratesConversation({
       cancelled = true;
     };
   }, [needsAccount, questionSaved, scopeCompanyId]);
+
+  /* A visit that came from one of our emails is an account holder's
+     (lib/emailVisit.ts): the card leads with signing in. Read when the card
+     shows, which is only ever in the browser, after a press of Ask. */
+  const fromEmail = useMemo(
+    () => needsAccount && isEmailVisit(),
+    [needsAccount],
+  );
 
   const listRef = useRef<HTMLDivElement>(null);
   const localComposer = useRef<HTMLTextAreaElement | null>(null);
@@ -832,31 +844,57 @@ export default function SocratesConversation({
             {needsAccount && (
               <div className="rounded-xl border border-gold-500/40 bg-slate-900/70 p-5 animate-slide-in-up">
                 <p className="mb-1 font-semibold text-white">
-                  {questionSaved ? QUESTION_SAVED_LINE : SIGN_IN_LINE}
+                  {fromEmail
+                    ? questionSaved
+                      ? QUESTION_SAVED_MEMBER_LINE
+                      : SIGN_IN_MEMBER_LINE
+                    : questionSaved
+                      ? QUESTION_SAVED_LINE
+                      : SIGN_IN_LINE}
                 </p>
                 <p className="mb-4 text-sm leading-relaxed text-slate-300">
-                  {offer.beta_free_access
-                    ? `Free during the open beta: ${questionsADay(offer.signup_chat_limit).toLowerCase()} for Socrates, plus every company, every investor tool and every open financing. No credit card.`
-                    : offer.free_trial_enabled
-                      ? `It also starts a ${offer.free_trial_days}-day trial: ${questionsADay(offer.signup_chat_limit).toLowerCase()} for Socrates, every company, every investor tool and every open financing. No credit card.`
-                      : `You get ${questionsADay(offer.fallback_chat_limit).toLowerCase()}, free. No credit card.`}
+                  {fromEmail
+                    ? MEMBER_CARD_BODY
+                    : offer.beta_free_access
+                      ? `Free during the open beta: ${questionsADay(offer.signup_chat_limit).toLowerCase()} for Socrates, plus every company, every investor tool and every open financing. No credit card.`
+                      : offer.free_trial_enabled
+                        ? `It also starts a ${offer.free_trial_days}-day trial: ${questionsADay(offer.signup_chat_limit).toLowerCase()} for Socrates, every company, every investor tool and every open financing. No credit card.`
+                        : `You get ${questionsADay(offer.fallback_chat_limit).toLowerCase()}, free. No credit card.`}
                 </p>
-                <div className="flex flex-col gap-3 sm:flex-row">
-                  <Button variant="primary" onClick={openRegister}>
-                    {offer.free_trial_enabled && !offer.beta_free_access
-                      ? "Start free trial"
-                      : questionSaved
-                        ? "Create free account and get my answer"
-                        : "Create free account"}
-                  </Button>
-                  <button
-                    type="button"
-                    onClick={openSignIn}
-                    className="min-h-11 px-3 py-2 text-left text-sm text-slate-400 transition-colors hover:text-gold-300 sm:text-center"
+                {fromEmail ? (
+                  <div
+                    data-testid="account-card-member"
+                    className="flex flex-col gap-3 sm:flex-row"
                   >
-                    Already have an account? Sign in
-                  </button>
-                </div>
+                    <Button variant="primary" onClick={openSignIn}>
+                      {questionSaved ? "Sign in and get my answer" : "Sign in"}
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={openRegister}
+                      className="min-h-11 px-3 py-2 text-left text-sm text-slate-400 transition-colors hover:text-gold-300 sm:text-center"
+                    >
+                      No account yet? Create one free
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3 sm:flex-row">
+                    <Button variant="primary" onClick={openRegister}>
+                      {offer.free_trial_enabled && !offer.beta_free_access
+                        ? "Start free trial"
+                        : questionSaved
+                          ? "Create free account and get my answer"
+                          : "Create free account"}
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={openSignIn}
+                      className="min-h-11 px-3 py-2 text-left text-sm text-slate-400 transition-colors hover:text-gold-300 sm:text-center"
+                    >
+                      Already have an account? Sign in
+                    </button>
+                  </div>
+                )}
                 {proofAnswer && (
                   <a
                     href={`${ASK_SOCRATES_PATH}/q/${proofAnswer.slug}`}
