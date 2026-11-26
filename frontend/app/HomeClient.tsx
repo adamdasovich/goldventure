@@ -21,14 +21,9 @@ import type { PlatformStats } from "@/lib/platformStats";
 import AskSocratesLink, {
   CHIP_SHAPE,
 } from "@/components/socrates/AskSocratesLink";
-import {
-  ASK_SOCRATES_PATH,
-  CAPABILITIES_QUESTION,
-  SOCRATES_ANSWERS_PATH,
-  askSocratesHref,
-} from "@/lib/socrates";
+import HeroAskBox from "@/components/socrates/HeroAskBox";
+import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
 import { trackHeroClick, trackMapClick, trackSocrates } from "@/lib/analytics";
-import { goldCtaClasses } from "@/components/ui/Button";
 
 interface HomeClientProps {
   initialArticles?: ComponentProps<typeof NewsArticles>["initialArticles"];
@@ -44,6 +39,9 @@ interface HomeClientProps {
   latestAnswer?: { slug: string; title: string } | null;
   /** Toronto's date (server), for the platform map's "New" labels. */
   today?: string;
+  /** Socrates questions a day a new account gets, from the offer payload
+   *  (server-fetched): the line under the hero's question box. */
+  signupChatLimit?: number;
 }
 
 /* The hero's three example questions: answerable from data the library
@@ -76,10 +74,14 @@ export default function HomeClient({
   hero,
   latestAnswer,
   today,
+  signupChatLimit = 3,
 }: HomeClientProps) {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const { user, isLoading: authLoading } = useAuth();
+  // The live count floored to the nearest 50, so the hero's sentence reads
+  // "400+" at 415 companies and never names more than the database holds.
+  const companyFloor = Math.floor((stats?.companies ?? 390) / 50) * 50;
   /* "Live Now" and "Media" are this page's own sections, so the nav items
      scroll to them rather than routing. The hash href is the no-JS fallback,
      and what a click falls back to while the section has not rendered yet. */
@@ -188,7 +190,14 @@ export default function HomeClient({
               egg — he vibrates and farts. */}
             <SocratesMascot priority surface="home" capabilitiesHint />
 
-            <div className="flex flex-col items-center sm:items-start">
+            {/* max-w-full and min-w-0: without them this column is as wide as
+              its widest unbreakable child, which is the "Read an answer" link
+              (a label that does not shrink plus the whole title). With a
+              54-character title on 2026-11-26 the column was 434px in a 358px
+              container: the chips and that link ran 22px past each edge of a
+              390px phone (57px at 320px), cut off by the section's
+              overflow-hidden, and nothing measured it. */}
+            <div className="flex min-w-0 max-w-full flex-col items-center sm:items-start">
               {BETA_FREE_ACCESS && (
                 <div className="mb-4">
                   <span className="inline-flex items-center gap-2 rounded-full border border-gold-500/40 bg-gold-500/10 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-gold-300">
@@ -206,30 +215,20 @@ export default function HomeClient({
               <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
                 Junior mining research, in minutes
               </h1>
-              {/* Show what to ask, not only that you can: three questions
-                that prefill Socrates, and one answer he has already given,
-                readable without an account. */}
-              {/* The entry to /ask-socrates since the button row came off
-                (2026-11-03), prefilled with CAPABILITIES_QUESTION and drawn
-                as the gold CTA pill since 2026-11-09, when it replaced the
-                platform map's Socrates card here. 44px tall at every width
-                (goldCtaClasses). `via` keeps its old name so the counts stay
-                comparable. */}
-              <Link
-                href={askSocratesHref(CAPABILITIES_QUESTION)}
-                onClick={() =>
-                  trackSocrates("open", {
-                    surface: "home",
-                    via: "home_hero_label",
-                  })
-                }
-                className={goldCtaClasses(
-                  "mb-4 gap-1.5 rounded-full px-5 py-2 uppercase tracking-[0.12em]",
-                )}
-              >
-                See what Socrates can do!
-                <span aria-hidden="true">&rarr;</span>
-              </Link>
+              {/* Who Socrates is, said where a visitor first meets his name:
+                until 2026-11-26 the hero named him and never said what he
+                was. */}
+              <p className="mb-4 max-w-xl text-sm leading-relaxed text-slate-300 sm:text-base">
+                Ask Socrates, the site&apos;s research assistant, about any of{" "}
+                {companyFloor}+ TSX, TSXV and CSE juniors. He reads the
+                releases, filings and insider reports, and shows his sources.
+              </p>
+              {/* The box to type a question in (2026-11-26), where the gold
+                "See what Socrates can do!" pill stood from 2026-11-09: see
+                HeroAskBox for why. Under it: three questions that prefill
+                Socrates, and one answer he has already given, readable
+                without an account. */}
+              <HeroAskBox dailyLimit={signupChatLimit} />
               <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
                 {HERO_QUESTIONS.map((q) => (
                   <AskSocratesLink

@@ -3,6 +3,7 @@ import HomeClient from "./HomeClient";
 import { isCard, type CoreShackCard } from "@/lib/coreShack";
 import { todayToronto } from "@/lib/format";
 import { fetchPlatformStats } from "@/lib/platformStats";
+import { fetchSignupOffer } from "@/lib/signupOffer";
 import type { HeroData } from "@/components/HeroCards";
 import { jsonLd } from "@/lib/jsonLd";
 
@@ -130,10 +131,13 @@ export default async function Home() {
   // The Core Shack: today's paid featured company, or nothing. Ten-minute
   // ISR matches the backend cache; the card itself is the platform's data.
   // Independent of each other: fetched together, one round-trip not two.
-  const [coreShack, hero, latestAnswer] = await Promise.all([
+  // The offer too: the hero's question box states how many questions a new
+  // account gets, and that number is the server's to say.
+  const [coreShack, hero, latestAnswer, offer] = await Promise.all([
     fetchCoreShack(),
     fetchHeroData(),
     fetchLatestAnswer(),
+    fetchSignupOffer(),
   ]);
 
   try {
@@ -166,6 +170,7 @@ export default async function Home() {
         stats={stats}
         latestAnswer={latestAnswer}
         today={todayToronto()}
+        signupChatLimit={offer.signup_chat_limit}
       />
     </>
   );

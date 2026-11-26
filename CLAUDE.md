@@ -862,7 +862,8 @@ in `claude_integration/client_optimized.py` streams it.
   Try "What are your capabilities?" (`CAPABILITIES_HINT` in
   `lib/socrates.ts`; the words are the page's, never the URL's). Until
   2026-11-22 it typed the question into the box, as the hero's "See what
-  Socrates can do!" button still does (`?q=`, not sent). Right click (long
+  Socrates can do!" button did until 2026-11-26, when the question box took
+  its place (below, "The home hero's question box"). Right click (long
   press on a phone) vibrates and plays `public/sounds/fart.mp3`.
 - **Wire format additions:** SSE `sources` events (per tool result), and
   `follow_up`, `sources`, `tools_called`, `dialogue_id` on `done` / the
@@ -958,9 +959,11 @@ in `claude_integration/client_optimized.py` streams it.
 - **Analytics:** GA4 `socrates_*` events via `trackSocrates` in
   `lib/analytics.ts`. Since 2026-11-26 (item 12 of the engagement plan,
   claude.ai/artifact/DKNJkr6QxCYMEATADzMc83): every launcher's
-  `socrates_open` carries `via` (`header`, `mobile_menu`, `shortcut`,
-  `guide_chip`, `guide_link`, `platform_preset`, `platform_panel`,
-  `company_dock`, beside the older `mascot`, `home_hero` and chip names);
+  `socrates_open` carries `via` (`header`, `mobile_header`, `shortcut`,
+  `home_ask_box`, `guide_chip`, `guide_link`, `platform_preset`,
+  `platform_panel`, `company_dock`, beside the older `mascot`, `home_hero`
+  and chip names; `mobile_menu` was the phone menu's own row, sent for part
+  of 2026-11-26 only, until the row was dropped for the header's button);
   until then the header button and the phone menu sent the same bare event
   and Cmd/Ctrl+K, the company dock and the guides' two links sent none.
   `socrates_first_question` fires once per account, when the final event
@@ -1241,6 +1244,77 @@ in `claude_integration/client_optimized.py` streams it.
       lets a member change a name or a handle afterwards.
     - Tests: `core/tests_registration.py`; `tests/mobile/modals.spec.ts`
       measures the dialog at every width.
+  - The home hero's question box and the phone header (2026-11-26, items 1
+    and 6 of the engagement plan).
+    - `components/socrates/HeroAskBox.tsx` stands where the gold "See what
+      Socrates can do!" pill stood: that pill typed "What are your
+      capabilities?", which returned a 285-word feature list and spent one of
+      a visitor's three questions. A question typed in the box opens the
+      modal already sent (`open(text, "home_ask_box")`); the line under it
+      reads the offer payload (`signupChatLimit`, fetched in `app/page.tsx`).
+      The grey hint has three lengths picked by screen width, because a hint
+      wider than the box ends in an ellipsis: the long one is 367px at 16px
+      and needs a 409px box (the row layout gives 462px from 1024px), the
+      middle one fits every phone from 360px, the short one the rest. One
+      row from md only: between 640px and 768px a row left the box 206px.
+    - One sentence under the h1 says who Socrates is; its count is
+      `stats.companies` floored to the nearest 50. The mascot is unchanged
+      (the owner set its hint himself on 2026-11-22).
+    - The hero's text column carries `min-w-0 max-w-full`. Without them it
+      is as wide as its widest unbreakable child, the "Read an answer" link
+      (a label that does not shrink plus the whole title): with a
+      54-character title that day the column was 434px in a 358px container
+      and the chips and that link ran 22px past each edge of a 390px phone
+      (57px at 320px), on the live site. The section's `overflow-hidden`
+      cut them off, and the mobile suite's `findEscapees` does not report
+      what an ancestor clips: measure such a column directly.
+    - Below lg the header shows `AskAssistantButton phone` beside the menu
+      trigger (`via: mobile_header`; the words in full from 360px, "Ask"
+      below), on every page but `/ask-socrates` itself. Until then Socrates
+      was only inside the menu there, and phones bring 59% of ad clicks. The
+      menu's own first row, "Ask Socrates", was dropped the same day (the
+      owner's call): with the panel open it sat right under the header's
+      button. On `/ask-socrates` a phone therefore has no launcher, which is
+      the page itself.
+    - The phone menu (`#site-menu`) hangs under the header
+      (`absolute top-full`, out of the page's flow as the Tools dropdown is,
+      so opening it moves nothing) and ends at the bottom of the screen wherever the
+      header is: its height is the screen's less the header's 4rem and the
+      header's top edge on screen (`headerTop` in `SiteHeader.tsx`: the beta
+      banner's 44px with the page at its top, 0 once the page has scrolled
+      past it or the banner is dismissed), read as the menu button is
+      pressed and again on scroll, resize and a change of the page's height.
+      The list of links scrolls and, for a signed-out visitor, Login and
+      Register are pinned under it. Before, they were the last row of a
+      1,375px list in a panel that took only the header's 4rem off its
+      height: with the banner up the panel ran 45px past the screen and the
+      two buttons showed 15px of their 44 however far the list was scrolled
+      (the owner found it on a phone). `.mobile-nav-overlay` is solid: out
+      of the header's box the panel has no glass behind it, and at 95% the
+      page's text read through the rows.
+    - The menu's scroll lock is `overflow: hidden` on the root element,
+      never on `<body>`. `<html>` has `overflow-x: hidden`, so body's
+      overflow does not pass to the viewport: a body with `overflow: hidden`
+      is a scroll container of its own and the sticky header sticks to it,
+      at the top of the document. From 2026-08-24 to 2026-11-26 the lock was
+      on body, and a menu opened part-way down a page was off screen above
+      with its header (Chrome moved the page by the panel's height as well;
+      Safari, which has no scroll anchoring, showed the panel's tail over
+      the top of the page), in a narrow desktop window too, and the page
+      behind still scrolled. No test opened the menu anywhere but at the top
+      of a page; `tests/mobile/navigation.spec.ts` now opens it 600px down
+      two pages and checks the header, the panel's ends, both buttons and
+      that the page behind does not move. A classic scrollbar's width is
+      padded back while the lock holds, so a narrow desktop window does not
+      shift. `Modal`'s lock and `PropertiesClient`'s are still on body: the
+      header leaves the screen behind those overlays too (unseen behind a
+      full-screen one) and the page behind them still scrolls.
+    - `next dev` runs React StrictMode (`reactStrictMode` in
+      `next.config.ts`), which mounts, unmounts and mounts again: the
+      modal's first question is sent, aborted by the unmount, and not sent
+      again (`firedInitial`), so a signed-in question opened with
+      `open(question)` stays on "Thinking" in development only. Check that
+      path against a production build.
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
     `?company=` filter). It is linked from the empty state, the dock, under
     the homepage's platform map, the map's Ask Socrates card (shown on

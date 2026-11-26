@@ -8,7 +8,6 @@ import { Button, buttonClasses } from "@/components/ui/Button";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
 import AskAssistantButton from "@/components/AskAssistantButton";
-import { useAssistant } from "@/contexts/AssistantContext";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import { apiFetch } from "@/lib/api";
 import { trackToolsMenuClick } from "@/lib/analytics";
@@ -182,6 +181,12 @@ function newItemsLabel(n: number): string {
   return `${n} new item${n === 1 ? "" : "s"} for your watchlist since your last visit`;
 }
 
+/** How far below the top of the screen an element's top edge is: 0 when it
+ *  is at the top or above it. */
+function topOnScreen(el: HTMLElement | null): number {
+  return el ? Math.max(0, el.getBoundingClientRect().top) : 0;
+}
+
 export interface SiteHeaderProps {
   links?: NavLink[];
   toolsMenu?: ToolsLink[];
@@ -215,10 +220,17 @@ export default function SiteHeader({
   onRegisterClick,
 }: SiteHeaderProps) {
   const { user, logout } = useAuth();
-  const { open: openAssistant } = useAssistant();
   const pathname = usePathname();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  /* The header's top edge on screen while the phone menu is open: the beta
+     banner's height with the page at its top, 0 once the page has scrolled
+     past the banner or the banner is dismissed, something between the two
+     just under the top. The panel hangs under the header and ends at the
+     bottom of the screen, so its height is the screen's less this and the
+     header's own 4rem. */
+  const navRef = useRef<HTMLElement>(null);
+  const [headerTop, setHeaderTop] = useState(0);
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsRef = useRef<HTMLDivElement>(null);
 
@@ -251,12 +263,42 @@ export default function SiteHeader({
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
+  /* While the panel is open the page behind does not scroll. The lock is on
+     the root element, never on <body>: <html> has overflow-x: hidden
+     (globals.css), so body's overflow does not pass to the viewport, body
+     becomes a scroll container, and the sticky header sticks to that, which
+     is the top of the document. From 2026-08-24 to 2026-11-26 the lock was
+     on body: a menu opened part-way down a page was off screen above, with
+     its header (Chrome also moved the page by the panel's height to hold the
+     content still; Safari showed the panel's tail over the top of the page),
+     and the page behind still scrolled. Every phone visitor who scrolled
+     before pressing the menu button.
+
+     The header's place is read again whenever it can change with the panel
+     open: a scroll (an old Safari ignores the lock), a resize, and the
+     page's height (the beta banner dismissed above it). */
   useEffect(() => {
     if (!menuOpen) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const root = document.documentElement;
+    const previous = root.style.overflow;
+    const previousPadding = root.style.paddingRight;
+    // A classic scrollbar (a narrow desktop window) takes width the page
+    // gets back when it goes: pad by it, so nothing moves sideways. 0 on a
+    // phone.
+    const scrollbar = window.innerWidth - root.clientWidth;
+    root.style.overflow = "hidden";
+    if (scrollbar > 0) root.style.paddingRight = `${scrollbar}px`;
+    const measure = () => setHeaderTop(topOnScreen(navRef.current));
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, { passive: true });
+    const observer = new ResizeObserver(measure);
+    observer.observe(document.body);
     return () => {
-      document.body.style.overflow = previous;
+      root.style.overflow = previous;
+      root.style.paddingRight = previousPadding;
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure);
+      observer.disconnect();
     };
   }, [menuOpen]);
 
@@ -307,6 +349,7 @@ export default function SiteHeader({
   return (
     <>
       <nav
+        ref={navRef}
         className="glass-nav sticky top-0 z-50"
         role="navigation"
         aria-label="Main navigation"
@@ -493,10 +536,25 @@ export default function SiteHeader({
               )}
             </div>
 
-            {/* ── Mobile: trigger ── */}
+            {/* ── Mobile: Socrates and the menu trigger ── */}
             <div className="flex items-center gap-1 lg:hidden">
+              {/* Not on his own page, where the page itself is the box
+                  to type in and a second one over it would only cover
+                  it. */}
+              {pathname !== "/ask-socrates" && (
+                <AskAssistantButton
+                  phone
+                  via="mobile_header"
+                  onOpen={closeMenu}
+                />
+              )}
               <button
-                onClick={() => setMenuOpen((o) => !o)}
+                onClick={() => {
+                  // Read as the tap lands, so the panel has its height in
+                  // its first frame.
+                  setHeaderTop(topOnScreen(navRef.current));
+                  setMenuOpen((o) => !o);
+                }}
                 className="-mr-2 p-3 rounded-lg cursor-pointer text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
                 aria-label={menuOpen ? "Close menu" : "Open menu"}
                 aria-expanded={menuOpen}
@@ -527,37 +585,28 @@ export default function SiteHeader({
 
         {/* ── Mobile panel ── */}
         {menuOpen && (
+          /* A column that hangs under the header (out of the page's flow, as
+             the Tools dropdown does, so opening it moves nothing) and ends at
+             the bottom of the screen, wherever the header is: under the beta
+             banner with the page at its top, at the top once the page has
+             scrolled. The list of links scrolls inside it, and for a
+             signed-out visitor Login and Register are pinned under the list,
+             on screen the moment the menu opens (the owner, 2026-11-26).
+             Until then they were the last row of a 1,375px list, in a panel
+             that took only the header's 4rem off its height: with the banner
+             showing (44px, any page at its top) the panel ran 45px past the
+             bottom of the screen, and those two buttons showed 15px of their
+             44 however far the list was scrolled. */
           <div
             id="site-menu"
-            className="lg:hidden mobile-nav-overlay border-t border-slate-700/50 animate-slide-in-up"
+            className="lg:hidden mobile-nav-overlay absolute inset-x-0 top-full border-t border-slate-700/50 animate-slide-in-up flex flex-col"
+            style={{ maxHeight: `calc(100dvh - 4rem - ${headerTop}px)` }}
           >
-            <div className="px-4 py-4 space-y-1 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain">
-              {/* First item in the panel: the assistant is the reason most
-                  people are here, so it should not be below Pricing. */}
-              <button
-                type="button"
-                onClick={() => {
-                  openAssistant(undefined, "mobile_menu");
-                  closeMenu();
-                }}
-                className="mb-2 flex w-full items-center gap-2 rounded-lg border border-gold-500/50 bg-gold-500/10 px-4 py-3 min-h-11 text-gold-300 transition-colors hover:bg-gold-500/20"
-              >
-                <svg
-                  className="h-5 w-5 shrink-0"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                  aria-hidden="true"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"
-                  />
-                </svg>
-                Ask Socrates
-              </button>
+            <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain px-4 py-4">
+              {/* No "Ask Socrates" row here since 2026-11-26: the header
+                  beside the menu trigger has the button now, and with the
+                  panel open the two sat one above the other (the owner
+                  dropped the row). */}
               {/* The logo is the only other way home, and with the panel
                   open people read the list, not the logo. */}
               {pathname !== "/" && (
@@ -668,50 +717,53 @@ export default function SiteHeader({
                   </Link>
                 ))}
 
-              <div className="pt-3 mt-3 border-t border-slate-700/50 space-y-2">
-                {user ? (
-                  <>
-                    <p className="px-4 text-sm text-slate-400">
-                      Welcome, {user.full_name || user.username}
-                    </p>
-                    <button
-                      onClick={() => {
-                        logout();
-                        closeMenu();
-                      }}
-                      className="block w-full text-left px-4 py-3 rounded-lg text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
-                    >
-                      Logout
-                    </button>
-                  </>
-                ) : (
-                  <div className="flex gap-2 px-4">
-                    <Button
-                      variant="ghost"
-                      size="md"
-                      className="flex-1"
-                      onClick={() => {
-                        openLogin();
-                        closeMenu();
-                      }}
-                    >
-                      Login
-                    </Button>
-                    <Button
-                      variant="primary"
-                      size="md"
-                      className="flex-1"
-                      onClick={() => {
-                        openRegister();
-                        closeMenu();
-                      }}
-                    >
-                      Register
-                    </Button>
-                  </div>
-                )}
-              </div>
+              {/* A member's own row stays the last of the list. */}
+              {user && (
+                <div className="pt-3 mt-3 border-t border-slate-700/50 space-y-2">
+                  <p className="px-4 text-sm text-slate-400">
+                    Welcome, {user.full_name || user.username}
+                  </p>
+                  <button
+                    onClick={() => {
+                      logout();
+                      closeMenu();
+                    }}
+                    className="block w-full text-left px-4 py-3 rounded-lg text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
+                  >
+                    Logout
+                  </button>
+                </div>
+              )}
             </div>
+
+            {/* Pinned under the list, never scrolled away. The bottom
+                padding clears an iPhone's home bar. */}
+            {!user && (
+              <div className="flex shrink-0 gap-2 border-t border-slate-700/50 px-8 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+                <Button
+                  variant="ghost"
+                  size="md"
+                  className="flex-1"
+                  onClick={() => {
+                    openLogin();
+                    closeMenu();
+                  }}
+                >
+                  Login
+                </Button>
+                <Button
+                  variant="primary"
+                  size="md"
+                  className="flex-1"
+                  onClick={() => {
+                    openRegister();
+                    closeMenu();
+                  }}
+                >
+                  Register
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </nav>

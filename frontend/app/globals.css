@@ -605,10 +605,12 @@ body {
   );
 }
 
-/* Mobile nav overlay */
+/* Mobile nav panel. Solid: it hangs under the header, outside the header's
+   own box, so the header's glass is not behind it, and a backdrop-filter
+   nested inside the header's has nothing to blur (the header is its backdrop
+   root). At 95% the page's text read through the menu's rows. */
 .mobile-nav-overlay {
-  backdrop-filter: blur(8px);
-  background: rgba(15, 23, 42, 0.95);
+  background: rgb(15, 23, 42);
 }
 
 /* Staggered animation delays */

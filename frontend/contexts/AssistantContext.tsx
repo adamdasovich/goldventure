@@ -55,7 +55,7 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
     companyName: string;
   } | null>(null);
 
-  /* `via` names the launcher (header, mobile_menu, guide_chip, ...). Until
+  /* `via` names the launcher (header, mobile_header, guide_chip, ...). Until
      2026-11-26 every launcher sent the same bare event, so GA4 could not
      tell the header button from the phone menu. */
   const open = useCallback((next?: string, via?: string) => {
