@@ -669,6 +669,42 @@ MOVED_WALK_BUDGET_S = 40
 QUICK_SOURCES = ('page', 'pdf')
 
 
+# A release page that is the site's template with nothing in it: the
+# headline, its date and the company's "About" paragraph. Adyton's rebuilt
+# site keeps such a page for each release before April 2025, about 900
+# characters, and 23 of them were stored as the releases' text on
+# 2026-11-26. What stands between the headline and the About paragraph,
+# dates and numbers left out, is the release; under this, there is none.
+# Adyton's stub leaves "stay informed" (13 characters), one with its
+# subscribe form left in about 75; a one-sentence option grant about 115.
+STUB_MIN_OWN_CHARS = 80
+_DATE_WORDS = frozenset((
+    'january february march april may june july august september october november december '
+    'jan feb mar apr jun jul aug sep sept oct nov dec st nd rd th').split())
+
+
+def template_stub(title: str, company_name: str, text: str) -> bool:
+    """The text states the headline, and after it, before an "About <the
+    company>" paragraph, holds under STUB_MIN_OWN_CHARS characters that are
+    not a date. An "About" before the headline (a menu link) is not the
+    paragraph; a text without the headline or without the paragraph is
+    never a stub by this test."""
+    headline = _norm(title)[:_HEADLINE_PROBE_CHARS].strip()
+    words = [w for w in _norm(company_name).split() if w != 'the']
+    if len(headline) < _ANCHOR_MIN_CHARS or not words:
+        return False
+    body = _norm(text)
+    at = body.find(headline)
+    if at < 0:
+        return False
+    after = body[at + len(headline):]
+    about = re.search(rf'\babout (?:the company|{re.escape(words[0])})\b', after)
+    if not about:
+        return False
+    own = [w for w in after[:about.start()].split() if w not in _DATE_WORDS and not w.isdigit()]
+    return len(' '.join(own)) < STUB_MIN_OWN_CHARS
+
+
 def _weak_refusal(release, text: str) -> str:
     """Why a text that does not read like a release is not even worth
     keeping as a fallback, or ''. Westhaven's empty release pages rendered
@@ -679,8 +715,11 @@ def _weak_refusal(release, text: str) -> str:
     body = after_consent_banner((text or '').strip())
     if len(body) < MIN_BODY_CHARS:
         return 'only a cookie banner'
-    if headline_mismatch(release.title, body, release.company.name if release.company_id else ''):
+    company_name = release.company.name if release.company_id else ''
+    if headline_mismatch(release.title, body, company_name):
         return 'weak, and not this headline'
+    if template_stub(release.title, company_name, body):
+        return "only the headline, its date and the company's About paragraph"
     return ''
 
 

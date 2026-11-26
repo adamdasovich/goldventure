@@ -1076,7 +1076,14 @@ in `claude_integration/client_optimized.py` streams it.
     kept only when nothing better is found and it is not a cookie banner
     or another headline's page. Before that day 400 characters of anything
     was a body: 308 of the 994 releases without one had stored a menu, a
-    ticker bar or a disclaimer.
+    ticker bar or a disclaimer. Nor, since 2026-11-26, the site's template
+    with nothing in it (`template_stub`): the headline, then under 80
+    characters that are not a date before an "About <company>" paragraph.
+    Adyton's rebuilt site keeps such a page for each release before April
+    2025, and 23 were stored as text that morning (cleared, marked
+    `duplicate`). Replayed over the 1,472 stored texts that do not read like
+    a release, it refused 6 more, all stubs (Hercules 3, Viva Gold 2, Puma 1;
+    left as they are).
   - **A summariser verdict judges the text, not the release:** `apply()`
     calls `on_verdict`, the row goes to `reread` and the sources after
     `body_source` are queued; after a verdict only a text that reads like a
