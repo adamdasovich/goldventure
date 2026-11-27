@@ -154,9 +154,9 @@ const SOCRATES_PROMPTS = [
       "Has Aston Bay Holdings' resource moved from inferred to indicated over time, and by how much?",
   },
   {
-    label: "Who upgraded inferred to indicated this year?",
+    label: "Resource updates this month",
     prompt:
-      "Which juniors announced a resource upgrade from inferred to indicated or measured this year?",
+      "Which juniors published an updated resource estimate in the last 30 days?",
   },
   {
     label: "Snowline's resource by category",

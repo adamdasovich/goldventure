@@ -108,6 +108,110 @@ class ScreenerTests(_Base):
         self.assertEqual([x["ticker"] for x in r["rows"]], ["YGT"])
 
 
+class MarketCapCurrencyTests(TestCase):
+    """A market cap is handed under its own currency (2026-11-27). The stored
+    figure is US dollars; the dossier and the question card gave it as the
+    listing's Canadian dollars, and the screener compared Canadian-dollar
+    bounds with it: "under C$50 million" cut at C$71.2M."""
+
+    RATE = Decimal("0.70")
+
+    @classmethod
+    def setUpTestData(cls):
+        cache.clear()
+        cls.by_ticker = {}
+        # (ticker, shares, close): caps of C$20M, C$45M, C$60M, C$70M, C$200M, C$639M.
+        for ticker, shares, close in (("AAA", 100_000_000, "0.20"), ("BBB", 100_000_000, "0.45"),
+                                      ("CCC", 100_000_000, "0.60"), ("DDD", 100_000_000, "0.70"),
+                                      ("EEE", 100_000_000, "2.00"), ("BYN", 473_312_340, "1.35")):
+            price = Decimal(close)
+            c = Company.objects.create(
+                name=f"{ticker} Mining Corp.", ticker_symbol=ticker, exchange="tsxv", is_active=True,
+                status="public", shares_outstanding=shares, current_price=price,
+                market_cap_usd=(price * shares * cls.RATE).quantize(Decimal("0.01")))
+            Project.objects.create(company=c, name=f"{ticker} Project", project_stage="resource",
+                                   primary_commodity="copper", country="Canada", is_flagship=True)
+            cls.by_ticker[ticker] = c
+        byn = cls.by_ticker["BYN"]
+        MarketData.objects.create(company=byn, date=date.today(), open_price=byn.current_price,
+                                  high_price=byn.current_price, low_price=byn.current_price,
+                                  close_price=byn.current_price, volume=1000, change_percent=Decimal("1.5"),
+                                  currency="CAD", market_cap_usd=byn.market_cap_usd)
+
+    def tool(self, name, **params):
+        return SocratesToolsServer().execute_tool(name, params)
+
+    def test_the_rate_is_read_back_from_the_stamps(self):
+        from core.money import usd_per_cad
+        self.assertAlmostEqual(usd_per_cad(), 0.70, places=6)
+        # A share count refreshed since one company's last stamp moves that
+        # company's ratio, not the median.
+        Company.objects.filter(id=self.by_ticker["AAA"].id).update(shares_outstanding=10_000_000)
+        self.assertAlmostEqual(usd_per_cad(), 0.70, places=6)
+
+    def test_no_rate_from_a_handful_of_listings_or_an_absurd_one(self):
+        from core.money import usd_per_cad
+        Company.objects.filter(ticker_symbol__in=["AAA", "BBB"]).update(market_cap_usd=None)
+        self.assertIsNone(usd_per_cad())
+        Company.objects.all().update(market_cap_usd=Decimal("5.00"))
+        self.assertIsNone(usd_per_cad())
+
+    def test_a_cad_bound_cuts_at_that_many_canadian_dollars(self):
+        r = self.tool("screen_companies", max_market_cap=50_000_000)
+        # CCC is C$60M and US$42M: under the bound as it used to be compared.
+        self.assertEqual([x["ticker"] for x in r["rows"]], ["BBB", "AAA"])
+        self.assertEqual(r["filters"], {"max_market_cap": 50_000_000, "market_cap_bounds_in": "CAD"})
+        r = self.tool("screen_companies", min_market_cap=65_000_000, max_market_cap=250_000_000)
+        self.assertEqual([x["ticker"] for x in r["rows"]], ["EEE", "DDD"])
+
+    def test_rows_name_both_currencies(self):
+        r = self.tool("screen_companies", commodity="copper", limit=1)
+        row = r["rows"][0]
+        self.assertEqual(row["ticker"], "BYN")
+        self.assertNotIn("market_cap", row)
+        self.assertEqual(row["market_cap_usd"], 447280161.3)
+        self.assertEqual(row["market_cap_cad"], 638971659)       # price x shares
+        self.assertIn("US$0.7000 = C$1", r["note"])
+        self.assertNotIn("market_cap_bounds_in", r["filters"])
+        # The chat client's result filter cuts a string at 400 characters.
+        self.assertLess(len(r["note"]), 400)
+
+    def test_without_a_rate_the_result_says_which_figures_were_compared(self):
+        with mock.patch("core.money.usd_per_cad", return_value=None):
+            r = self.tool("screen_companies", max_market_cap=50_000_000)
+        # US$49.0M (DDD, C$70M), US$42.0M, US$31.5M and US$14.0M are under
+        # 50M US dollars.
+        self.assertEqual([x["ticker"] for x in r["rows"]], ["DDD", "CCC", "BBB", "AAA"])
+        self.assertEqual(r["filters"]["market_cap_bounds_in"], "USD")
+        self.assertIsNone(r["rows"][0]["market_cap_cad"])
+        self.assertIn("compared with the US-dollar figures", r["note"])
+        self.assertLess(len(r["note"]), 400)
+
+    def test_the_dossier_gives_price_times_shares_in_the_listing_currency(self):
+        market = self.tool("company_dossier", company="BYN")["market"]
+        self.assertEqual(market["currency"], "CAD")
+        self.assertEqual(market["market_cap"], 638971659.0)
+        self.assertEqual(market["market_cap_currency"], "CAD")
+        self.assertEqual(market["market_cap_usd"], 447280161.3)
+
+    def test_the_dossier_without_a_share_count_gives_only_the_stored_figure(self):
+        Company.objects.filter(id=self.by_ticker["BYN"].id).update(shares_outstanding=None)
+        market = self.tool("company_dossier", company="BYN")["market"]
+        self.assertIsNone(market["market_cap"])
+        self.assertIsNone(market["market_cap_currency"])
+        self.assertEqual(market["market_cap_usd"], 447280161.3)
+
+    def test_the_question_card_names_both_currencies(self):
+        from core.socrates_context import company_card
+        card = company_card(self.by_ticker["BYN"])
+        self.assertIn("market cap CAD 639.0M (USD 447.3M)", card)
+        Company.objects.filter(id=self.by_ticker["BYN"].id).update(shares_outstanding=None)
+        self.by_ticker["BYN"].refresh_from_db()
+        card = company_card(self.by_ticker["BYN"])
+        self.assertIn("market cap USD 447.3M", card)
+        self.assertNotIn("market cap CAD", card)
+
+
 class _SyncExecutor:
     """Runs submitted calls on the calling thread: a worker thread has its own
     DB connection and cannot see a TestCase's uncommitted rows."""

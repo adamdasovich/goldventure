@@ -1704,10 +1704,20 @@ socratesPresets.test.mjs` fails when a chip is added or reworded and
     - A pass is not a right answer: the rule times an answer and counts a
       source. Read the answers, and check a figure one answer gives against
       another's. Found that way on 2026-11-27, none a failure by the rule
-      and each a tool's fault (BACKLOG): the dossier and the screener hand
-      the US-dollar market cap over as Canadian, `indexes_levels` hands a
+      and each a tool's fault: the dossier and the screener handed the
+      US-dollar market cap over as Canadian, `indexes_levels` handed a
       change as a ratio (printed "-0.19%" for -18.7%), and the financing
-      list cannot be asked for a period (6 of a week's 13 placements).
+      list could not be asked for a period (6 of a week's 13 placements).
+      Fixed the same day (below, "Three tool faults").
+    - Twelve more chips were narrowed on 2026-11-27 after each new wording
+      was asked once (6 to 25 s; one or two tool calls, four for the one
+      dossier): a 30-day window
+      for "this year", one named company for a ranking no tool has, one
+      thing asked where a chip asked two ("the biggest movers", not "and
+      what news was behind each"). Three stayed slow at the narrower words
+      and were left as they were (a flow-through list, a ranking by grade,
+      a dossier on a company with a long record: a dossier's time is the
+      company's).
     - Billable: about 115 questions were estimated at US$9 to US$25 and 40
       to 60 minutes. A dry run by default (`--list` prints every
       question); `--ask` asks; `--new` only questions with no result on
@@ -1761,6 +1771,53 @@ check_socrates_presets --ask`. A new chip: `npm run presets`, then
     the insiders tab of each company they file at. Peer valuation also ranks
     active companies only since that day: Dolly Varden Silver, inactive, on a
     stored 16,000,000 shares, was shown as the fifth-cheapest gold junior.
+  - Three tool faults fixed 2026-11-27, each found by checking one answer's
+    figures against another's (above, "A pass is not a right answer").
+    - A market cap names its currency. `market_cap_usd` (Company,
+      MarketData) is US dollars: shares x close x the day's rate. The
+      dossier and the question card (`socrates_context.company_card`)
+      handed it over under the listing's currency (Banyan "CAD $448.5M" for
+      C$639.0M), and the screener compared its Canadian-dollar bounds with
+      it: "under C$50 million", which five chips ask for, cut at C$71.2M.
+      `company_dossier` now gives `market_cap` as price x shares with
+      `market_cap_currency`, as the profile page shows it, and
+      `market_cap_usd` beside it; `screen_companies` rows carry
+      `market_cap_cad` and `market_cap_usd`, and `min_market_cap` /
+      `max_market_cap` are put into US dollars before they meet the column.
+      No rate is stored: `core.money.usd_per_cad()` reads it back from the
+      price fetch's own stamps (the median of cap / (shares x price) over
+      the Canadian listings, so the rate the column was written at). With
+      no rate to read, the screener says its bounds were compared in US
+      dollars.
+    - `indexes_levels` hands `day_change_pct`, `month_change_pct` and
+      `since_base_pct`, percentages as `core/index_briefing.py` gives them.
+      As ratios under names with no unit, a month's -18.7% was printed
+      "-0.19%" on all five indexes. `indexes_company_benchmark` gives each
+      window's `company_pct` and `index_pct` the same way (the three
+      answers read had printed its ratios right; the owner had it converted
+      with the rest). The pages' own endpoints (`indexes/`,
+      `companies/<id>/benchmark/`) read `index_calc` themselves and still
+      carry ratios.
+    - `financial_list_financings` takes `status` (open: not closed and not
+      cancelled; closed; all), `announced_since` / `announced_until`,
+      `closed_since` / `closed_until` (YYYY-MM-DD), `sort` (announced,
+      closed, amount) and `limit` (30, at most 100), newest announced
+      first. A window on closings reads closed rounds only: `closing_date`
+      on an open round is the day it expects to close. Its one date
+      argument had been `recent_only`, a closing date in the last year,
+      which dropped every open round with no expected closing date; rows
+      came in closing-date order and the result filter cut 50 of them to
+      about 30 (31 of 542 handed over, 6 of a week's 13 placements
+      listed). The result gives `total_count`, `returned` and how many more
+      match. The chat client's filter keeps a list to 30 rows unless the
+      call's own `limit` asks for more, hence the default. `recent_only`
+      now means announced or closed in the last 12 months, and the schema's
+      `financing_type` values are the model's own (it had listed
+      `public_offering` and `royalty`, which no round has).
+    - Tests: `MarketCapCurrencyTests` in `core/tests_socrates_tools.py`,
+      `FinancingListWindowTests` in `core/tests_site_content.py` (one of
+      them through `_route_tool_call`), the two tool tests in
+      `IndexBriefingTests` (`core/tests_indexes.py`).
   - "Ask this every Saturday": `SocratesDialogue.recurring_weekly`, at most 3
     per user.
     - `tasks_socrates.run_recurring_socrates_questions_task` runs Saturdays at

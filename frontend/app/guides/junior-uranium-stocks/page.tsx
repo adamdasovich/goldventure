@@ -161,9 +161,9 @@ const faqSchema = {
    the consolidated tools (one company's dossier, the screener, a release). */
 const SOCRATES_PROMPTS = [
   {
-    label: "Uranium juniors with a resource",
+    label: "Uranium juniors and their projects",
     prompt:
-      "Which uranium juniors are in the database, and which of them have a published resource estimate?",
+      "Which uranium juniors are in the database, and where are their projects?",
   },
   {
     label: "Insider buying in uranium",
@@ -223,7 +223,10 @@ export default function JuniorUraniumStocksGuide() {
               <span>14 min read</span>
               <span>3,500 words</span>
             </div>
-            <GuideAskRow guide="junior-uranium-stocks" topic="a uranium junior" />
+            <GuideAskRow
+              guide="junior-uranium-stocks"
+              topic="a uranium junior"
+            />
           </div>
         </div>
 

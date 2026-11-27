@@ -516,6 +516,131 @@ class IndexAndFinancingDetailTests(TestCase):
                          (live.id, live.profile_path))
 
 
+class FinancingListWindowTests(TestCase):
+    """financial_list_financings can be asked for a period and for open or
+    closed rounds, newest first (2026-11-27). Its one date argument kept
+    rounds with a closing date in the last year, so an open round with no
+    expected closing date was never listed, and the list came in
+    closing-date order cut to about 30 rows: asked for the placements of the
+    past 7 days, Socrates listed 6 of the 13 on file."""
+
+    TODAY = date(2026, 11, 27)
+
+    @classmethod
+    def setUpTestData(cls):
+        from core.models import Company, Financing
+        c = Company.objects.create(name='Window Corp', ticker_symbol='WIN', exchange='tsxv', is_active=True,
+                                   status='public')
+
+        def round_(label, announced, closing=None, status='announced', is_closed=False, amount='1000000', **extra):
+            return Financing.objects.create(
+                company=c, financing_type=extra.pop('financing_type', 'private_placement'), status=status,
+                is_closed=is_closed, announced_date=cls.TODAY - timedelta(days=announced),
+                closing_date=cls.TODAY + timedelta(days=closing) if closing is not None else None,
+                amount_raised_usd=Decimal(amount), notes=label, **extra)
+
+        cls.open_no_date = round_('open, no expected date', 2, amount='35000000')
+        cls.open_expected = round_('open, expected in 20 days', 3, closing=20, amount='14100000')
+        cls.closed_recent = round_('closed 4 days ago', 4, closing=-4, status='closed', is_closed=True)
+        cls.cancelled = round_('cancelled', 5, status='cancelled')
+        cls.overdue = round_('still announced past its expected date', 23, closing=-14, amount='5000000')
+        cls.closed_old = round_('closed 180 days ago', 200, closing=-180, status='closed', is_closed=True,
+                                amount='9000000')
+        cls.open_old = round_('open for 400 days', 400, amount='3000000')
+        cls.deleted = round_('deleted', 1, is_deleted=True)
+
+    def rows(self, **params):
+        from mcp_servers.financial_data import FinancialDataServer
+        with mock.patch('mcp_servers.financial_data.today_et', return_value=self.TODAY):
+            result = FinancialDataServer().execute_tool('financial_list_financings', params)
+        self.assertNotIn('error', result, result)
+        return result
+
+    def ids(self, **params):
+        from core.models import Financing
+        result = self.rows(**params)
+        by_day = {f.announced_date.isoformat(): f.id for f in Financing.objects.all()}
+        return [by_day[r['announced_date']] for r in result['financings']]
+
+    def test_a_week_of_announcements_newest_first_open_rounds_included(self):
+        result = self.rows(announced_since='2026-11-20')
+        self.assertEqual(self.ids(announced_since='2026-11-20'),
+                         [self.open_no_date.id, self.open_expected.id, self.closed_recent.id, self.cancelled.id])
+        self.assertEqual((result['total_count'], result['returned'], result['sort']), (4, 4, 'announced'))
+        self.assertEqual(result['filters'], {'announced_since': '2026-11-20'})
+        self.assertEqual(result['as_of'], '2026-11-27')
+        self.assertNotIn('note', result)
+        self.assertEqual(self.ids(announced_since='2026-11-20', announced_until='2026-11-24'),
+                         [self.open_expected.id, self.closed_recent.id, self.cancelled.id])
+
+    def test_open_is_not_closed_and_not_cancelled_whatever_its_dates(self):
+        self.assertEqual(self.ids(status='open'),
+                         [self.open_no_date.id, self.open_expected.id, self.overdue.id, self.open_old.id])
+        self.assertEqual(self.ids(status='closed'), [self.closed_recent.id, self.closed_old.id])
+        self.assertEqual(self.rows(status='closed')['sort'], 'closed')
+        self.assertEqual(self.ids(status='cancelled'), [self.cancelled.id])
+
+    def test_a_window_on_closings_reads_closed_rounds_only(self):
+        # The overdue round's expected date and the open round's are inside
+        # the window; neither has closed.
+        result = self.rows(closed_since='2026-10-28')
+        self.assertEqual([r['closing_date'] for r in result['financings']], ['2026-11-23'])
+        self.assertEqual(result['sort'], 'closed')
+        self.assertEqual(self.ids(closed_since='2026-01-01', closed_until='2026-06-30'), [self.closed_old.id])
+
+    def test_recent_only_keeps_an_open_round_with_no_closing_date(self):
+        ids = self.ids(recent_only=True)
+        self.assertIn(self.open_no_date.id, ids)
+        self.assertNotIn(self.open_old.id, ids)
+        self.assertNotIn(self.deleted.id, ids)
+
+    def test_sort_and_the_summary_of_every_match(self):
+        result = self.rows(status='open', sort='amount', limit=2)
+        self.assertEqual([r['amount_raised'] for r in result['financings']], [35000000.0, 14100000.0])
+        self.assertEqual((result['total_count'], result['returned']), (4, 2))
+        self.assertIn('2 more rounds match', result['note'])
+        self.assertEqual(result['summary']['rounds'], 4)
+        self.assertEqual(result['summary']['total_raised'], 57100000.0)
+
+    def test_a_date_that_is_not_one_is_said(self):
+        from mcp_servers.financial_data import FinancialDataServer
+        server = FinancialDataServer()
+        self.assertEqual(server.execute_tool('financial_list_financings', {'announced_since': 'last week'}),
+                         {'error': 'announced_since must be YYYY-MM-DD'})
+        self.assertIn('status must be', server.execute_tool('financial_list_financings', {'status': 'live'})['error'])
+        self.assertIn('sort must be', server.execute_tool('financial_list_financings', {'sort': 'size'})['error'])
+
+    def test_the_chat_client_hands_over_every_row_asked_for(self):
+        """Through the client's result filter, which keeps a list to 30 rows
+        unless the call asked for more: 45 rounds in a week come back as 30
+        with the count of the rest, and as 45 when the call says limit 45."""
+        from claude_integration.client_optimized import OptimizedClaudeClient
+        from core.models import Company, Financing, FinancingStructure
+        from mcp_servers.tool_registry import get_registry
+        c = Company.objects.get(ticker_symbol='WIN')
+        for i in range(41):
+            f = Financing.objects.create(company=c, financing_type='private_placement', status='announced',
+                                         announced_date=self.TODAY - timedelta(days=1),
+                                         amount_raised_usd=Decimal('2000000'),
+                                         press_release_url=f'https://window.test/news/{i}')
+            FinancingStructure.objects.create(financing=f, kind='ft_units', amount=Decimal('2000000'),
+                                              price=Decimal('0.12'), securities_count=16_666_666,
+                                              warrants_per_unit=Decimal('0.5'), warrant_strike_price=Decimal('0.20'),
+                                              warrant_expiry_date=date(2028, 11, 1), sort_order=0)
+        client = OptimizedClaudeClient.__new__(OptimizedClaudeClient)
+        client.company_id, client.user, client.user_tier = None, None, 'prospector'
+        client._result_cache, client._used_tools, client._servers = {}, set(), {}
+        client.registry = get_registry()
+        with mock.patch('mcp_servers.financial_data.today_et', return_value=self.TODAY):
+            short = client._route_tool_call('financial_list_financings', {'announced_since': '2026-11-20'})
+            full = client._route_tool_call('financial_list_financings',
+                                           {'announced_since': '2026-11-20', 'limit': 45})
+        self.assertEqual((short['total_count'], short['returned'], len(short['financings'])), (45, 30, 30))
+        self.assertIn('15 more rounds match', short['note'])
+        self.assertEqual((full['returned'], len(full['financings'])), (45, 45))
+        self.assertTrue(all(r.get('structures') for r in full['financings'][:41]))
+
+
 class SocratesLinkTests(TestCase):
     """Phase 3 (2026-11-07): answers link the tools that show the same data,
     with the filters the answer used, every link tagged via=socrates; a

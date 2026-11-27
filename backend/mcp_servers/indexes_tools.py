@@ -25,6 +25,14 @@ def _f(v):
     return float(v) if v is not None else None
 
 
+def _pct(ratio):
+    """index_calc's ratio (-0.187) as a percentage (-18.72), the form
+    core/index_briefing.py gives the briefings. Handed as the ratio under a
+    name with no unit, the month's change was printed as "-0.19%" for -18.7%
+    on all five indexes (2026-11-27)."""
+    return None if ratio is None else round(ratio * 100.0, 2)
+
+
 class IndexesToolsServer(BaseMCPServer):
     """JMI index tools."""
 
@@ -35,7 +43,8 @@ class IndexesToolsServer(BaseMCPServer):
         self.register_tool(
             'indexes_levels',
             "The JMI Junior Mining Index and its gold, silver, copper and lithium sub-indexes: latest "
-            "level (1,000 on 2026-03-02), day, one-month and since-base changes, member counts, and "
+            "level (1,000 on 2026-03-02), day, one-month and since-base changes in percent "
+            "(month_change_pct -18.72 is a fall of 18.72%), member counts, and "
             "the last N trading days of one index when `code` is given. Use for 'how is the junior "
             "sector doing', 'how are gold juniors doing this month', 'what is the JMI at'.",
             {
@@ -66,7 +75,8 @@ class IndexesToolsServer(BaseMCPServer):
         self.register_tool(
             'indexes_company_benchmark',
             "One company's price return beside its JMI index (its commodity sub-index, else the master) "
-            "over 1, 3 and 6 months and since the base date. Use for 'how has X done against its peers', "
+            "over 1, 3 and 6 months and since the base date, in percent (company_pct -45.8 is a fall "
+            "of 45.8%). Use for 'how has X done against its peers', "
             "'is X outperforming the gold juniors'.",
             {
                 'type': 'object',
@@ -112,8 +122,8 @@ class IndexesToolsServer(BaseMCPServer):
         out.update({
             'date': latest.date.isoformat(), 'level': _f(latest.level),
             'status': latest.status if s['active'] else 'not calculated (too few members since this date)',
-            'day_change': s['day_change'], 'month_change': s['month_change'],
-            'since_base': s['since_base'], 'members': s['members'],
+            'day_change_pct': _pct(s['day_change']), 'month_change_pct': _pct(s['month_change']),
+            'since_base_pct': _pct(s['since_base']), 'members': s['members'],
             'weighting': 'equal (small sample)' if s['small_sample'] else 'market cap, capped',
             'reconstructed': s['reconstructed'],
         })
@@ -127,7 +137,8 @@ class IndexesToolsServer(BaseMCPServer):
         out = {'as_of': None, 'indexes': [self._summary(d) for d in defs],
                'note': 'Price indexes in Canadian dollars, calculated after each TSX close from the '
                        "platform's own price feed; levels before the live date are reconstructed. "
-                       'Methodology: /indexes/methodology'}
+                       'The _pct figures are percentages: day against the session before, month against '
+                       'the level 30 days earlier, since the base. Methodology: /indexes/methodology'}
         dates = [i.get('date') for i in out['indexes'] if i.get('date')]
         out['as_of'] = max(dates) if dates else None
         if code:
@@ -202,5 +213,11 @@ class IndexesToolsServer(BaseMCPServer):
         if b is None:
             return {'found': True, 'company': c.name, 'in_index': False,
                     'note': 'Not a member of any JMI index (outside the universe, size band, or price floor).'}
+        # index_calc's ratios as percentages under names that say so, as
+        # indexes_levels gives its changes (the company page's own endpoint
+        # reads benchmark() itself and keeps the ratios).
+        windows = [{'label': w['label'], 'from': w['from'],
+                    'company_pct': _pct(w['company']), 'index_pct': _pct(w['index'])}
+                   for w in b['windows']]
         return {'found': True, 'company': c.name, 'ticker': c.ticker_symbol, 'url': c.profile_path,
-                'in_index': True, **b, 'index_url': f"/indexes/{b['index_code']}"}
+                'in_index': True, **{**b, 'windows': windows}, 'index_url': f"/indexes/{b['index_code']}"}

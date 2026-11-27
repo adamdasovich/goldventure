@@ -153,9 +153,9 @@ const faqSchema = {
    the consolidated tools (one company's dossier, the screener, a release). */
 const SOCRATES_PROMPTS = [
   {
-    label: "How did TSX-V juniors do this quarter?",
+    label: "The JMI over three months",
     prompt:
-      "How has the JMI Junior Mining Index moved over the last three months, and which members drove it?",
+      "How has the JMI Junior Mining Index moved over the last three months?",
   },
   {
     label: "Who graduated to the TSX this year?",

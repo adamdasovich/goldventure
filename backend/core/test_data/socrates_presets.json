@@ -307,8 +307,8 @@
       "place": "/guides/critical-minerals-guide, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Lithium juniors with a resource",
-      "question": "Which juniors explore for lithium, and which of them have a published resource?",
+      "label": "Lithium juniors on file",
+      "question": "Which juniors in the database explore for lithium?",
       "source": "app/guides/critical-minerals-guide/page.tsx"
     },
     {
@@ -557,8 +557,8 @@
       "place": "/guides/inferred-vs-indicated-vs-measured-resources, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Who upgraded inferred to indicated this year?",
-      "question": "Which juniors announced a resource upgrade from inferred to indicated or measured this year?",
+      "label": "Resource updates this month",
+      "question": "Which juniors published an updated resource estimate in the last 30 days?",
       "source": "app/guides/inferred-vs-indicated-vs-measured-resources/page.tsx"
     },
     {
@@ -637,8 +637,8 @@
       "place": "/guides/junior-mining-newsletters, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Biggest movers in the past 7 days, and why",
-      "question": "What were the biggest movers among junior miners in the past 7 days, and what news was behind each move?",
+      "label": "Biggest movers in the past 7 days",
+      "question": "What were the biggest movers among junior miners in the past 7 days?",
       "source": "app/guides/junior-mining-newsletters/page.tsx"
     },
     {
@@ -647,8 +647,8 @@
       "place": "/guides/junior-mining-newsletters, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Check Aftermath Silver's record",
-      "question": "What does the record show on Aftermath Silver: its resource, its financings, its insider trades and its latest releases?",
+      "label": "Check Banyan Gold's record",
+      "question": "Give me the dossier on Banyan Gold: projects, resource, cash, financings, insider trades and latest news.",
       "source": "app/guides/junior-mining-newsletters/page.tsx"
     },
     {
@@ -667,8 +667,8 @@
       "place": "/guides/junior-uranium-stocks, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Uranium juniors with a resource",
-      "question": "Which uranium juniors are in the database, and which of them have a published resource estimate?",
+      "label": "Uranium juniors and their projects",
+      "question": "Which uranium juniors are in the database, and where are their projects?",
       "source": "app/guides/junior-uranium-stocks/page.tsx"
     },
     {
@@ -707,8 +707,8 @@
       "place": "/guides/private-placements-and-warrants, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Largest warrant overhangs",
-      "question": "Which junior miners have the largest warrant overhang relative to their shares outstanding?",
+      "label": "Warrants expiring in 90 days",
+      "question": "Which warrant tranches expire in the next 90 days, and are they in the money?",
       "source": "app/guides/private-placements-and-warrants/page.tsx"
     },
     {
@@ -727,8 +727,8 @@
       "place": "/guides/tsxv-mining-stocks, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "How did TSX-V juniors do this quarter?",
-      "question": "How has the JMI Junior Mining Index moved over the last three months, and which members drove it?",
+      "label": "The JMI over three months",
+      "question": "How has the JMI Junior Mining Index moved over the last three months?",
       "source": "app/guides/tsxv-mining-stocks/page.tsx"
     },
     {
@@ -798,7 +798,7 @@
       "kind": "fixed",
       "scope": null,
       "label": "Resource Growth Tracker",
-      "question": "Which juniors have added the most ounces in their recent technical reports?",
+      "question": "Which juniors published a new resource estimate in the last 30 days?",
       "source": "app/investor-tools/tools.ts"
     },
     {
@@ -888,7 +888,7 @@
       "kind": "company",
       "scope": "company",
       "label": "Insider Placement Tracker",
-      "question": "Did {company}'s insiders buy into its recent financings, and how much did they put in?",
+      "question": "How much have {company}'s insiders put into its placements in the last 12 months?",
       "source": "app/investor-tools/tools.ts"
     },
     {
@@ -898,7 +898,7 @@
       "kind": "fixed",
       "scope": null,
       "label": "Dilution Tracker",
-      "question": "Which juniors have diluted the most this year, and why?",
+      "question": "How much of Standard Uranium's share count came from its financings?",
       "source": "app/investor-tools/tools.ts"
     },
     {
@@ -988,7 +988,7 @@
       "kind": "company",
       "scope": "company",
       "label": "Resource Grade Ranker",
-      "question": "How does the grade of {company}'s deposit compare with other juniors of its size?",
+      "question": "What grade does {company}'s resource carry, by category?",
       "source": "app/investor-tools/tools.ts"
     },
     {
@@ -1008,7 +1008,7 @@
       "kind": "company",
       "scope": "company",
       "label": "Peer Comparison Engine",
-      "question": "How does {company} compare with its peers on market cap per ounce and P/NAV?",
+      "question": "How does {company} compare with its peers on market cap per ounce?",
       "source": "app/investor-tools/tools.ts"
     },
     {

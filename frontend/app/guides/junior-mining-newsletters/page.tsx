@@ -163,14 +163,14 @@ const SECTIONS = [
    the consolidated tools (one company's dossier, the screener, a release). */
 const SOCRATES_PROMPTS = [
   {
-    label: "Biggest movers in the past 7 days, and why",
+    label: "Biggest movers in the past 7 days",
     prompt:
-      "What were the biggest movers among junior miners in the past 7 days, and what news was behind each move?",
+      "What were the biggest movers among junior miners in the past 7 days?",
   },
   {
-    label: "Check Aftermath Silver's record",
+    label: "Check Banyan Gold's record",
     prompt:
-      "What does the record show on Aftermath Silver: its resource, its financings, its insider trades and its latest releases?",
+      "Give me the dossier on Banyan Gold: projects, resource, cash, financings, insider trades and latest news.",
   },
   {
     label: "The week's top developments",

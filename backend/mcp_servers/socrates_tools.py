@@ -166,8 +166,8 @@ class SocratesToolsServer(BaseMCPServer):
                  'country': {'type': 'string', 'description': 'Project country (whole word, e.g. Canada, Mexico, Peru)'},
                  'province_state': {'type': 'string', 'description': 'Province or state of the project (e.g. British Columbia, Nevada)'},
                  'exchange': {'type': 'string', 'enum': ['tsx', 'tsxv', 'cse', 'asx', 'nyse', 'nasdaq', 'otc']},
-                 'min_market_cap': {'type': 'number', 'description': 'Lower bound, CAD'},
-                 'max_market_cap': {'type': 'number', 'description': 'Upper bound, CAD'},
+                 'min_market_cap': {'type': 'number', 'description': 'Lower bound in Canadian dollars (50000000 = C$50M)'},
+                 'max_market_cap': {'type': 'number', 'description': 'Upper bound in Canadian dollars (50000000 = C$50M)'},
                  'study': {'type': 'string', 'enum': ['pea', 'pfs', 'fs'],
                            'description': 'At least this economic study completed on a project (fs = feasibility)'},
                  'insider_net_buying_days': {'type': 'integer',
@@ -324,15 +324,25 @@ class SocratesToolsServer(BaseMCPServer):
         month_ago = list(MarketData.objects.filter(company=c, date__lte=date.today() - timedelta(days=30))
                          .order_by('-date')[:1])
         latest = prices[0] if prices else None
+        close = latest.close_price if latest else c.current_price
+        currency = latest.currency if latest else 'CAD'
+        # Price x shares in the listing's currency, as the profile page shows
+        # it. The stored figure is that converted to US dollars, and until
+        # 2026-11-27 it stood here as `market_cap` beside `currency: CAD`:
+        # Banyan was "CAD $448.5M" for C$639.0M.
+        cap = close * c.shares_outstanding if close is not None and c.shares_outstanding else None
+        cap_usd = latest.market_cap_usd if latest and latest.market_cap_usd is not None else c.market_cap_usd
         out['market'] = {
-            'price': _f(latest.close_price) if latest else _f(c.current_price),
+            'price': _f(close),
             'price_date': _iso(latest.date) if latest else None,
-            'currency': latest.currency if latest else 'CAD',
+            'currency': currency,
             'day_change_pct': _f(latest.change_percent) if latest else None,
             'change_30d_pct': (round(100 * (float(latest.close_price) / float(month_ago[0].close_price) - 1), 1)
                                if latest and month_ago and month_ago[0].close_price else None),
             'volume': latest.volume if latest else None,
-            'market_cap': _f(latest.market_cap_usd) if latest and latest.market_cap_usd is not None else _f(c.market_cap_usd),
+            'market_cap': _f(cap),
+            'market_cap_currency': currency if cap is not None else None,
+            'market_cap_usd': _f(cap_usd),
             'shares_outstanding': c.shares_outstanding,
         }
 
@@ -458,12 +468,21 @@ class SocratesToolsServer(BaseMCPServer):
         if exchange:
             qs = qs.filter(exchange__iexact=exchange)
             applied['exchange'] = exchange
+        # The bounds are Canadian dollars and the stored column is US dollars:
+        # each bound is put into the column's currency at the rate the column
+        # was written at (money.usd_per_cad). Compared as they came until
+        # 2026-11-27, "under C$50 million" cut at C$71.2M.
+        from core.money import usd_per_cad
+        rate = usd_per_cad()
         if min_market_cap is not None:
-            qs = qs.filter(market_cap_usd__gte=min_market_cap)
+            qs = qs.filter(market_cap_usd__gte=float(min_market_cap) * (rate or 1))
             applied['min_market_cap'] = min_market_cap
         if max_market_cap is not None:
-            qs = qs.filter(market_cap_usd__lte=max_market_cap)
+            qs = qs.filter(market_cap_usd__lte=float(max_market_cap) * (rate or 1))
             applied['max_market_cap'] = max_market_cap
+        bounded = min_market_cap is not None or max_market_cap is not None
+        if bounded:
+            applied['market_cap_bounds_in'] = 'CAD' if rate else 'USD'
 
         net: Dict[int, Dict] = {}
         if insider_net_buying_days:
@@ -498,7 +517,9 @@ class SocratesToolsServer(BaseMCPServer):
             p = matching.get(c.id) or flagships.get(c.id)
             row = {
                 **self._company_row(c),
-                'market_cap': _f(c.market_cap_usd), 'price': _f(c.current_price),
+                'market_cap_cad': (round(float(c.market_cap_usd) / rate)
+                                   if rate and c.market_cap_usd is not None else None),
+                'market_cap_usd': _f(c.market_cap_usd), 'price': _f(c.current_price),
                 'project': p.name if p else None,
                 'stage': p.get_project_stage_display() if p else None,
                 'commodity': p.get_primary_commodity_display() if p else None,
@@ -516,10 +537,18 @@ class SocratesToolsServer(BaseMCPServer):
                 except Exception:
                     row['resources'] = None
             rows.append(row)
+        if rate:
+            caps = (f'market_cap_usd is the stored daily figure in US dollars; market_cap_cad is the same figure in '
+                    f'Canadian dollars at the rate the price feed last used (US${rate:.4f} = C$1), which for a '
+                    f'Canadian listing is price x shares. min_market_cap and max_market_cap are Canadian dollars.')
+        else:
+            caps = ('market_cap_usd is the stored daily figure in US dollars. No exchange rate could be read from '
+                    'the price feed, so no Canadian-dollar figure is given'
+                    + (' and the market-cap bounds were compared with the US-dollar figures.' if bounded else '.'))
         return {
             'found': bool(rows), 'total_matches': total, 'returned': len(rows),
             'filters': applied, 'sort': sort, 'rows': rows,
-            'note': 'Market caps are the stored daily figures in CAD; a stage filter matches any project of the company.',
+            'note': caps + ' A stage filter matches any project of the company.',
         }
 
     # ------------------------------------------------------------ news

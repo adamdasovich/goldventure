@@ -89,9 +89,8 @@ const faqSchema = {
    the consolidated tools (one company's dossier, the screener, a release). */
 const SOCRATES_PROMPTS = [
   {
-    label: "Lithium juniors with a resource",
-    prompt:
-      "Which juniors explore for lithium, and which of them have a published resource?",
+    label: "Lithium juniors on file",
+    prompt: "Which juniors in the database explore for lithium?",
   },
   {
     label: "Copper news this month",
@@ -142,7 +141,10 @@ export default function CriticalMineralsGuide() {
               powering the energy transition—lithium, copper, rare earths,
               nickel, cobalt, graphite, and uranium.
             </p>
-            <GuideAskRow guide="critical-minerals-guide" topic="critical minerals" />
+            <GuideAskRow
+              guide="critical-minerals-guide"
+              topic="critical minerals"
+            />
           </div>
         </header>
 

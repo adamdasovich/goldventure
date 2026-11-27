@@ -146,9 +146,9 @@ const SOCRATES_PROMPTS = [
       "Which open private placements right now come with a full warrant, and at what exercise price?",
   },
   {
-    label: "Largest warrant overhangs",
+    label: "Warrants expiring in 90 days",
     prompt:
-      "Which junior miners have the largest warrant overhang relative to their shares outstanding?",
+      "Which warrant tranches expire in the next 90 days, and are they in the money?",
   },
   {
     label: "Standard Uranium's last warrant terms",

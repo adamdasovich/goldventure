@@ -1434,6 +1434,40 @@ class IndexBriefingTests(TestCase):
         self.assertEqual(row['members'], 1)
         self.assertTrue(row['is_new'])
 
+    def test_the_assistant_tool_hands_percentages_not_ratios(self):
+        """indexes_levels gave index_calc's ratios under names with no unit,
+        and an answer of 2026-11-27 printed a month's -18.7% as "-0.19%"."""
+        from mcp_servers.indexes_tools import IndexesToolsServer
+        IndexValue.objects.create(index=self.master, date=date(2026, 9, 14), level=Decimal('1250'),
+                                  divisor=Decimal('1'), divisor_after=Decimal('1'))
+        out = IndexesToolsServer().execute_tool('indexes_levels', {})
+        row = next(i for i in out['indexes'] if i['code'] == 'jmi')
+        self.assertAlmostEqual(row['day_change_pct'], 0.96, places=2)
+        self.assertAlmostEqual(row['month_change_pct'], -16.0, places=2)
+        self.assertAlmostEqual(row['since_base_pct'], 5.0, places=2)
+        for name in ('day_change', 'month_change', 'since_base'):
+            self.assertNotIn(name, row)
+        self.assertIn('percentages', out['note'])
+        self.assertLess(len(out['note']), 400)
+        # An index with no level yet carries no change at all.
+        gold = next(i for i in out['indexes'] if i['code'] == 'jmi-gold')
+        self.assertEqual(gold['status'], 'not yet calculated')
+
+    def test_the_benchmark_tool_hands_percentages_too(self):
+        from mcp_servers.indexes_tools import IndexesToolsServer
+        IndexValue.objects.create(index=self.master, date=date(2026, 9, 14), level=Decimal('1250'),
+                                  divisor=Decimal('1'), divisor_after=Decimal('1'))
+        StockPrice.objects.create(company=self.company, date=date(2026, 9, 14), close_price=Decimal('2.00'),
+                                  volume=1000)
+        out = IndexesToolsServer().execute_tool('indexes_company_benchmark', {'company': 'STRP'})
+        self.assertTrue(out['in_index'], out)
+        self.assertEqual(out['as_of'], '2026-10-16')
+        month = next(w for w in out['windows'] if w['label'] == '1m')
+        self.assertEqual(set(month), {'label', 'from', 'company_pct', 'index_pct'})
+        self.assertEqual(month['from'], '2026-09-14')
+        self.assertAlmostEqual(month['company_pct'], -45.0, places=2)
+        self.assertAlmostEqual(month['index_pct'], -16.0, places=2)
+
     def test_new_wears_off(self):
         from datetime import timedelta
         from core.index_briefing import NEW_FOR_DAYS, is_new

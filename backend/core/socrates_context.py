@@ -206,10 +206,21 @@ def company_card(company, user=None) -> str:
              f"/companies/{company.id}-{company.slug})"]
     latest = MarketData.objects.filter(company=company).order_by('-date').first()
     if latest:
-        cap = latest.market_cap_usd if latest.market_cap_usd is not None else company.market_cap_usd
+        # Price x shares in the listing's currency, as the dossier and the
+        # profile give it, with the stored US-dollar figure named as such.
+        # Until 2026-11-27 the US-dollar figure was printed here under the
+        # listing's currency ("market cap CAD 448.5M" for C$639.0M).
+        cap_usd = latest.market_cap_usd if latest.market_cap_usd is not None else company.market_cap_usd
+        cap = latest.close_price * company.shares_outstanding if company.shares_outstanding else None
+        usd = f"USD {float(cap_usd) / 1e6:,.1f}M" if cap_usd else ''
+        if cap:
+            cap_text = (f", market cap {latest.currency} {float(cap) / 1e6:,.1f}M"
+                        + (f" ({usd})" if usd and latest.currency != 'USD' else ''))
+        else:
+            cap_text = f", market cap {usd}" if usd else ''
         lines.append(f"  price {latest.currency} {float(latest.close_price):.2f} on {latest.date.isoformat()}"
                      + (f", day {float(latest.change_percent):+.1f}%" if latest.change_percent is not None else '')
-                     + (f", market cap {latest.currency} {float(cap) / 1e6:,.1f}M" if cap else ''))
+                     + cap_text)
     flagship = Project.objects.filter(company=company, is_active=True).order_by('-is_flagship', 'name').first()
     if flagship:
         lines.append(f"  flagship: {flagship.name} ({flagship.get_project_stage_display()}, "

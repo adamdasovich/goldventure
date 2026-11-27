@@ -9,10 +9,28 @@ from .base import BaseMCPServer
 from django.db.models import Sum, Avg, Max, Min, Q, F, Count
 from django.db.models.functions import TruncDate
 from core.models import Company, Financing, MarketData, StockPrice
+from core.trading_calendar import today_et
 from datetime import datetime, timedelta
 from decimal import Decimal
 
 logger = logging.getLogger(__name__)
+
+# financial_list_financings: rows a call returns. The chat client's result
+# filter keeps a list to 30 rows unless the call itself asked for more
+# (client_optimized._declared_limit reads `limit`), so the default is the
+# 30 it would keep and a longer list is asked for by name.
+LIST_FINANCINGS_DEFAULT = 30
+LIST_FINANCINGS_MAX = 100
+
+
+def _day(value, name: str):
+    """A YYYY-MM-DD argument as a date, None when absent."""
+    if not value:
+        return None
+    try:
+        return datetime.strptime(str(value)[:10], '%Y-%m-%d').date()
+    except ValueError:
+        raise ValueError(f'{name} must be YYYY-MM-DD')
 
 
 def financing_structures(financing) -> List[Dict[str, Any]]:
@@ -72,8 +90,15 @@ class FinancialDataServer(BaseMCPServer):
         self.register_tool(
             name="financial_list_financings",
             description=(
-                "List capital raises and financings. Can filter by company, "
-                "financing type, or date range. Shows amount raised, price per share, and date."
+                "Capital raises on file, newest first. Filter by company, type, minimum amount, "
+                "open or closed (status), and by when a round was announced or closed "
+                "(announced_since / closed_since, YYYY-MM-DD). Use for 'placements announced in the "
+                "past 7 days' (announced_since), 'which financings are open right now' (status open, "
+                "limit 100), 'what closed last month' (closed_since and closed_until). Each row has the amount, "
+                "status, dates and every security class with its own price and warrant terms; "
+                "closing_date on a round that is not closed is its expected closing date. "
+                "total_count is every match: when it is more than `returned`, narrow the filters "
+                "or raise limit."
             ),
             input_schema={
                 "type": "object",
@@ -84,16 +109,47 @@ class FinancialDataServer(BaseMCPServer):
                     },
                     "financing_type": {
                         "type": "string",
-                        "description": "Filter by type: private_placement, public_offering, debt, royalty, other"
+                        "enum": [code for code, _ in Financing.FINANCING_TYPES],
+                        "description": "How the round is sold. Flow-through is a class of a round (its structures), not a type."
                     },
                     "min_amount": {
                         "type": "number",
                         "description": "Minimum amount raised (in millions)"
                     },
+                    "status": {
+                        "type": "string",
+                        "enum": ["open", "closed", "all"],
+                        "description": "open = not closed and not cancelled, as /open-financings lists them; closed = closed. Default all"
+                    },
+                    "announced_since": {
+                        "type": "string",
+                        "description": "Announced on or after this day, YYYY-MM-DD"
+                    },
+                    "announced_until": {
+                        "type": "string",
+                        "description": "Announced on or before this day, YYYY-MM-DD"
+                    },
+                    "closed_since": {
+                        "type": "string",
+                        "description": "Closed on or after this day, YYYY-MM-DD (closed rounds only)"
+                    },
+                    "closed_until": {
+                        "type": "string",
+                        "description": "Closed on or before this day, YYYY-MM-DD (closed rounds only)"
+                    },
                     "recent_only": {
                         "type": "boolean",
-                        "description": "Only show financings from last 12 months",
+                        "description": "Only rounds announced or closed in the last 12 months",
                         "default": False
+                    },
+                    "sort": {
+                        "type": "string",
+                        "enum": ["announced", "closed", "amount"],
+                        "description": "Newest announced first (default), latest closing first (the default when asking for closed rounds), or largest first"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": f"Rows (default {LIST_FINANCINGS_DEFAULT}, max {LIST_FINANCINGS_MAX})"
                     }
                 },
                 "required": []
@@ -284,35 +340,109 @@ class FinancialDataServer(BaseMCPServer):
             return {"error": "Failed to retrieve financial data. Please try again."}
 
     def _list_financings(self, company_name: str = None, financing_type: str = None,
-                        min_amount: float = None, recent_only: bool = False) -> Dict:
-        """List financings with optional filters"""
+                        min_amount: float = None, recent_only: bool = False,
+                        status: str = None, announced_since: str = None, announced_until: str = None,
+                        closed_since: str = None, closed_until: str = None,
+                        sort: str = None, limit: int = None) -> Dict:
+        """Rounds on file by company, type, size, open or closed, and the
+        days they were announced or closed; newest first.
+
+        Until 2026-11-27 the one date argument was `recent_only`, a closing
+        date in the last year, which dropped every open round with no
+        expected closing date; rows came in closing-date order and the chat
+        client's result filter cut 50 of them to about 30. Asked for the
+        placements announced in the past 7 days, Socrates was handed 31 of
+        542 rounds and listed 6 of the 13 on file; asked what was open, it
+        answered from the last Weekly Snapshot."""
         try:
+            today = today_et()
+            try:
+                days = {name: _day(value, name) for name, value in (
+                    ('announced_since', announced_since), ('announced_until', announced_until),
+                    ('closed_since', closed_since), ('closed_until', closed_until))}
+                limit = max(1, min(int(limit or LIST_FINANCINGS_DEFAULT), LIST_FINANCINGS_MAX))
+            except (TypeError, ValueError) as exc:
+                return {"error": str(exc)}
+
             queryset = Financing.objects.filter(is_deleted=False)
+            applied: Dict[str, Any] = {}
 
             # Apply filters
             if company_name:
                 queryset = queryset.filter(
                     Company.identity_q(company_name, 'company__')
                 )
+                applied['company_name'] = company_name
 
             if financing_type:
                 queryset = queryset.filter(financing_type=financing_type)
+                applied['financing_type'] = financing_type
 
             if min_amount:
                 queryset = queryset.filter(amount_raised_usd__gte=min_amount * 1_000_000)
+                applied['min_amount_millions'] = min_amount
+
+            # Open as /open-financings lists it, less a cancelled round. A
+            # row's own status word (announced, closing, cancelled) is taken
+            # too: the rows carry it under the same name.
+            status = (status or 'all').strip().lower()
+            if status == 'open':
+                queryset = queryset.filter(is_closed=False).exclude(status='cancelled')
+            elif status == 'closed':
+                queryset = queryset.filter(is_closed=True)
+            elif status in ('announced', 'closing', 'cancelled'):
+                queryset = queryset.filter(status=status, is_closed=False)
+            elif status != 'all':
+                return {"error": f"status must be open, closed or all, not '{status}'"}
+            if status != 'all':
+                applied['status'] = status
+
+            if days['announced_since']:
+                queryset = queryset.filter(announced_date__gte=days['announced_since'])
+            if days['announced_until']:
+                queryset = queryset.filter(announced_date__lte=days['announced_until'])
+            # closing_date on an open round is the day it expects to close,
+            # so a window on closings reads closed rounds only.
+            closed_window = bool(days['closed_since'] or days['closed_until'])
+            if closed_window:
+                queryset = queryset.filter(is_closed=True)
+                if days['closed_since']:
+                    queryset = queryset.filter(closing_date__gte=days['closed_since'])
+                if days['closed_until']:
+                    queryset = queryset.filter(closing_date__lte=days['closed_until'])
+            applied.update({name: day.isoformat() for name, day in days.items() if day})
 
             if recent_only:
-                one_year_ago = datetime.now().date() - timedelta(days=365)
-                queryset = queryset.filter(closing_date__gte=one_year_ago)
+                one_year_ago = today - timedelta(days=365)
+                queryset = queryset.filter(Q(announced_date__gte=one_year_ago) | Q(closing_date__gte=one_year_ago))
+                applied['recent_only'] = True
 
-            financings = queryset.select_related('company').prefetch_related('structures').order_by('-closing_date')
+            orders = {
+                'announced': ('-announced_date', '-id'),
+                'closed': (F('closing_date').desc(nulls_last=True), '-announced_date', '-id'),
+                'amount': ('-amount_raised_usd', '-id'),
+            }
+            sort = (sort or ('closed' if closed_window or status == 'closed' else 'announced')).strip().lower()
+            if sort not in orders:
+                return {"error": f"sort must be announced, closed or amount, not '{sort}'"}
+
+            financings = (queryset.select_related('company').prefetch_related('structures')
+                          .order_by(*orders[sort]))
+            total = financings.count()
 
             result = {
-                "total_count": financings.count(),
+                "total_count": total,
+                "returned": min(total, limit),
+                "filters": applied,
+                "sort": sort,
+                "as_of": today.isoformat(),
                 "financings": []
             }
+            if total > limit:
+                result["note"] = (f"{total - limit} more rounds match and are not listed: narrow the dates "
+                                  f"or filters, or raise limit (max {LIST_FINANCINGS_MAX}).")
 
-            for f in financings[:50]:  # Limit to 50 results
+            for f in financings[:limit]:
                 result["financings"].append({
                     "company": f.company.name,
                     "company_id": f.company_id,
@@ -320,10 +450,9 @@ class FinancialDataServer(BaseMCPServer):
                     "type": f.financing_type,
                     "amount_raised": float(f.amount_raised_usd),
                     "price_per_share": float(f.price_per_share) if f.price_per_share else None,
-                    # closing_date is NULL for every announced-but-unclosed
-                    # round — and NULLs sort FIRST on the DESC ordering above,
-                    # so the unguarded isoformat() crashed the whole tool
-                    # whenever any open round existed
+                    # NULL for an announced round with no expected closing
+                    # date (an unguarded isoformat() once crashed the whole
+                    # tool); on any round not closed it is the expected date.
                     "closing_date": f.closing_date.isoformat() if f.closing_date else None,
                     "announced_date": f.announced_date.isoformat() if f.announced_date else None,
                     "status": f.status,
@@ -337,12 +466,13 @@ class FinancialDataServer(BaseMCPServer):
                     "press_release_url": f.press_release_url or None,
                 })
 
-            # Add summary
-            if financings.exists():
+            # Add summary: every match, not only the rows listed
+            if total:
                 total_raised = financings.aggregate(total=Sum('amount_raised_usd'))['total']
                 avg_raise = financings.aggregate(avg=Avg('amount_raised_usd'))['avg']
 
                 result["summary"] = {
+                    "rounds": total,
                     "total_raised": float(total_raised or 0),
                     "average_raise": float(avg_raise or 0),
                     # Amounts are stored in the financing's NATIVE currency,

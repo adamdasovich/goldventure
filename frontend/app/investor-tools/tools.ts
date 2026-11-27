@@ -93,7 +93,7 @@ export const TOOLS: Tool[] = [
       company:
         "Has {company}'s mineral resource grown from one technical report to the next, or been restated?",
       sector:
-        "Which juniors have added the most ounces in their recent technical reports?",
+        "Which juniors published a new resource estimate in the last 30 days?",
     },
   },
   {
@@ -159,7 +159,7 @@ export const TOOLS: Tool[] = [
     group: "capital",
     socratesPrompt: {
       company:
-        "Did {company}'s insiders buy into its recent financings, and how much did they put in?",
+        "How much have {company}'s insiders put into its placements in the last 12 months?",
       sector:
         "Which recent placements did insiders put the most of their own money into?",
     },
@@ -176,7 +176,8 @@ export const TOOLS: Tool[] = [
     group: "capital",
     socratesPrompt: {
       company: "Why has {company}'s share count grown, and on what terms?",
-      sector: "Which juniors have diluted the most this year, and why?",
+      sector:
+        "How much of Standard Uranium's share count came from its financings?",
     },
   },
   {
@@ -239,8 +240,7 @@ export const TOOLS: Tool[] = [
     available: true,
     group: "screen",
     socratesPrompt: {
-      company:
-        "How does the grade of {company}'s deposit compare with other juniors of its size?",
+      company: "What grade does {company}'s resource carry, by category?",
       sector:
         "Which gold juniors report the highest grades in their resource estimates?",
     },
@@ -257,7 +257,7 @@ export const TOOLS: Tool[] = [
     group: "value",
     socratesPrompt: {
       company:
-        "How does {company} compare with its peers on market cap per ounce and P/NAV?",
+        "How does {company} compare with its peers on market cap per ounce?",
       sector:
         "Which gold juniors trade at the lowest market cap per ounce against their peers?",
     },
