@@ -1649,3 +1649,66 @@ class NewsCrawlCheckAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+
+from .models import HeldNewsItem  # noqa: E402
+
+
+@admin.register(HeldNewsItem)
+class HeldNewsItemAdmin(admin.ModelAdmin):
+    """What a company's own website listed that the crawl did not store
+    (core/news_guard.py). The rows are written by the crawl; a person rules
+    on them here. Allow stores the item as a release at once and lets every
+    later crawl pass it; Dismiss settles it as not a release. Neither
+    deletes anything."""
+    list_display = ["company", "short_title", "reason", "status", "release_date",
+                    "first_seen", "times_seen", "open_link"]
+    list_filter = ["status", "reason"]
+    search_fields = ["company__name", "title", "url"]
+    list_select_related = ["company"]
+    readonly_fields = ["company", "url", "title", "release_date", "reason", "first_seen",
+                       "last_seen", "times_seen", "reviewed_by", "reviewed_at"]
+    actions = ["allow", "dismiss", "hold_again"]
+    date_hierarchy = "first_seen"
+
+    def has_add_permission(self, request):
+        return False
+
+    @admin.display(description="Headline")
+    def short_title(self, obj):
+        return obj.title[:90]
+
+    @admin.display(description="Page")
+    def open_link(self, obj):
+        return format_html('<a href="{}" target="_blank" rel="noopener noreferrer">open</a>', obj.url)
+
+    def _rule(self, request, queryset, status, said):
+        from django.utils import timezone
+        n = queryset.update(status=status, reviewed_by=request.user, reviewed_at=timezone.now())
+        self.message_user(request, f"{n} item(s) {said}.")
+
+    @admin.action(description="Allow: a real release, store it now")
+    def allow(self, request, queryset):
+        from django.contrib import messages
+        from django.utils import timezone
+
+        from core.news_guard import store_allowed
+        # The ids first: the changelist's own filter (status = held) is part
+        # of `queryset`, which is empty once the rows are allowed.
+        ids = list(queryset.values_list("pk", flat=True))
+        HeldNewsItem.objects.filter(pk__in=ids).update(
+            status="allowed", reviewed_by=request.user, reviewed_at=timezone.now())
+        done = store_allowed(HeldNewsItem.objects.filter(pk__in=ids).select_related("company"))
+        self.message_user(
+            request, f"{len(ids)} item(s) allowed: {done['created']} stored as releases now, "
+                     f"{done['on_file']} already on file.")
+        for error in done["errors"][:5]:
+            self.message_user(request, error, level=messages.WARNING)
+
+    @admin.action(description="Dismiss: not a release")
+    def dismiss(self, request, queryset):
+        self._rule(request, queryset, "dismissed", "dismissed")
+
+    @admin.action(description="Hold again")
+    def hold_again(self, request, queryset):
+        self._rule(request, queryset, "held", "put back to held")

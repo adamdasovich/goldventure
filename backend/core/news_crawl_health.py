@@ -146,6 +146,10 @@ def check_company(company, save: bool = True) -> dict:
     today = timezone.localtime().date()
     try:
         items, read_from = crawl(company)
+        # What the store would hold back (core/news_guard.py) is not a
+        # release missing from the file. Judged only, nothing is written.
+        from core.news_guard import screen
+        items, _held = screen(company, items)
         result = judge(items, rows, today)
         note = '; '.join(f"{m['date']} {m['title']}" for m in result['missing_items'])
     except asyncio.TimeoutError:

@@ -701,6 +701,12 @@ def scrape_company_news_task(self, company_id):
         flagged_ids |= set(NewsReportFlag.objects.filter(news_release__company=company)
                            .values_list('news_release_id', flat=True))
 
+        # A compromised website's posts are not the company's releases
+        # (core/news_guard.py): what is out of character for this company
+        # is held for a person to see, not stored.
+        from core.news_guard import guard as guard_news
+        news_releases = guard_news(company, news_releases)
+
         for news in news_releases:
             title = news.get('title', '').strip()
             url = news.get('url', '').strip()
@@ -1498,6 +1504,12 @@ def scrape_single_company_news_task(self, company_id: int):
                           .values_list('news_release_id', flat=True))
         flagged_ids |= set(NewsReportFlag.objects.filter(news_release__company=company)
                            .values_list('news_release_id', flat=True))
+
+        # A compromised website's posts are not the company's releases
+        # (core/news_guard.py): what is out of character for this company
+        # is held for a person to see, not stored.
+        from core.news_guard import guard as guard_news
+        news_releases = guard_news(company, news_releases)
 
         for news in news_releases:
             title = news.get('title', '').strip()

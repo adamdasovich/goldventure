@@ -398,6 +398,55 @@ without a date, so never stored: a crawler fix), `blind` (nothing read: set
 (`NEWS_CRAWL_HEALTH_AUTOSCRAPE=0` in `.env` keeps it to reporting); every
 change to a problem verdict is mailed to ADMIN_EMAIL once.
 
+**News guard (2026-11-27, `core/news_guard.py`, migration 0145).** BULGOLD's
+website was compromised and published gambling and filler posts on its own
+domain, ordinary WordPress posts at the site's root, which the post feed the
+crawler reads lists (all fifteen of its newest that day). Twelve were stored
+as BULGOLD releases over five weeks and two reached the public /news page
+dated that day; deleted 2026-11-27 (backups `bulgold_spam_rows-20261127-073023-425133.json`,
+`bulgold_spam_ten-20261127-073652-324569.json`).
+
+- `guard(company, items)` runs before any item of a crawl is stored, in both
+  scrape tasks and `store_news_releases`; the crawl-health check screens
+  with it too (`screen`, writes nothing), or held posts would read as
+  releases missing from the file. Only what the store would take is judged
+  (dated, not a French twin). It never raises: a guard that fails lets the
+  crawl through.
+- Rule 1, out of character: once a company has 10 releases on file from its
+  own website, an item from that website is held when its address is in a
+  part of the site none of them is in (`place`: the first path segment, a
+  dated permalink as one place, a single-segment address as the root) and
+  its headline does not name the company (name, former name, or a ticker of
+  three letters). Not held: a place where the same crawl found a headline
+  that does name it (a history scrape reading a section for the first time:
+  Peloton's PDFs under `/wordpress/`), and an item the store would take for
+  a release already on file.
+- Rule 2, script: a headline mostly in a non-Latin script, any host.
+- Not rules, tried on the 26,448 headlines on file: a gambling vocabulary
+  (101 real headlines: the Casino project, the Blackjack deposit, Surebet,
+  Bethania) and "not English or French" (German versions of real releases).
+- A held item is a `HeldNewsItem` row (Django admin, "Held news items"):
+  **Allow** stores it as a release at once through `store_news_releases`
+  (a daily crawl would never bring back an item older than three months)
+  and lets later crawls pass it; **Dismiss** settles it as not a release.
+  The report recipients get one mail when a company's site first yields
+  held items, again after 14 days at the earliest: it is also the notice
+  that a site may be compromised. Log tag `[NEWS GUARD]`.
+- Replayed day by day over the rows stored since January
+  (`c:/tmp/decisions/news_guard_replay_2026_11_27.py`, read-only, takes the
+  edited module beside the deployed one): 26 held in seven companies, none
+  a release (ATEX's event pages, American Lithium's statements, Bold
+  Ventures' newsletters, Nuvau's blog, three Korean articles about NEO
+  Battery). BULGOLD's crawl that day: 12 posts held of 12, none of its 18
+  dated releases. Rule 1 without the two exceptions held 16 real releases:
+  replay any change to it the same way.
+- Limits: 89 of the 375 companies with ten releases keep every release at
+  the site's root, where a root-level post passes rule 1 and only rule 2
+  protects; a company under ten releases is not judged by rule 1. A stored
+  row is its company's habit: delete spam that got in, or its place stays
+  known. No address or headline blocklist exists.
+- Tests: `core/tests_news_guard.py`.
+
 ---
 
 ## GPU Document Processing

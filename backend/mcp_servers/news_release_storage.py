@@ -83,6 +83,13 @@ def store_news_releases(company_name: str, news_releases: List[Dict], overwrite_
         Project.objects.filter(company=company, is_active=True).values_list('id', 'name')
     )
 
+    # As the scrape tasks do: what is out of character for this company is
+    # held, not stored (core/news_guard.py).
+    from core.news_guard import guard as guard_news
+    passed = guard_news(company, news_releases)
+    stats['skipped'] += len(news_releases) - len(passed)
+    news_releases = passed
+
     for news_item in news_releases:
         try:
             url = news_item['url']

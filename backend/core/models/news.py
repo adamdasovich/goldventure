@@ -1918,3 +1918,45 @@ class NewsCrawlCheck(models.Model):
 
     def __str__(self):
         return f'{self.company.name}: {self.verdict} ({self.checked_at:%Y-%m-%d})'
+
+
+class HeldNewsItem(models.Model):
+    """An item a company's own website listed that the crawl did not store as
+    a release, because it is not like that company's releases
+    (core/news_guard.py). Kept so that nothing is dropped unseen: the list
+    is what a compromised site is publishing, and the place to let in a real
+    release the rule got wrong. One row an address; a later crawl that
+    meets it again only moves `last_seen`."""
+
+    REASONS = [
+        ('out_of_character', "A part of the site none of its releases is in, and the headline does not name it"),
+        ('script', 'Headline not in Latin script'),
+    ]
+    STATUSES = [
+        ('held', 'Held'),
+        ('allowed', 'Allowed: a real release'),
+        ('dismissed', 'Dismissed: not a release'),
+    ]
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='held_news_items')
+    url = models.URLField(max_length=500)
+    title = models.CharField(max_length=500, blank=True, default='')
+    release_date = models.DateField(null=True, blank=True)
+    reason = models.CharField(max_length=20, choices=REASONS)
+    status = models.CharField(max_length=10, choices=STATUSES, default='held', db_index=True)
+    first_seen = models.DateTimeField(auto_now_add=True)
+    last_seen = models.DateTimeField(default=timezone.now)
+    times_seen = models.PositiveIntegerField(default=1)
+    reviewed_by = models.ForeignKey(User, null=True, blank=True,
+                                    on_delete=models.SET_NULL, related_name='+')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'held_news_items'
+        ordering = ['-last_seen']
+        constraints = [models.UniqueConstraint(fields=['company', 'url'], name='held_news_item_company_url')]
+        verbose_name = 'Held news item'
+        verbose_name_plural = 'Held news items'
+
+    def __str__(self):
+        return f'{self.company.name}: {self.title[:60]} ({self.status})'
