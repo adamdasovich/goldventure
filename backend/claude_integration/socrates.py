@@ -735,6 +735,60 @@ def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
                           r.get("url"), None, r.get("company") or "")
             if row:
                 out.append(row)
+        # Their SEDI filings: the insiders tab of each company they file at.
+        # An insider who is on no management table and in no release had no
+        # row at all until 2026-11-27.
+        insider = result.get("insider")
+        for r in ((insider.get("companies") if isinstance(insider, dict) else None) or [])[:4]:
+            if not r.get("url"):
+                continue
+            n = r.get("filings")
+            row = _source("insiders", f"{r.get('company') or 'Company'} insider filings (SEDI)", r.get("url"), None,
+                          " · ".join(x for x in (r.get("ticker"), f"{n} filing{'s' if n != 1 else ''}" if n else "") if x))
+            if row:
+                out.append(row)
+        return out
+
+    # Financings: the release that announced each round. A row the tier gate
+    # cut to company and type carries no address and gets no row.
+    if tool_name == "financial_list_financings" and isinstance(result, dict):
+        for r in _rows(result, "financings"):
+            url = r.get("press_release_url")
+            if not url or not r.get("company"):
+                continue
+            kind = (r.get("type") or "financing").replace("_", " ")
+            row = _source("release", f"{r['company']}: {kind}", url, r.get("announced_date") or r.get("closing_date"),
+                          "the round's release")
+            if row:
+                out.append(row)
+            if len(out) >= 8:
+                break
+        return out
+
+    # Price movers: the companies at the top of each list.
+    if tool_name == "financial_top_movers" and isinstance(result, dict):
+        for key in ("top_gainers", "top_losers"):
+            for r in _rows(result, key)[:4]:
+                pct = r.get("change_percent")
+                row = _source("company", r.get("company"), r.get("url"), None,
+                              " · ".join(x for x in (r.get("ticker"),
+                                                     f"{pct:+.1f}% in {result.get('period')}"
+                                                     if isinstance(pct, (int, float)) and result.get("period") else "")
+                                         if x))
+                if row and row.get("url"):
+                    out.append(row)
+        return out
+
+    # Peer valuation: the companies ranked.
+    if tool_name == "insights_peer_valuation" and isinstance(result, dict):
+        for r in _rows(result, "results")[:8]:
+            per_oz = r.get("market_cap_per_oz")
+            row = _source("company", r.get("company"), r.get("url"), None,
+                          " · ".join(x for x in (r.get("ticker"),
+                                                 f"US${per_oz:,.2f} per ounce" if isinstance(per_oz, (int, float)) else "")
+                                     if x))
+            if row and row.get("url"):
+                out.append(row)
         return out
 
     # News releases: every news tool returns rows with title/date/url.

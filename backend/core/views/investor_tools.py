@@ -1372,7 +1372,7 @@ def dilution_tracker(request):
     today = timezone.now().date()
     financings = list(Financing.objects.filter(
         company=company, is_deleted=False
-    ).order_by('announced_date'))
+    ).prefetch_related('structures').order_by('announced_date'))
 
     # Insider take-up of each round (SEDI placement filings), one query.
     from ..insider_signals import participation_by_financing, participation_json
@@ -1385,7 +1385,10 @@ def dilution_tracker(request):
     active_warrant_tranches = 0
 
     for f in financings:
-        shares = f.shares_issued or 0
+        # Every class of security the round sold (Financing.securities_issued):
+        # the flat column is the first class alone, and the tracker read a
+        # units-plus-flow-through round as its units only until 2026-11-27.
+        shares = f.securities_issued or 0
         cumulative_shares += shares
         total_shares += shares
         total_raised += float(f.amount_raised_usd or 0)
@@ -1402,7 +1405,7 @@ def dilution_tracker(request):
             'financing_type': f.financing_type,
             'status': f.status,
             'amount_raised_usd': float(f.amount_raised_usd or 0),
-            'shares_issued': f.shares_issued,
+            'shares_issued': shares or None,
             'cumulative_shares': cumulative_shares,
             'price_per_share': float(f.price_per_share) if f.price_per_share else None,
             'has_warrants': f.has_warrants,

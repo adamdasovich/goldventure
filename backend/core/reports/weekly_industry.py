@@ -340,6 +340,7 @@ def get_financings_in_window(week_ending: date) -> dict[str, Any]:
         Financing.objects
         .filter(announced_date__gt=start, announced_date__lte=end, is_deleted=False)
         .select_related('company', 'source_news_flag__news_release')
+        .prefetch_related('structures')
         .defer('source_news_flag__news_release__search_vector')
         .order_by('-amount_raised_usd')
     )
@@ -374,6 +375,10 @@ def get_financings_in_window(week_ending: date) -> dict[str, Any]:
         # round was keyed in: GWM's gloss said 09-23 for a 09-22 release.
         flag = f.source_news_flag
         release = getattr(flag, 'news_release', None) if flag else None
+        # Every class of security the round sold (Financing.securities_issued):
+        # the flat column is the first class alone, which understated the
+        # dilution of a units-plus-flow-through round until 2026-11-27.
+        issued = f.securities_issued
         items.append({
             'financing_id': f.id,
             'company_id': f.company_id,
@@ -397,11 +402,11 @@ def get_financings_in_window(week_ending: date) -> dict[str, Any]:
             'price_per_share': pps,
             'current_price': current,
             'discount_pct': round((pps / current - 1) * 100, 1) if pps and current else None,
-            'shares_issued': f.shares_issued,
+            'shares_issued': issued,
             'shares_outstanding': shares_out,
             'dilution_pct': (
-                round(f.shares_issued / shares_out * 100, 1)
-                if f.shares_issued and shares_out else None
+                round(issued / shares_out * 100, 1)
+                if issued and shares_out else None
             ),
             'has_warrants': bool(f.has_warrants),
             'warrant_strike': _d(f.warrant_strike_price),
@@ -920,8 +925,10 @@ def get_open_financings(week_ending: date) -> dict[str, Any]:
 
 def get_warrant_radar(week_ending: date, horizon_days: int = 90) -> dict[str, Any]:
     """Warrant tranches expiring within the horizon, strike against the
-    current price. Proceeds assume one warrant per share issued, fully
-    exercised, so they are a ceiling."""
+    current price. Proceeds assume one warrant per unit issued, fully
+    exercised, so they are a ceiling. The units are every unit class of the
+    round and no share class (Financing.warrant_units): the flat column is
+    the round's first class, whatever it is."""
     items = []
     qs = (
         Financing.objects
@@ -929,12 +936,14 @@ def get_warrant_radar(week_ending: date, horizon_days: int = 90) -> dict[str, An
                 warrant_expiry_date__gte=week_ending,
                 warrant_expiry_date__lte=week_ending + timedelta(days=horizon_days))
         .select_related('company')
+        .prefetch_related('structures')
         .order_by('warrant_expiry_date')
     )
     for f in qs:
         c = f.company
         strike = _d(f.warrant_strike_price)
         current = _market_price_at(c, week_ending)
+        units = f.warrant_units
         items.append({
             'financing_id': f.id,
             'company_id': f.company_id,
@@ -945,8 +954,8 @@ def get_warrant_radar(week_ending: date, horizon_days: int = 90) -> dict[str, An
             'strike': strike,
             'current_price': current,
             'moneyness_pct': round((current / strike - 1) * 100, 1) if current and strike else None,
-            'shares_issued': f.shares_issued,
-            'max_proceeds_usd': round(f.shares_issued * strike) if f.shares_issued and strike else None,
+            'shares_issued': units,
+            'max_proceeds_usd': round(units * strike) if units and strike else None,
             'financing_type': f.financing_type,
             'announced_date': f.announced_date.isoformat(),
         })

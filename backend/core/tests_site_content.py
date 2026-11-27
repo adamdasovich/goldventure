@@ -8,9 +8,11 @@ from decimal import Decimal
 from unittest import mock
 
 import requests
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from core.management.commands import import_guides as ig
 
@@ -188,6 +190,61 @@ class EvidenceRowTests(SimpleTestCase):
              'company': 'X Corp'}]})
         self.assertEqual((events[0]['kind'], events[0]['date']), ('event', '2026-11-20'))
 
+    def test_a_list_of_financings_links_each_rounds_release(self):
+        from claude_integration.socrates import extract_sources
+        rows = extract_sources('financial_list_financings', {}, {'financings': [
+            {'company': 'Flow Corp', 'company_id': 7, 'type': 'private_placement', 'announced_date': '2026-11-04',
+             'closing_date': None, 'press_release_url': 'https://flow.test/news/placement'},
+            {'company': 'No Link Corp', 'company_id': 8, 'type': 'bought_deal', 'announced_date': '2026-11-02',
+             'press_release_url': None},
+            # A row the tier gate cut to company and type carries no address.
+            {'company': 'Locked Corp', 'type': 'private_placement', 'is_closed': False, 'is_locked': True,
+             'announced_date': None, 'press_release_url': None},
+        ]})
+        self.assertEqual([(r['kind'], r['title'], r['url'], r['date']) for r in rows],
+                         [('release', 'Flow Corp: private placement', 'https://flow.test/news/placement', '2026-11-04')])
+
+    def test_a_long_list_of_financings_links_the_first_eight(self):
+        from claude_integration.socrates import extract_sources
+        rows = extract_sources('financial_list_financings', {}, {'financings': [
+            {'company': f'Corp {i}', 'type': 'private_placement', 'announced_date': '2026-11-04',
+             'press_release_url': f'https://x.test/{i}'} for i in range(22)]})
+        self.assertEqual([r['url'] for r in rows], [f'https://x.test/{i}' for i in range(8)])
+
+    def test_price_movers_link_the_top_of_each_list(self):
+        from claude_integration.socrates import extract_sources
+        def mover(i, pct):
+            return {'company': f'Mover {i}', 'company_id': i, 'url': f'/companies/{i}-mover-{i}',
+                    'ticker': f'M{i}.TSXV', 'change_percent': pct}
+        rows = extract_sources('financial_top_movers', {'days': 30}, {
+            'period': '30 days', 'total_companies_analyzed': 300,
+            'top_gainers': [mover(i, 50.0 - i) for i in range(1, 7)],
+            'top_losers': [mover(i, -40.0 + i) for i in range(11, 13)] + [{'company': 'No Page', 'change_percent': -5.0}]})
+        self.assertEqual([r['title'] for r in rows], ['Mover 1', 'Mover 2', 'Mover 3', 'Mover 4', 'Mover 11', 'Mover 12'])
+        self.assertEqual((rows[0]['kind'], rows[0]['url'], rows[0]['subtitle']),
+                         ('company', '/companies/1-mover-1', 'M1.TSXV · +49.0% in 30 days'))
+        self.assertEqual(rows[4]['subtitle'], 'M11.TSXV · -29.0% in 30 days')
+
+    def test_peer_valuation_links_the_companies_it_ranks(self):
+        from claude_integration.socrates import extract_sources
+        rows = extract_sources('insights_peer_valuation', {'commodity': 'gold'}, {'found': True, 'results': [
+            {'company': 'Cheap Gold', 'company_id': 3, 'url': '/companies/3-cheap-gold', 'ticker': 'CHP.TSXV',
+             'market_cap_per_oz': 6.76},
+            {'company': 'No Page Gold', 'ticker': 'NP.TSXV', 'market_cap_per_oz': 10.0}]})
+        self.assertEqual([(r['kind'], r['title'], r['url'], r['subtitle']) for r in rows],
+                         [('company', 'Cheap Gold', '/companies/3-cheap-gold', 'CHP.TSXV · US$6.76 per ounce')])
+
+    def test_a_person_known_only_from_sedi_links_the_insiders_tab(self):
+        from claude_integration.socrates import extract_sources
+        rows = extract_sources('people_search_person', {'name': 'Jared Saunders'}, {
+            'found': True, 'roles': [], 'releases': [], 'releases_total': 0,
+            'insider': {'filings': 13, 'latest': [], 'companies': [
+                {'company_id': 38, 'company': 'New Found Gold Corp', 'ticker': 'NFGC', 'filings': 13,
+                 'url': '/companies/38-new-found-gold-corp?tab=insiders'}]}})
+        self.assertEqual([(r['kind'], r['title'], r['url'], r['subtitle']) for r in rows],
+                         [('insiders', 'New Found Gold Corp insider filings (SEDI)',
+                           '/companies/38-new-found-gold-corp?tab=insiders', 'NFGC · 13 filings')])
+
 
 class SiteToolTests(TestCase):
     @classmethod
@@ -315,7 +372,8 @@ class IndexAndFinancingDetailTests(TestCase):
         c = Company.objects.create(name='Flow Corp', ticker_symbol='FLW', exchange='tsxv', is_active=True,
                                    status='public')
         f = Financing.objects.create(company=c, financing_type='private_placement', status='open',
-                                     announced_date=date(2026, 11, 1), amount_raised_usd=Decimal('2000000'))
+                                     announced_date=date(2026, 11, 1), amount_raised_usd=Decimal('2000000'),
+                                     press_release_url='https://flow.test/news/placement')
         FinancingStructure.objects.create(financing=f, kind='wc_shares', amount=Decimal('1000000'),
                                           price=Decimal('0.10'), securities_count=10_000_000, sort_order=0)
         FinancingStructure.objects.create(financing=f, kind='ft_units', amount=Decimal('1000000'),
@@ -326,8 +384,136 @@ class IndexAndFinancingDetailTests(TestCase):
         self.assertFalse(row['is_closed'])
         self.assertEqual([s['kind'] for s in row['structures']], ['Working Capital Shares', 'Flow-Through Units'])
         self.assertEqual(row['structures'][1]['warrant_expiry'], '2028-11-01')
+        # The round's release, which the Evidence panel links.
+        self.assertEqual(row['press_release_url'], 'https://flow.test/news/placement')
         dossier_row = SocratesToolsServer._financing_row(f)
         self.assertEqual(dossier_row['structures'][1]['price'], 0.12)
+
+    def test_a_round_sold_in_two_classes_counts_both_in_the_dilution_history(self):
+        from core.models import Company, Financing, FinancingStructure
+        from mcp_servers.insights_tools import InsightsToolsServer
+        cache.clear()
+        c = Company.objects.create(name='Two Class Corp', ticker_symbol='TCC', exchange='tsxv', is_active=True,
+                                   status='public', shares_outstanding=100_000_000)
+        f = Financing.objects.create(company=c, financing_type='private_placement', status='closed', is_closed=True,
+                                     announced_date=date(2024, 4, 24), closing_date=date(2024, 6, 20),
+                                     amount_raised_usd=Decimal('4130460'))
+        FinancingStructure.objects.create(financing=f, kind='wc_units', amount=Decimal('2046759.96'),
+                                          price=Decimal('0.12'), securities_count=17_056_333,
+                                          warrants_per_unit=Decimal('1'), warrant_strike_price=Decimal('0.18'),
+                                          warrant_expiry_date=date(2026, 6, 6), sort_order=0)
+        FinancingStructure.objects.create(financing=f, kind='ft_shares', amount=Decimal('2083699.95'),
+                                          price=Decimal('0.15'), securities_count=13_891_333, sort_order=1)
+        f.sync_legacy_columns()
+        # The flat column is the first class alone; the round issued both.
+        self.assertEqual((f.shares_issued, f.securities_issued), (17_056_333, 30_947_666))
+        # A round with no structure keeps its own figure.
+        exercise = Financing.objects.create(company=c, financing_type='warrant_exercise', status='closed',
+                                            is_closed=True, announced_date=date(2025, 1, 10),
+                                            amount_raised_usd=Decimal('500000'), shares_issued=5_000_000)
+        self.assertEqual(exercise.securities_issued, 5_000_000)
+
+        tool = InsightsToolsServer()._dilution_history({'company_name': 'Two Class Corp'})
+        self.assertEqual([r['shares_issued'] for r in tool['financings']], [30_947_666, 5_000_000])
+        self.assertEqual((tool['total_shares_issued_via_financings'], tool['issued_shares_pct_of_current']),
+                         (35_947_666, 35.9))
+
+        # The Dilution Tracker page reads the same table: the same figures.
+        user = get_user_model().objects.create_superuser(username='owner-dil', email='o@example.com',
+                                                         password='a-long-password-1')
+        client = APIClient()
+        client.force_authenticate(user)
+        page = client.get('/api/tools/dilution-tracker/', {'company_id': c.id}).json()
+        self.assertEqual([r['shares_issued'] for r in page['financings']], [30_947_666, 5_000_000])
+        self.assertEqual([r['cumulative_shares'] for r in page['financings']], [30_947_666, 35_947_666])
+        self.assertEqual((page['summary']['total_shares_issued'], page['summary']['issued_shares_pct_of_current']),
+                         (35_947_666, 35.9))
+
+    def _round(self, company, classes, announced, amount, expiry=None, strike='0.15'):
+        """A closed placement sold in `classes`: (kind, count, price) each."""
+        from core.models import Financing, FinancingStructure
+        f = Financing.objects.create(company=company, financing_type='private_placement', status='closed',
+                                     is_closed=True, announced_date=announced, closing_date=announced,
+                                     amount_raised_usd=Decimal(amount))
+        for i, (kind, count, price) in enumerate(classes):
+            units = kind in FinancingStructure.UNIT_KINDS
+            FinancingStructure.objects.create(
+                financing=f, kind=kind, amount=(Decimal(count) * Decimal(price)).quantize(Decimal('0.01')),
+                price=Decimal(price), securities_count=count, sort_order=i,
+                warrants_per_unit=Decimal('1') if units else None,
+                warrant_strike_price=Decimal(strike) if units else None,
+                warrant_expiry_date=expiry if units else None)
+        f.sync_legacy_columns()
+        return f
+
+    def test_the_warrant_radar_counts_every_unit_class_and_no_share_class(self):
+        from core.models import Company
+        cache.clear()
+        expiry = timezone.now().date() + timedelta(days=200)
+        today = timezone.now().date()
+
+        def company(name):
+            return Company.objects.create(name=name, ticker_symbol=name[:3].upper(), exchange='tsxv', is_active=True,
+                                          status='public', shares_outstanding=100_000_000)
+
+        # Units beside flow-through units: both classes carry warrants.
+        both = self._round(company('Both Units Corp'), [('wc_units', 10_000_000, '0.10'), ('ft_units', 5_000_000, '0.12')],
+                           today, '1600000', expiry)
+        # Flow-through shares first, units second: the flat column is the share class.
+        mixed = self._round(company('Shares First Corp'), [('ft_shares', 4_000_000, '0.25'), ('wc_units', 6_000_000, '0.20')],
+                            today, '2200000', expiry)
+        self.assertEqual((both.shares_issued, both.warrant_units), (10_000_000, 15_000_000))
+        self.assertEqual((mixed.shares_issued, mixed.warrant_units), (4_000_000, 6_000_000))
+        # A class whose count contradicts its own amount and price is still a parse error.
+        bad = self._round(company('Bad Count Corp'), [('wc_units', 1_000_000, '0.10')], today, '100000', expiry)
+        bad.structures.update(securities_count=101_000_000)
+        bad.sync_legacy_columns()
+
+        user = get_user_model().objects.create_superuser(username='owner-wr', email='w@example.com',
+                                                         password='a-long-password-1')
+        client = APIClient()
+        client.force_authenticate(user)
+        data = client.get('/api/tools/warrant-radar/', {'coverage': '1'}).json()
+        units = {t['financing_id']: t['units_issued'] for t in data['tranches']}
+        # Neither two-class round is dropped as implausible, and each counts its unit classes.
+        self.assertEqual(units, {both.id: 15_000_000, mixed.id: 6_000_000})
+        self.assertEqual(data['summary']['excluded_implausible'], 1)
+        self.assertEqual(data['summary']['est_warrants'], 21_000_000)
+
+    def test_the_weekly_snapshot_counts_every_class_of_a_round(self):
+        from core.models import Company
+        from core.reports.weekly_industry import get_financings_in_window, get_warrant_radar
+        week_ending = date(2026, 11, 20)
+        c = Company.objects.create(name='Weekly Two Class', ticker_symbol='WTC', exchange='tsxv', is_active=True,
+                                   status='public', shares_outstanding=100_000_000)
+        f = self._round(c, [('wc_units', 10_000_000, '0.10'), ('ft_shares', 5_000_000, '0.12')],
+                        date(2026, 11, 18), '1600000', expiry=date(2026, 12, 30), strike='0.15')
+        row = next(i for i in get_financings_in_window(week_ending)['items'] if i['financing_id'] == f.id)
+        # Dilution is the whole round over the shares outstanding: 15.0%, not the units' 10.0%.
+        self.assertEqual((row['shares_issued'], row['dilution_pct']), (15_000_000, 15.0))
+        radar = next(i for i in get_warrant_radar(week_ending)['items'] if i['financing_id'] == f.id)
+        # Warrants ride on the units only: 10,000,000 at the $0.15 strike.
+        self.assertEqual((radar['shares_issued'], radar['max_proceeds_usd']), (10_000_000, 1_500_000))
+
+    def test_peer_valuation_ranks_active_companies_only_and_gives_each_its_page(self):
+        from core.models import Company, Project, ResourceEstimate
+        from mcp_servers.insights_tools import InsightsToolsServer
+
+        def company(name, active):
+            c = Company.objects.create(name=name, ticker_symbol=name[:3].upper(), exchange='tsxv', is_active=active,
+                                       status='public', market_cap_usd=Decimal('20000000'))
+            p = Project.objects.create(company=c, name=f'{name} Project', project_stage='resource',
+                                       primary_commodity='gold', country='Canada')
+            ResourceEstimate.objects.create(project=p, category='indicated', tonnes=1000, gold_ounces=1_000_000,
+                                            report_date=date(2025, 1, 1), effective_date=date(2025, 1, 1))
+            return c
+
+        live = company('Live Gold', True)
+        company('Gone Gold', False)   # inactive: its cap is whatever it was left with
+        result = InsightsToolsServer()._peer_valuation({'commodity': 'gold'})
+        self.assertEqual([r['company'] for r in result['results']], ['Live Gold'])
+        self.assertEqual((result['results'][0]['company_id'], result['results'][0]['url']),
+                         (live.id, live.profile_path))
 
 
 class SocratesLinkTests(TestCase):

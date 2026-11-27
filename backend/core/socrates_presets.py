@@ -62,8 +62,12 @@ SAMPLE_INDEX_CODE = 'jmi-gold'
 SAMPLE_MDA_SECTION = 'liquidity and capital resources'
 SAMPLE_DAYS = 7
 TECHNICAL_REPORT_TYPES = ('ni43101', 'pea', 'technical_report')
-# Source kinds that say what was consulted or offer a button, not what was found.
-NOT_A_SOURCE = {'checked', 'tool', 'action'}
+# Not sources: 'checked' says what was consulted and 'action' is a button. A
+# link to an investor tool's page (kind 'tool') is one since 2026-11-27, the
+# owner's rule: for a figure the platform computes from its own tables (capital
+# raised by commodity, price reaction by kind of news) that page is where the
+# figure can be checked. Five answers of the first run failed on it alone.
+NOT_A_SOURCE = {'checked', 'action'}
 PLACEHOLDER_RE = re.compile(r'\{([a-z_]+)\}')
 # frontend/lib/insiderIndexing.ts ENTITY: a filer that is not a person.
 _ENTITY_RE = re.compile(

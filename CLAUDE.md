@@ -1676,6 +1676,22 @@ socratesPresets.test.mjs` fails when a chip is added or reworded and
       `cut_off`, `no_sources`, `error`. `nothing_found` is the quality
       report's phrase match and catches a good answer that mentions one
       thing it lacked: read an answer before rewording its chip.
+    - A source is a release, a report, a company, index or SEDI page, a
+      guide, a web page, or (the owner's rule, 2026-11-27) a link to an
+      investor tool's page opened on the answer's company or filters: for a
+      figure the platform computes from its own tables that page is where it
+      can be checked. Not sources: the `checked` trail and the Watch button
+      (`NOT_A_SOURCE`). Five answers of the first run failed on a tool-page
+      link alone.
+    - The first run (2026-11-27, 116 questions, US$9.90): 53 passed. Read in
+      full, the 63 others were 19 chips whose words had to change (no
+      company named, or a ranking no tool has), 9 right and quick with no
+      source counted, 35 right and over 30 seconds. One pass was not an
+      answer. Seconds follow the tokens the model writes (correlation 0.97,
+      about 87 a second), so the wait is the model's thinking, not the
+      tools. A sample company must have what the chip is about: New Found
+      Gold has no MD&A processed and is in no index, so two chips were
+      asked about a company whose profile never shows them.
     - Billable: about 115 questions were estimated at US$9 to US$25 and 40
       to 60 minutes. A dry run by default (`--list` prints every
       question); `--ask` asks; `--new` only questions with no result on
@@ -1720,6 +1736,15 @@ check_socrates_presets --ask`. A new chip: `npm run presets`, then
     X-Ray, Financing Flow, `/insiders` read them from the URL), every link
     tagged `via=socrates` (recorded on `tool_view`), and a kind `action`
     Watch button under a dossier (`action_rows()`).
+  - Evidence rows added 2026-11-27 (`_extract` in `claude_integration/socrates.py`),
+    for four tools whose tables came with nothing to open: a list of
+    financings links the release of each round (`press_release_url` on
+    `financial_list_financings` rows, eight at most; a row the tier gate cut
+    carries none), peer valuation links each company ranked, price movers
+    link the top four of each list, and a person known only from SEDI links
+    the insiders tab of each company they file at. Peer valuation also ranks
+    active companies only since that day: Dolly Varden Silver, inactive, on a
+    stored 16,000,000 shares, was shown as the fifth-cheapest gold junior.
   - "Ask this every Saturday": `SocratesDialogue.recurring_weekly`, at most 3
     per user.
     - `tasks_socrates.run_recurring_socrates_questions_task` runs Saturdays at
@@ -2191,6 +2216,29 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
 - Test performance impact before deploying scheduled task changes
 - Never use sed hacks on server files — use proper tools
 - For optional string fields: use `blank=True, default=''` (NOT `null=True`)
+- What a financing issued is `Financing.securities_issued` (every class of
+  security the round sold) and the units that carry its warrants are
+  `Financing.warrant_units` (unit classes only), never the flat
+  `shares_issued`: that column mirrors the round's FIRST structure, whatever
+  it is. Until 2026-11-27 the dilution tool, the Dilution Tracker, the
+  Warrant Radar and the Weekly Snapshot all read it. 54 of the 542 live rounds
+  are sold in two or more classes and every one was counted short (Aston
+  Bay's dilution read 19.1% for 24.6%); the Warrant Radar's sanity check
+  divided the whole amount by the first class's price, read each two-class
+  round as a parse error and left 28 of the 274 live warrant rounds off the
+  page; where shares came first the count was a class with no warrants
+  (Japan Gold: 8,908,915 for 78,775,000 units). Prefetch `structures` when
+  reading either for many rounds. Not changed: the radar still assumes half
+  a warrant per unit though `warrants_per_unit` is stored, and a round with
+  two unit classes at different strikes is priced at the first's
+- Seven financing rows (ids 2 to 8: Aston Bay 3, 1911 Gold 4) were created
+  on 2025-11-16 with no release behind them and were quoted by Socrates as
+  those companies' history until 2026-11-27, when they were marked deleted
+  (backup `data_backups/seed_financings-20261127-140839-775333.json`) and
+  Aston Bay's two real rounds were recorded from its releases through
+  `financing_lifecycle.close(None, ...)` (#642, October 2023; #643, April to
+  June 2024). A financing with no `press_release_url` and no source flag is
+  worth a look before it is quoted
 - Code that runs in a gunicorn or Celery worker gets its Chroma client from
   `core.chroma_client.chroma_client()`, never `chromadb.HttpClient(...)`:
   chromadb 1.3.7 keeps every client it builds (a uuid identity, ~3 systems

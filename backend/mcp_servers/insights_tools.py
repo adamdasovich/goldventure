@@ -1207,7 +1207,7 @@ class InsightsToolsServer(BaseMCPServer):
         financings = list(
             Financing.objects.filter(
                 company=company, is_deleted=False
-            ).order_by("announced_date")
+            ).prefetch_related("structures").order_by("announced_date")
         )
         if not financings:
             return {
@@ -1223,7 +1223,10 @@ class InsightsToolsServer(BaseMCPServer):
         active_warrant_tranches = 0
 
         for f in financings:
-            total_shares += f.shares_issued or 0
+            # Every class of security the round sold, not its first alone
+            # (Financing.securities_issued).
+            issued = f.securities_issued
+            total_shares += issued or 0
             total_raised += float(f.amount_raised_usd or 0)
             warrant_active = bool(
                 f.has_warrants
@@ -1238,7 +1241,7 @@ class InsightsToolsServer(BaseMCPServer):
                 "status": f.get_status_display(),
                 "amount_raised": _f(f.amount_raised_usd),
                 "currency": "native (usually CAD)",
-                "shares_issued": f.shares_issued,
+                "shares_issued": issued,
                 "price_per_share": _f(f.price_per_share),
                 "has_warrants": f.has_warrants,
                 "warrant_strike_price": _f(f.warrant_strike_price),
@@ -1380,8 +1383,12 @@ class InsightsToolsServer(BaseMCPServer):
                 "project__company_id", flat=True
             ).distinct()
         )
+        # Active companies only: an inactive row keeps whatever cap and share
+        # count it was left with (Dolly Varden Silver, inactive, ranked
+        # fifth-cheapest gold junior on a stored 16,000,000 shares until
+        # 2026-11-27).
         companies = Company.objects.filter(
-            is_deleted=False, market_cap_usd__gt=0, id__in=companies_with_resources
+            is_deleted=False, is_active=True, market_cap_usd__gt=0, id__in=companies_with_resources
         )
 
         if commodity or country:
@@ -1427,6 +1434,8 @@ class InsightsToolsServer(BaseMCPServer):
             mcap = float(company.market_cap_usd)
             results.append({
                 "company": company.name,
+                "company_id": company.id,
+                "url": company.profile_path,
                 "ticker": self._ticker_display(company),
                 "market_cap_usd": round(mcap, 0),
                 "total_resource_gold_oz": round(total_oz, 0),

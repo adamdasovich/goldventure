@@ -331,6 +331,10 @@ class FinancialDataServer(BaseMCPServer):
                     # tier gate (tool_gates._financings) previews open rounds only.
                     "is_closed": bool(f.is_closed),
                     "structures": financing_structures(f),
+                    # The release that announced the round: the Evidence
+                    # panel's link for it (socrates._extract). Until
+                    # 2026-11-27 a list of rounds came with nothing to open.
+                    "press_release_url": f.press_release_url or None,
                 })
 
             # Add summary
@@ -478,7 +482,7 @@ class FinancialDataServer(BaseMCPServer):
             companies = list(Company.objects.filter(
                 is_active=True,
                 ticker_symbol__isnull=False
-            ).exclude(ticker_symbol='').only('id', 'name', 'ticker_symbol', 'exchange'))
+            ).exclude(ticker_symbol='').only('id', 'name', 'slug', 'ticker_symbol', 'exchange'))
             ids = [c.id for c in companies]
 
             # Four queries instead of four per company (~1,600 on a request
@@ -522,6 +526,10 @@ class FinancialDataServer(BaseMCPServer):
 
                 movers.append({
                     "company": company.name,
+                    # The company's page: what the Evidence panel links for
+                    # a mover (nothing to open under the table until 2026-11-27).
+                    "company_id": company.id,
+                    "url": company.profile_path,
                     "ticker": ticker_display,
                     "current_price": latest_price,
                     "previous_price": earlier_price,

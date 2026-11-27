@@ -47,16 +47,29 @@ UNITS_TOLERANCE_LOW = 0.8
 UNITS_TOLERANCE_HIGH = 1.25
 
 
-def _units_look_sane(fin):
-    """False when units issued contradicts amount raised / price per unit."""
-    price = float(fin.price_per_share or 0)
-    amount = float(fin.amount_raised_usd or 0)
-    units = int(fin.shares_issued or 0)
-    if price <= 0 or amount <= 0 or units <= 0:
-        # Nothing to check against — let it through rather than drop real data.
+def _count_fits(count, amount, price):
+    """Whether `count` is about amount / price. True when any of the three is
+    missing: nothing to check against, so let it through rather than drop
+    real data."""
+    count, amount, price = int(count or 0), float(amount or 0), float(price or 0)
+    if price <= 0 or amount <= 0 or count <= 0:
         return True
-    implied = amount / price
-    return UNITS_TOLERANCE_LOW <= units / implied <= UNITS_TOLERANCE_HIGH
+    return UNITS_TOLERANCE_LOW <= count / (amount / price) <= UNITS_TOLERANCE_HIGH
+
+
+def _units_look_sane(fin):
+    """False when units issued contradicts amount raised / price per unit.
+
+    A round sold in two classes (units beside flow-through shares, say) has
+    two prices and two counts, so each class is checked against its own
+    amount. Until 2026-11-27 the round's whole amount was divided by its
+    first class's price and compared with that class's count alone, which
+    read every two-class round as a parse error and left it off the radar.
+    A round with no structure rows is checked on its flat columns."""
+    structures = list(fin.structures.all())
+    if structures:
+        return all(_count_fits(s.securities_count, s.amount, s.price) for s in structures)
+    return _count_fits(fin.shares_issued, fin.amount_raised_usd, fin.price_per_share)
 
 
 def _latest_prices(company_ids):
@@ -82,7 +95,9 @@ def _build_tranches(financings, coverage, today):
 
     for fin in financings:
         strike = float(fin.warrant_strike_price)
-        units = int(fin.shares_issued or 0)
+        # The units that carry warrants, every unit class of the round and no
+        # share class (Financing.warrant_units), not the first class alone.
+        units = int(fin.warrant_units or 0)
         warrants = int(units * coverage)
 
         price_row = prices.get(fin.company_id)
@@ -243,7 +258,7 @@ def warrant_radar(request):
         shares_issued__isnull=False,
         is_deleted=False,
         company__is_active=True,
-    ).select_related('company')
+    ).select_related('company').prefetch_related('structures')
 
     if company_id.isdigit():
         queryset = queryset.filter(company_id=int(company_id))

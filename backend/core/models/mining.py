@@ -478,6 +478,33 @@ class Financing(models.Model):
         """The structure the legacy per-share columns mirror: first by sort_order."""
         return self.structures.order_by('sort_order', 'id').first()
 
+    @property
+    def securities_issued(self):
+        """The shares or units the round issued, every class counted: the sum
+        of its structures' counts. `shares_issued` mirrors the first structure
+        only (sync_legacy_columns), so a round sold as units and flow-through
+        shares side by side counted as the units alone: Aston Bay's 2024 round
+        read as 17,056,333 where it issued 30,947,666 (2026-11-27). A round
+        with no structure (debt, a warrant exercise) keeps the flat column.
+        Prefetch `structures` when reading it for many rounds."""
+        counts = [s.securities_count for s in self.structures.all() if s.securities_count]
+        return sum(counts) if counts else self.shares_issued
+
+    @property
+    def warrant_units(self):
+        """The units of the round that carry warrants, every unit class
+        counted. Shares sold beside them (flow-through or hard-dollar) carry
+        none and are left out. `shares_issued` is the first class whatever it
+        is: for units plus flow-through units it missed the second class, and
+        where shares came first it counted a class with no warrants at all.
+        A round with no structure keeps the flat column when it is marked as
+        having warrants. Prefetch `structures` when reading it for many rounds."""
+        structures = list(self.structures.all())
+        if not structures:
+            return self.shares_issued if self.has_warrants else None
+        counts = [s.securities_count for s in structures if s.is_units and s.securities_count]
+        return sum(counts) if counts else None
+
     def sync_legacy_columns(self, save=True):
         """Copy the primary structure's terms into the flat columns.
 

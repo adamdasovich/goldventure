@@ -369,6 +369,18 @@ class AskOneTests(TestCase):
         self.assertEqual((r['tools'], r['rounds'], r['web_searches']), (['screen_companies'], 3, 0))
         self.assertEqual(r['answer'], 'Three juniors report over 10 g/t.')
 
+    def test_a_link_to_the_investor_tools_page_is_a_source_and_a_button_is_not(self):
+        tool_page = [{'kind': 'checked', 'title': 'Checked financings: read'},
+                     {'kind': 'tool', 'title': 'Financing Flow', 'url': '/investor-tools/financing-flow?months=6'}]
+        with mock.patch('core.views.ai_chat.answer_question', self.answer(sources=tool_page)):
+            r = sp.ask_one(self.user, self.ask)
+        self.assertEqual((r['verdict'], r['sources'], r['source_kinds']), ('pass', 1, {'tool': 1}))
+        button = [{'kind': 'checked', 'title': 'Checked company file: read'},
+                  {'kind': 'action', 'title': 'Acme', 'action': 'watch', 'company_id': 3}]
+        with mock.patch('core.views.ai_chat.answer_question', self.answer(sources=button)):
+            r = sp.ask_one(self.user, self.ask)
+        self.assertEqual((r['verdict'], r['reasons'], r['sources']), ('fail', ['no_sources'], 0))
+
     def test_a_reader_without_the_web_is_asked_without_it(self):
         with mock.patch('core.views.ai_chat.answer_question', self.answer()):
             sp.ask_one(self.user, self.ask, web_tools=False)
