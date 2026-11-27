@@ -1595,6 +1595,66 @@ in `claude_integration/client_optimized.py` streams it.
       `tests/mobile/chip-ask.spec.ts` (home chip, a full-page chip and the
       dock's card at every width, the button measured against the list
       that shows).
+  - Preset check (2026-11-27, item 9 of the engagement plan;
+    `core/socrates_presets.py`, `manage.py check_socrates_presets`). A chip
+    is a promise that its question gets a good answer quickly, and most had
+    never been asked: one on the NI 43-101 guide took 90 s and a web
+    search, one written for /companies 103 s, 19 tool calls and US$0.43,
+    and 4 of readers' first 24 answers found nothing.
+    - The list is `backend/core/test_data/socrates_presets.json`, generated
+      from the sources that hold each chip by
+      `frontend/tools/socrates-presets.mjs` (`npm run presets`); the
+      emails' question links are added from `core/socrates_emails.py`. 130
+      presets that day: 88 places with a question written out (80
+      distinct), 29 wordings with a `{company}` in them (the company
+      panel's 7, the 21 tool pages' company wordings, the first-question
+      dossier), 9 row chips, 4 from the emails. `tests/unit/
+socratesPresets.test.mjs` fails when a chip is added or reworded and
+      the list is not regenerated; a row chip's words are built in JSX, so
+      they are written again in the script's `ROW_TEMPLATES`, each with
+      the fragments of source it must still match. A guide declares its
+      three as `const SOCRATES_PROMPTS`.
+    - Each distinct question is asked once (the same words in two places
+      are one; under a company and not, two), as the first superuser,
+      unsaved, through `answer_question`, under the company where the site
+      asks it under one. Wordings with a blank are asked about
+      `SAMPLE_COMPANY_ID` (38, New Found Gold) and its newest release,
+      round, insider filing and technical report, and the JMI Gold index;
+      a blank with no row behind it is reported, not asked.
+    - The rule is the plan's: answered from the library (no web search or
+      fetch), with a source, in 30 seconds or less. Otherwise the record
+      carries its reasons: `slow`, `web`, `nothing_found`, `empty`,
+      `cut_off`, `no_sources`, `error`. `nothing_found` is the quality
+      report's phrase match and catches a good answer that mentions one
+      thing it lacked: read an answer before rewording its chip.
+    - Billable: about 115 questions were estimated at US$9 to US$25 and 40
+      to 60 minutes. A dry run by default (`--list` prints every
+      question); `--ask` asks; `--new` only questions with no result on
+      file, `--failed` only those that did not pass last time,
+      `--surface` / `--id` / `--limit`; `--report` prints the newest run
+      again. It stops at `--max-cost` (US$25), at the first out-of-credit
+      error, and after three failures in a row. Results are one JSON file
+      a run in `~/socrates_preset_checks` (the service user's home on the
+      server), written after every answer, with the answers' text.
+    - Its ledger rows carry `source='preset_check'`
+      (`socrates_costs.PRESET_SOURCE`) and are left out of `web_spend`, so
+      out of the governor and its alerts: production's daily web budget
+      was US$3 that day with web answers averaging US$0.13, and a full run
+      counted there would have switched the web off for every reader until
+      midnight and then been asked without it itself. They stay in the
+      ledger's totals, have their own line on `/admin/socrates-costs` and
+      in the Monday mail, and are out of the per-answer averages and of
+      the month-end pace. The check asks with the web tools only when a
+      free reader has them (`reader_gets_web`: the master switch on and
+      `web_access` everyone), and refuses to start while the governor has
+      the readers' web reduced or off (`--allow-reduced-web`).
+    - Monthly, by hand, on the owner's word (his choice; a line in
+      BACKLOG.md), and after a tool change. Run as the service user at a
+      quiet hour (readers ask almost nothing from 18:00 to 06:00 Toronto):
+      `runuser -u goldventure -- venv/bin/python manage.py
+check_socrates_presets --ask`. A new chip: `npm run presets`, then
+      `--new --ask` on the server before it ships.
+    - Tests: `core/tests_socrates_presets.py`.
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
     `?company=` filter). It is linked from the empty state, the dock, under
     the homepage's platform map, the map's Ask Socrates card (shown on

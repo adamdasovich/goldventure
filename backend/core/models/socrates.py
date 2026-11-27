@@ -151,7 +151,9 @@ class SocratesSpend(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                              on_delete=models.SET_NULL, related_name='+')
     tier = models.CharField(max_length=20, blank=True, default='')
-    # 'chat' (a reader's question) or 'recurring' (the Saturday re-ask).
+    # 'chat' (a reader's question), 'recurring' (the Saturday re-ask) or
+    # 'preset_check' (the owner's test of the site's chips, which the web
+    # budget does not count: core/socrates_costs.PRESET_SOURCE).
     source = models.CharField(max_length=20, blank=True, default='chat')
     company_id = models.IntegerField(null=True, blank=True)
     question = models.CharField(max_length=300, blank=True, default='')

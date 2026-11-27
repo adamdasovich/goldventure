@@ -23,6 +23,15 @@ and an answer sent with save=false left no row at all. Now:
 The web budget counts the whole cost of every answer in which a web tool
 ran (its tokens, not only the searches): what the reader's question cost
 because Socrates went to the web, which is the figure to cap.
+
+A preset check (core/socrates_presets.py, ``manage.py check_socrates_presets``)
+is the owner asking every chip on the site to see that each still answers. Its
+rows carry ``PRESET_SOURCE`` and are left out of the web budget and of the
+per-answer averages: about 115 questions in one sitting would cross the daily
+budget, switch the web off for every reader until midnight, and then be asked
+without it themselves. They are still in the ledger, in the totals, and on
+their own line of the admin page and the Monday mail; the run has a cap of
+its own.
 """
 
 from __future__ import annotations
@@ -51,6 +60,9 @@ PRICES: Dict[str, Tuple[Decimal, ...]] = {
 }
 # $10 per 1,000 searches; web fetch costs its tokens only.
 WEB_SEARCH_USD = Decimal('0.01')
+
+# SocratesSpend.source of a preset check's answers (see the module docstring).
+PRESET_SOURCE = 'preset_check'
 
 ALERT_KEY = 'socrates-web-budget:{period}:{stamp}:{level}'
 ADMIN_PATH = '/admin/socrates-costs'
@@ -132,10 +144,13 @@ def period_starts(now=None):
 
 
 def web_spend(now=None) -> Dict[str, Decimal]:
-    """USD spent on answers that used the web, today and this month."""
+    """USD spent on answers that used the web, today and this month: the
+    figure the governor and its alerts act on. Readers' questions and the
+    Saturday re-ask; a preset check's answers are not in it."""
     from core.models import SocratesSpend
     day, month = period_starts(now)
-    agg = SocratesSpend.objects.filter(web_used=True, created_at__gte=month).aggregate(
+    agg = SocratesSpend.objects.filter(web_used=True, created_at__gte=month).exclude(
+        source=PRESET_SOURCE).aggregate(
         month=Sum('cost_usd'), day=Sum('cost_usd', filter=Q(created_at__gte=day)))
     return {'day': agg['day'] or Decimal(0), 'month': agg['month'] or Decimal(0)}
 
@@ -389,6 +404,11 @@ def cost_summary(now=None) -> Dict[str, Any]:
     factor = days_in_month / elapsed if elapsed >= 1 else None  # one day of data at least
 
     thirty = rows.filter(created_at__gte=now - timedelta(days=30))
+    # What a question costs: a preset check's hundred answers in one sitting
+    # would otherwise be most of the sample.
+    asked = thirty.exclude(source=PRESET_SOURCE)
+    checks = rows.filter(source=PRESET_SOURCE)
+    check_mtd = _window(checks.filter(created_at__gte=month))
 
     def avg(qs):
         agg = qs.aggregate(n=Count('id'), cost=Sum('cost_usd'), read=Sum('cache_read_tokens'),
@@ -434,10 +454,17 @@ def cost_summary(now=None) -> Dict[str, Any]:
     return {
         'generated_at': now.isoformat(),
         'today': today, 'last_7_days': week, 'month_to_date': mtd,
-        'projected_month': ({'cost': _money(mtd['cost'] * factor), 'web_cost': _money(mtd['web_cost'] * factor)}
+        # The pace of the questions, plus what a preset check has cost so far:
+        # a one-off run multiplied by the days left would not be a projection.
+        'projected_month': ({'cost': _money((mtd['cost'] - check_mtd['cost']) * factor + check_mtd['cost']),
+                             'web_cost': _money((mtd['web_cost'] - check_mtd['web_cost']) * factor
+                                                + check_mtd['web_cost'])}
                             if factor else None),
-        'with_web': avg(thirty.filter(web_used=True)),
-        'without_web': avg(thirty.filter(web_used=False)),
+        'with_web': avg(asked.filter(web_used=True)),
+        'without_web': avg(asked.filter(web_used=False)),
+        # In the totals above; outside the web budget and the averages.
+        'preset_checks': {'month_to_date': check_mtd,
+                          'last_30_days': _window(checks.filter(created_at__gte=now - timedelta(days=30)))},
         'by_day': series,
         'most_expensive': top,
         'unpriced_answers': thirty.filter(priced=False).count(),
@@ -478,6 +505,10 @@ def render_cost_lines(summary: Optional[Dict[str, Any]], anthropic: Optional[Dic
         lines.append(f"  Month-end at this pace: ${p['cost']:.2f}, of which web ${p['web_cost']:.2f}")
     ww, wo = summary['with_web'], summary['without_web']
     lines.append(f"  Average answer (30 days): ${ww['avg_cost']:.3f} with the web, ${wo['avg_cost']:.3f} without")
+    pc = (summary.get('preset_checks') or {}).get('month_to_date') or {}
+    if pc.get('answers'):
+        lines.append(f"  Preset checks this month: ${pc['cost']:.2f} over {pc['answers']} answers "
+                     f"(in the totals; not counted toward the web budget or the averages)")
     day_pct = '–' if g['day_pct'] is None else f"{g['day_pct']}%"
     month_pct = '–' if g['month_pct'] is None else f"{g['month_pct']}%"
     lines.append(f"  Web budget used: {day_pct} today, {month_pct} this month; "

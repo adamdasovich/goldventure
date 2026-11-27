@@ -70,6 +70,8 @@ interface Summary {
   projected_month: { cost: number; web_cost: number } | null;
   with_web: Average;
   without_web: Average;
+  /** Absent from a server older than 2026-11-27. */
+  preset_checks?: { month_to_date: SpendWindow; last_30_days: SpendWindow };
   by_day: DayRow[];
   most_expensive: ExpensiveRow[];
   unpriced_answers: number;
@@ -422,6 +424,21 @@ export default function SocratesCostsAdminPage() {
               sub={`${s.with_web.avg_output_tokens.toLocaleString("en-US")} output tokens`}
             />
           </div>
+          {/* A preset check (manage.py check_socrates_presets): the owner
+              asking every chip on the site. In the totals above; kept out of
+              the web budget and the averages. Absent until one has run. */}
+          {(s.preset_checks?.month_to_date.answers ?? 0) > 0 && (
+            <p className="text-sm text-slate-400">
+              Preset checks this month:{" "}
+              <span className="text-slate-200">
+                {usd(s.preset_checks!.month_to_date.cost)}
+              </span>{" "}
+              over {s.preset_checks!.month_to_date.answers} answers (
+              {s.preset_checks!.month_to_date.web_answers} with the web). In the
+              totals above; not counted toward the web budget or the per-answer
+              averages.
+            </p>
+          )}
           {s.unpriced_answers > 0 && (
             <p className="text-sm text-amber-400">
               {s.unpriced_answers} answer(s) in the last 30 days ran on a model
