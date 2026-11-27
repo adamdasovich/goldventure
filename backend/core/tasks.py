@@ -3052,10 +3052,13 @@ def embed_recent_news_for_rag_task(self, days: int = 7, max_companies: int = 40,
         .exclude(Q(full_text='') & (Q(body_status__in=FINAL) | Q(body_attempts__gte=MAX_ATTEMPTS)))
         .values_list('company_id', flat=True)
     ) | set(
-        CompanyNews.objects
+        # A row whose release is also a NewsRelease is never embedded
+        # (CompanyNews.release_twin); it would hold its company here nightly.
+        cn.company_id for cn in CompanyNews.objects
         .filter(publication_date__gte=cutoff)
         .exclude(id__in=embedded_cn)
-        .values_list('company_id', flat=True)
+        .only('id', 'company_id', 'source_url', 'publication_date', 'title')
+        if cn.release_twin() is None
     )
 
     # Shuffled, not sorted. With pending above the cap, a stable order means

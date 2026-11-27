@@ -1624,6 +1624,21 @@ class CompanyNews(ScrapedNewsMixin, models.Model):
     def __str__(self):
         return f"{self.title} ({self.company.name})"
 
+    def release_twin(self):
+        """The NewsRelease stored for this row's release, or None.
+
+        This table repeats NewsRelease: onboarding and the history scrape
+        write both, the daily crawl only NewsRelease (since 2026-01-10). The
+        news embedder chunked both, so a release on file in both was fetched
+        and embedded twice: 9,935 releases, 68,979 of the 254,000 news chunks
+        on 2026-11-26, and news search, which keeps one copy of a chunk but
+        not of a release, could fill two of its five results with one
+        passage. A row with a twin is not embedded; the twin is. Matched as
+        the scrape matches: the address, the same release at another address
+        on its day, or the same headline within SAME_HEADLINE_DAYS."""
+        return (NewsRelease.match_scraped(self.company_id, self.source_url, self.publication_date)
+                or NewsRelease.match_same_headline(self.company_id, self.title, self.publication_date))
+
 
 
 

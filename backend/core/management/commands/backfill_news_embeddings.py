@@ -163,8 +163,10 @@ class Command(BaseCommand):
                 release_date__gte=cutoff).values_list('company_id', 'id'):
             if rid not in embedded_nr:
                 counts[cid] = counts.get(cid, 0) + 1
-        for cid, rid in CompanyNews.objects.filter(
-                publication_date__gte=cutoff).values_list('company_id', 'id'):
-            if rid not in embedded_cn:
-                counts[cid] = counts.get(cid, 0) + 1
+        # A row whose release is also a NewsRelease is never embedded
+        # (CompanyNews.release_twin), so it is not pending either.
+        for cn in CompanyNews.objects.filter(publication_date__gte=cutoff).exclude(
+                id__in=embedded_cn).only('id', 'company_id', 'source_url', 'publication_date', 'title'):
+            if cn.release_twin() is None:
+                counts[cn.company_id] = counts.get(cn.company_id, 0) + 1
         return counts

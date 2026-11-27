@@ -934,10 +934,14 @@ class NewsContentProcessor(BaseMCPServer):
                 except Exception as e:
                     errors.append(f"NewsRelease {nr.id}: {str(e)}")
 
-            # Process CompanyNews items (scraped news)
+            # Process CompanyNews items (scraped news). A row whose release is
+            # also a NewsRelease is not embedded: the NewsRelease is
+            # (CompanyNews.release_twin).
             company_news = CompanyNews.objects.filter(company=company).order_by('-publication_date')[:limit]
             for cn in company_news:
                 if not reprocess and NewsChunk.objects.filter(company_news=cn).exists():
+                    continue
+                if cn.release_twin() is not None:
                     continue
 
                 try:
