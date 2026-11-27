@@ -14,6 +14,15 @@ fourth broke Django-admin login — none matched what was actually deployed).
 | `goldventure-redirect.conf`     | `/etc/nginx/sites-available/goldventure-redirect`     |
 | `snippets/bot-mitigation.conf`  | `/etc/nginx/snippets/bot-mitigation.conf`             |
 | `snippets/bot-ranges.conf`      | `/etc/nginx/snippets/bot-ranges.conf`                 |
+| (not in the repo, generated)    | `/etc/nginx/snippets/country-ranges.conf`             |
+
+`country-ranges.conf` is the country block list (~29,000 IPv4 ranges), written
+on the server by `backend/deploy/build_country_blocklist.py` and rebuilt on the
+2nd of each month by `/etc/cron.d/goldventure-country-blocklist`. The main conf
+includes it, so **it must exist before `nginx -t`**: on a fresh server run
+`python3 backend/deploy/build_country_blocklist.py --apply --no-reload` before
+copying the conf files, then
+`cp backend/deploy/cron-country-blocklist /etc/cron.d/goldventure-country-blocklist`.
 
 Both site confs are enabled via symlinks in `/etc/nginx/sites-enabled/`.
 `sites-available/goldventure` and `sites-available/default` also exist on the
@@ -60,6 +69,17 @@ find out from the error page.
   at http level from the top of the main conf (a `geo` cannot sit in
   `server {}`); they get 444 rather than `deny`, which wrote one error.log
   line per request (2026-11-03).
+- **Four countries are refused by address** (2026-11-26, the owner's
+  decision): China, Russia, Singapore and Brazil get 444 on both 443 hosts
+  through `$blocked_country`, a `geo` in the generated
+  `snippets/country-ranges.conf`. The list of countries is `COUNTRIES` in
+  `backend/deploy/build_country_blocklist.py`, the evidence is in that
+  script's docstring, and `ALLOW` there keeps Meta's and LinkedIn's
+  Singapore networks open (their link-preview fetchers). To block or release
+  a country: edit `COUNTRIES`, commit, pull, run the script without flags
+  (a dry run), then with `--apply`. The port-80 servers do not include the
+  snippet, which is what keeps certbot's http-01 renewals working: Let's
+  Encrypt validates from several countries.
 - **WebSockets** proxy to daphne on `:8001` from both hosts; the API
   subdomain is kept alive for backward compatibility even though the app is
   same-origin (`/api/` on the main domain). Both `/ws/` locations have

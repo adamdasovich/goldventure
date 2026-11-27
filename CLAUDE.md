@@ -323,6 +323,25 @@ are set in nginx for both hosts since 2026-10-24, not in `next.config.ts`
 both `/ws/` locations have `access_log off` because older clients still put
 the JWT in the URL.
 
+**Country block (2026-11-26, the owner's decision):** China, Russia, Singapore
+and Brazil are answered 444 on both hosts. GA4, 28 days: China 437 sessions
+with 7 engaged at 1.5 s, Singapore 593 / 26, Brazil 106 / 12, Russia 43 / 5;
+in 7 days of logs about 98,000 requests (18% of all) and no sign-in.
+`backend/deploy/build_country_blocklist.py` (stdlib, run as root; a dry run
+without `--apply`) downloads DB-IP's free monthly country table and writes
+`/etc/nginx/snippets/country-ranges.conf`, a `geo $blocked_country` of ~29,000
+IPv4 ranges that is not in the repo; `/etc/cron.d/goldventure-country-blocklist`
+rebuilds it on the 2nd. `COUNTRIES` in the script is the list; `ALLOW` keeps
+Meta's and LinkedIn's Singapore networks open (link previews are fetched from
+there). The table is geolocation, not GA4's: a cloud range it places elsewhere
+still shows in GA4 and goes into `bot-ranges.conf` by range. The crawler
+behind Brazil and Russia (Windows Chrome at 1280x1200, one page) rides
+residential proxies and also exits through Mexico, Argentina, Vietnam,
+Pakistan, Morocco, Colombia, Ukraine and Turkey: a country block does not end
+it. Before adding a country, replay the logs against the built file
+(`--write PATH`) and read which named clients (Googlebot, Stripe, the
+preview fetchers) have an address on it.
+
 ---
 
 ## Architecture

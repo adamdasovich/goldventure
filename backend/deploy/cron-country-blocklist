@@ -1,0 +1,7 @@
+# nginx country block list (China, Russia, Singapore, Brazil): rebuilt from
+# DB-IP's monthly table on the 2nd at 09:40 UTC. The table is dated the 1st;
+# the script falls back to last month's while the new one is not published.
+# A build that fails its checks, or that nginx -t refuses, leaves the
+# installed list in place. Install:
+#   cp backend/deploy/cron-country-blocklist /etc/cron.d/goldventure-country-blocklist
+40 9 2 * * root /usr/bin/python3 /var/www/goldventure/backend/deploy/build_country_blocklist.py --apply >> /var/log/country-blocklist.log 2>&1
