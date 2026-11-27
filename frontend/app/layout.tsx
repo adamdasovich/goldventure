@@ -29,7 +29,7 @@ const geistMono = Geist_Mono({
 // One string for the search snippet and the Open Graph and Twitter cards;
 // three hand-copied versions had drifted apart by 2026-10-05.
 const SITE_DESCRIPTION =
-  "390+ junior mining stocks in one database: insider trades, financings, NI 43-101 reports, financials, management and news. TSX, TSXV & CSE, updated daily.";
+  "400+ junior mining stocks in one database: insider trades, financings, NI 43-101 reports, financials, management and news. TSX, TSXV & CSE, updated daily.";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://juniorminingintelligence.com"),
@@ -243,7 +243,7 @@ const organizationJsonLd = {
           "@type": "Service",
           name: "Junior Mining Company Analysis",
           description:
-            "Comprehensive analysis of 390+ junior mining companies including gold, silver, lithium, copper, and critical minerals exploration",
+            "Comprehensive analysis of 400+ junior mining companies including gold, silver, lithium, copper, and critical minerals exploration",
         },
       },
       {

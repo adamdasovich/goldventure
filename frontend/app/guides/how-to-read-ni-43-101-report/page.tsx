@@ -151,7 +151,7 @@ const faqSchema = {
       name: "Where can I find a company's NI 43-101 reports?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "All NI 43-101 reports for Canadian-listed companies must be filed on SEDAR+ (sedarplus.ca), the Canadian regulator's filing system. Search for the company, then look under 'Reports — Technical' or 'Mineral Project Disclosure.' Many companies also link to their reports directly from their investor-relations pages. Junior Mining Intelligence aggregates NI 43-101 reports for the 390+ companies in its database — they appear on each company's detail page under Documents.",
+        text: "All NI 43-101 reports for Canadian-listed companies must be filed on SEDAR+ (sedarplus.ca), the Canadian regulator's filing system. Search for the company, then look under 'Reports — Technical' or 'Mineral Project Disclosure.' Many companies also link to their reports directly from their investor-relations pages. Junior Mining Intelligence aggregates NI 43-101 reports for the 400+ companies in its database — they appear on each company's detail page under Documents.",
       },
     },
     {
@@ -1610,7 +1610,7 @@ export default function HowToReadNI43101Guide() {
                     Grade Ranker →
                   </h3>
                   <p className="text-sm text-slate-300 mb-0">
-                    Compare resource grades across the 390+ company database.
+                    Compare resource grades across the 400+ company database.
                     Sort by category-weighted grade to filter for serious
                     deposits.
                   </p>
@@ -1623,7 +1623,7 @@ export default function HowToReadNI43101Guide() {
                     Company Database →
                   </h3>
                   <p className="text-sm text-slate-300 mb-0">
-                    Browse 390+ junior miners. Each company page links to its
+                    Browse 400+ junior miners. Each company page links to its
                     most recent NI 43-101 reports, resource estimates, and news
                     releases.
                   </p>

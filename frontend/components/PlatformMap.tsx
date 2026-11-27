@@ -272,7 +272,7 @@ const HOW_IT_WORKS: { lead: string; body: string }[] = [
   },
   {
     lead: "Answers, not search results.",
-    body: "Socrates reads the meaning of a question, not just keywords, so he finds the right passage across tens of thousands of documents in seconds. Ask which gold explorers in Nevada raised money this quarter and get a list, with the filings it came from.",
+    body: "Socrates reads the meaning of a question, not just keywords, so he finds the right passage across tens of thousands of documents. Ask which gold explorers in Nevada raised money this quarter and get a list, with the filings it came from.",
   },
   {
     lead: "He reads the source before he speaks.",
@@ -358,15 +358,16 @@ export default function PlatformMap({
             <h2 className="font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
               Ask Socrates
             </h2>
-            {/* max-w-2xl: three lines from md up. The text is 282 characters,
-            so any width under about 94 a line makes it four and the
-            collapsed card taller. */}
+            {/* max-w-2xl. Since 2026-11-27 the middle two sentences are the
+            one description of Socrates the site uses wherever it introduces
+            him, and the last gives the one answer time it states. */}
             <p className="mx-auto mt-2 max-w-2xl text-sm leading-relaxed text-slate-300">
               Hundreds of junior mining companies, with their press releases,
               financings and technical reports, in one library refreshed every
-              morning. Ask Socrates a question in plain English and get a
-              sourced answer in seconds, not a search results page. Nothing else
-              in the sector can do that.
+              morning. Ask Socrates is the site&apos;s research assistant. Ask
+              about any junior miner and he answers from the releases, filings
+              and insider reports, with his sources listed. Nothing else in the
+              sector can do that. An answer usually takes 10 to 40 seconds.
             </p>
 
             {/* One live line proves the library is real. Read from the API,

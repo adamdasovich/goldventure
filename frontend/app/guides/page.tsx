@@ -339,7 +339,7 @@ export default function GuidesPage() {
             Start Researching Mining Companies
           </h2>
           <p className="text-slate-300 mb-6 max-w-2xl mx-auto">
-            Use our AI-powered platform to analyze over 390 junior mining
+            Use our AI-powered platform to analyze over 400 junior mining
             companies, access NI 43-101 reports, and track exploration progress
             lightning fast.
           </p>

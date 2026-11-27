@@ -38,7 +38,7 @@ export interface PlatformStats {
 
 /** True floors, not zeros: a failed fetch should read as modest, not broken. */
 export const PLATFORM_STATS_FALLBACK: PlatformStats = {
-  companies: 390,
+  companies: 400,
   projects: 1300,
   financings: 300,
   open_financings: 20,

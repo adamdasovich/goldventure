@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   // The root template appends the brand; spelling it here printed it twice.
   title: "About Us",
   description:
-    "Learn about Junior Mining Intelligence, the AI-powered platform providing 390+ junior mining companies, 17,000+ news releases and 3,200+ NI 43-101 documents, with AI research, purpose-built investor tools and live financing rounds.",
+    "Learn about Junior Mining Intelligence, the AI-powered platform providing 400+ junior mining companies, 25,000+ news releases and 5,000+ reports and filings, with AI research, purpose-built investor tools and live financing rounds.",
   keywords: [
     "about junior mining intelligence",
     "mining data platform",
@@ -22,7 +22,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "About Us - Junior Mining Intelligence Platform",
     description:
-      "AI-powered platform providing 390+ junior mining companies, 17,000+ news releases and 3,200+ NI 43-101 documents, with AI research, purpose-built investor tools and live financing rounds.",
+      "AI-powered platform providing 400+ junior mining companies, 25,000+ news releases and 5,000+ reports and filings, with AI research, purpose-built investor tools and live financing rounds.",
     url: "https://juniorminingintelligence.com/about",
     type: "website",
     images: [
@@ -38,7 +38,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "About Us - Junior Mining Intelligence Platform",
     description:
-      "A research platform covering 390+ junior mining companies, with AI analysis, purpose-built investor tools and live financing rounds.",
+      "A research platform covering 400+ junior mining companies, with AI analysis, purpose-built investor tools and live financing rounds.",
     images: ["/og-image.png"],
   },
   alternates: {
@@ -54,7 +54,7 @@ const aboutPageSchema = {
   url: "https://juniorminingintelligence.com/about",
   name: "About Junior Mining Intelligence",
   description:
-    "Learn about Junior Mining Intelligence, a research platform covering 390+ junior mining companies with AI analysis, purpose-built investor tools and live financing rounds.",
+    "Learn about Junior Mining Intelligence, a research platform covering 400+ junior mining companies with AI analysis, purpose-built investor tools and live financing rounds.",
   mainEntity: {
     "@type": "Organization",
     "@id": "https://juniorminingintelligence.com/#organization",
@@ -103,9 +103,9 @@ export default async function AboutPage() {
               <p className="text-xl md:text-2xl text-slate-300 max-w-4xl mx-auto leading-relaxed">
                 A research platform for junior mining investors:{" "}
                 {stats.companies.toLocaleString()} companies,{" "}
-                {stats.news_releases.toLocaleString()} news releases and 3,200+
-                technical documents — with the tools to actually do something
-                with them.
+                {stats.news_releases.toLocaleString()} news releases and{" "}
+                {stats.documents.toLocaleString()} reports and filings — with
+                the tools to actually do something with them.
               </p>
             </div>
           </div>
@@ -155,12 +155,11 @@ export default async function AboutPage() {
                   <li className="flex items-start">
                     <span className="text-amber-500 mr-2">•</span>
                     <span>
-                      <strong className="text-white">
-                        Ask the AI anything:
-                      </strong>{" "}
-                      Ask Socrates reads the filings, releases, financings and
-                      insider trades of any company in the database and answers
-                      with citations. Three questions a day on the free plan.
+                      <strong className="text-white">Ask a question:</strong>{" "}
+                      Ask Socrates is the site&apos;s research assistant. Ask
+                      about any junior miner and he answers from the releases,
+                      filings and insider reports, with his sources listed.
+                      Three questions a day on the free plan.
                     </span>
                   </li>
                   <li className="flex items-start">
@@ -307,11 +306,12 @@ export default async function AboutPage() {
               <div className="bg-slate-900 p-6 rounded-lg border border-slate-700">
                 <div className="text-3xl mb-3">🤖</div>
                 <h3 className="text-lg font-semibold text-white mb-2">
-                  AI-Powered Chat
+                  Ask Socrates
                 </h3>
                 <p className="text-sm text-slate-400">
-                  Ask questions and get instant insights about companies and
-                  projects
+                  Ask Socrates is the site&apos;s research assistant. Ask about
+                  any junior miner and he answers from the releases, filings and
+                  insider reports, with his sources listed.
                 </p>
               </div>
               <div className="bg-slate-900 p-6 rounded-lg border border-slate-700">
@@ -436,7 +436,7 @@ export default async function AboutPage() {
               Start Exploring Junior Mining Companies
             </h2>
             <p className="text-xl text-slate-300 mb-8">
-              390+ junior miners across gold, silver, lithium, copper and
+              400+ junior miners across gold, silver, lithium, copper and
               critical minerals — with the tools to research them and the
               financings to act on
             </p>

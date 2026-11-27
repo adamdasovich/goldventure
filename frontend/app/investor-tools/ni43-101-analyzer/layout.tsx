@@ -3,7 +3,7 @@ import { Metadata } from "next";
 const url =
   "https://juniorminingintelligence.com/investor-tools/ni43-101-analyzer";
 const description =
-  "AI-powered analysis of NI 43-101 technical reports. Get structured summaries, compare NPV against market cap, and extract key resource data points instantly.";
+  "AI-powered analysis of NI 43-101 technical reports. Get structured summaries, compare NPV against market cap, and extract key resource data points.";
 
 export const metadata: Metadata = {
   title: "NI 43-101 Report Analyzer - AI Technical Report Analysis",

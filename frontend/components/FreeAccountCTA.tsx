@@ -57,8 +57,8 @@ function copyFor(offer: SignupOffer) {
   }
   if (offer.free_trial_enabled) {
     const chat = offer.free_trial_unlimited_chat
-      ? "Unlimited AI research on any company"
-      : "AI research on any company";
+      ? "Unlimited Ask Socrates questions about any company"
+      : "Ask Socrates about any company";
     return {
       bannerLead: "Researching a company?",
       bannerBody: `Get ${offer.free_trial_days} days of full access free — no credit card.`,
@@ -82,11 +82,11 @@ function copyFor(offer: SignupOffer) {
   return {
     bannerLead: "Researching a company?",
     bannerBody:
-      "Create a free account to ask the AI about it — no credit card.",
+      "Create a free account to ask Socrates about it — no credit card.",
     heading: "Go deeper on any of these companies",
     sub: "A free account unlocks the research tools behind this directory. No credit card, no trial to cancel.",
     benefits: [
-      `Ask the AI ${offer.fallback_chat_limit} research questions a day`,
+      `Ask Socrates ${offer.fallback_chat_limit} questions a day`,
       "A live discussion board on every company",
       "Daily metals pricing and company news",
     ],

@@ -938,12 +938,18 @@ class EmailService:
                 'Explorer, our free plan.'
             )
 
+            # The free plan's daily Socrates cap, read rather than typed: the
+            # template said "5 messages a day" until 2026-11-27, two months
+            # after the cap became 3.
+            from .entitlements import CHAT_LIMITS
+
             html_content = render_to_string(
                 'grant_expiry_notice.html',
                 {
                     'greeting': greeting,
                     'expiry_sentence': expiry_sentence,
                     'discount_blurb': discount_blurb,
+                    'free_chat_limit': CHAT_LIMITS['explorer'],
                     'pricing_url': 'https://juniorminingintelligence.com/pricing',
                 },
             )

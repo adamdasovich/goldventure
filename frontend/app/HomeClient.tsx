@@ -81,7 +81,7 @@ export default function HomeClient({
   const { user, isLoading: authLoading } = useAuth();
   // The live count floored to the nearest 50, so the hero's sentence reads
   // "400+" at 415 companies and never names more than the database holds.
-  const companyFloor = Math.floor((stats?.companies ?? 390) / 50) * 50;
+  const companyFloor = Math.floor((stats?.companies ?? 400) / 50) * 50;
   /* "Live Now" and "Media" are this page's own sections, so the nav items
      scroll to them rather than routing. The hash href is the no-JS fallback,
      and what a click falls back to while the section has not rendered yet. */

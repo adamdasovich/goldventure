@@ -779,7 +779,7 @@ export default function JuniorMiningNewslettersGuide() {
                     </Link>
                     .
                   </strong>{" "}
-                  Profiles for 390 or so junior miners with projects, resource
+                  Profiles for 400 or so junior miners with projects, resource
                   estimates, drill results, the financing history and every news
                   release, scraped from each company&apos;s own news page daily.
                   It replaces the bookmark folder.
@@ -969,7 +969,7 @@ export default function JuniorMiningNewslettersGuide() {
                 "dilution-tracker",
               ]}
               extra={[COMPANY_DATABASE, WEEKLY_REPORT]}
-              intro="The checking step from this guide, without the spreadsheet. These run on the same 390+ company dataset:"
+              intro="The checking step from this guide, without the spreadsheet. These run on the same 400+ company dataset:"
             />
           </article>
         </div>

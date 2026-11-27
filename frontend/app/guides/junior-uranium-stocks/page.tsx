@@ -1146,7 +1146,7 @@ export default function JuniorUraniumStocksGuide() {
                 "ni43-101-analyzer",
               ]}
               extra={[OPEN_FINANCINGS, COMPANY_DATABASE]}
-              intro="A uranium junior only means something beside its peers and its next catalyst. These run on the same 390+ company dataset this guide draws on:"
+              intro="A uranium junior only means something beside its peers and its next catalyst. These run on the same 400+ company dataset this guide draws on:"
             />
           </article>
         </div>

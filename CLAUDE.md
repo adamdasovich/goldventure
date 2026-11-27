@@ -1854,6 +1854,39 @@ send_cap_reminders [--send | --preview FILE]` is a dry run by default.
       question ("3 questions a day").
     - Tests: `core/tests_socrates_cap.py`, `tests/unit/capCopy.test.mjs`,
       `tests/mobile/cap.spec.ts`.
+  - One description, one speed line, one cap line (2026-11-27, item 11 of
+    the engagement plan; the owner's four choices that day).
+    - Where a page introduces him, it says: "Ask Socrates is the site's
+      research assistant. Ask about any junior miner and he answers from the
+      releases, filings and insider reports, with his sources listed." About
+      (the bullet and the card), the guides' block default intro
+      (`AskSocratesBlock`; five guides pass a topical intro of their own),
+      the /platform card's paragraph (`PlatformMap`) and Start here. The
+      home hero's sentence (item 1) is its own.
+    - An answer time is stated only as "usually 10 to 40 seconds" (reader
+      answers: median 16 s, p90 35 s, Oct 29 to Nov 25), and only on the
+      guides' block and the /platform card. "In seconds", "instant" and
+      "about half a minute" are gone. "Lightning fast" about data and prices
+      is the owner's wording (2026-11-03) and stays.
+    - The free cap is 3 (`CHAT_LIMITS['explorer']`); paid tiers have none,
+      so Prospector's "unlimited" is true. /pricing's search description
+      said "5 AI research questions a day" and the trial-end email "AI chat
+      drops to 5 messages a day"; the first now reads
+      `SIGNUP_OFFER_FALLBACK.fallback_chat_limit`, the second
+      `CHAT_LIMITS['explorer']` (`free_chat_limit` in the template; the
+      email is skipped during the beta). "The AI" and "AI chat" in copy
+      about him read "Socrates" or "Ask Socrates" (About, FreeAccountCTA,
+      pricing).
+    - Counts in prose are typed floors: "400+" companies (423 that day; it
+      was "390+" in about 40 places), and `PLATFORM_STATS_FALLBACK.companies`
+      is 400. About's metadata had "3,200+ NI 43-101 documents" with 478
+      technical reports on file; it now says "5,000+ reports and filings"
+      (5,422 documents of every kind) and "25,000+ news releases", and its
+      hero reads `stats.documents`. Pages that fetch the stats (home,
+      /platform, About's hero) print the live figure.
+    - `components/Testimonials.tsx`, an unrendered invented customer quote,
+      was deleted.
+    - Test: `core/tests_grant_expiry_notice.py`.
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
     `?company=` filter). It is linked from the empty state, the dock, under
     the homepage's platform map, the map's Ask Socrates card (shown on

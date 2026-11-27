@@ -250,8 +250,10 @@ export default function StartHere({
               Ask Socrates your first question
             </p>
             <p className="mt-0.5 text-xs text-slate-500">
-              Socrates answers from the platform&apos;s own filings, news and
-              prices. Three questions a day on a free account.
+              Ask Socrates is the site&apos;s research assistant. Ask about any
+              junior miner and he answers from the releases, filings and insider
+              reports, with his sources listed. Three questions a day on a free
+              account.
             </p>
             <div className="mt-3 flex max-w-2xl flex-col gap-3 rounded-xl border border-gold-500/30 bg-gold-500/5 p-3 sm:flex-row sm:items-center">
               <p className="min-w-0 flex-1 text-sm leading-relaxed text-slate-100">

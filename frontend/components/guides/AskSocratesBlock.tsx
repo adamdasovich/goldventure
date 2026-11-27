@@ -117,7 +117,7 @@ export function AskSocratesBlock({
       </h2>
       <p className="mb-5 max-w-2xl leading-relaxed text-slate-300">
         {intro ??
-          "Socrates is the research assistant on this site. He reads the filings, releases, financings and insider trades of 390+ junior miners and answers with citations. Pick a question or write your own."}
+          "Ask Socrates is the site's research assistant. Ask about any junior miner and he answers from the releases, filings and insider reports, with his sources listed. Pick a question or write your own."}
       </p>
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
         {prompts.map((p, i) => (
@@ -136,8 +136,8 @@ export function AskSocratesBlock({
         ))}
       </div>
       <p className="mt-4 text-sm text-slate-400">
-        Free account, three questions a day. An answer takes about half a
-        minute: he reads before he speaks.{" "}
+        Free account, three questions a day. An answer usually takes 10 to 40
+        seconds: he reads before he speaks.{" "}
         <Link
           href={ASK_SOCRATES_PATH}
           onClick={openPage}

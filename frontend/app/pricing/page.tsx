@@ -436,9 +436,9 @@ export default function PricingPage() {
             Mining Intelligence, Your Way
           </h1>
           <p className="text-lg text-slate-300 max-w-2xl mx-auto">
-            Start free with Explorer. Upgrade when you need unlimited AI chat,{" "}
-            {PROSPECTOR_COUNT} investor tools, every open financing round — and
-            the ability to participate in one.
+            Start free with Explorer. Upgrade when you need unlimited Ask
+            Socrates questions, {PROSPECTOR_COUNT} investor tools, every open
+            financing round — and the ability to participate in one.
           </p>
         </div>
 
@@ -508,7 +508,7 @@ export default function PricingPage() {
             <ul className="space-y-3 mb-8 flex-1">
               <li className="flex items-start gap-2 text-sm text-slate-300">
                 <span className="text-emerald-400 mt-0.5">&#10003;</span>
-                Browse 390+ company profiles
+                Browse 400+ company profiles
               </li>
               <li className="flex items-start gap-2 text-sm text-slate-300">
                 <span className="text-emerald-400 mt-0.5">&#10003;</span>5 AI
@@ -572,7 +572,8 @@ export default function PricingPage() {
             <ul className="space-y-3 mb-8 flex-1">
               <li className="flex items-start gap-2 text-sm text-slate-300">
                 <span className="text-gold-400 mt-0.5">&#10003;</span>
-                <strong className="text-white">Unlimited</strong>&nbsp;AI chat
+                <strong className="text-white">Unlimited</strong>&nbsp;Ask
+                Socrates questions
               </li>
               <li className="flex items-start gap-2 text-sm text-slate-300">
                 <span className="text-gold-400 mt-0.5">&#10003;</span>

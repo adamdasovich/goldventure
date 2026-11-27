@@ -1336,7 +1336,7 @@ export default function HowToEvaluateJuniorMiningStocksGuide() {
             <RelatedResources
               slugs={["due-diligence", "dilution-tracker", "peer-comparison"]}
               extra={[OPEN_FINANCINGS, COMPANY_DATABASE]}
-              intro="Points two, three, nine and ten of this checklist are mechanical once the data is in one place. These run them across the 390+ companies in our database:"
+              intro="Points two, three, nine and ten of this checklist are mechanical once the data is in one place. These run them across the 400+ companies in our database:"
             />
           </article>
         </div>

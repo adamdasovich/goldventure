@@ -1154,7 +1154,7 @@ export default function TsxvMiningStocksGuide() {
                 "dilution-tracker",
               ]}
               extra={[COMPANY_DATABASE, OPEN_FINANCINGS]}
-              intro="The exchange mechanics above are only useful applied to real tickers. These work from the same 390+ company dataset, with listing venue and commodity on every profile:"
+              intro="The exchange mechanics above are only useful applied to real tickers. These work from the same 400+ company dataset, with listing venue and commodity on every profile:"
             />
           </article>
         </div>

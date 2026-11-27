@@ -5,7 +5,7 @@ export const metadata: Metadata = {
     absolute: "Junior Mining Companies & Stocks on the TSX, TSXV and CSE",
   },
   description:
-    "Browse 390+ junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals on TSXV and TSX. View resource estimates, project data, and investment opportunities.",
+    "Browse 400+ junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals on TSXV and TSX. View resource estimates, project data, and investment opportunities.",
   keywords: [
     "junior mining companies",
     "gold mining companies",
@@ -27,7 +27,7 @@ export const metadata: Metadata = {
     title:
       "Junior Mining Companies: Gold, Silver & Critical Minerals | Junior Mining Intelligence",
     description:
-      "Comprehensive database of 390+ junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals with detailed resource estimates.",
+      "Comprehensive database of 400+ junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals with detailed resource estimates.",
     url: "https://juniorminingintelligence.com/companies",
     type: "website",
     images: [
@@ -43,7 +43,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "Junior Mining Companies: Gold, Silver & Critical Minerals",
     description:
-      "Browse 390+ junior mining companies with AI-powered analysis. Track gold, silver, lithium, copper, rare earths & critical minerals.",
+      "Browse 400+ junior mining companies with AI-powered analysis. Track gold, silver, lithium, copper, rare earths & critical minerals.",
     images: ["/og-image.png"],
   },
   alternates: {
