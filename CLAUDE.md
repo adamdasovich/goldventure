@@ -1718,6 +1718,20 @@ socratesPresets.test.mjs` fails when a chip is added or reworded and
       and were left as they were (a flow-through list, a ranking by grade,
       a dossier on a company with a long record: a dossier's time is the
       company's).
+    - Five more waited on the tools and were asked again once the fixes
+      were live (2026-11-27): the home hero's second chip and /platform's
+      preset (placements of the past 7 days: 9 s, 13 of the 13 on file),
+      the flow-through guide's two (14 of 14 closings in 30 days, 13 s
+      where it had taken 43 to 89; 16 of 16 open rounds with a flow-through
+      class), "Who is raising right now?" and the Sector Pulse question.
+      Each financing answer was one call to `financial_list_financings` and
+      was checked row by row against the table. After the deploy the
+      command's own `--new --ask` on the 31 questions changed that day
+      passed 29; the two over 30 seconds were a `{company}` wording asked
+      about the sample company, which has two projects, and a four-search
+      question at 34 s. A data line in BACKLOG.md written from an answer's
+      own explanation was wrong (New Found Gold's insider "placements"):
+      take such a line from the rows, never from the answer.
     - Billable: about 115 questions were estimated at US$9 to US$25 and 40
       to 60 minutes. A dry run by default (`--list` prints every
       question); `--ask` asks; `--new` only questions with no result on
@@ -1789,10 +1803,15 @@ check_socrates_presets --ask`. A new chip: `npm run presets`, then
       the Canadian listings, so the rate the column was written at). With
       no rate to read, the screener says its bounds were compared in US
       dollars.
-    - `indexes_levels` hands `day_change_pct`, `month_change_pct` and
-      `since_base_pct`, percentages as `core/index_briefing.py` gives them.
-      As ratios under names with no unit, a month's -18.7% was printed
-      "-0.19%" on all five indexes. `indexes_company_benchmark` gives each
+    - `indexes_levels` hands `day_change_pct`, `change_7d_pct`,
+      `month_change_pct` and `since_base_pct`, percentages as
+      `core/index_briefing.py` gives them. As ratios under names with no
+      unit, a month's -18.7% was printed "-0.19%" on all five indexes. The
+      7-day figure came a few hours later: asked how the indexes had moved
+      in the past 7 days, an answer gave the day and the month and said no
+      7-day figure exists (an earlier one had worked it out from five
+      history calls). It is the briefing strip's reading of the same
+      window (`_change_over`: the level on or before seven days earlier). `indexes_company_benchmark` gives each
       window's `company_pct` and `index_pct` the same way (the three
       answers read had printed its ratios right; the owner had it converted
       with the rest). The pages' own endpoints (`indexes/`,

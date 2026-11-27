@@ -177,8 +177,8 @@
       "place": "home hero, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "This month's private placements",
-      "question": "What private placements were announced in the last 30 days, and at what price per share?",
+      "label": "Private placements, past 7 days",
+      "question": "What private placements were announced in the past 7 days, and at what price per share?",
       "source": "app/HomeClient.tsx"
     },
     {
@@ -228,7 +228,7 @@
       "kind": "fixed",
       "scope": null,
       "label": null,
-      "question": "What private placements were announced in the last 30 days, and at what price per share?",
+      "question": "What private placements were announced in the past 7 days, and at what price per share?",
       "source": "components/socrates/AskSocratesPanel.tsx"
     },
     {
@@ -338,7 +338,7 @@
       "kind": "fixed",
       "scope": null,
       "label": "Flow-through raises closed this month",
-      "question": "Which junior miners closed flow-through financings in the last 30 days, and at what premium to the market price?",
+      "question": "Which junior miners closed flow-through financings in the last 30 days, and at what price?",
       "source": "app/guides/flow-through-shares-explained/page.tsx"
     },
     {
@@ -348,7 +348,7 @@
       "kind": "fixed",
       "scope": null,
       "label": "Open financings with a flow-through tranche",
-      "question": "Which open financings right now include a flow-through tranche, and on what terms?",
+      "question": "Which open financings right now include a flow-through tranche?",
       "source": "app/guides/flow-through-shares-explained/page.tsx"
     },
     {
@@ -398,7 +398,7 @@
       "kind": "fixed",
       "scope": null,
       "label": "Who is raising right now?",
-      "question": "Which junior miners are raising money right now, and at what discount to the market price?",
+      "question": "Which junior miners have a financing open right now, and at what price?",
       "source": "app/guides/how-junior-mining-companies-raise-money/page.tsx"
     },
     {
@@ -1038,7 +1038,7 @@
       "kind": "fixed",
       "scope": null,
       "label": "Sector Pulse Dashboard",
-      "question": "How has the junior mining sector done in the past 7 days, and why?",
+      "question": "How have the JMI indexes and the metals moved in the past 7 days?",
       "source": "app/investor-tools/tools.ts"
     },
     {

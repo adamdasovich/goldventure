@@ -43,7 +43,7 @@ class IndexesToolsServer(BaseMCPServer):
         self.register_tool(
             'indexes_levels',
             "The JMI Junior Mining Index and its gold, silver, copper and lithium sub-indexes: latest "
-            "level (1,000 on 2026-03-02), day, one-month and since-base changes in percent "
+            "level (1,000 on 2026-03-02), day, 7-day, one-month and since-base changes in percent "
             "(month_change_pct -18.72 is a fall of 18.72%), member counts, and "
             "the last N trading days of one index when `code` is given. Use for 'how is the junior "
             "sector doing', 'how are gold juniors doing this month', 'what is the JMI at'.",
@@ -110,6 +110,18 @@ class IndexesToolsServer(BaseMCPServer):
         return IndexDefinition.objects.filter(code=code, is_published=True).first()
 
     @staticmethod
+    def _change_over(idx, latest, days: int):
+        """The latest level against the level `days` earlier (the last one on
+        or before that day, never one before the base date), as a
+        percentage; None when the index has no such level. The briefing
+        strip's own reading (index_briefing.index_strip)."""
+        from core.index_calc import level_on_or_before
+        earlier = level_on_or_before(idx, latest.date - timedelta(days=days))
+        if earlier is None or earlier.date < idx.base_date or not earlier.level:
+            return None
+        return _pct(float(Decimal(latest.level) / Decimal(earlier.level) - 1))
+
+    @staticmethod
     def _summary(idx) -> Dict:
         from core.index_calc import index_summary
         s = index_summary(idx)
@@ -122,7 +134,12 @@ class IndexesToolsServer(BaseMCPServer):
         out.update({
             'date': latest.date.isoformat(), 'level': _f(latest.level),
             'status': latest.status if s['active'] else 'not calculated (too few members since this date)',
-            'day_change_pct': _pct(s['day_change']), 'month_change_pct': _pct(s['month_change']),
+            'day_change_pct': _pct(s['day_change']),
+            # The site's standard window. Without it, asked how the indexes
+            # had moved in the past 7 days, an answer of 2026-11-27 gave the
+            # day and the month and said no 7-day figure exists.
+            'change_7d_pct': IndexesToolsServer._change_over(idx, latest, 7),
+            'month_change_pct': _pct(s['month_change']),
             'since_base_pct': _pct(s['since_base']), 'members': s['members'],
             'weighting': 'equal (small sample)' if s['small_sample'] else 'market cap, capped',
             'reconstructed': s['reconstructed'],
@@ -137,8 +154,9 @@ class IndexesToolsServer(BaseMCPServer):
         out = {'as_of': None, 'indexes': [self._summary(d) for d in defs],
                'note': 'Price indexes in Canadian dollars, calculated after each TSX close from the '
                        "platform's own price feed; levels before the live date are reconstructed. "
-                       'The _pct figures are percentages: day against the session before, month against '
-                       'the level 30 days earlier, since the base. Methodology: /indexes/methodology'}
+                       'The _pct figures are percentages: day against the session before, change_7d_pct '
+                       'and month against the level 7 and 30 days earlier, since the base. '
+                       'Methodology: /indexes/methodology'}
         dates = [i.get('date') for i in out['indexes'] if i.get('date')]
         out['as_of'] = max(dates) if dates else None
         if code:

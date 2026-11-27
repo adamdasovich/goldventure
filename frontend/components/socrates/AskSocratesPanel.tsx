@@ -16,7 +16,7 @@ import { trackSocrates } from "@/lib/analytics";
  */
 const QUESTIONS = [
   "Which junior gold companies reported drill results in the past 7 days, and what were the best intercepts?",
-  "What private placements were announced in the last 30 days, and at what price per share?",
+  "What private placements were announced in the past 7 days, and at what price per share?",
   "What has Canada Nickel announced in its last five press releases?",
 ];
 

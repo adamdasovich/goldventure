@@ -293,7 +293,7 @@ export const TOOLS: Tool[] = [
       // is one session (the dashboard briefing's lesson of 2026-11-24).
       company: "What has happened at {company} in the past 7 days?",
       sector:
-        "How has the junior mining sector done in the past 7 days, and why?",
+        "How have the JMI indexes and the metals moved in the past 7 days?",
     },
   },
   {

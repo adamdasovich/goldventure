@@ -218,7 +218,7 @@ const SOCRATES_PROMPTS = [
   {
     label: "Who is raising right now?",
     prompt:
-      "Which junior miners are raising money right now, and at what discount to the market price?",
+      "Which junior miners have a financing open right now, and at what price?",
   },
   {
     label: "Thunder Gold's share count",

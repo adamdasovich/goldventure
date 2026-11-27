@@ -55,9 +55,9 @@ const HERO_QUESTIONS = [
       "Which companies had the most net insider buying in the last 90 days?",
   },
   {
-    label: "This month's private placements",
+    label: "Private placements, past 7 days",
     question:
-      "What private placements were announced in the last 30 days, and at what price per share?",
+      "What private placements were announced in the past 7 days, and at what price per share?",
   },
   {
     label: "How are gold juniors doing?",

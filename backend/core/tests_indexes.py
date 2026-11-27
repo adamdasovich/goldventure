@@ -1443,6 +1443,9 @@ class IndexBriefingTests(TestCase):
         out = IndexesToolsServer().execute_tool('indexes_levels', {})
         row = next(i for i in out['indexes'] if i['code'] == 'jmi')
         self.assertAlmostEqual(row['day_change_pct'], 0.96, places=2)
+        # Seven days before the 16th is the 9th: the level of the 8th, as
+        # the briefing strip reads the same window (test_strip_rows).
+        self.assertAlmostEqual(row['change_7d_pct'], 5.0, places=2)
         self.assertAlmostEqual(row['month_change_pct'], -16.0, places=2)
         self.assertAlmostEqual(row['since_base_pct'], 5.0, places=2)
         for name in ('day_change', 'month_change', 'since_base'):
@@ -1452,6 +1455,14 @@ class IndexBriefingTests(TestCase):
         # An index with no level yet carries no change at all.
         gold = next(i for i in out['indexes'] if i['code'] == 'jmi-gold')
         self.assertEqual(gold['status'], 'not yet calculated')
+
+    def test_the_tool_gives_no_7_day_change_without_a_level_that_far_back(self):
+        from mcp_servers.indexes_tools import IndexesToolsServer
+        IndexValue.objects.filter(index=self.master, date=date(2026, 10, 8)).delete()
+        out = IndexesToolsServer().execute_tool('indexes_levels', {})
+        row = next(i for i in out['indexes'] if i['code'] == 'jmi')
+        self.assertIsNone(row['change_7d_pct'])
+        self.assertAlmostEqual(row['day_change_pct'], 0.96, places=2)
 
     def test_the_benchmark_tool_hands_percentages_too(self):
         from mcp_servers.indexes_tools import IndexesToolsServer

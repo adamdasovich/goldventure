@@ -165,12 +165,11 @@ const SOCRATES_PROMPTS = [
   {
     label: "Flow-through raises closed this month",
     prompt:
-      "Which junior miners closed flow-through financings in the last 30 days, and at what premium to the market price?",
+      "Which junior miners closed flow-through financings in the last 30 days, and at what price?",
   },
   {
     label: "Open financings with a flow-through tranche",
-    prompt:
-      "Which open financings right now include a flow-through tranche, and on what terms?",
+    prompt: "Which open financings right now include a flow-through tranche?",
   },
   {
     label: "Flow-through units with warrants",
@@ -228,7 +227,10 @@ export default function FlowThroughSharesExplainedGuide() {
               <span>16 min read</span>
               <span>4,200 words</span>
             </div>
-            <GuideAskRow guide="flow-through-shares-explained" topic="flow-through shares" />
+            <GuideAskRow
+              guide="flow-through-shares-explained"
+              topic="flow-through shares"
+            />
           </div>
         </div>
 
