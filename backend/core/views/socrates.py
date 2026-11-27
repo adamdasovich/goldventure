@@ -333,6 +333,16 @@ def socrates_dialogue_detail(request, dialogue_id):
                         return Response({'error': error}, status=status.HTTP_400_BAD_REQUEST)
                 d.recurring_weekly = recurring
                 fields.append('recurring_weekly')
+                if recurring and _as_bool(request.data.get('saturday_email')):
+                    # The cap screen's one tap (2026-11-27): its button says
+                    # the answer comes by email each Saturday, and the answer
+                    # is mailed only with the Saturday briefing on, which 6
+                    # of 179 accounts had. Both in this transaction, so the
+                    # re-ask is never switched on without the email it was
+                    # promised with.
+                    type(request.user).objects.filter(pk=request.user.pk).update(
+                        email_briefing_enabled=True)
+                    request.user.email_briefing_enabled = True
             if fields:
                 d.save(update_fields=fields + ['updated_at'])
             if consent_off:
@@ -345,7 +355,69 @@ def socrates_dialogue_detail(request, dialogue_id):
     turns = list(d.turns.all())
     row = _dialogue_row(d, len(turns))
     row['turns'] = [_turn_row(t) for t in turns]
+    # Whether a Saturday re-ask's answer reaches the owner's inbox.
+    row['saturday_email'] = bool(request.user.email_briefing_enabled)
     return Response(row)
+
+
+# --------------------------------------------------------------------------
+# The daily count and the reader at the cap (core/socrates_cap.py)
+# --------------------------------------------------------------------------
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def socrates_usage(request):
+    """
+    GET /api/socrates/usage/    today's count for the caller, asked for when
+    a Socrates surface opens.
+
+    Until 2026-11-27 the count reached the page only on an answer, so a
+    reload, or the pop-up after the page, opened with the box enabled and
+    "3 questions a day" for a reader who had none left; their next question
+    was refused in a red error bubble (3 of the 7 cap days in two weeks of
+    logs). Also the reminder the caller has asked for, if any, and whether
+    their Saturday email is on (what "Ask this every Saturday" says about
+    where its answer goes).
+    """
+    from core import socrates_cap
+
+    from .ai_chat import _usage_remaining, get_or_create_ai_usage
+
+    usage = get_or_create_ai_usage(request.user)
+    usage.reset_if_new_day()
+    return Response({
+        'usage_remaining': _usage_remaining(usage),
+        'reminder': socrates_cap.reminder_state(request.user),
+        'saturday_email': bool(request.user.email_briefing_enabled),
+    })
+
+
+@api_view(['POST', 'DELETE'])
+@permission_classes([IsAuthenticated])
+def socrates_reminder(request):
+    """
+    POST   /api/socrates/reminder/   {question?, dialogue_id?, company_id?}
+           "Email me when I can ask again": one email the morning the
+           caller's questions are back, with the kept question. 400 unless
+           they are at the cap; a second POST the same day replaces the
+           question.
+    DELETE /api/socrates/reminder/   takes it back.
+    """
+    from core import socrates_cap
+
+    if request.method == 'DELETE':
+        socrates_cap.cancel_reminder(request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    state, error = socrates_cap.request_reminder(
+        request.user,
+        question=request.data.get('question') or '',
+        dialogue_id=request.data.get('dialogue_id'),
+        company_id=request.data.get('company_id'),
+    )
+    if error:
+        return Response({'error': error}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({'reminder': state}, status=status.HTTP_201_CREATED)
 
 
 # Publishing is not here. Until 2026-11-22 this module had

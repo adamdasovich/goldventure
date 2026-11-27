@@ -20,6 +20,7 @@ import {
 import { trackSocrates } from "@/lib/analytics";
 import { takePendingAction } from "@/lib/pendingAction";
 import { loadProofAnswer, loadSignupOffer } from "@/lib/accountCardData";
+import { loadQuota } from "@/lib/quota";
 import { useAuth } from "./AuthContext";
 
 /* Lazy so Socrates does not sit in the shared bundle on every route.
@@ -90,7 +91,13 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
   const { accessToken } = useAuth();
 
   const warm = useCallback(() => {
-    if (accessToken) return;
+    if (accessToken) {
+      // A member: today's count, so a question a launcher sends as the
+      // pop-up opens is not sent with none left (lib/quota.ts). Once a
+      // page load.
+      void loadQuota();
+      return;
+    }
     void loadSignupOffer();
     void loadProofAnswer();
   }, [accessToken]);
@@ -107,6 +114,9 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
         void loadSignupOffer();
         void loadProofAnswer(scope?.companyId);
       }
+      // The pop-up's code takes 300ms or more to draw; the count is
+      // usually in by then.
+      if (accessToken) void loadQuota();
       setPrompt(next);
       setPromptScope(scope ?? null);
       welcomeShown.current = null;

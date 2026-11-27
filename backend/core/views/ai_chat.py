@@ -451,8 +451,12 @@ def _validate_chat_request(request):
     usage = get_or_create_ai_usage(request.user)
     can_send, limit_error = usage.try_reserve_message()
     if not can_send:
+        # The count rides on the refusal too (2026-11-27): the page then
+        # shows the cap as it stands, with the time it lifts, where it used
+        # to print this error in a red bubble with "Try again in a moment".
         return None, None, None, Response(
-            {'error': limit_error, 'limit_reached': True},
+            {'error': limit_error, 'limit_reached': True,
+             'usage_remaining': _usage_remaining(usage)},
             status=status.HTTP_429_TOO_MANY_REQUESTS
         )
 
@@ -460,12 +464,29 @@ def _validate_chat_request(request):
 
 
 def _usage_remaining(usage) -> dict:
-    """The quota snapshot returned to the client after every chat message."""
+    """The quota snapshot returned to the client after every chat message,
+    with a refused one, and by socrates/usage/ when a surface opens.
+    ``resets_at`` is the instant the count turns over (Toronto's midnight):
+    the page says when in the reader's own time and unlocks itself then.
+    ``resets_in`` is the same as seconds from now, by this server's clock:
+    the page counts down and unlocks by it, so a reader whose own clock is
+    wrong is neither let through early into a refusal nor held late."""
+    import math
+
+    from django.utils import timezone
+
+    from core.socrates_cap import resets_at
+    now = timezone.now()
+    turns = resets_at(now)
     return {
         'messages_today': usage.messages_today,
         'message_limit': usage.daily_message_limit,
         'tokens_today': usage.tokens_today,
         'token_limit': usage.daily_token_limit,
+        'resets_at': turns.isoformat(),
+        # Rounded up: the page must not unlock before this server's day has
+        # turned, or its first question would be refused.
+        'resets_in': max(1, math.ceil((turns - now).total_seconds())),
     }
 
 

@@ -112,8 +112,9 @@ export const THINKING_LINES: string[] = [
   "Weighing the evidence before speaking.",
 ];
 
-export const LIMIT_REACHED_LINE =
-  "Socrates has answered your three for today. He returns after midnight.";
+/* What a reader with no question left today is told is in lib/capCopy.ts
+   (the cap panel). Until 2026-11-27 it was one line here, "Socrates has
+   answered your three for today. He returns after midnight." */
 
 /** "3 questions a day" / "Unlimited questions", from the offer payload. */
 export function questionsADay(limit: number): string {

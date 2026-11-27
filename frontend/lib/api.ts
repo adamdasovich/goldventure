@@ -601,6 +601,11 @@ export interface ChatStreamResult {
     message_limit: number;
     tokens_today: number;
     token_limit: number;
+    /** When the count turns over (ISO, Toronto's midnight), and the same as
+     *  seconds from the server's now. Absent from servers before
+     *  2026-11-27. */
+    resets_at?: string;
+    resets_in?: number;
   };
   follow_up?: string | null;
   sources?: SocratesSource[];
@@ -661,11 +666,15 @@ async function streamChat(
 
   if (!response.ok || !response.body) {
     const error = await response.json().catch(() => ({}));
-    throw new ApiError(
+    const apiError = new ApiError(
       error.error || error.detail || `API Error: ${response.status}`,
       response.status,
       error.limit_reached === true,
     );
+    // The daily-quota refusal carries the count as it stands
+    // (usage_remaining), which lib/chatStream.ts hands to the cap panel.
+    apiError.body = error;
+    throw apiError;
   }
 
   const reader = response.body.getReader();
@@ -821,6 +830,24 @@ export interface SocratesTurnRow {
 
 export interface SocratesDialogueDetail extends SocratesDialogueRow {
   turns: SocratesTurnRow[];
+  /** Whether the owner's Saturday email is on, where a Saturday re-ask's
+   *  answer is mailed. Absent from servers before 2026-11-27. */
+  saturday_email?: boolean;
+}
+
+/** The reminder a reader at the cap asked for (backend core/socrates_cap.py). */
+export interface SocratesReminderState {
+  /** The Toronto day the questions are back, YYYY-MM-DD. */
+  due_date: string;
+  send_at: string;
+  question: string;
+}
+
+/** GET socrates/usage/: today's count when a surface opens. */
+export interface SocratesUsage {
+  usage_remaining: NonNullable<ChatStreamResult["usage_remaining"]>;
+  reminder: SocratesReminderState | null;
+  saturday_email: boolean;
 }
 
 export interface SocratesAgoraRow {
@@ -870,6 +897,10 @@ export const socratesAPI = {
       publish_consent?: boolean;
       /** "Ask this every Saturday" (answered into the Saturday email). */
       recurring_weekly?: boolean;
+      /** With `recurring_weekly: true`, also switches the owner's Saturday
+       *  email on: the cap screen's one tap, whose button says the answer
+       *  comes by email. */
+      saturday_email?: boolean;
       /** false takes the dialogue's public page down; only the editor
        *  publishes (true is a 400). */
       is_public?: false;
@@ -879,6 +910,21 @@ export const socratesAPI = {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
+  /** Today's count, the pending reminder and the Saturday-email switch. */
+  usage: () => apiFetch<SocratesUsage>("/socrates/usage/"),
+  /** "Email me when I can ask again": one email the morning the questions
+   *  are back. A 400 unless the caller is at the cap. */
+  requestReminder: (body: {
+    question?: string;
+    dialogue_id?: number | null;
+    company_id?: number | null;
+  }) =>
+    apiFetch<{ reminder: SocratesReminderState }>("/socrates/reminder/", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  cancelReminder: () =>
+    apiFetch<void>("/socrates/reminder/", { method: "DELETE" }),
   deleteDialogue: (id: number) =>
     apiFetch<void>(`/socrates/dialogues/${id}/`, { method: "DELETE" }),
   agora: () => apiFetch<{ results: SocratesAgoraRow[] }>("/socrates/agora/"),

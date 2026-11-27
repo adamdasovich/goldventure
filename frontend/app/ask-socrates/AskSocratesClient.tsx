@@ -132,9 +132,14 @@ export default function AskSocratesClient() {
       const keepDialogue = Boolean(dialogue && !isSignedIn);
       if (keepDialogue) setShowLogin(true);
       if (q || company || hint || (dialogue && !keepDialogue)) {
+        // The question a link carried with its dialogue stays with it
+        // through sign-in (the cap reminder's "Ask it": a follow-up typed
+        // into the conversation it belongs to).
         router.replace(
           keepDialogue
-            ? `${ASK_SOCRATES_PATH}?dialogue=${encodeURIComponent(dialogue!)}`
+            ? `${ASK_SOCRATES_PATH}?dialogue=${encodeURIComponent(dialogue!)}${
+                q ? `&q=${encodeURIComponent(q)}` : ""
+              }`
             : ASK_SOCRATES_PATH,
         );
       }

@@ -229,3 +229,43 @@ class SocratesCostSettings(models.Model):
 
     def __str__(self):
         return f"web {self.web_access}, ${self.daily_budget_usd}/day, ${self.monthly_budget_usd}/month"
+
+
+class SocratesReminder(models.Model):
+    """
+    One email a reader asked for at the day's cap: "Email me when I can ask
+    again" (core/socrates_cap.py, 2026-11-27). ``due_date`` is the Toronto
+    day their questions are back; the note goes out that morning, once, and
+    carries ``question``: the one they could not ask (typed and refused, or
+    the follow-up Socrates proposed under the last answer), as a link that
+    types it into the box of ``dialogue`` and never sends it.
+
+    One row per reader and day: asking again the same day replaces the
+    question. ``outcome`` is '' until the morning run has looked at the row,
+    then 'sent', 'back' (the reader had already asked that day, so nothing
+    was mailed), 'expired' (the run found it two or more days late) or
+    'failed'.
+    """
+    OUTCOME_CHOICES = [('sent', 'Sent'), ('back', 'Reader was already back'),
+                       ('expired', 'Found too late'), ('failed', 'Send failed')]
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name='socrates_reminders')
+    due_date = models.DateField(db_index=True)
+    question = models.CharField(max_length=500, blank=True, default='')
+    dialogue = models.ForeignKey(SocratesDialogue, null=True, blank=True,
+                                 on_delete=models.SET_NULL, related_name='+')
+    company = models.ForeignKey('core.Company', null=True, blank=True,
+                                on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    outcome = models.CharField(max_length=10, blank=True, default='', choices=OUTCOME_CHOICES)
+
+    class Meta:
+        db_table = 'socrates_reminders'
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'due_date'], name='socrates_reminder_one_a_day'),
+        ]
+
+    def __str__(self):
+        return f"reminder for user {self.user_id} on {self.due_date} ({self.outcome or 'pending'})"

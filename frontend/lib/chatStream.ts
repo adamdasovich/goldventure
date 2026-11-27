@@ -59,6 +59,8 @@ export type ChatOutcome =
       partialText: string;
       /** True only for the backend's own daily-quota rejection. */
       limitReached: boolean;
+      /** The count that rejection carried (servers from 2026-11-27). */
+      usageRemaining?: UsageRemaining;
       /** True for the server's 402: the AI account is out of credit. */
       paused: boolean;
     };
@@ -207,13 +209,22 @@ export async function sendChatMessage(
 
   const aborted = (): ChatOutcome => ({ kind: "aborted", partialText: text });
 
-  const failure = (error: unknown): ChatOutcome => ({
-    kind: "error",
-    message: error instanceof Error ? error.message : "Failed to get response",
-    partialText: text,
-    limitReached: error instanceof ApiError && error.limitReached,
-    paused: error instanceof ApiError && error.status === 402,
-  });
+  const failure = (error: unknown): ChatOutcome => {
+    const limitReached = error instanceof ApiError && error.limitReached;
+    const body =
+      limitReached && error.body && typeof error.body === "object"
+        ? (error.body as { usage_remaining?: UsageRemaining })
+        : null;
+    return {
+      kind: "error",
+      message:
+        error instanceof Error ? error.message : "Failed to get response",
+      partialText: text,
+      limitReached,
+      usageRemaining: body?.usage_remaining,
+      paused: error instanceof ApiError && error.status === 402,
+    };
+  };
 
   const emptyAnswer = (): ChatOutcome => ({
     kind: "error",

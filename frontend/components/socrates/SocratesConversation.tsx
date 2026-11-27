@@ -9,7 +9,6 @@ import React, {
   useState,
 } from "react";
 import Image from "next/image";
-import Link from "next/link";
 import {
   AtSign,
   ChevronDown,
@@ -26,7 +25,6 @@ import {
   CITES_NOT_RECOMMENDS,
   ERROR_LINE,
   RETRY_HINT,
-  LIMIT_REACHED_LINE,
   MEMBER_CARD_BODY,
   QUESTION_SAVED_LINE,
   QUESTION_SAVED_MEMBER_LINE,
@@ -39,13 +37,15 @@ import {
   type SocratesMessage,
   type SocratesWelcomeOffer,
 } from "@/lib/socrates";
-import { BETA_FREE_ACCESS } from "@/lib/beta";
 import { loadProofAnswer, peekProofAnswer } from "@/lib/accountCardData";
+import { companyOfAnswer } from "@/lib/capCopy";
 import { chipAsksAtOnce } from "@/lib/chipAsk";
 import { isEmailVisit } from "@/lib/emailVisit";
 import { trackSocrates } from "@/lib/analytics";
 import type { SocratesChat } from "@/hooks/useSocrates";
 import SocratesMarkdown from "./SocratesMarkdown";
+import CapActions from "./CapActions";
+import CapPanel from "./CapPanel";
 import EvidencePanel from "./EvidencePanel";
 import CompanyScope from "./CompanyScope";
 import SocratesEmptyState from "./SocratesEmptyState";
@@ -209,6 +209,19 @@ export default function SocratesConversation({
     dailyLimit,
     isSignedIn,
     authLoading,
+    resetsAt,
+    resetsClock,
+    capLimit,
+    keptQuestion,
+    takeKept,
+    dismissKept,
+    reminder,
+    requestReminder,
+    cancelReminder,
+    firstQuestion,
+    setSaturday,
+    dialogueId,
+    dialogueMeta,
   } = chat;
 
   /* What a suggestion does when picked. The modal and the dock send it. The
@@ -567,17 +580,40 @@ export default function SocratesConversation({
 
   const placeholder = paused
     ? "Socrates is paused until the account is topped up"
-    : limitReached
-      ? "Socrates has said enough for today"
-      : isLoading
-        ? "Socrates is reading…"
-        : scope
-          ? `Ask about ${scope.companyName}…`
-          : scopeLocked
-            ? "Ask a question…"
-            : hint && messages.length === 0
-              ? hint
-              : "Ask about a company, a financing, a report… (@ to scope to a company)";
+    : isLoading
+      ? "Socrates is reading…"
+      : scope
+        ? `Ask about ${scope.companyName}…`
+        : scopeLocked
+          ? "Ask a question…"
+          : hint && messages.length === 0
+            ? hint
+            : "Ask about a company, a financing, a report… (@ to scope to a company)";
+
+  /* ── The day's questions are used (lib/capCopy.ts) ──
+     The box steps aside for the cap panel: when they are back, the
+     question that is kept, one button. Under the last answer, the two
+     things that can still be set going. */
+  const capped = limitReached && isSignedIn;
+  useEffect(() => {
+    if (capped) trackSocrates("cap_shown", { surface: variant });
+  }, [capped, variant]);
+  /* The company the day's last answer is about, for "Watch {company}". */
+  const capCompany = useMemo(
+    () => (capped ? companyOfAnswer(lastAssistant?.sources, scope) : null),
+    [capped, lastAssistant, scope],
+  );
+  /* Back with questions to spend: the one that was kept, offered above the
+     box (never sent for them). Not when it is the "Next" chip's own
+     question, which already stands there. */
+  const keptChip =
+    !capped &&
+    keptQuestion &&
+    !isLoading &&
+    !input &&
+    keptQuestion.question !== followUp
+      ? keptQuestion
+      : null;
 
   // Auto-grow the composer to four lines. The placeholder is a dependency
   // too: an empty box is as tall as its placeholder, and "New dialogue"
@@ -653,103 +689,143 @@ export default function SocratesConversation({
               : "border-t border-slate-700/50 px-4 pb-3 pt-3"
         }`}
       >
-        {scope && !scopeLocked && (
-          <div className="mb-2 flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-gold-500/40 bg-gold-500/10 py-1 pl-3 pr-1.5 text-xs text-gold-200">
-              Socrates on:{" "}
-              <strong className="font-semibold">{scope.companyName}</strong>
+        {capped ? (
+          <CapPanel
+            limit={capLimit}
+            resetsAt={resetsAt}
+            resetsClock={resetsClock}
+            kept={keptQuestion}
+            reminder={reminder}
+            onRemind={requestReminder}
+            onCancelReminder={cancelReminder}
+            canUpgrade={tier === "explorer"}
+          />
+        ) : (
+          <>
+            {scope && !scopeLocked && (
+              <div className="mb-2 flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-gold-500/40 bg-gold-500/10 py-1 pl-3 pr-1.5 text-xs text-gold-200">
+                  Socrates on:{" "}
+                  <strong className="font-semibold">{scope.companyName}</strong>
+                  <button
+                    type="button"
+                    onClick={() => setCompanyScope(null)}
+                    aria-label="Remove company scope"
+                    className="rounded-full p-1 text-gold-300/80 hover:bg-gold-500/20 hover:text-white"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              </div>
+            )}
+            {followUp && (
               <button
                 type="button"
-                onClick={() => setCompanyScope(null)}
-                aria-label="Remove company scope"
-                className="rounded-full p-1 text-gold-300/80 hover:bg-gold-500/20 hover:text-white"
+                onClick={() => {
+                  trackSocrates("follow_up");
+                  send(followUp);
+                }}
+                title="Ask this next (↑ in the empty box puts it there first)"
+                className="group mb-2 flex min-h-10 w-full items-center gap-2 rounded-lg border border-slate-700/60 px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:border-gold-500/50 hover:bg-gold-500/5 hover:text-gold-200 animate-fade-in"
               >
-                <X className="h-3 w-3" />
+                <span className="shrink-0 font-mono text-[10px] uppercase tracking-widest text-gold-500">
+                  Next
+                </span>
+                <span className="min-w-0 flex-1 truncate">{followUp}</span>
+                <kbd className="hidden shrink-0 rounded border border-slate-700 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 group-hover:text-slate-400 sm:inline">
+                  ↑
+                </kbd>
+                <CornerDownLeft className="hidden h-3.5 w-3.5 shrink-0 text-slate-600 group-hover:text-gold-400 sm:inline" />
               </button>
-            </span>
-          </div>
-        )}
-        {followUp && (
-          <button
-            type="button"
-            onClick={() => {
-              trackSocrates("follow_up");
-              send(followUp);
-            }}
-            title="Ask this next (↑ in the empty box puts it there first)"
-            className="group mb-2 flex min-h-10 w-full items-center gap-2 rounded-lg border border-slate-700/60 px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:border-gold-500/50 hover:bg-gold-500/5 hover:text-gold-200 animate-fade-in"
-          >
-            <span className="shrink-0 font-mono text-[10px] uppercase tracking-widest text-gold-500">
-              Next
-            </span>
-            <span className="min-w-0 flex-1 truncate">{followUp}</span>
-            <kbd className="hidden shrink-0 rounded border border-slate-700 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 group-hover:text-slate-400 sm:inline">
-              ↑
-            </kbd>
-            <CornerDownLeft className="hidden h-3.5 w-3.5 shrink-0 text-slate-600 group-hover:text-gold-400 sm:inline" />
-          </button>
-        )}
-        <div className="relative flex items-end gap-2">
-          {scopePicking && (
-            <CompanyScope
-              query={input.slice(1)}
-              onPick={(c) => {
-                setCompanyScope(c);
-                setInput("");
-                composer.current?.focus();
-              }}
-              onDismiss={() => setInput("")}
-              placement={composerOnTop ? "below" : "above"}
-            />
-          )}
-          {!scopeLocked && !scope && (
-            <button
-              type="button"
-              onClick={() => {
-                setInput("@");
-                composer.current?.focus();
-              }}
-              title="Scope to a company"
-              aria-label="Scope to a company"
-              className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-slate-600 text-slate-400 transition-colors hover:border-gold-500/50 hover:text-gold-300 sm:inline-flex"
-            >
-              <AtSign className="h-4 w-4" />
-            </button>
-          )}
-          <textarea
-            ref={composer}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            rows={1}
-            maxLength={8000}
-            placeholder={placeholder}
-            disabled={isLoading || limitReached || paused}
-            aria-label="Your question for Socrates"
-            className="glass-light min-h-11 flex-1 resize-none rounded-[var(--radius-sm)] border border-slate-600 px-4 py-2.5 text-[15px] text-slate-100 placeholder-slate-500 transition-smooth focus:border-gold-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-          />
-          <Button
-            onClick={() => send(input)}
-            disabled={
-              isLoading ||
-              !input.trim() ||
-              limitReached ||
-              paused ||
-              scopePicking
-            }
-            variant="primary"
-            aria-label="Send"
-            className="h-11 px-4"
-          >
-            <SendHorizonal className="h-4 w-4" />
-            <span className="ml-1.5 hidden sm:inline">Ask</span>
-          </Button>
-        </div>
-        {(variant !== "page" || quotaHint) && (
-          <div className="mt-1.5 flex items-baseline justify-between gap-3 text-[11px] text-slate-500">
-            <span>{variant !== "page" ? CITES_NOT_RECOMMENDS : ""}</span>
-            {quotaHint && <span className="shrink-0">{quotaHint}</span>}
-          </div>
+            )}
+            {keptChip && (
+              <div
+                data-testid="kept-chip"
+                className="mb-2 flex items-stretch gap-1 animate-fade-in"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    void takeKept().then(() => composer.current?.focus());
+                  }}
+                  title="Put it in the box"
+                  className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg border border-gold-500/30 bg-gold-500/5 px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:border-gold-500/60 hover:text-gold-200"
+                >
+                  <span className="shrink-0 font-mono text-[10px] uppercase tracking-widest text-gold-500">
+                    Kept
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {keptChip.question}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={dismissKept}
+                  aria-label="Drop the kept question"
+                  title="Drop it"
+                  className="inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-800/60 hover:text-slate-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+            <div className="relative flex items-end gap-2">
+              {scopePicking && (
+                <CompanyScope
+                  query={input.slice(1)}
+                  onPick={(c) => {
+                    setCompanyScope(c);
+                    setInput("");
+                    composer.current?.focus();
+                  }}
+                  onDismiss={() => setInput("")}
+                  placement={composerOnTop ? "below" : "above"}
+                />
+              )}
+              {!scopeLocked && !scope && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInput("@");
+                    composer.current?.focus();
+                  }}
+                  title="Scope to a company"
+                  aria-label="Scope to a company"
+                  className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-slate-600 text-slate-400 transition-colors hover:border-gold-500/50 hover:text-gold-300 sm:inline-flex"
+                >
+                  <AtSign className="h-4 w-4" />
+                </button>
+              )}
+              <textarea
+                ref={composer}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                rows={1}
+                maxLength={8000}
+                placeholder={placeholder}
+                disabled={isLoading || paused}
+                aria-label="Your question for Socrates"
+                className="glass-light min-h-11 flex-1 resize-none rounded-[var(--radius-sm)] border border-slate-600 px-4 py-2.5 text-[15px] text-slate-100 placeholder-slate-500 transition-smooth focus:border-gold-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+              />
+              <Button
+                onClick={() => send(input)}
+                disabled={isLoading || !input.trim() || paused || scopePicking}
+                variant="primary"
+                aria-label="Send"
+                className="h-11 px-4"
+              >
+                <SendHorizonal className="h-4 w-4" />
+                <span className="ml-1.5 hidden sm:inline">Ask</span>
+              </Button>
+            </div>
+            {(variant !== "page" || quotaHint) && (
+              <div className="mt-1.5 flex items-baseline justify-between gap-3 text-[11px] text-slate-500">
+                <span>{variant !== "page" ? CITES_NOT_RECOMMENDS : ""}</span>
+                {quotaHint && <span className="shrink-0">{quotaHint}</span>}
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -785,7 +861,9 @@ export default function SocratesConversation({
         ) : messages.length === 0 ? (
           <SocratesEmptyState
             onAsk={(q) => {
-              if (pickSends) {
+              // At the cap there is no box to fill: the pick goes to send,
+              // which keeps it for when the questions are back.
+              if (pickSends || capped) {
                 send(q);
               } else {
                 setInput(q);
@@ -888,6 +966,17 @@ export default function SocratesConversation({
                           Cross-examine
                         </button>
                       </div>
+                    )}
+
+                    {/* The day's last answer: what can still be set going
+                        with no question left (CapActions). */}
+                    {isLast && capped && lastIsAnswer && (
+                      <CapActions
+                        saturdayQuestion={dialogueId ? firstQuestion : null}
+                        saturdayOn={dialogueMeta?.recurring_weekly === true}
+                        onSaturday={setSaturday}
+                        company={capCompany}
+                      />
                     )}
                   </div>
                 </div>
@@ -1006,22 +1095,6 @@ export default function SocratesConversation({
           </div>
         )}
       </div>
-
-      {/* ── Quota ── */}
-      {limitReached && (tier === "explorer" || BETA_FREE_ACCESS) && (
-        <div className="border-t border-gold-500/20 bg-gold-500/10 px-4 py-3">
-          <div className="flex flex-col items-start justify-between gap-2 sm:flex-row sm:items-center">
-            <p className="text-sm text-gold-300">{LIMIT_REACHED_LINE}</p>
-            {!BETA_FREE_ACCESS && (
-              <Link href="/pricing">
-                <Button variant="primary" size="sm">
-                  Upgrade
-                </Button>
-              </Link>
-            )}
-          </div>
-        </div>
-      )}
 
       {showLogin && (
         <LoginModal

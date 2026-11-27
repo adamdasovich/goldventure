@@ -136,6 +136,23 @@ export type SocratesEvent =
      for a chip, `label`; the guides add `guide`. */
   | "box_ask"
   | "box_prefill"
+  /* The reader with no question left today (components/socrates/CapPanel,
+     CapActions; lib/quota.ts). `cap_shown`: the cap panel stood in a
+     surface that was open (`surface`). `cap_kept`: a question asked at the
+     cap was kept instead of sent. `cap_refused`: the server refused one,
+     the count having been used somewhere this page had not heard of.
+     `cap_reminder` / `_cancel`: "Email me when I can ask again".
+     `cap_saturday`: the one tap for "Ask this every Saturday" (`on`).
+     `kept_use`: back with questions, the kept one was put in the box.
+     The Watch button under the last answer sends `watch_*` with surface
+     socrates_cap. */
+  | "cap_shown"
+  | "cap_kept"
+  | "cap_refused"
+  | "cap_reminder"
+  | "cap_reminder_cancel"
+  | "cap_saturday"
+  | "kept_use"
   | "fart";
 
 export function trackSocrates(

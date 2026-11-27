@@ -1,8 +1,27 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useAuth } from "@/contexts/AuthContext";
-import { sendChatMessage, type UsageRemaining } from "@/lib/chatStream";
+import { sendChatMessage } from "@/lib/chatStream";
+import {
+  applyUsage,
+  cancelReminder as cancelQuotaReminder,
+  clearKept,
+  getQuotaState,
+  getServerQuotaState,
+  keepQuestion,
+  loadQuota,
+  requestReminder as requestQuotaReminder,
+  setSaturdayEmail,
+  subscribeQuota,
+} from "@/lib/quota";
 import {
   socratesAPI,
   type SocratesCompanyBrief,
@@ -41,11 +60,6 @@ export interface UseSocratesOptions {
 let nextId = 1;
 const mid = () => `m${Date.now().toString(36)}${(nextId++).toString(36)}`;
 
-/** Local calendar day, for the daily-limit reset. The server is the
- *  authority — a send that is still over quota is refused with
- *  limit_reached and sets the flag again. */
-const dayKey = () => new Date().toDateString();
-
 /**
  * One conversation with Socrates: the messages, the sources they drew on,
  * the follow-up chip, the saved dialogue they belong to, and the limits.
@@ -60,13 +74,26 @@ export function useSocrates(options: UseSocratesOptions) {
     subscription,
     refreshAccessToken,
     isLoading: authLoading,
+    user,
   } = useAuth();
+  const userId = user?.id ?? null;
   const [messages, setMessages] = useState<SocratesMessage[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [limitReached, setLimitReached] = useState(false);
+  /* Today's count, the same for every surface of the page (lib/quota.ts):
+     asked for when a surface mounts with a session, replaced by each answer
+     and each refusal, dropped when the server's day turns over. */
+  const quotaState = useSyncExternalStore(
+    subscribeQuota,
+    getQuotaState,
+    getServerQuotaState,
+  );
+  useEffect(() => {
+    if (accessToken) void loadQuota();
+  }, [accessToken]);
+  const limitReached = Boolean(accessToken) && quotaState.capped;
   // The server answered 402: the AI account is out of credit. Holds the
-  // composer like limitReached, for this page load; a reload asks again.
+  // composer for this page load; a reload asks again.
   const [paused, setPaused] = useState(false);
   const [streamStatus, setStreamStatus] = useState<string | null>(null);
   const [needsAccount, setNeedsAccount] = useState(false);
@@ -74,8 +101,19 @@ export function useSocrates(options: UseSocratesOptions) {
      sign-up (true) or an expired session, where nothing was kept (false):
      the card only says "your question is saved" when it is. */
   const [questionSaved, setQuestionSaved] = useState(false);
-  const [usageRemaining, setUsageRemaining] = useState<UsageRemaining | null>(
-    null,
+  /* What the count line shows. Until a question has been asked today it is
+     the tier's "3 questions a day", as before; from the first one on, the
+     server's count, now also after a reload or in another surface. */
+  const quota = quotaState.quota;
+  const usageRemaining = useMemo(
+    () =>
+      accessToken && quota && quota.messageLimit > 0 && quota.messagesToday > 0
+        ? {
+            messages_today: quota.messagesToday,
+            message_limit: quota.messageLimit,
+          }
+        : null,
+    [accessToken, quota],
   );
   const [dialogueId, setDialogueId] = useState<number | null>(null);
   /* The active dialogue's flags (Agora listing, published slug), from the
@@ -135,8 +173,6 @@ export function useSocrates(options: UseSocratesOptions) {
   const sendingRef = useRef(false);
   // The in-flight request; aborted by a new send, a reset and unmount.
   const abortRef = useRef<AbortController | null>(null);
-  // The day the quota flag was set, so a tab left open resets at midnight.
-  const limitDayRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -183,11 +219,38 @@ export function useSocrates(options: UseSocratesOptions) {
         });
         return;
       }
-      if (limitReached) {
-        if (limitDayRef.current === dayKey()) return;
-        // A new day: let the server decide again.
-        limitDayRef.current = null;
-        setLimitReached(false);
+      /* No question left today: it is kept for when they are back (the cap
+         panel shows it, the reminder email carries it), not sent into a
+         refusal. Read from the store, not from this render's copy: a
+         launcher can call send in the tick the count arrives. */
+      const keep = (
+        question: string,
+        source: "typed" | "next",
+        id = dialogueId,
+      ) =>
+        // Not the Cross-examine button's fixed message: it is a press on
+        // the answer above it, not a question to bring back tomorrow.
+        (source === "next" || mode !== "cross_examine") &&
+        keepQuestion({
+          question,
+          source,
+          dialogueId: id,
+          companyId: activeScope?.companyId ?? null,
+          companyName: activeScope?.companyName ?? null,
+          userId,
+        });
+      if (getQuotaState().capped) {
+        keep(msg, "typed");
+        setInput("");
+        trackSocrates("cap_kept", { surface: options.surface });
+        return;
+      }
+      /* The reader is asking again: the question kept from the last cap is
+         this one, or was Socrates' proposal and they have moved on. Their
+         own kept words stay until used or dismissed. */
+      const keptNow = getQuotaState().kept;
+      if (keptNow && (keptNow.source === "next" || keptNow.question === msg)) {
+        clearKept();
       }
 
       sendingRef.current = true;
@@ -270,18 +333,12 @@ export function useSocrates(options: UseSocratesOptions) {
             setDialogueId(outcome.dialogueId);
             setDialoguesVersion((v) => v + 1);
           }
-          const remaining = outcome.usageRemaining;
-          if (remaining) {
-            setUsageRemaining(remaining);
-            if (
-              remaining.message_limit > 0 &&
-              remaining.messages_today >= remaining.message_limit
-            ) {
-              limitDayRef.current = dayKey();
-              setLimitReached(true);
-            } else {
-              limitDayRef.current = null;
-              setLimitReached(false);
+          if (outcome.usageRemaining) {
+            applyUsage(outcome.usageRemaining);
+            // That was the day's last: the question Socrates would ask next
+            // is kept, where the page used to withhold it.
+            if (getQuotaState().capped && outcome.followUp) {
+              keep(outcome.followUp, "next", outcome.dialogueId ?? dialogueId);
             }
           }
         } else if (outcome.kind === "aborted") {
@@ -301,11 +358,25 @@ export function useSocrates(options: UseSocratesOptions) {
           });
           setQuestionSaved(false);
           setNeedsAccount(true);
+        } else if (outcome.limitReached) {
+          /* The server refused it: the day's questions were used somewhere
+             this page had not heard of (another tab, another device). Not
+             an error to show in red with "Try again in a moment", as it was
+             until 2026-11-27: the cap panel takes over, and the question is
+             kept instead of left on screen unanswered. */
+          const limit = dailyLimit > 0 ? dailyLimit : 3;
+          applyUsage(
+            outcome.usageRemaining ?? {
+              messages_today: limit,
+              message_limit: limit,
+            },
+          );
+          keep(msg, "typed");
+          setMessages((prev) =>
+            prev.filter((m) => m.id !== userMessage.id && m.id !== assistantId),
+          );
+          trackSocrates("cap_refused", { surface: options.surface });
         } else {
-          if (outcome.limitReached) {
-            limitDayRef.current = dayKey();
-            setLimitReached(true);
-          }
           if (outcome.paused) setPaused(true);
           applyAssistant({
             content: outcome.partialText
@@ -328,13 +399,14 @@ export function useSocrates(options: UseSocratesOptions) {
     },
     [
       accessToken,
+      dailyLimit,
       dialogueId,
       history,
-      limitReached,
       options.save,
       options.surface,
       refreshAccessToken,
       scope,
+      userId,
     ],
   );
 
@@ -474,6 +546,105 @@ export function useSocrates(options: UseSocratesOptions) {
     return null;
   }, [messages]);
 
+  /* ── The reader at the cap (lib/capCopy.ts, lib/quota.ts) ── */
+
+  /* The question kept for this reader, where this surface can use it: any
+     account's own on the page and in the pop-up; in a company's dock only
+     one that was kept under that company. */
+  const fixedCompanyId =
+    options.scope !== undefined
+      ? (options.scope?.companyId ?? null)
+      : undefined;
+  const keptQuestion = useMemo(() => {
+    const k = quotaState.kept;
+    if (!k || !accessToken) return null;
+    if (k.userId != null && userId != null && k.userId !== userId) return null;
+    if (
+      fixedCompanyId !== undefined &&
+      (k.companyId ?? null) !== fixedCompanyId
+    ) {
+      return null;
+    }
+    return k;
+  }, [quotaState.kept, accessToken, userId, fixedCompanyId]);
+
+  /** Put the kept question in the box, in the conversation it belongs to:
+   *  a follow-up means nothing outside it. Never sends. */
+  const takeKept = useCallback(async () => {
+    const k = getQuotaState().kept;
+    if (!k) return;
+    if (k.dialogueId && k.dialogueId !== dialogueId) {
+      try {
+        await loadDialogue(k.dialogueId);
+      } catch {
+        /* deleted since: the question alone */
+      }
+    } else if (!k.dialogueId && k.companyId && options.scope === undefined) {
+      setOwnScope({
+        companyId: k.companyId,
+        companyName: k.companyName || "this company",
+      });
+    }
+    setInput(k.question);
+    trackSocrates("kept_use", { surface: options.surface });
+  }, [dialogueId, loadDialogue, options.scope, options.surface]);
+
+  /** "Email me when I can ask again": one email the morning the questions
+   *  are back, with the kept question. Rejects when the server refuses. */
+  const requestReminder = useCallback(async () => {
+    await requestQuotaReminder({
+      dialogueId,
+      companyId: scope?.companyId ?? null,
+    });
+    trackSocrates("cap_reminder", { surface: options.surface });
+  }, [dialogueId, scope, options.surface]);
+
+  const cancelReminder = useCallback(async () => {
+    await cancelQuotaReminder();
+    trackSocrates("cap_reminder_cancel", { surface: options.surface });
+  }, [options.surface]);
+
+  /* What "Ask this every Saturday" asks again: the conversation's first
+     question (core/tasks_socrates.first_question), named on the button so
+     the reader knows which. */
+  const firstQuestion = useMemo(
+    () =>
+      messages.find((m) => m.role === "user" && m.mode !== "cross_examine")
+        ?.content ?? null,
+    [messages],
+  );
+
+  /** The cap screen's one tap: the weekly re-ask of this conversation's
+   *  first question and the Saturday email it is mailed in, together (the
+   *  button says the answer comes by email). Off leaves the email as it
+   *  is. Rejects with the server's reason (three Saturday questions). */
+  const setSaturday = useCallback(
+    async (on: boolean) => {
+      if (!dialogueId) return;
+      const id = dialogueId;
+      const d = await socratesAPI.updateDialogue(
+        id,
+        on
+          ? { recurring_weekly: true, saturday_email: true }
+          : { recurring_weekly: false },
+      );
+      setDialogueMeta((m) =>
+        m && m.id === id
+          ? { ...m, recurring_weekly: d.recurring_weekly === true }
+          : m,
+      );
+      if (typeof d.saturday_email === "boolean") {
+        setSaturdayEmail(d.saturday_email);
+      }
+      setDialoguesVersion((v) => v + 1);
+      trackSocrates("cap_saturday", {
+        surface: options.surface,
+        on: on ? 1 : 0,
+      });
+    },
+    [dialogueId, options.surface],
+  );
+
   return {
     messages,
     input,
@@ -509,6 +680,24 @@ export function useSocrates(options: UseSocratesOptions) {
     reset,
     loadDialogue,
     deleteDialogue,
+    /** When today's count turns over, on this device's clock (ms since the
+     *  epoch), if known: what a countdown runs to. */
+    resetsAt: quota?.resetsAt ?? null,
+    /** That moment as the server names it, for the reader's local time. */
+    resetsClock: quota?.resetsClock ?? quota?.resetsAt ?? null,
+    /** The daily limit the count is measured against, from the server's
+     *  count when it has arrived, else the tier's. */
+    capLimit: quota && quota.messageLimit > 0 ? quota.messageLimit : dailyLimit,
+    keptQuestion,
+    takeKept,
+    dismissKept: clearKept,
+    reminder: accessToken ? quotaState.reminder : null,
+    requestReminder,
+    cancelReminder,
+    firstQuestion,
+    setSaturday,
+    /** Whether the reader's Saturday email is on; null until known. */
+    saturdayEmail: quotaState.saturdayEmail,
   };
 }
 

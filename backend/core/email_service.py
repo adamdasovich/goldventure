@@ -1360,6 +1360,61 @@ class EmailService:
         )
 
     @staticmethod
+    def send_cap_reminder(reminder, unsubscribe_url):
+        """
+        Send the one note a reader asked for at the day's cap ("Email me when
+        I can ask again", core/socrates_cap.py): their questions are back,
+        with the one that was kept for them as a link that types it in.
+
+        Asked for by the reader, once, so it does not wait on any of the
+        three email switches; it still carries the unsubscribe link and the
+        sender's postal address, and the send is refused without either, as
+        the first-question note's is. From the monitored info@ inbox.
+        Returns True on success.
+        """
+        from core import socrates_cap, socrates_emails
+
+        if not EmailService.is_configured():
+            logger.warning("Email not configured, skipping cap reminder")
+            return False
+
+        user = reminder.user
+        recipient_email = getattr(user, 'email', None)
+        if not recipient_email:
+            logger.warning(f"No email address for user {getattr(user, 'id', '?')}")
+            return False
+
+        postal_address = os.getenv('OUTREACH_POSTAL_ADDRESS', '').strip()
+        if not unsubscribe_url or not postal_address:
+            logger.error(
+                "Cap reminder not sent to user %s: an unsubscribe URL and "
+                "OUTREACH_POSTAL_ADDRESS are both required (CASL)",
+                getattr(user, 'id', '?'),
+            )
+            return False
+
+        try:
+            # Its one link carries its own campaign; add_utm has nothing to
+            # add and leaves the unsubscribe link alone.
+            html_content = add_utm(
+                socrates_cap.reminder_html(reminder, unsubscribe_url, postal_address),
+                socrates_cap.CAMPAIGN_REMINDER,
+            )
+            text_content = socrates_cap.reminder_text(reminder, unsubscribe_url, postal_address)
+            subject = socrates_cap.reminder_subject(reminder)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as e:
+            logger.error(f"Failed to render cap reminder for user {user.pk}: {e}")
+            return False
+
+        return EmailService._send_html(
+            recipient_email, subject, html_content, text_content,
+            log_label=f'cap reminder to user {user.pk}',
+            from_email=socrates_emails.NOTE_FROM,
+        )
+
+    @staticmethod
     def _send_html(to_email, subject, html_content, text_content, log_label,
                    from_email=None, from_name='Junior Mining Intelligence'):
         """

@@ -68,6 +68,8 @@ from .socrates import (  # noqa: F401
     socrates_public_detail,
     socrates_question_of_the_day,
     socrates_glossary_terms,
+    socrates_usage,
+    socrates_reminder,
 )
 from .socrates_answers import (  # noqa: F401
     socrates_answers_queue,

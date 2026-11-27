@@ -14,6 +14,9 @@ interface WatchButtonProps {
   /** "link": star and word, for the profile header's link row. "star": the
    *  star alone, for list rows and cards. */
   variant?: "link" | "star";
+  /** The "link" variant names the company ("Watch Aston Bay"), for places
+   *  where nothing beside the button says which one. */
+  withName?: boolean;
   className?: string;
 }
 
@@ -36,6 +39,7 @@ export default function WatchButton({
   surface = "profile",
   onRequireLogin,
   variant = "link",
+  withName = false,
   className = "",
 }: WatchButtonProps) {
   const { watched, toggle, busy, signedIn } = useWatch(companyId, {
@@ -97,7 +101,10 @@ export default function WatchButton({
       disabled={busy}
       aria-pressed={on ? "true" : "false"}
       title={label}
-      className={`inline-flex items-center gap-1.5 text-sm font-medium transition-colors disabled:opacity-60 whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 rounded ${
+      className={`inline-flex items-center gap-1.5 text-sm font-medium transition-colors disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 rounded ${
+        // A company's name can be longer than a phone is wide.
+        withName && companyName ? "text-left" : "whitespace-nowrap"
+      } ${
         on
           ? "text-gold-400 hover:text-gold-300"
           : "text-slate-300 hover:text-gold-400"
@@ -105,6 +112,7 @@ export default function WatchButton({
     >
       {star}
       {on ? "Watching" : "Watch"}
+      {withName && companyName ? ` ${companyName}` : ""}
     </button>
   );
 }

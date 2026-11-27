@@ -1760,6 +1760,100 @@ socratesPresets.test.mjs` fails when a chip is added or reworded and
 check_socrates_presets --ask`. A new chip: `npm run presets`, then
       `--new --ask` on the server before it ships.
     - Tests: `core/tests_socrates_presets.py`.
+  - The reader at the cap (2026-11-27, item 10 of the engagement plan;
+    `core/socrates_cap.py`, `lib/capCopy.ts`, `lib/quota.ts`). Measured that
+    day: 10 readers had used all three questions in a day (13 days), 7 of
+    them on the day they signed up and in a median of 8 minutes, and 2 of the
+    10 asked again on a later day. On 3 of the 7 cap days in two weeks of
+    nginx logs the reader sent a fourth question and got the red "Socrates
+    has been handed the hemlock. Try again in a moment." bubble: the count
+    reached a page only with an answer, so a reload, or the pop-up after the
+    page, opened with the box enabled and "3 questions a day". One reader
+    capped at 00:37 Toronto, read "He returns after midnight" and came back
+    at 06:34. A tab left open did the opposite: its box stayed disabled past
+    midnight until the page was reloaded.
+    - The count is one store for the page load (`lib/quota.ts`, read by
+      `useSocrates` through `useSyncExternalStore`), so the page, the pop-up
+      and a dock cannot disagree. It is asked for when a surface mounts with
+      a session (`GET socrates/usage/`) and, for a member, when a launcher is
+      reached or pressed (`warm` / `open` in `AssistantContext`); replaced by
+      every answer and every refusal (`usage_remaining` rides on the 429
+      too); dropped at the reset, when the store asks again.
+    - `usage_remaining` carries `resets_at` (Toronto's coming midnight, ISO)
+      and `resets_in` (seconds, by the server's clock). The countdown and the
+      unlock go by `resets_in`: read by the timestamp alone, a device whose
+      clock is set ahead would take the day as turned, open the box and send
+      every question into a refusal with nothing said. `resets_at` only says
+      what time that is where the reader is.
+    - At the cap `CapPanel` stands where the question box and the gold strip
+      were (about 200px of a phone's pop-up, with nothing to do): the
+      headline, the reset line ("Three more at midnight Toronto time: 10:00
+      p.m. where you are, in 4 h 20 min."; "midnight" alone for a reader on
+      Toronto's time), the kept question, and "Email me when I can ask
+      again". No surface has a box at the cap: a question put through a
+      launcher, an example chip or `send` with none left is kept, not sent
+      (`cap_kept`). A refusal the page did not expect (the count used in
+      another tab) takes the question's bubble away, keeps the question and
+      shows the panel (`cap_refused`): no red bubble, and the server's
+      "Daily message limit reached" text is no longer printed.
+    - The kept question (`KeptQuestion`, localStorage `jmi_socrates_kept`,
+      three days, under its account's id): the reader's own words (typed,
+      picked or refused with none left), else the "Next" question under the
+      day's last answer, which the page used to withhold at the cap.
+      Socrates' proposal never replaces the reader's words. With the count
+      back it is a "Kept" chip over the box (not when the "Next" chip shows
+      the same words): a tap opens the dialogue it belongs to (`takeKept`: a
+      follow-up means nothing outside its conversation) and fills the box,
+      never sends. Any question sent clears a kept proposal. A dock shows
+      only a question kept under its own company.
+    - Under the day's last answer (`CapActions`): "Ask this every Saturday"
+      names the dialogue's first question, which is what the re-ask asks,
+      and says the answer comes by email; one tap PATCHes `recurring_weekly`
+      with `saturday_email: true`, which switches `email_briefing_enabled` on
+      in the same transaction, the button's words being the consent. The
+      answer is mailed only with that email on (6 of 179 accounts), and
+      nobody had ever switched the re-ask on from the page's menu, whose own
+      switch still leaves the email alone. "Watch {company}" shows when the
+      answer is about one company (`companyOfAnswer`: the scope, else a
+      dossier's Watch row, else the single company its rows link; a person's
+      row links a company but does not name it).
+    - The reminder: `SocratesReminder` (migration 0146), one row a reader and
+      day; `POST socrates/reminder/` is a 400 unless the caller is at the
+      cap, a second POST the same day replaces the question, DELETE takes it
+      back. Daily at 7:30 AM ET (`tasks_socrates.send_cap_reminders_task`,
+      `default`; `socrates_cap.REMINDER_TIME` is what the page and the email
+      state, keep the beat entry in step): one email, "Your three questions
+      for Socrates are back", with the kept question and a link to
+      `/ask-socrates?dialogue=<id>&q=...`, which types it in (the page keeps
+      `q` with `dialogue` through sign-in since that day). Not mailed: a
+      reader who has already asked that day (`back`), a row found two days
+      late (`expired`). A row is claimed before its send and a failed send is
+      not tried again. Asked for by the reader, so it waits on none of the
+      three email switches; it carries the unsubscribe-all link and is
+      refused without `OUTREACH_POSTAL_ADDRESS`. That link
+      (`all_email_unsubscribe`), pressed in any email, also takes back a
+      reminder not yet sent: "stop all email" said after asking for it is
+      the later word. `manage.py
+send_cap_reminders [--send | --preview FILE]` is a dry run by default.
+    - The pop-up and a dock take the height a short screen has while the
+      panel shows, as for the first-question offer: at 70dvh a 320x568 phone
+      cut the panel by 21px and left the answer no room.
+    - Chrome's time-zone data keeps Vancouver at UTC-7 all year (British
+      Columbia's permanent daylight time); Node 22's (2025b) does not. The
+      panel uses the browser's, so a harness that works out "9:00 PM" in Node
+      disagrees with the page, and the page is the reader's own clock.
+    - A chat answer that `page.route` fulfils in one piece does not scroll
+      the list as a streamed one does (`isLoading` flips in the same commit
+      and the pin is dropped): a harness has to stream it, from a wrapped
+      `fetch` in an init script.
+    - GA4: `socrates_cap_shown`, `_cap_kept`, `_cap_refused`,
+      `_cap_reminder`, `_cap_reminder_cancel`, `_cap_saturday` (`on`) and
+      `socrates_kept_use`; the Watch button sends `watch_*` with surface
+      `socrates_cap`; the email's campaign is `cap_reminder`.
+    - Not changed: the cap itself, and the count line before the day's first
+      question ("3 questions a day").
+    - Tests: `core/tests_socrates_cap.py`, `tests/unit/capCopy.test.mjs`,
+      `tests/mobile/cap.spec.ts`.
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
     `?company=` filter). It is linked from the empty state, the dock, under
     the homepage's platform map, the map's Ask Socrates card (shown on
@@ -2131,6 +2225,7 @@ Googlebot from the sitemap, which then held it for months. Check with
 | `tasks_news_bodies.fetch_missing_release_bodies_task`   | 2:15 AM ET (`scrape` queue)             |
 | `tasks_news_health.check_news_crawl_health_task`        | 10:30 AM ET daily (`scrape` queue)      |
 | `tasks_socrates.send_first_question_notes_task`         | 10:15 AM ET daily (`default` queue)     |
+| `tasks_socrates.send_cap_reminders_task`                | 7:30 AM ET daily (`default` queue)      |
 
 ### Celery Workers — three queues, one worker each
 

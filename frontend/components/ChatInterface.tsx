@@ -77,11 +77,16 @@ export default function ChatInterface({
      under it (the owner, 2026-11-26: "get rid of the empty space"). On a
      phone the card is taller than the cap, so the frame is the cap and the
      list scrolls, as measured in SocratesConversation. */
-  const frame = welcome
-    ? "h-[max(70dvh,min(calc(100dvh-2rem),36rem))] max-h-[calc(100dvh-2rem)]"
-    : accountCard
-      ? "max-h-[max(70dvh,min(calc(100dvh-2rem),36rem))]"
-      : "h-[70dvh] max-h-[70dvh]";
+  /* With the day's questions used, the cap panel stands where the box was
+     and is taller than it on a narrow phone: at 70dvh a 320x568 screen cut
+     the panel by 21px and left the answer no room at all, so a short screen
+     gets the offer's taller frame (a screen 823px tall or more keeps 70dvh). */
+  const frame =
+    welcome || chat.limitReached
+      ? "h-[max(70dvh,min(calc(100dvh-2rem),36rem))] max-h-[calc(100dvh-2rem)]"
+      : accountCard
+        ? "max-h-[max(70dvh,min(calc(100dvh-2rem),36rem))]"
+        : "h-[70dvh] max-h-[70dvh]";
 
   return (
     <Card
@@ -107,7 +112,7 @@ export default function ChatInterface({
                 <Badge
                   variant="slate"
                   className="whitespace-nowrap"
-                  title="Three questions a day on the free tier. The count resets after midnight."
+                  title="Three questions a day on the free tier. The count resets at midnight, Toronto time."
                 >
                   {chat.usageRemaining
                     ? `${Math.max(0, chat.usageRemaining.message_limit - chat.usageRemaining.messages_today)} of ${chat.usageRemaining.message_limit} left today`

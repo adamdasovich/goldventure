@@ -1344,7 +1344,20 @@ def all_email_unsubscribe(request):
     the Friday Weekly Snapshot, the Saturday briefing and the daily alerts.
     No login required. Account mail a member asks for (a password reset)
     is not a subscription and still goes.
+
+    Not so the one note a reader may have asked for at the Socrates cap and
+    not yet been sent (core/socrates_cap.py): it waits on none of the three
+    switches, so it is taken back here. "Stop all email" said after asking
+    for it is the later word.
     """
+    try:
+        payload = signing.loads(request.GET.get('token', ''), salt=_ALL_EMAIL_UNSUBSCRIBE_SALT,
+                                max_age=60 * 60 * 24 * 365)
+        from core.models import SocratesReminder
+        SocratesReminder.objects.filter(
+            user_id=payload['uid'], sent_at__isnull=True, outcome='').delete()
+    except Exception:  # noqa: BLE001 - a bad token is reported by the page below
+        pass
     return _unsubscribe_response(
         request, _ALL_EMAIL_UNSUBSCRIBE_SALT, ALL_EMAIL_FLAGS,
         "You've been unsubscribed from Junior Mining Intelligence emails: "

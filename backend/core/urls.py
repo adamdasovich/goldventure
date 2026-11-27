@@ -175,6 +175,10 @@ urlpatterns = [
     path('socrates/public/<slug:slug>/', views.socrates_public_detail, name='socrates_public_detail'),
     path('socrates/question-of-the-day/', views.socrates_question_of_the_day, name='socrates_question_of_the_day'),
     path('socrates/glossary-terms/', views.socrates_glossary_terms, name='socrates_glossary_terms'),
+    # Today's count when a surface opens, and the one email a reader at the
+    # cap can ask for (core/socrates_cap.py)
+    path('socrates/usage/', views.socrates_usage, name='socrates_usage'),
+    path('socrates/reminder/', views.socrates_reminder, name='socrates_reminder'),
     # The editor's publishing queue (core/views/socrates_answers.py)
     path('admin/socrates-answers/', views.socrates_answers_queue, name='socrates_answers_queue'),
     path('admin/socrates-answers/<int:dialogue_id>/', views.socrates_answers_detail, name='socrates_answers_detail'),

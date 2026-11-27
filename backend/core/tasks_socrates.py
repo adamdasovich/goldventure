@@ -407,3 +407,19 @@ def send_first_question_notes_task() -> Dict:
     this task's: `manage.py send_first_question_notes --existing`."""
     from core.socrates_emails import run_first_question_notes
     return run_first_question_notes(apply=True)
+
+
+# ---------------------------------------------------------------------------
+# The reminder a reader at the cap asks for (core/socrates_cap.py)
+# ---------------------------------------------------------------------------
+
+@shared_task(queue='default', soft_time_limit=540, time_limit=600)
+def send_cap_reminders_task() -> Dict:
+    """Beat, 7:30 AM ET daily, `default` queue: "your questions are back",
+    to each reader who pressed "Email me when I can ask again" the day
+    before, with the question that was kept for them. One or two a week at
+    the traffic of November 2026. A row is claimed before its email is
+    sent, so a redelivery mails nobody twice; a reader who has already
+    asked that morning gets nothing."""
+    from core.socrates_cap import run_cap_reminders
+    return run_cap_reminders(apply=True)

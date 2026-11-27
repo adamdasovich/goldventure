@@ -175,7 +175,9 @@ export default function CompanyChatbot({
               of view (SocratesConversation has the numbers). */}
           <div
             className={`flex min-h-0 flex-col ${
-              chat.needsAccount
+              // The cap panel too (CapPanel): it is taller than the box it
+              // stands in for, and the answer above it needs the room.
+              chat.needsAccount || chat.limitReached
                 ? "h-[min(26rem,max(55dvh,calc(100dvh-7rem)))]"
                 : "h-[min(26rem,55dvh)]"
             }`}

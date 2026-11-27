@@ -93,6 +93,7 @@ from .socrates import (  # noqa: F401
     SocratesTurn,
     SocratesSpend,
     SocratesCostSettings,
+    SocratesReminder,
 )
 from .core_shack import (  # noqa: F401
     CoreShackFeature,
