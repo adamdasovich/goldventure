@@ -637,12 +637,15 @@ export function useSocrates(options: UseSocratesOptions) {
         setSaturdayEmail(d.saturday_email);
       }
       setDialoguesVersion((v) => v + 1);
+      // Since 2026-11-27 (item 17) the same tap sits under every latest
+      // answer, not only at the cap: `at_cap` tells the two apart.
       trackSocrates("cap_saturday", {
         surface: options.surface,
         on: on ? 1 : 0,
+        at_cap: limitReached ? 1 : 0,
       });
     },
-    [dialogueId, options.surface],
+    [dialogueId, options.surface, limitReached],
   );
 
   return {

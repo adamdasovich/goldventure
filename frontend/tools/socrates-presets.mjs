@@ -296,6 +296,21 @@ export async function buildManifest() {
       source: "lib/socrates.ts",
     }),
   );
+  // The same chips by sign-up role (item 17, 2026-11-27): the empty state
+  // shows a prospector, a mining company or a broker their own six.
+  for (const [role, chips] of Object.entries(socrates.ROLE_EXAMPLE_PROMPTS)) {
+    chips.forEach((c, i) =>
+      add({
+        id: `page.example.${role}.${i + 1}`,
+        surface: "full page",
+        place: `an example chip for a ${role} account (page, pop-up)`,
+        kind: "fixed",
+        label: c.label,
+        question: text(c.prompt, "ROLE_EXAMPLE_PROMPTS"),
+        source: "lib/socrates.ts",
+      }),
+    );
+  }
   socrates.companyPrompts("{company}").forEach((c, i) =>
     add({
       id: `panel.${i + 1}`,

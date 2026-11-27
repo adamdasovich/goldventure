@@ -16,12 +16,13 @@ import {
 } from "@/lib/api";
 import {
   APHORISMS,
-  EXAMPLE_PROMPTS,
   SOCRATES_ANSWERS_PATH,
   companyPrompts,
+  examplePromptsFor,
   pickOne,
 } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
+import { useAuth } from "@/contexts/AuthContext";
 
 interface SocratesEmptyStateProps {
   /** A suggestion was picked. The modal and the dock send it. The full page
@@ -196,7 +197,12 @@ export default function SocratesEmptyState({
       });
   }, [full, agoraOpen, agoraLoaded, agoraError]);
 
-  const chips = companyName ? companyPrompts(companyName) : EXAMPLE_PROMPTS;
+  // A reader's examples follow the role they chose at sign-up (item 17):
+  // a prospector or a mining company had an investor's six.
+  const { user } = useAuth();
+  const chips = companyName
+    ? companyPrompts(companyName)
+    : examplePromptsFor(user?.user_type);
 
   const chipRow = (
     <div

@@ -62,6 +62,186 @@
       "source": "lib/socrates.ts"
     },
     {
+      "id": "page.example.prospector.1",
+      "surface": "full page",
+      "place": "an example chip for a prospector account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "What is a claim worth?",
+      "question": "What is a mineral claim worth per hectare, and what drives the price?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.prospector.2",
+      "surface": "full page",
+      "place": "an example chip for a prospector account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Who is drilling now?",
+      "question": "Which junior miners have a drill program running right now?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.prospector.3",
+      "surface": "full page",
+      "place": "an example chip for a prospector account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Best recent drill results",
+      "question": "What were the most notable drill results announced by junior miners in the last 30 days?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.prospector.4",
+      "surface": "full page",
+      "place": "an example chip for a prospector account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "New resource estimates",
+      "question": "Which juniors published an updated resource estimate in the last 30 days?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.prospector.5",
+      "surface": "full page",
+      "place": "an example chip for a prospector account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Who is raising right now?",
+      "question": "Which junior miners have a financing open right now, and at what price?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.prospector.6",
+      "surface": "full page",
+      "place": "an example chip for a prospector account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Reading an NI 43-101",
+      "question": "What should I check first when reading an NI 43-101 technical report?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.mining_company.1",
+      "surface": "full page",
+      "place": "an example chip for a mining_company account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Placements this week",
+      "question": "What private placements were announced in the past 7 days, and at what price per share?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.mining_company.2",
+      "surface": "full page",
+      "place": "an example chip for a mining_company account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Who is raising right now?",
+      "question": "Which junior miners have a financing open right now, and at what price?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.mining_company.3",
+      "surface": "full page",
+      "place": "an example chip for a mining_company account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Studies this month",
+      "question": "Which juniors announced a PEA, pre-feasibility or feasibility study in the last 30 days?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.mining_company.4",
+      "surface": "full page",
+      "place": "an example chip for a mining_company account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Who is buying their own stock?",
+      "question": "Which companies had the most net insider buying in the last 90 days?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.mining_company.5",
+      "surface": "full page",
+      "place": "an example chip for a mining_company account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "How are gold juniors doing?",
+      "question": "How is the JMI Gold index doing this month, and which members moved it?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.mining_company.6",
+      "surface": "full page",
+      "place": "an example chip for a mining_company account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Screen: copper juniors under C$50M",
+      "question": "Which copper juniors in British Columbia have a market cap under C$50 million?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.broker.1",
+      "surface": "full page",
+      "place": "an example chip for a broker account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Placements this week",
+      "question": "What private placements were announced in the past 7 days, and at what price per share?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.broker.2",
+      "surface": "full page",
+      "place": "an example chip for a broker account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Who is raising right now?",
+      "question": "Which junior miners have a financing open right now, and at what price?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.broker.3",
+      "surface": "full page",
+      "place": "an example chip for a broker account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Warrants near the money",
+      "question": "Which juniors have the most warrants close to their current share price?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.broker.4",
+      "surface": "full page",
+      "place": "an example chip for a broker account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Thinly traded names",
+      "question": "Which junior miners trade too thinly to sell a position quickly?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.broker.5",
+      "surface": "full page",
+      "place": "an example chip for a broker account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Who is buying their own stock?",
+      "question": "Which companies had the most net insider buying in the last 90 days?",
+      "source": "lib/socrates.ts"
+    },
+    {
+      "id": "page.example.broker.6",
+      "surface": "full page",
+      "place": "an example chip for a broker account (page, pop-up)",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Screen: copper juniors under C$50M",
+      "question": "Which copper juniors in British Columbia have a market cap under C$50 million?",
+      "source": "lib/socrates.ts"
+    },
+    {
       "id": "panel.1",
       "surface": "company panel",
       "place": "a company's dock and the box on its Overview tab",

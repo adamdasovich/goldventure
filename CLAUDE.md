@@ -1949,6 +1949,20 @@ send_cap_reminders [--send | --preview FILE]` is a dry run by default.
     stalled for the round; now each run of words after a label clears it.
     Every surface (page, pop-up, dock) has it, which is how a phone, with no
     Evidence panel in view, sees how far he has got.
+  - Examples by role, and the weekly question in view (2026-11-27, item 17
+    of the engagement plan). The empty state's chips follow the role chosen
+    at sign-up (`examplePromptsFor(user_type)`, `ROLE_EXAMPLE_PROMPTS` in
+    `lib/socrates.ts`): prospector, mining_company and broker have their own
+    six; investors (131 of 176 accounts), other roles and visitors keep
+    `EXAMPLE_PROMPTS`. Every role chip is a wording that had already passed
+    the preset check; `tools/socrates-presets.mjs` lists them
+    (`page.example.<role>.<n>`), so a reworded one goes through `npm run
+presets` and `check_socrates_presets --new --ask` like any chip. Under
+    the latest answer of a saved conversation, before the cap too, the
+    Saturday tap of `CapActions` (without Watch) names the first question it
+    re-asks; one tap also switches the Saturday email on, as at the cap. Its
+    GA4 event is still `socrates_cap_saturday`, now with `at_cap` (1 at the
+    cap, 0 before). The full page's dialogue menu keeps its own switch.
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
     `?company=` filter). It is linked from the empty state, the dock, under
     the homepage's platform map, the map's Ask Socrates card (shown on

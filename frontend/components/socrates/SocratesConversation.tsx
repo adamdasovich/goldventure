@@ -983,6 +983,26 @@ export default function SocratesConversation({
                         company={capCompany}
                       />
                     )}
+
+                    {/* Before the cap, the Saturday tap alone, under the
+                        latest answer of a saved conversation (2026-11-27,
+                        item 17): it was in the full page's menu only,
+                        where no reader switched it on. It re-asks the
+                        conversation's first question, which it names, so
+                        it stands under the latest answer, not under each. */}
+                    {isLast &&
+                      !capped &&
+                      lastIsAnswer &&
+                      isSignedIn &&
+                      dialogueId &&
+                      firstQuestion && (
+                        <CapActions
+                          saturdayQuestion={firstQuestion}
+                          saturdayOn={dialogueMeta?.recurring_weekly === true}
+                          onSaturday={setSaturday}
+                          company={null}
+                        />
+                      )}
                   </div>
                 </div>
               );

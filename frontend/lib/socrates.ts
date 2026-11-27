@@ -218,6 +218,91 @@ export const EXAMPLE_PROMPTS: { label: string; prompt: string }[] = [
   },
 ];
 
+/* Example chips by the role a reader chose at sign-up (2026-11-27, item 17
+   of the engagement plan): of 176 accounts, 131 investors (who keep
+   EXAMPLE_PROMPTS), 18 prospectors and 13 mining companies. Every question
+   here had passed the preset check (fast, from the library, with a source)
+   before it was put here; a new wording goes through `npm run presets` and
+   `check_socrates_presets --new --ask` first. */
+const PLACEMENTS_THIS_WEEK = {
+  label: "Placements this week",
+  prompt:
+    "What private placements were announced in the past 7 days, and at what price per share?",
+};
+const RAISING_NOW = {
+  label: "Who is raising right now?",
+  prompt:
+    "Which junior miners have a financing open right now, and at what price?",
+};
+export const ROLE_EXAMPLE_PROMPTS: Record<
+  string,
+  { label: string; prompt: string }[]
+> = {
+  prospector: [
+    {
+      label: "What is a claim worth?",
+      prompt:
+        "What is a mineral claim worth per hectare, and what drives the price?",
+    },
+    {
+      label: "Who is drilling now?",
+      prompt: "Which junior miners have a drill program running right now?",
+    },
+    {
+      label: "Best recent drill results",
+      prompt:
+        "What were the most notable drill results announced by junior miners in the last 30 days?",
+    },
+    {
+      label: "New resource estimates",
+      prompt:
+        "Which juniors published an updated resource estimate in the last 30 days?",
+    },
+    RAISING_NOW,
+    {
+      label: "Reading an NI 43-101",
+      prompt:
+        "What should I check first when reading an NI 43-101 technical report?",
+    },
+  ],
+  mining_company: [
+    PLACEMENTS_THIS_WEEK,
+    RAISING_NOW,
+    {
+      label: "Studies this month",
+      prompt:
+        "Which juniors announced a PEA, pre-feasibility or feasibility study in the last 30 days?",
+    },
+    EXAMPLE_PROMPTS[2],
+    EXAMPLE_PROMPTS[5],
+    EXAMPLE_PROMPTS[1],
+  ],
+  broker: [
+    PLACEMENTS_THIS_WEEK,
+    RAISING_NOW,
+    {
+      label: "Warrants near the money",
+      prompt:
+        "Which juniors have the most warrants close to their current share price?",
+    },
+    {
+      label: "Thinly traded names",
+      prompt:
+        "Which junior miners trade too thinly to sell a position quickly?",
+    },
+    EXAMPLE_PROMPTS[2],
+    EXAMPLE_PROMPTS[1],
+  ],
+};
+
+/** The example chips for a reader: their role's, else EXAMPLE_PROMPTS
+ *  (investors, the roles with no set, and a visitor with no session). */
+export function examplePromptsFor(
+  userType?: string | null,
+): { label: string; prompt: string }[] {
+  return (userType && ROLE_EXAMPLE_PROMPTS[userType]) || EXAMPLE_PROMPTS;
+}
+
 /** The questions about one company: the dock's chips and, the first four,
  *  the question box at the top of a profile's Overview tab. */
 export function companyPrompts(
