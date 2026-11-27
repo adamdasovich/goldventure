@@ -30,10 +30,13 @@ import {
   QUESTION_SAVED_MEMBER_LINE,
   SIGN_IN_LINE,
   SIGN_IN_MEMBER_LINE,
+  READING_TIME_LINE,
   THINKING_LINES,
   pickOne,
   questionsADay,
   receiptLine,
+  sourcesSoFar,
+  sourcesSoFarLine,
   type SocratesMessage,
   type SocratesWelcomeOffer,
 } from "@/lib/socrates";
@@ -193,6 +196,7 @@ export default function SocratesConversation({
     setInput,
     isLoading,
     streamStatus,
+    liveSources,
     limitReached,
     paused,
     needsAccount,
@@ -282,6 +286,7 @@ export default function SocratesConversation({
   const localComposer = useRef<HTMLTextAreaElement | null>(null);
   const composer = composerRef ?? localComposer;
   const thinking = useMemo(() => pickOne(THINKING_LINES), []);
+  const readSoFar = useMemo(() => sourcesSoFar(liveSources), [liveSources]);
 
   // The page below lg scrolls the window, not the list. One MediaQueryList,
   // made on first use.
@@ -1004,7 +1009,38 @@ export default function SocratesConversation({
                         {streamStatus ? `${streamStatus}…` : thinking}
                       </span>
                     </div>
+                    {/* How long, and how far he has got: until 2026-11-27
+                        (item 16) the wait had no time on it, and the
+                        sources he had read showed only in the full page's
+                        Evidence panel, which a phone does not show. */}
+                    <p className="mt-1 text-xs text-slate-500">
+                      {READING_TIME_LINE}
+                      {readSoFar > 0 && ` ${sourcesSoFarLine(readSoFar)}.`}
+                    </p>
                   </div>
+                </div>
+              )}
+
+            {/* A step he starts after his first words (a preamble, then a
+                tool round): its label used to vanish with the first words,
+                and the answer looked stalled for the whole round. */}
+            {isLoading &&
+              streamStatus &&
+              messages[messages.length - 1]?.role === "assistant" && (
+                <div
+                  data-testid="socrates-step"
+                  className="flex gap-2.5 text-sm text-slate-400"
+                >
+                  <span className="w-7 shrink-0" aria-hidden="true" />
+                  <span className="flex items-center gap-2">
+                    <span className="animate-shimmer h-2 w-2 rounded-full bg-gold-500" />
+                    {streamStatus}…
+                    {readSoFar > 0 && (
+                      <span className="text-xs text-slate-500">
+                        {sourcesSoFarLine(readSoFar)}
+                      </span>
+                    )}
+                  </span>
                 </div>
               )}
 

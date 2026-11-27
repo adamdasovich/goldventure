@@ -118,6 +118,29 @@ export const THINKING_LINES: string[] = [
   "Weighing the evidence before speaking.",
 ];
 
+/* The wait, said under the typing bubble (2026-11-27, item 16 of the
+   engagement plan). The one answer time the site states (item 11): reader
+   answers took a median of 16 s and a p90 of 35 s, Oct 29 to Nov 25. */
+export const READING_TIME_LINE =
+  "Usually 10 to 40 seconds: he reads the filings first.";
+
+/* Rows of the Evidence trail that are not sources: what a tool consulted
+   (found or not), the investor-tool links, the Watch button. The server
+   leaves the same out of its citation count (NOT_CITED in
+   core/socrates_publishing.py). */
+const NOT_SOURCES = new Set(["checked", "tool", "action"]);
+
+/** How many sources he has read so far in the answer being written. */
+export function sourcesSoFar(sources: { kind: string }[]): number {
+  return sources.filter((s) => !NOT_SOURCES.has(s.kind)).length;
+}
+
+/** "1 source so far" / "4 sources so far"; "" for none. */
+export function sourcesSoFarLine(n: number): string {
+  if (n <= 0) return "";
+  return `${n} source${n === 1 ? "" : "s"} so far`;
+}
+
 /* What a reader with no question left today is told is in lib/capCopy.ts
    (the cap panel). Until 2026-11-27 it was one line here, "Socrates has
    answered your three for today. He returns after midnight." */

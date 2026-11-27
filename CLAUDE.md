@@ -1937,6 +1937,18 @@ send_cap_reminders [--send | --preview FILE]` is a dry run by default.
     is a button, and no page linked the route in a form a crawler follows);
     /platform was already linked there ("Platform Map" in `TOOLS_MENU`).
     Requesting indexing of /platform in Search Console is the owner's.
+  - While he reads (2026-11-27, item 16 of the engagement plan). The typing
+    bubble's second line is `READING_TIME_LINE` ("Usually 10 to 40 seconds:
+    he reads the filings first.") and, once any arrive, "N sources so far"
+    (`sourcesSoFar`: the streamed sources less the `checked` trail, tool
+    links and the Watch button, as the server's citation count). A step the
+    model starts after its first words (a preamble, then a tool round) shows
+    its label under the answer as it streams (`data-testid="socrates-step"`)
+    with the same count: `lib/chatStream.ts` used to clear the label at the
+    first words only and the page drew none after them, so the answer looked
+    stalled for the round; now each run of words after a label clears it.
+    Every surface (page, pop-up, dock) has it, which is how a phone, with no
+    Evidence panel in view, sees how far he has got.
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
     `?company=` filter). It is linked from the empty state, the dock, under
     the homepage's platform map, the map's Ask Socrates card (shown on

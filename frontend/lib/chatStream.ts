@@ -122,18 +122,28 @@ export async function sendChatMessage(
     }
   };
 
+  // A step label lasts until the words that follow it. Until 2026-11-27
+  // (item 16 of the engagement plan) only the first words cleared it, and
+  // the page showed none once text had begun, so a tool round after a
+  // preamble left the answer looking stalled; now each label is shown
+  // (SocratesConversation) and each run of words after one clears it.
+  let stepShown = false;
   const callbacks = {
     onStatus: (status: string) => {
       anyEventReceived = true;
+      stepShown = Boolean(status);
       opts.onStatus(status);
     },
     onText: (delta: string) => {
       anyEventReceived = true;
       const first = text === "";
       text += delta;
+      if (first || stepShown) {
+        stepShown = false;
+        opts.onStatus(null);
+      }
       if (first) {
         // Paint the first words immediately; batch the rest.
-        opts.onStatus(null);
         flush();
       } else if (!flushTimer) {
         flushTimer = setTimeout(flush, TEXT_FLUSH_MS);
