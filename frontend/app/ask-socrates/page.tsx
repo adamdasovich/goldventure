@@ -6,12 +6,18 @@ import AnswerExcerpt, {
   type AnswerExcerptData,
 } from "@/components/socrates/AnswerExcerpt";
 import { fetchPublicAnswers } from "@/lib/publicAnswers";
+import { jsonLd } from "@/lib/jsonLd";
+import { SOCRATES_DESCRIPTION } from "@/lib/socrates";
+import { SIGNUP_OFFER_FALLBACK } from "@/lib/signupOffer";
 
 const BASE = "https://juniorminingintelligence.com";
 
+// The task first (2026-11-27, item 15 of the engagement plan): "Ask Socrates"
+// as a search belongs to another product (137 impressions in 90 days, no
+// click), and nobody searches for him by name yet.
 export const metadata: Metadata = {
   title: {
-    absolute: "Ask Socrates: Junior Mining Research That Cites Its Sources",
+    absolute: "Junior Mining Research Assistant: Ask Socrates",
   },
   description:
     "Ask Socrates, the research assistant of Junior Mining Intelligence, about any junior mining company: releases, financings, insider filings and NI 43-101 reports, with every source shown so you can check him.",
@@ -54,11 +60,39 @@ export default async function AskSocratesPage() {
     published.find((a) => a.slug === slug),
   ).filter((a): a is AnswerExcerptData => Boolean(a));
   return (
-    <Suspense fallback={<AskSocratesIntro answers={answers} />}>
-      <AskSocratesClient />
-    </Suspense>
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: jsonLd(SOCRATES_JSON_LD) }}
+      />
+      <Suspense fallback={<AskSocratesIntro answers={answers} />}>
+        <AskSocratesClient />
+      </Suspense>
+    </>
   );
 }
+
+/* Who he is, for search engines (2026-11-27, item 15 of the engagement plan):
+   the one description the site uses for him, the free offer and the
+   publisher (the Organization node in app/layout.tsx). */
+const SOCRATES_JSON_LD = {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "@id": `${BASE}/ask-socrates#app`,
+  name: "Ask Socrates",
+  url: `${BASE}/ask-socrates`,
+  description: SOCRATES_DESCRIPTION,
+  applicationCategory: "BusinessApplication",
+  operatingSystem: "Any (web browser)",
+  isAccessibleForFree: true,
+  offers: {
+    "@type": "Offer",
+    price: "0",
+    priceCurrency: "CAD",
+    description: `Free account: ${SIGNUP_OFFER_FALLBACK.fallback_chat_limit} questions a day.`,
+  },
+  publisher: { "@id": `${BASE}/#organization` },
+};
 
 /**
  * What the server sends before the client mounts. The client reads the

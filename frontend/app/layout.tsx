@@ -4,6 +4,7 @@ import "./globals.css";
 import ClientLayout from "./ClientLayout";
 import GoogleAnalytics from "@/components/GoogleAnalytics";
 import { jsonLd } from "@/lib/jsonLd";
+import { SOCRATES_DESCRIPTION } from "@/lib/socrates";
 
 /* Display face. Archivo is a grotesque with a width axis — set wide it reads
    like equipment signage, which suits a mining platform and is distinct from
@@ -27,9 +28,11 @@ const geistMono = Geist_Mono({
 });
 
 // One string for the search snippet and the Open Graph and Twitter cards;
-// three hand-copied versions had drifted apart by 2026-10-05.
+// three hand-copied versions had drifted apart by 2026-10-05. Since
+// 2026-11-27 it names the research assistant (item 15 of the engagement
+// plan): nothing in a search result said one existed.
 const SITE_DESCRIPTION =
-  "400+ junior mining stocks in one database: insider trades, financings, NI 43-101 reports, financials, management and news. TSX, TSXV & CSE, updated daily.";
+  "400+ junior mining stocks in one database, and a research assistant that answers from it with sources: insider trades, financings, NI 43-101 reports and news.";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://juniorminingintelligence.com"),
@@ -237,6 +240,17 @@ const organizationJsonLd = {
     "@type": "OfferCatalog",
     name: "Mining Intelligence Services",
     itemListElement: [
+      {
+        "@type": "Offer",
+        price: "0",
+        priceCurrency: "CAD",
+        itemOffered: {
+          "@type": "Service",
+          name: "Ask Socrates",
+          url: "https://juniorminingintelligence.com/ask-socrates",
+          description: SOCRATES_DESCRIPTION,
+        },
+      },
       {
         "@type": "Offer",
         itemOffered: {

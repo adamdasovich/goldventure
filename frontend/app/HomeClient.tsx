@@ -398,6 +398,16 @@ export default function HomeClient({
                 line, cancelled by -my-3), so wrapped rows 44px apart touch
                 without overlapping; gap-4 left them 8px into each other. */}
             <div className="flex flex-wrap gap-x-4 gap-y-6 justify-center">
+              {/* A plain link to the assistant's page: the header's "Ask
+                  Socrates" is a button that opens the pop-up, so until
+                  2026-11-27 (item 15 of the engagement plan) no page linked
+                  /ask-socrates in a form a crawler follows. */}
+              <Link
+                href={ASK_SOCRATES_PATH}
+                className="inline-block py-3 -my-3 text-sm text-slate-400 hover:text-gold-400 transition-colors"
+              >
+                Ask Socrates
+              </Link>
               {[...PRIMARY_NAV, ...TOOLS_MENU].map((link) => (
                 <Link
                   key={link.href}

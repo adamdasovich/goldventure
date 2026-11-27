@@ -1925,6 +1925,18 @@ send_cap_reminders [--send | --preview FILE]` is a dry run by default.
       the guides and /ask-socrates: an answer taken down leaves them within
       that time of the next visit.
     - Tests: `core/tests_socrates_public_answers.py`.
+  - Socrates for search engines (2026-11-27, item 15 of the engagement
+    plan). /ask-socrates is titled "Junior Mining Research Assistant: Ask
+    Socrates" ("Ask Socrates" as a search belongs to another product: 137
+    impressions in 90 days, no click) and carries WebApplication JSON-LD
+    (`SOCRATES_JSON_LD`: the one description, `SOCRATES_DESCRIPTION` in
+    `lib/socrates.ts`, a free Offer, publisher = the Organization node). The
+    Organization's offer catalogue in `app/layout.tsx` lists "Ask Socrates"
+    first, and the site description names a research assistant. The home
+    footer links /ask-socrates as a plain link (the header's "Ask Socrates"
+    is a button, and no page linked the route in a form a crawler follows);
+    /platform was already linked there ("Platform Map" in `TOOLS_MENU`).
+    Requesting indexing of /platform in Search Console is the owner's.
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
     `?company=` filter). It is linked from the empty state, the dock, under
     the homepage's platform map, the map's Ask Socrates card (shown on

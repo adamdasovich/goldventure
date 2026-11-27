@@ -36,6 +36,12 @@ export const CROSS_EXAMINE_MESSAGE = "Cross-examine that.";
 /** The route of the full page. */
 export const ASK_SOCRATES_PATH = "/ask-socrates";
 
+/** The one description of him the site uses wherever it introduces him
+ *  (item 11 of the engagement plan, 2026-11-27); written out in the pages'
+ *  prose, and read from here by the structured data. */
+export const SOCRATES_DESCRIPTION =
+  "Ask Socrates is the site's research assistant. Ask about any junior miner and he answers from the releases, filings and insider reports, with his sources listed.";
+
 /** The published-answers library. */
 export const SOCRATES_ANSWERS_PATH = "/ask-socrates/answers";
 
