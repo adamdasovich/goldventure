@@ -1811,7 +1811,20 @@ check_socrates_presets --ask`. A new chip: `npm run presets`, then
       in the past 7 days, an answer gave the day and the month and said no
       7-day figure exists (an earlier one had worked it out from five
       history calls). It is the briefing strip's reading of the same
-      window (`_change_over`: the level on or before seven days earlier). `indexes_company_benchmark` gives each
+      window (`_change_over`: the level on or before seven days earlier).
+    - `industry_get_metal_prices` had the same gap and got the same
+      figure the same day: with the index's 7 days in hand, the answer to
+      "the indexes and the metals in the past 7 days" gave the metals over
+      a day. Each metal now carries `change_7d_percent`, `bid_7d_ago` and
+      `change_7d_from`: the latest bid against the last price stored on or
+      before the Toronto day seven days before the latest (three days'
+      slack for a day with no price, `CHANGE_7D_SLACK_DAYS`; past that no
+      figure). A metal not quoted lately is measured to its own last
+      price, and `as_of` says how old that is: on 2026-11-27 nickel,
+      lithium, cobalt, rare earths and uranium had no price after
+      2026-11-12, the Trading Economics fetch having failed every day
+      since ("row not found", BACKLOG). Tests:
+      `core/tests_metal_prices_tool.py`. `indexes_company_benchmark` gives each
       window's `company_pct` and `index_pct` the same way (the three
       answers read had printed its ratios right; the owner had it converted
       with the rest). The pages' own endpoints (`indexes/`,

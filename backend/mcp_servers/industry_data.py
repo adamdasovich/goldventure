@@ -39,6 +39,13 @@ METAL_ALIASES = {
 }
 METAL_NAMES = dict(MetalPrice.METAL_CHOICES)
 
+# The 7-day change is read against the last price stored on or before the day
+# seven days earlier. When no price was stored that day the one before it
+# serves, up to this many days back; past that no 7-day figure is given (some
+# metals are quoted every week or two, and a "7-day" change over three weeks
+# would be a wrong name for it).
+CHANGE_7D_SLACK_DAYS = 3
+
 
 def _as_text(value):
     """A stripped string from whatever the model sent, including numbers."""
@@ -80,9 +87,11 @@ class IndustryDataServer:
                     "Current spot prices for the metals this platform tracks "
                     "(gold, silver, platinum, palladium, copper, nickel, "
                     "lithium, cobalt, rare earths, uranium), with the latest "
-                    "daily change. Use for questions like 'what is gold "
-                    "doing?', 'how has copper moved?', or when a valuation "
-                    "needs today's metal price. Omit `metal` for all of them."
+                    "daily change and the change over the past 7 days "
+                    "(change_7d_percent). Use for questions like 'what is gold "
+                    "doing?', 'how have the metals moved in the past 7 days?', "
+                    "or when a valuation needs today's metal price. Omit "
+                    "`metal` for all of them."
                 ),
                 "input_schema": {
                     "type": "object",
@@ -217,6 +226,34 @@ class IndustryDataServer:
             "as_of": row.scraped_at.isoformat(),
         }
 
+    @staticmethod
+    def _change_7d(row):
+        """The latest bid against the last one stored on or before the day
+        seven days earlier (Toronto days), the window the index tool's
+        change_7d_pct reads. All three keys are None when no price that old
+        is on file, or the nearest is more than CHANGE_7D_SLACK_DAYS older.
+
+        Until 2026-11-27 the tool gave the day's change only: asked how the
+        indexes and the metals had moved in the past 7 days, an answer gave
+        the indexes over 7 days and the metals over a day, then wrote of the
+        week's rally in gold."""
+        none = {"change_7d_percent": None, "bid_7d_ago": None, "change_7d_from": None}
+        end_of_day = (timezone.localtime(row.scraped_at) - timedelta(days=7)).replace(
+            hour=23, minute=59, second=59, microsecond=999999)
+        base = (MetalPrice.objects.filter(metal=row.metal, scraped_at__lte=end_of_day)
+                .order_by("-scraped_at").first())
+        if base is None or not base.bid_price:
+            return none
+        base_day = timezone.localtime(base.scraped_at).date()
+        if (end_of_day.date() - base_day).days > CHANGE_7D_SLACK_DAYS:
+            return none
+        then, now = float(base.bid_price), float(row.bid_price)
+        return {
+            "change_7d_percent": round((now - then) / then * 100, 2),
+            "bid_7d_ago": then,
+            "change_7d_from": base_day.isoformat(),
+        }
+
     def _get_metal_prices(self, parameters: Dict) -> Dict:
         raw = _as_text(parameters.get("metal"))
         codes = list(METAL_NAMES)
@@ -234,12 +271,17 @@ class IndustryDataServer:
             row = (MetalPrice.objects.filter(metal=code)
                    .order_by("-scraped_at").first())
             if row:
-                prices.append(self._price_row(row))
+                prices.append({**self._price_row(row), **self._change_7d(row)})
 
         if not prices:
             return {"found": False,
                     "message": "No metal prices stored for that selection."}
-        return {"found": True, "count": len(prices), "prices": prices}
+        return {
+            "found": True, "count": len(prices), "prices": prices,
+            "note": ("change_percent is the latest daily change. change_7d_percent is the bid against "
+                     "bid_7d_ago, the last price stored on or before change_7d_from, seven days before "
+                     "as_of. A metal whose as_of is days old has not been quoted since."),
+        }
 
     def _metal_price_history(self, parameters: Dict) -> Dict:
         code = self._resolve_metal(_as_text(parameters.get("metal")))
