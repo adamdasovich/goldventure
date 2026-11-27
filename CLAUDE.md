@@ -1844,7 +1844,7 @@ journalctl -u celery-scrape -n 50 --no-pager     # output goes to journald
 | Model                                    | Purpose                                                      |
 | ---------------------------------------- | ------------------------------------------------------------ |
 | `Company`                                | Mining company profiles                                      |
-| `CompanyNews` / `NewsRelease`            | Company news/press releases                                  |
+| `NewsRelease`                            | Company news/press releases (`CompanyNews` retired 2026-11-26) |
 | `NewsReleaseFlag` / `DismissedNewsURL`   | Financing flags & dismissed false positives                  |
 | `Financing`                              | Investment rounds                                            |
 | `ScrapingJob` / `DocumentProcessingJob`  | Job tracking                                                 |
