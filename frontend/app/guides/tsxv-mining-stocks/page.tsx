@@ -163,9 +163,9 @@ const SOCRATES_PROMPTS = [
       "Which junior miners announced a graduation from the TSX Venture Exchange to the TSX this year?",
   },
   {
-    label: "Which gold juniors trade thinnest?",
+    label: "How thinly does a junior trade?",
     prompt:
-      "Which TSX-V gold juniors have the thinnest trading liquidity right now?",
+      "How much of 55 North Mining trades each day, and how long would a C$25,000 position take to sell?",
   },
 ];
 

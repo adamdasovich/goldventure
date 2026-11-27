@@ -59,8 +59,7 @@ export const TOOLS: Tool[] = [
     socratesPrompt: {
       company:
         "How has {company}'s share price done against its peers this year, and what moved it?",
-      sector:
-        "Which junior miners have outperformed this year, and what moved them?",
+      sector: "Which junior miners gained the most in the past 30 days?",
     },
   },
   {
@@ -77,7 +76,7 @@ export const TOOLS: Tool[] = [
       company:
         "How closely does {company}'s share price follow the metal it explores for?",
       sector:
-        "Which junior miners have moved most with the gold price this year?",
+        "How have gold juniors done against the gold price over the last three months?",
     },
   },
   {
@@ -111,7 +110,7 @@ export const TOOLS: Tool[] = [
       company:
         "How much of {company} trades each day, and how long would a position take to sell?",
       sector:
-        "Which junior miners trade too thinly to sell a position quickly?",
+        "How is trading liquidity measured for a junior miner, and what counts as thin?",
     },
   },
   {
@@ -127,7 +126,8 @@ export const TOOLS: Tool[] = [
     socratesPrompt: {
       company:
         "How many of {company}'s recent releases report an actual result, like drill holes or a resource update?",
-      sector: "Which juniors put out the most news with actual results in it?",
+      sector:
+        "Which juniors reported a resource estimate or a study result in the last 30 days?",
     },
   },
   {
@@ -241,7 +241,8 @@ export const TOOLS: Tool[] = [
     socratesPrompt: {
       company:
         "How does the grade of {company}'s deposit compare with other juniors of its size?",
-      sector: "Which deposits have the best grade for their size?",
+      sector:
+        "Which gold juniors report the highest grades in their resource estimates?",
     },
   },
   {
@@ -341,7 +342,8 @@ export const TOOLS: Tool[] = [
     socratesPrompt: {
       company:
         "What has {company} announced lately, and has its news gone quiet?",
-      sector: "Which juniors have gone quiet on news, and why might it matter?",
+      sector:
+        "Which juniors are waiting on assays from a finished drill program?",
     },
   },
   {

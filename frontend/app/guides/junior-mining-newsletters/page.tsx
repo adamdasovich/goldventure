@@ -173,9 +173,9 @@ const SOCRATES_PROMPTS = [
       "What does the record show on Aftermath Silver: its resource, its financings, its insider trades and its latest releases?",
   },
   {
-    label: "Who is putting out the most news?",
+    label: "The week's top developments",
     prompt:
-      "Which juniors have issued the most news releases in the last 30 days?",
+      "What were the top developments among junior miners in the latest Weekly Snapshot?",
   },
 ];
 
@@ -228,7 +228,10 @@ export default function JuniorMiningNewslettersGuide() {
               <span>14 min read</span>
               <span>3,500 words</span>
             </div>
-            <GuideAskRow guide="junior-mining-newsletters" topic="a junior miner" />
+            <GuideAskRow
+              guide="junior-mining-newsletters"
+              topic="a junior miner"
+            />
           </div>
         </div>
 

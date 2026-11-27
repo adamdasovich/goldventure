@@ -6,11 +6,11 @@ export const revalidate = 3600;
 
 const EXAMPLE_QUERIES = [
   "Summarize the most recent NI 43-101 report for Aston Bay",
-  "What are the resource estimates in the latest technical report?",
-  "Compare the NPV from the PEA against the current market cap",
-  "Extract the sensitivity table from the feasibility study",
-  "What are the key risks identified in the technical report?",
-  "What gold price assumption was used in the economic study?",
+  "What resource does Banyan Gold's latest AurMac technical report state, by category?",
+  "How does the NPV in Blackrock Silver's Tonopah West PEA compare with its market cap?",
+  "What does the sensitivity table in Getchell Gold's Fondaway Canyon PEA show?",
+  "What risks does New Found Gold's Hammerdown PEA list?",
+  "What gold price does Snowline Gold's PEA assume?",
 ];
 
 /**

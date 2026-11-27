@@ -151,9 +151,9 @@ const SOCRATES_PROMPTS = [
       "Which junior miners have the largest warrant overhang relative to their shares outstanding?",
   },
   {
-    label: "Aston Bay's last warrant terms",
+    label: "Standard Uranium's last warrant terms",
     prompt:
-      "What warrant terms did Aston Bay Holdings' last financing carry, and when do they expire?",
+      "What warrant terms did Standard Uranium's last financing carry, and when do they expire?",
   },
 ];
 
@@ -205,7 +205,10 @@ export default function PrivatePlacementsWarrantsGuide() {
               <span>Updated: August 10, 2026</span>
               <span>10 min read</span>
             </div>
-            <GuideAskRow guide="private-placements-and-warrants" topic="a private placement" />
+            <GuideAskRow
+              guide="private-placements-and-warrants"
+              topic="a private placement"
+            />
           </div>
         </div>
 

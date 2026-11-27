@@ -258,7 +258,7 @@
       "kind": "fixed",
       "scope": null,
       "label": null,
-      "question": "What are the resource estimates in the latest technical report?",
+      "question": "What resource does Banyan Gold's latest AurMac technical report state, by category?",
       "source": "app/investor-tools/ni43-101-analyzer/page.tsx"
     },
     {
@@ -268,7 +268,7 @@
       "kind": "fixed",
       "scope": null,
       "label": null,
-      "question": "Compare the NPV from the PEA against the current market cap",
+      "question": "How does the NPV in Blackrock Silver's Tonopah West PEA compare with its market cap?",
       "source": "app/investor-tools/ni43-101-analyzer/page.tsx"
     },
     {
@@ -278,7 +278,7 @@
       "kind": "fixed",
       "scope": null,
       "label": null,
-      "question": "Extract the sensitivity table from the feasibility study",
+      "question": "What does the sensitivity table in Getchell Gold's Fondaway Canyon PEA show?",
       "source": "app/investor-tools/ni43-101-analyzer/page.tsx"
     },
     {
@@ -288,7 +288,7 @@
       "kind": "fixed",
       "scope": null,
       "label": null,
-      "question": "What are the key risks identified in the technical report?",
+      "question": "What risks does New Found Gold's Hammerdown PEA list?",
       "source": "app/investor-tools/ni43-101-analyzer/page.tsx"
     },
     {
@@ -298,7 +298,7 @@
       "kind": "fixed",
       "scope": null,
       "label": null,
-      "question": "What gold price assumption was used in the economic study?",
+      "question": "What gold price does Snowline Gold's PEA assume?",
       "source": "app/investor-tools/ni43-101-analyzer/page.tsx"
     },
     {
@@ -407,8 +407,8 @@
       "place": "/guides/how-junior-mining-companies-raise-money, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Most dilution this year",
-      "question": "Which junior miners have increased their share count the most this year?",
+      "label": "Thunder Gold's share count",
+      "question": "How much has Thunder Gold's share count grown through its financings?",
       "source": "app/guides/how-junior-mining-companies-raise-money/page.tsx"
     },
     {
@@ -417,8 +417,8 @@
       "place": "/guides/how-junior-mining-companies-raise-money, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "55 North's last financing",
-      "question": "What did 55 North Mining's last financing look like: price, warrants, size and who participated?",
+      "label": "1911 Gold's last financing",
+      "question": "What did 1911 Gold's last financing look like: price, warrants and size?",
       "source": "app/guides/how-junior-mining-companies-raise-money/page.tsx"
     },
     {
@@ -487,8 +487,8 @@
       "place": "/guides/how-to-invest-in-junior-mining-stocks, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Gold explorers with cash",
-      "question": "Which TSXV gold explorers have a market cap under C$50M and more than a year of cash?",
+      "label": "Small gold explorers with a resource",
+      "question": "Which TSXV gold explorers with a market cap under C$50 million have a resource estimate on file?",
       "source": "app/guides/how-to-invest-in-junior-mining-stocks/page.tsx"
     },
     {
@@ -517,8 +517,8 @@
       "place": "/guides/how-to-read-ni-43-101-report, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "What does Discovery Silver's Cordero report assume?",
-      "question": "What does Discovery Silver's most recent technical report on Cordero assume for metal prices, cut-off grade and recovery?",
+      "label": "What does Getchell Gold's PEA assume?",
+      "question": "What does Getchell Gold's Fondaway Canyon PEA assume for gold price, cut-off grade and recovery?",
       "source": "app/guides/how-to-read-ni-43-101-report/page.tsx"
     },
     {
@@ -527,8 +527,8 @@
       "place": "/guides/how-to-read-ni-43-101-report, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Who filed a new technical report this month?",
-      "question": "Which junior miners filed a new NI 43-101 technical report in the last 30 days?",
+      "label": "Who announced a study this month?",
+      "question": "Which juniors announced a PEA, pre-feasibility or feasibility study in the last 30 days?",
       "source": "app/guides/how-to-read-ni-43-101-report/page.tsx"
     },
     {
@@ -567,8 +567,8 @@
       "place": "/guides/inferred-vs-indicated-vs-measured-resources, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Which golds report measured ounces?",
-      "question": "Which gold juniors report measured and indicated ounces, and how many?",
+      "label": "Snowline's resource by category",
+      "question": "How does Snowline Gold's Valley resource split between measured, indicated and inferred?",
       "source": "app/guides/inferred-vs-indicated-vs-measured-resources/page.tsx"
     },
     {
@@ -657,8 +657,8 @@
       "place": "/guides/junior-mining-newsletters, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Who is putting out the most news?",
-      "question": "Which juniors have issued the most news releases in the last 30 days?",
+      "label": "The week's top developments",
+      "question": "What were the top developments among junior miners in the latest Weekly Snapshot?",
       "source": "app/guides/junior-mining-newsletters/page.tsx"
     },
     {
@@ -717,8 +717,8 @@
       "place": "/guides/private-placements-and-warrants, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Aston Bay's last warrant terms",
-      "question": "What warrant terms did Aston Bay Holdings' last financing carry, and when do they expire?",
+      "label": "Standard Uranium's last warrant terms",
+      "question": "What warrant terms did Standard Uranium's last financing carry, and when do they expire?",
       "source": "app/guides/private-placements-and-warrants/page.tsx"
     },
     {
@@ -747,8 +747,8 @@
       "place": "/guides/tsxv-mining-stocks, a chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Which gold juniors trade thinnest?",
-      "question": "Which TSX-V gold juniors have the thinnest trading liquidity right now?",
+      "label": "How thinly does a junior trade?",
+      "question": "How much of 55 North Mining trades each day, and how long would a C$25,000 position take to sell?",
       "source": "app/guides/tsxv-mining-stocks/page.tsx"
     },
     {
@@ -758,7 +758,7 @@
       "kind": "fixed",
       "scope": null,
       "label": "Stock Performance Comparator",
-      "question": "Which junior miners have outperformed this year, and what moved them?",
+      "question": "Which junior miners gained the most in the past 30 days?",
       "source": "app/investor-tools/tools.ts"
     },
     {
@@ -778,7 +778,7 @@
       "kind": "fixed",
       "scope": null,
       "label": "Metal Leverage Analyzer",
-      "question": "Which junior miners have moved most with the gold price this year?",
+      "question": "How have gold juniors done against the gold price over the last three months?",
       "source": "app/investor-tools/tools.ts"
     },
     {
@@ -818,7 +818,7 @@
       "kind": "fixed",
       "scope": null,
       "label": "Liquidity & Days to Exit",
-      "question": "Which junior miners trade too thinly to sell a position quickly?",
+      "question": "How is trading liquidity measured for a junior miner, and what counts as thin?",
       "source": "app/investor-tools/tools.ts"
     },
     {
@@ -838,7 +838,7 @@
       "kind": "fixed",
       "scope": null,
       "label": "Signal-to-Noise Ratio",
-      "question": "Which juniors put out the most news with actual results in it?",
+      "question": "Which juniors reported a resource estimate or a study result in the last 30 days?",
       "source": "app/investor-tools/tools.ts"
     },
     {
@@ -978,7 +978,7 @@
       "kind": "fixed",
       "scope": null,
       "label": "Resource Grade Ranker",
-      "question": "Which deposits have the best grade for their size?",
+      "question": "Which gold juniors report the highest grades in their resource estimates?",
       "source": "app/investor-tools/tools.ts"
     },
     {
@@ -1098,7 +1098,7 @@
       "kind": "fixed",
       "scope": null,
       "label": "News Catalyst Calendar",
-      "question": "Which juniors have gone quiet on news, and why might it matter?",
+      "question": "Which juniors are waiting on assays from a finished drill program?",
       "source": "app/investor-tools/tools.ts"
     },
     {

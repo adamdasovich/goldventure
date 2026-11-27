@@ -1692,6 +1692,22 @@ socratesPresets.test.mjs` fails when a chip is added or reworded and
       tools. A sample company must have what the chip is about: New Found
       Gold has no MD&A processed and is in no index, so two chips were
       asked about a company whose profile never shows them.
+    - The effort test (2026-11-27, the 34 slow and right questions asked
+      once each at `medium` and at `low`, US$7.52): at `medium` 26 were
+      inside 30 seconds (median 21 s against 46 s) and the answer held in
+      24; at `low` 31 and 12. Lower effort stops at the first table that
+      says "nothing on file" and does not go on to the releases or the
+      report. The owner kept `high` and the chips were changed instead: 20
+      reworded that day (the analyzer's five examples each name a company
+      and its report, six tool pages' sector questions, nine guide chips),
+      each to one thing asked, a named company or a shorter window.
+    - A pass is not a right answer: the rule times an answer and counts a
+      source. Read the answers, and check a figure one answer gives against
+      another's. Found that way on 2026-11-27, none a failure by the rule
+      and each a tool's fault (BACKLOG): the dossier and the screener hand
+      the US-dollar market cap over as Canadian, `indexes_levels` hands a
+      change as a ratio (printed "-0.19%" for -18.7%), and the financing
+      list cannot be asked for a period (6 of a week's 13 placements).
     - Billable: about 115 questions were estimated at US$9 to US$25 and 40
       to 60 minutes. A dry run by default (`--list` prints every
       question); `--ask` asks; `--new` only questions with no result on

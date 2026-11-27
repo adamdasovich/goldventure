@@ -159,9 +159,9 @@ const SOCRATES_PROMPTS = [
       "Which juniors announced a resource upgrade from inferred to indicated or measured this year?",
   },
   {
-    label: "Which golds report measured ounces?",
+    label: "Snowline's resource by category",
     prompt:
-      "Which gold juniors report measured and indicated ounces, and how many?",
+      "How does Snowline Gold's Valley resource split between measured, indicated and inferred?",
   },
 ];
 
@@ -214,7 +214,10 @@ export default function InferredIndicatedMeasuredGuide() {
               <span>9 min read</span>
               <span>2,300 words</span>
             </div>
-            <GuideAskRow guide="inferred-vs-indicated-vs-measured-resources" topic="a resource estimate" />
+            <GuideAskRow
+              guide="inferred-vs-indicated-vs-measured-resources"
+              topic="a resource estimate"
+            />
           </div>
         </div>
 

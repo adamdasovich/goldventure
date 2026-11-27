@@ -218,14 +218,14 @@ const howToSchema = {
    the consolidated tools (one company's dossier, the screener, a release). */
 const SOCRATES_PROMPTS = [
   {
-    label: "What does Discovery Silver's Cordero report assume?",
+    label: "What does Getchell Gold's PEA assume?",
     prompt:
-      "What does Discovery Silver's most recent technical report on Cordero assume for metal prices, cut-off grade and recovery?",
+      "What does Getchell Gold's Fondaway Canyon PEA assume for gold price, cut-off grade and recovery?",
   },
   {
-    label: "Who filed a new technical report this month?",
+    label: "Who announced a study this month?",
     prompt:
-      "Which junior miners filed a new NI 43-101 technical report in the last 30 days?",
+      "Which juniors announced a PEA, pre-feasibility or feasibility study in the last 30 days?",
   },
   {
     label: "Find a cut-off grade",
@@ -286,7 +286,10 @@ export default function HowToReadNI43101Guide() {
               <span>20 min read</span>
               <span>5,200 words</span>
             </div>
-            <GuideAskRow guide="how-to-read-ni-43-101-report" topic="a technical report" />
+            <GuideAskRow
+              guide="how-to-read-ni-43-101-report"
+              topic="a technical report"
+            />
           </div>
         </div>
 
@@ -478,7 +481,7 @@ export default function HowToReadNI43101Guide() {
             <AskSocratesBlock
               guide="how-to-read-ni-43-101-report"
               heading="Ask Socrates to read a report"
-              intro="Socrates has the technical reports on file. He can pull the assumptions, the cut-off grade and the resource table from one, or tell you who filed a new one."
+              intro="Socrates has the technical reports on file. He can pull the assumptions, the cut-off grade and the resource table from one, or tell you who announced a new study."
               prompts={SOCRATES_PROMPTS}
             />
 

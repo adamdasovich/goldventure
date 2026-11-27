@@ -131,9 +131,9 @@ const faqSchema = {
 
 const SOCRATES_PROMPTS = [
   {
-    label: "Gold explorers with cash",
+    label: "Small gold explorers with a resource",
     prompt:
-      "Which TSXV gold explorers have a market cap under C$50M and more than a year of cash?",
+      "Which TSXV gold explorers with a market cap under C$50 million have a resource estimate on file?",
   },
   {
     label: "Insider buying this month",
@@ -226,7 +226,10 @@ export default function HowToInvestGuide() {
               <span>Updated: November 17, 2026</span>
               <span>9 min read</span>
             </div>
-            <GuideAskRow guide="how-to-invest-in-junior-mining-stocks" topic="a junior miner" />
+            <GuideAskRow
+              guide="how-to-invest-in-junior-mining-stocks"
+              topic="a junior miner"
+            />
           </div>
         </div>
 

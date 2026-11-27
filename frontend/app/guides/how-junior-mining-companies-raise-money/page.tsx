@@ -221,14 +221,14 @@ const SOCRATES_PROMPTS = [
       "Which junior miners are raising money right now, and at what discount to the market price?",
   },
   {
-    label: "Most dilution this year",
+    label: "Thunder Gold's share count",
     prompt:
-      "Which junior miners have increased their share count the most this year?",
+      "How much has Thunder Gold's share count grown through its financings?",
   },
   {
-    label: "55 North's last financing",
+    label: "1911 Gold's last financing",
     prompt:
-      "What did 55 North Mining's last financing look like: price, warrants, size and who participated?",
+      "What did 1911 Gold's last financing look like: price, warrants and size?",
   },
 ];
 
@@ -285,7 +285,10 @@ export default function FinancingPillarGuide() {
               <span>22 min read</span>
               <span>5,600 words</span>
             </div>
-            <GuideAskRow guide="how-junior-mining-companies-raise-money" topic="a financing" />
+            <GuideAskRow
+              guide="how-junior-mining-companies-raise-money"
+              topic="a financing"
+            />
           </div>
         </div>
 
