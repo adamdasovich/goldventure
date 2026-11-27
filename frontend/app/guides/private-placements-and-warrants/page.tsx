@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAnswer from "@/components/guides/GuideAnswer";
 import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
@@ -301,6 +302,9 @@ export default function PrivatePlacementsWarrantsGuide() {
 
             <AskSocratesBlock
               guide="private-placements-and-warrants"
+              answer={
+                <GuideAnswer slug="athena-gold-corporation-is-raising-money-on-what-terms-and-were-insiders-buying-before-it-115" />
+              }
               heading="Find placements and warrants in the record"
               prompts={SOCRATES_PROMPTS}
             />

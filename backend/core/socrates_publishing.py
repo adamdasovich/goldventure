@@ -118,6 +118,66 @@ def heading(d) -> str:
     return d.public_title or d.title
 
 
+# How much of a published answer the guides, the company profiles and the
+# /ask-socrates introduction show under its question (2026-11-27, item 14 of
+# the engagement plan): a proof of what an answer looks like, and text a
+# search engine can index, with a link to the rest.
+EXCERPT_WORDS = 60
+_MD_LINK = re.compile(r'\[([^\]]+)\]\([^)]*\)')
+_LIST_MARK = re.compile(r'^(?:[-*+]|\d+[.)])\s+')
+_RULE = re.compile(r'^[-*_=\s]{3,}$')
+_BOLD_LINE = re.compile(r'^\*\*[^*]+\*\*:?$')
+
+
+def answer_excerpt(text: str, max_words: int = EXCERPT_WORDS) -> str:
+    """The opening of an answer as plain prose, at most ``max_words`` words.
+    Headings, lines that are only bold (the answers' sub-headings) and table
+    rows are left out (an answer that opens with a table gives its first
+    sentence of prose instead), list items keep their text, markdown marks
+    and the ``[[follow-up]]`` line come off. Lines are joined with a
+    semicolon where one does not end a sentence, so list items do not run
+    together ("from 10.3 m; 74.7 m at ..."). Ends with an ellipsis when cut."""
+    body = re.split(r'\[\[follow-up\]\]', text or '', maxsplit=1)[0]
+    words: List[str] = []
+    for line in body.splitlines():
+        line = line.strip()
+        if (not line or line.startswith(('#', '|', '>')) or _RULE.match(line)
+                or _BOLD_LINE.match(line)):
+            continue
+        line = _MD_LINK.sub(r'\1', _LIST_MARK.sub('', line))
+        line = re.sub(r'\*\*|__|`|(?<!\w)[*_](?=\S)|(?<=\S)[*_](?!\w)', '', line)
+        if words and not words[-1].endswith(('.', ':', ';', '!', '?', '…')):
+            words[-1] += ';'
+        words.extend(line.split())
+        if len(words) > max_words:
+            break
+    if len(words) > max_words:
+        return ' '.join(words[:max_words]).rstrip(',;:—-') + '…'
+    return ' '.join(words)
+
+
+def first_answer(d) -> str:
+    """The first answer on the public page: the one under the question its
+    heading names."""
+    return (public_turns(d).filter(role='assistant').order_by('created_at', 'id')
+            .values_list('content', flat=True).first() or '')
+
+
+def about_company_ids(d) -> List[int]:
+    """The companies a published answer is about: its own company when the
+    question was asked from one (the dock, a scoped page), else the one
+    company its question names, by the chat's own resolver. A question that
+    names none, or more than one, is about no single company. Most published
+    questions were asked unscoped (16 of 18 on 2026-11-27) though they name
+    their company, so the profile's "Answers about" list would otherwise show
+    two companies."""
+    if d.company_id:
+        return [d.company_id]
+    from .socrates_context import find_companies
+    found = find_companies(heading(d))
+    return found if len(found) == 1 else []
+
+
 def clean_public_title(value) -> str:
     text = re.sub(r'\s+', ' ', str(value or '')).strip()
     return text[:PUBLIC_TITLE_MAX]

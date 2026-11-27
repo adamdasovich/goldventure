@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { useAssistant } from "@/contexts/AssistantContext";
 import { ASK_SOCRATES_PATH } from "@/lib/socrates";
@@ -22,6 +23,10 @@ interface AskSocratesBlockProps {
   intro?: string;
   /** The compact form repeats the chips at the end of a guide. */
   compact?: boolean;
+  /** A published answer on the guide's subject, shown above the chips in
+   *  the full form (a `GuideAnswer`, rendered on the server: this block is a
+   *  client component). Since 2026-11-27, item 14 of the engagement plan. */
+  answer?: ReactNode;
 }
 
 /**
@@ -44,6 +49,7 @@ export function AskSocratesBlock({
   heading,
   intro,
   compact = false,
+  answer,
 }: AskSocratesBlockProps) {
   const { open, warm } = useAssistant();
 
@@ -119,6 +125,7 @@ export function AskSocratesBlock({
         {intro ??
           "Ask Socrates is the site's research assistant. Ask about any junior miner and he answers from the releases, filings and insider reports, with his sources listed. Pick a question or write your own."}
       </p>
+      {answer}
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
         {prompts.map((p, i) => (
           <button

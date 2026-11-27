@@ -2,6 +2,10 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import AskSocratesClient from "./AskSocratesClient";
+import AnswerExcerpt, {
+  type AnswerExcerptData,
+} from "@/components/socrates/AnswerExcerpt";
+import { fetchPublicAnswers } from "@/lib/publicAnswers";
 
 const BASE = "https://juniorminingintelligence.com";
 
@@ -29,13 +33,28 @@ export const metadata: Metadata = {
   alternates: { canonical: `${BASE}/ask-socrates` },
 };
 
+/* Three published answers for the introduction (2026-11-27, item 14 of the
+   engagement plan), one of each kind of question he is asked most: a study's
+   assumptions, a raise and the insiders around it, drill results against
+   earlier holes. Chosen from the editor's published answers; one taken down
+   simply drops out. */
+const INTRO_ANSWERS = [
+  "what-assumptions-sit-under-the-economics-koryx-copper-just-published-134",
+  "athena-gold-corporation-is-raising-money-on-what-terms-and-were-insiders-buying-before-it-115",
+  "what-did-red-canyon-resources-just-report-from-the-drill-bit-and-how-does-it-compare-with-its-earlie-150",
+];
+
 /**
  * The home of the assistant. The client component reads the query string
  * (?q, ?company, ?dialogue), which is what the Suspense boundary is for.
  */
-export default function AskSocratesPage() {
+export default async function AskSocratesPage() {
+  const published = await fetchPublicAnswers();
+  const answers = INTRO_ANSWERS.map((slug) =>
+    published.find((a) => a.slug === slug),
+  ).filter((a): a is AnswerExcerptData => Boolean(a));
   return (
-    <Suspense fallback={<AskSocratesIntro />}>
+    <Suspense fallback={<AskSocratesIntro answers={answers} />}>
       <AskSocratesClient />
     </Suspense>
   );
@@ -47,7 +66,7 @@ export default function AskSocratesPage() {
  * 13 words and no h1 (crawl of 2026-11-17). A reader sees it for the
  * moment the assistant takes to load.
  */
-function AskSocratesIntro() {
+function AskSocratesIntro({ answers }: { answers: AnswerExcerptData[] }) {
   return (
     <div className="min-h-screen bg-slate-900">
       <div className="mx-auto max-w-3xl px-4 py-16 sm:px-6">
@@ -81,6 +100,18 @@ function AskSocratesIntro() {
           </Link>{" "}
           he reads from.
         </p>
+        {answers.length > 0 && (
+          <section className="mt-8">
+            <h2 className="text-lg font-semibold text-slate-100">
+              Answers he has given
+            </h2>
+            <div className="mt-3 space-y-3">
+              {answers.map((a) => (
+                <AnswerExcerpt key={a.slug} answer={a} via="page_intro" />
+              ))}
+            </div>
+          </section>
+        )}
         <p className="mt-8 text-sm text-slate-500">Loading the assistant…</p>
       </div>
     </div>

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAnswer from "@/components/guides/GuideAnswer";
 import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
@@ -364,6 +365,9 @@ export default function InferredIndicatedMeasuredGuide() {
 
             <AskSocratesBlock
               guide="inferred-vs-indicated-vs-measured-resources"
+              answer={
+                <GuideAnswer slug="can-you-tell-me-the-latest-regarding-silver-x-resources-21" />
+              }
               heading="See the categories move on real companies"
               intro="The categories only mean something when you watch ounces move between them from one estimate to the next. Socrates has the estimates."
               prompts={SOCRATES_PROMPTS}

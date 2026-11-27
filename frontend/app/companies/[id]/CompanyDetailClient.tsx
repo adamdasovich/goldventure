@@ -25,6 +25,8 @@ import {
 import SiteHeader from "@/components/SiteHeader";
 import CompanyChatbot from "@/components/CompanyChatbot";
 import CompanyAskBox from "@/components/socrates/CompanyAskBox";
+import CompanyAnswers from "@/components/socrates/CompanyAnswers";
+import type { AnswerExcerptData } from "@/components/socrates/AnswerExcerpt";
 import { CompanyForum, FloatingForumButton } from "@/components/forum";
 import { EventBanner } from "@/components/events";
 import { LoginModal, RegisterModal } from "@/components/auth";
@@ -182,6 +184,8 @@ interface CompanyDetailClientProps {
   initialProjects?: Project[];
   /** Processed technical reports listed under the tabs ("Reports on file"). */
   reportCount?: number;
+  /** Published Socrates answers about the company, read on the server. */
+  initialAnswers?: AnswerExcerptData[];
 }
 
 const TAB_IDS = [
@@ -224,6 +228,7 @@ export default function CompanyDetailClient({
   initialCompany,
   initialProjects,
   reportCount = 0,
+  initialAnswers = [],
 }: CompanyDetailClientProps) {
   const params = useParams();
   const router = useRouter();
@@ -2006,6 +2011,14 @@ export default function CompanyDetailClient({
                     <CompanyAskBox
                       companyId={parseInt(companyId)}
                       companyName={company.name}
+                    />
+                  )}
+
+                  {company && (
+                    <CompanyAnswers
+                      companyId={parseInt(companyId)}
+                      companyName={company.name}
+                      initial={initialAnswers}
                     />
                   )}
 

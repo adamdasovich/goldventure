@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAnswer from "@/components/guides/GuideAnswer";
 import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
@@ -425,6 +426,9 @@ export default function GoldGradeExplainedGuide() {
 
             <AskSocratesBlock
               guide="gold-grade-explained"
+              answer={
+                <GuideAnswer slug="what-did-goldmining-inc-just-report-from-the-drill-bit-and-how-does-it-compare-with-its-earlier-hole-1" />
+              }
               heading="Compare grades across real deposits"
               prompts={SOCRATES_PROMPTS}
             />

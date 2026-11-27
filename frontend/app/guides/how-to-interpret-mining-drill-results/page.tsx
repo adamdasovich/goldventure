@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAnswer from "@/components/guides/GuideAnswer";
 import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
@@ -458,6 +459,9 @@ export default function DrillResultsGuide() {
 
             <AskSocratesBlock
               guide="how-to-interpret-mining-drill-results"
+              answer={
+                <GuideAnswer slug="what-did-red-canyon-resources-just-report-from-the-drill-bit-and-how-does-it-compare-with-its-earlie-150" />
+              }
               heading="Ask Socrates about real drill results"
               prompts={SOCRATES_PROMPTS}
             />

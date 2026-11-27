@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAnswer from "@/components/guides/GuideAnswer";
 import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
@@ -491,6 +492,9 @@ export default function FinancingPillarGuide() {
 
             <AskSocratesBlock
               guide="how-junior-mining-companies-raise-money"
+              answer={
+                <GuideAnswer slug="what-has-salazar-resources-ltd-announced-in-the-last-90-days-and-how-is-it-funded-23" />
+              }
               heading="See who is raising, and at what price"
               prompts={SOCRATES_PROMPTS}
             />

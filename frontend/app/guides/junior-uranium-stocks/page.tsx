@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAnswer from "@/components/guides/GuideAnswer";
 import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
@@ -428,6 +429,9 @@ export default function JuniorUraniumStocksGuide() {
 
             <AskSocratesBlock
               guide="junior-uranium-stocks"
+              answer={
+                <GuideAnswer slug="what-did-premier-american-uranium-just-report-from-the-drill-bit-and-how-does-it-compare-with-its-ea-157" />
+              }
               heading="Ask Socrates about uranium juniors"
               prompts={SOCRATES_PROMPTS}
             />

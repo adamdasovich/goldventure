@@ -16,6 +16,7 @@ import {
   fetchCompanyReports,
   fetchSimilarCompanies,
 } from "@/lib/companyExtrasApi";
+import { fetchPublicAnswers } from "@/lib/publicAnswers";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -90,6 +91,10 @@ export default async function CompanyDetailPage({ params }: Props) {
     fetchCompanyReports(numericId),
     fetchSimilarCompanies(numericId),
   ]);
+  // Published Socrates answers about the company, for the Overview tab:
+  // optional (an empty list on any failure) and refreshed in the browser,
+  // so the page's hour of caching never keeps an answer taken down.
+  const answers = await fetchPublicAnswers(numericId, 3600);
 
   if (!companyRes) {
     throw new Error(
@@ -176,6 +181,7 @@ export default async function CompanyDetailPage({ params }: Props) {
         initialCompany={company}
         initialProjects={projectList}
         reportCount={reports.length}
+        initialAnswers={answers}
       />
       {/*
         Server-rendered facts below the interactive tabs. The tabs are a client

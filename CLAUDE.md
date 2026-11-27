@@ -1887,6 +1887,44 @@ send_cap_reminders [--send | --preview FILE]` is a dry run by default.
     - `components/Testimonials.tsx`, an unrendered invented customer quote,
       was deleted.
     - Test: `core/tests_grant_expiry_notice.py`.
+  - Published answers placed beyond their own page (2026-11-27, item 14 of
+    the engagement plan; nothing here publishes: it places what the editor
+    published). `components/socrates/AnswerExcerpt.tsx` is the card (the
+    question, the day asked, the opening of the answer, "Read the full
+    answer", GA4 `answer_click` with `via`).
+    - The API gives each published answer an `excerpt`
+      (`publishing.answer_excerpt`: the first answer's opening, 60 words of
+      prose; headings, bold-only lines and tables left out, lines joined with
+      a semicolon where one does not end a sentence) and the list gives
+      `company_ids` (`publishing.about_company_ids`: the dialogue's own
+      company, else the one company its question names by
+      `socrates_context.find_companies`; none when it names two). `?company=`
+      filters on `company_ids`: 16 of the 18 published answers had no
+      company on record though 12 of their questions name one. The record
+      itself is unchanged.
+    - Guides: the full `AskSocratesBlock` takes `answer` (a `GuideAnswer`,
+      a server component that fetches by slug, so the text is in the HTML;
+      "One he has answered:" above it and "Ask your own:" under it, both
+      gone when the answer is no longer public). Eight guides carry one,
+      each squarely on its subject: drill results (Red Canyon), uranium
+      (Premier American Uranium), NI 43-101 (Koryx's PFS assumptions),
+      inferred / indicated / measured (Silver X's resource update), private
+      placements (Athena Gold's raise and insiders), raising money
+      (Salazar), gold grade (GoldMining's YAR-45), critical minerals (Storm
+      Copper's PFS). Not placed: the Saskatchewan list (it counts two
+      uranium companies as gold) and the takeover shortlist.
+    - /ask-socrates: three answers (`INTRO_ANSWERS` in `page.tsx`: Koryx,
+      Athena, Red Canyon) in the server-rendered introduction, which is the
+      Suspense fallback: what a crawler reads.
+    - Company profile: "Answers about {company}" under the Overview tab's
+      question box (`CompanyAnswers`, three shown, a link to
+      `/ask-socrates/answers?company=` past that). The server page passes
+      the list in for the HTML; the browser asks again, because the profile
+      is cached an hour and a taken-down answer must leave at once.
+    - Server fetches (`lib/publicAnswers.ts`) revalidate every 5 minutes on
+      the guides and /ask-socrates: an answer taken down leaves them within
+      that time of the next visit.
+    - Tests: `core/tests_socrates_public_answers.py`.
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
     `?company=` filter). It is linked from the empty state, the dock, under
     the homepage's platform map, the map's Ask Socrates card (shown on

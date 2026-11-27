@@ -506,13 +506,20 @@ def socrates_public_list(request):
     ``asked_at`` is when the first question was put: an answer's figures are
     as of then, and a dialogue can be published weeks later. The list is in
     that order, newest question first: it is the date a reader is shown, and
-    by publication date four October answers published last sat on top."""
+    by publication date four October answers published last sat on top.
+
+    ``excerpt`` is the opening of the first answer (``answer_excerpt``) and
+    ``company_ids`` the companies the answer is about (``about_company_ids``:
+    its own company, else the one its question names), which ``?company=``
+    filters on since 2026-11-27 (item 14 of the engagement plan)."""
     rows = cache.get(publishing.PUBLIC_LIST_CACHE_KEY)
     if rows is None:
         rows = [{
             'slug': d.public_slug,
             'title': publishing.heading(d),
             'company': _company_brief(d.company),
+            'company_ids': publishing.about_company_ids(d),
+            'excerpt': publishing.answer_excerpt(publishing.first_answer(d)),
             'asked_at': d.created_at.isoformat(),
             'published_at': d.published_at.isoformat() if d.published_at else None,
             'updated_at': _public_updated_at(d),
@@ -521,7 +528,7 @@ def socrates_public_list(request):
     company = request.query_params.get('company')
     if company and company.isdigit():
         cid = int(company)
-        rows = [r for r in rows if (r.get('company') or {}).get('id') == cid]
+        rows = [r for r in rows if cid in (r.get('company_ids') or [])]
     return Response({'results': rows})
 
 
@@ -534,9 +541,12 @@ def socrates_public_detail(request, slug):
     # Only what was there when it was published: the owner may have gone on
     # asking in the same dialogue since, and none of that was reviewed.
     turns = list(publishing.public_turns(d))
+    first = next((t.content for t in sorted(turns, key=lambda t: (t.created_at, t.id))
+                  if t.role == 'assistant'), '')
     return Response({
         'slug': d.public_slug,
         'title': publishing.heading(d),
+        'excerpt': publishing.answer_excerpt(first),
         'company': _company_brief(d.company),
         'asked_at': d.created_at.isoformat(),
         'published_at': d.published_at.isoformat() if d.published_at else None,

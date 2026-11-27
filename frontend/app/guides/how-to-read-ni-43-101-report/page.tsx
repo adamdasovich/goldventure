@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAnswer from "@/components/guides/GuideAnswer";
 import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
@@ -480,6 +481,9 @@ export default function HowToReadNI43101Guide() {
 
             <AskSocratesBlock
               guide="how-to-read-ni-43-101-report"
+              answer={
+                <GuideAnswer slug="what-assumptions-sit-under-the-economics-koryx-copper-just-published-134" />
+              }
               heading="Ask Socrates to read a report"
               intro="Socrates has the technical reports on file. He can pull the assumptions, the cut-off grade and the resource table from one, or tell you who announced a new study."
               prompts={SOCRATES_PROMPTS}

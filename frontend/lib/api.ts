@@ -881,6 +881,11 @@ export interface SocratesPublicRow {
   asked_at?: string;
   published_at: string | null;
   updated_at: string;
+  /** The opening of the first answer, plain text, at most 60 words; and
+   *  the companies the answer is about (its own, else the one its question
+   *  names). Both since 2026-11-27, absent from an older API. */
+  excerpt?: string;
+  company_ids?: number[];
 }
 
 export const socratesAPI = {

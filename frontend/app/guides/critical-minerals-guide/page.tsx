@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAnswer from "@/components/guides/GuideAnswer";
 import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
@@ -261,6 +262,9 @@ export default function CriticalMineralsGuide() {
 
             <AskSocratesBlock
               guide="critical-minerals-guide"
+              answer={
+                <GuideAnswer slug="what-did-the-november-10-pre-feasibility-study-say-about-storms-mineral-reserve-size-and-project-eco-171" />
+              }
               heading="Ask Socrates about critical-minerals juniors"
               prompts={SOCRATES_PROMPTS}
             />
