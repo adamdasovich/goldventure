@@ -45,7 +45,7 @@ export function AskSocratesBlock({
   intro,
   compact = false,
 }: AskSocratesBlockProps) {
-  const { open } = useAssistant();
+  const { open, warm } = useAssistant();
 
   const ask = (p: GuidePrompt) => {
     trackSocrates("guide_prompt", { guide, label: p.label });
@@ -62,6 +62,9 @@ export function AskSocratesBlock({
       <aside
         aria-label="Ask Socrates"
         className="my-10 rounded-lg border border-slate-700 bg-slate-800/40 p-5"
+        onPointerEnter={warm}
+        onTouchStart={warm}
+        onFocus={warm}
       >
         <p className="mb-3 text-sm text-slate-300">
           <span className="font-semibold text-gold-400">
@@ -97,6 +100,11 @@ export function AskSocratesBlock({
     <aside
       aria-labelledby="ask-socrates-heading"
       className="my-12 rounded-lg border border-gold-500/30 border-l-4 border-l-gold-500 bg-slate-800/60 p-6 sm:p-7"
+      /* Before a chip is pressed: what the account card shows
+         (lib/accountCardData). */
+      onPointerEnter={warm}
+      onTouchStart={warm}
+      onFocus={warm}
     >
       <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-gold-400/80">
         Try it on a real company

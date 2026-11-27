@@ -21,9 +21,16 @@ const QUESTIONS = [
 ];
 
 export default function AskSocratesPanel() {
-  const { open } = useAssistant();
+  const { open, warm } = useAssistant();
   return (
-    <div className="rounded-2xl border border-gold-500/30 bg-slate-800/40 p-5 sm:p-6">
+    <div
+      className="rounded-2xl border border-gold-500/30 bg-slate-800/40 p-5 sm:p-6"
+      /* Before a preset is pressed: what the account card shows
+         (lib/accountCardData). */
+      onPointerEnter={warm}
+      onTouchStart={warm}
+      onFocus={warm}
+    >
       <p className="font-mono text-[11px] uppercase tracking-widest text-slate-500">
         See it work
       </p>

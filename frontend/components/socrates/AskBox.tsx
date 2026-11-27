@@ -2,6 +2,8 @@
 
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { useAssistant } from "@/contexts/AssistantContext";
+import { useAuth } from "@/contexts/AuthContext";
+import { chipAsksAtOnce } from "@/lib/chipAsk";
 import { goldCtaClasses } from "@/components/ui/Button";
 import { CHIP_SHAPE } from "@/components/socrates/AskSocratesLink";
 import { trackSocrates } from "@/lib/analytics";
@@ -23,9 +25,11 @@ interface AskBoxProps {
   hint: string;
   hintShort: string;
   chips?: AskBoxChip[];
-  /** "fill": a chip puts its question in the box, for the visitor to read
-   *  and send (the rule on every page where a click must not spend a
-   *  question). "send": a chip asks at once, as the dock's own chips do. */
+  /** "fill": a chip puts its question in the box, for a member to read and
+   *  send (the rule on every page where a click must not spend a question);
+   *  a visitor with no session has none to spend, and for them the chip
+   *  asks at once, which shows the account card (lib/chipAsk.ts).
+   *  "send": a chip asks at once for everyone, as the dock's own chips do. */
   chipMode?: "fill" | "send";
   /** Where a question goes. Default: the site-wide pop-up, already sent. */
   onAsk?: (question: string) => void;
@@ -115,7 +119,8 @@ function useFittingHint(
  * the offer line and three hint lengths measured for that layout.
  *
  * A typed question opens the pop-up already sent (a signed-out visitor
- * sees it with the account card, and it is kept through sign-up).
+ * sees it with the account card, and it is kept through sign-up). So does
+ * a chip for that visitor, since 2026-11-26; a member's chip fills the box.
  */
 export default function AskBox({
   id,
@@ -131,7 +136,8 @@ export default function AskBox({
 }: AskBoxProps) {
   const [question, setQuestion] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const { open } = useAssistant();
+  const { open, warm } = useAssistant();
+  const { accessToken, isLoading: authLoading } = useAuth();
   const placeholder = useFittingHint(inputRef, [
     hint,
     hintShort,
@@ -160,7 +166,10 @@ export default function AskBox({
   };
 
   const onChip = (chip: AskBoxChip) => {
-    if (chipMode === "send") {
+    if (
+      chipMode === "send" ||
+      chipAsksAtOnce(authLoading, Boolean(accessToken))
+    ) {
       ask(chip.prompt, chip.label);
       return;
     }
@@ -170,7 +179,14 @@ export default function AskBox({
   };
 
   return (
-    <div className={`w-full max-w-2xl ${className}`}>
+    <div
+      className={`w-full max-w-2xl ${className}`}
+      /* Before a question is put: what the account card shows
+         (lib/accountCardData). */
+      onPointerEnter={warm}
+      onTouchStart={warm}
+      onFocus={warm}
+    >
       <form
         onSubmit={onSubmit}
         aria-label="Ask Socrates"

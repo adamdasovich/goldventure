@@ -24,10 +24,16 @@ import {
 import { trackSocrates } from "@/lib/analytics";
 
 interface SocratesEmptyStateProps {
-  /** A suggestion was picked. The full page prefills the composer with it
-   *  (and logs *_prefill events, so the funnel's "question" stays a send);
-   *  the modal and the dock send it. */
+  /** A suggestion was picked. The modal and the dock send it. The full page
+   *  fills the composer with it for a member and asks it for a visitor with
+   *  no session, who gets the account card (SocratesConversation decides,
+   *  and says which in `sends`). */
   onAsk: (question: string) => void;
+  /** Whether a pick is asked (true) or only fills the box. On the full page
+   *  it names the event: `chip_ask` with `via` (page_example, page_qotd,
+   *  page_agora) when asked, the `*_prefill` events when not, so the
+   *  funnel's "question" stays a send. */
+  sends?: boolean;
   /** The full page shows the question of the day and the Agora behind
    *  collapsed rows; the modal and the dock keep to the chips, open. */
   full?: boolean;
@@ -135,6 +141,7 @@ function DisclosureRow({
  */
 export default function SocratesEmptyState({
   onAsk,
+  sends = false,
   full = false,
   companyName,
 }: SocratesEmptyStateProps) {
@@ -200,7 +207,22 @@ export default function SocratesEmptyState({
           key={c.label}
           type="button"
           title={c.prompt}
-          onClick={() => onAsk(c.prompt)}
+          onClick={() => {
+            // The page's example chips sent no event at all until
+            // 2026-11-26. The modal's and the dock's still send none of
+            // their own: there a pick is a `socrates_question`.
+            if (full) {
+              if (sends) {
+                trackSocrates("chip_ask", {
+                  via: "page_example",
+                  label: c.label,
+                });
+              } else {
+                trackSocrates("example_prefill", { label: c.label });
+              }
+            }
+            onAsk(c.prompt);
+          }}
           className="inline-flex min-h-11 items-center rounded-full border border-slate-700/50 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-300 transition-all hover:border-gold-500/30 hover:bg-gold-500/10 hover:text-gold-400"
         >
           {c.label}
@@ -236,7 +258,9 @@ export default function SocratesEmptyState({
           <button
             type="button"
             onClick={() => {
-              trackSocrates("qotd_prefill", { company: qotd.company?.name });
+              if (sends) trackSocrates("chip_ask", { via: "page_qotd" });
+              else
+                trackSocrates("qotd_prefill", { company: qotd.company?.name });
               onAsk(qotd.question!);
             }}
             title={
@@ -300,7 +324,9 @@ export default function SocratesEmptyState({
                     <button
                       type="button"
                       onClick={() => {
-                        trackSocrates("agora_prefill");
+                        if (sends) {
+                          trackSocrates("chip_ask", { via: "page_agora" });
+                        } else trackSocrates("agora_prefill");
                         onAsk(row.question);
                       }}
                       className="flex w-full items-baseline justify-between gap-3 px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:bg-slate-800/60 hover:text-gold-300"

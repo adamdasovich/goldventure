@@ -95,6 +95,7 @@ export default function MdaSections({
                 <AskSocratesLink
                   question={`What does ${companyName}'s latest MD&A say about ${lowerFirst(s.label)}?`}
                   companyId={Number(companyId) || null}
+                  companyName={companyName}
                   via="profile_mda"
                   className="mt-3"
                 />

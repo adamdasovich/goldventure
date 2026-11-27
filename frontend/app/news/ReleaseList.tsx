@@ -171,6 +171,7 @@ export default function ReleaseList({ releases }: { releases: FeedRelease[] }) {
                     <AskSocratesLink
                       question={`What does this release add to what ${r.company.name} said before? The release: "${r.title}"${r.release_date ? ` (${fmtDate(r.release_date)})` : ""}.`}
                       companyId={r.company.id}
+                      companyName={r.company.name}
                       via="news_row"
                     />
                     <Link

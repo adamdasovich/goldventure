@@ -571,6 +571,7 @@ function CompanyCard({
           <AskSocratesLink
             question={`What changed at ${company.name} in the past ${windowDays} days?`}
             companyId={company.company_id}
+            companyName={company.name}
             via="briefing_card"
             className="min-h-11 lg:min-h-9"
           >

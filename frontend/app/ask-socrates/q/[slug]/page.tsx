@@ -6,6 +6,7 @@ import { fetchJsonOr404 } from "@/lib/apiFetch";
 import SiteHeader from "@/components/SiteHeader";
 import SocratesMarkdown from "@/components/socrates/SocratesMarkdown";
 import EvidencePanel from "@/components/socrates/EvidencePanel";
+import { AskQuestionLink } from "@/components/socrates/AskSocratesLink";
 import { CITES_NOT_RECOMMENDS, receiptLine } from "@/lib/socrates";
 import type { SocratesSource } from "@/types/api";
 import { jsonLd } from "@/lib/jsonLd";
@@ -244,15 +245,20 @@ export default async function PublicAnswerPage({
                   )}
                 </div>
                 {t.follow_up && (
-                  <Link
-                    href={`/ask-socrates?q=${encodeURIComponent(t.follow_up)}`}
+                  /* A member goes to /ask-socrates with the question in the
+                     box, as before; a visitor with no session, which is
+                     most readers of a published answer, gets it asked in the
+                     pop-up here, with the account card (2026-11-26). */
+                  <AskQuestionLink
+                    question={t.follow_up}
+                    via="answer_follow_up"
                     className="mt-2 inline-flex max-w-full items-start gap-2 rounded-xl border border-gold-500/50 bg-gold-500/10 px-3.5 py-2 text-left text-sm text-gold-200 transition-colors hover:bg-gold-500/20"
                   >
                     <span className="mt-0.5 shrink-0 font-mono text-[10px] uppercase tracking-widest text-gold-500">
                       Socrates asks
                     </span>
                     <span>{t.follow_up}</span>
-                  </Link>
+                  </AskQuestionLink>
                 )}
               </div>
             ),

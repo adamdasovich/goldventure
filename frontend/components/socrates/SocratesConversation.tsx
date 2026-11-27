@@ -3,6 +3,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,11 +20,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { LoginModal, RegisterModal } from "@/components/auth";
-import {
-  socratesAPI,
-  type SocratesGlossaryRow,
-  type SocratesPublicRow,
-} from "@/lib/api";
+import { type SocratesGlossaryRow, type SocratesPublicRow } from "@/lib/api";
 import {
   ASK_SOCRATES_PATH,
   CITES_NOT_RECOMMENDS,
@@ -43,6 +40,8 @@ import {
   type SocratesWelcomeOffer,
 } from "@/lib/socrates";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
+import { loadProofAnswer, peekProofAnswer } from "@/lib/accountCardData";
+import { chipAsksAtOnce } from "@/lib/chipAsk";
 import { isEmailVisit } from "@/lib/emailVisit";
 import { trackSocrates } from "@/lib/analytics";
 import type { SocratesChat } from "@/hooks/useSocrates";
@@ -209,7 +208,17 @@ export default function SocratesConversation({
     usageRemaining,
     dailyLimit,
     isSignedIn,
+    authLoading,
   } = chat;
+
+  /* What a suggestion does when picked. The modal and the dock send it. The
+     page fills the box for a member, who reads the question and presses
+     send, so a click never spends one of the day's three by itself; a
+     visitor with no session has none to spend, and for them the pick is
+     asked: the question on screen with the account card under it, in one
+     click where it took two (2026-11-26, lib/chipAsk.ts). */
+  const pickSends =
+    variant !== "page" || chipAsksAtOnce(authLoading, isSignedIn);
 
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
@@ -225,23 +234,24 @@ export default function SocratesConversation({
   useEffect(() => {
     if (!needsAccount || !questionSaved) return;
     let cancelled = false;
-    (async () => {
-      try {
-        const own = scopeCompanyId
-          ? (await socratesAPI.publicList(scopeCompanyId)).results
-          : [];
-        const rows = own?.length
-          ? own
-          : (await socratesAPI.publicList()).results;
-        if (!cancelled) setProofAnswer(rows?.[0] ?? null);
-      } catch {
-        // No link: the card as it was.
-      }
-    })();
+    // Never rejects; null is no link, the card as it was.
+    loadProofAnswer(scopeCompanyId).then((row) => {
+      if (!cancelled) setProofAnswer(row);
+    });
     return () => {
       cancelled = true;
     };
   }, [needsAccount, questionSaved, scopeCompanyId]);
+  /* The copy the pop-up asked for at the click that opened it, when it has
+     arrived (lib/accountCardData.ts): the card then draws with its link the
+     first time, and the pop-up, which ends where the card ends, does not
+     grow a moment later. */
+  const proofLink =
+    needsAccount && questionSaved
+      ? // The company's own, once known; until then the newest, which is
+        // what it will be unless an answer about the company is published.
+        (peekProofAnswer(scopeCompanyId) ?? peekProofAnswer() ?? proofAnswer)
+      : null;
 
   /* A visit that came from one of our emails is an account holder's
      (lib/emailVisit.ts): the card leads with signing in. Read when the card
@@ -252,6 +262,10 @@ export default function SocratesConversation({
   );
 
   const listRef = useRef<HTMLDivElement>(null);
+  /* The account card and the block the composer sits in, for the scroll
+     that keeps the card's button on screen (below). */
+  const cardRef = useRef<HTMLDivElement>(null);
+  const composerBoxRef = useRef<HTMLDivElement>(null);
   const localComposer = useRef<HTMLTextAreaElement | null>(null);
   const composer = composerRef ?? localComposer;
   const thinking = useMemo(() => pickOne(THINKING_LINES), []);
@@ -413,8 +427,72 @@ export default function SocratesConversation({
     }
   }, [messages, isLoading, scrollToBottom, scrollQuestionToTop]);
 
-  const firedInitial = useRef(false);
+  /* The account card's button has to be on screen without scrolling: it is
+     the one thing a visitor with no session can do next. Measured on
+     production on 2026-11-26, it was not. The question is scrolled to the
+     top of the list (above) and the card comes under it, but the list is
+     only what the panel's header and composer leave: in the pop-up 314px
+     of a 390x844 phone (button cut), 190px at 375x667 (button out of
+     view; with a news row's long question, the card's headline too) and
+     under 70px at 320x568 or on a phone held sideways; in a company's dock
+     the button was cut on a 1366x900 desktop. Three things, all only while
+     the card shows:
+     - in the pop-up and the dock the composer steps aside (`hidden`
+       below): nothing can be asked until there is a session, and on a
+       phone its two-line hint cost 120 to 180px;
+     - the panel takes the height a short screen has, and in the pop-up
+       ends where the card does on a taller one (ChatInterface,
+       CompanyChatbot);
+     - the list, or the window on the page below lg, scrolls just far
+       enough to bring the button's lower edge into view, so as much of
+       the question as fits stays above it. Never upward, and not once the
+       reader has scrolled for themselves. Again whenever the card changes
+       height: its offer line is the fallback until the server's arrives,
+       a line or two longer, and one scroll made at the first frame left
+       the button 13 to 36px short on three of the phones measured. */
+  const composerHidden = variant !== "page" && needsAccount;
   useEffect(() => {
+    if (!needsAccount) return;
+    const card = cardRef.current;
+    const shownAt = Date.now();
+    const reveal = () => {
+      if (intentAtRef.current > shownAt) return;
+      const button = cardRef.current?.querySelector("button");
+      const el = listRef.current;
+      if (!button || !el) return;
+      const margin = 12;
+      const edge = button.getBoundingClientRect().bottom + margin;
+      if (windowScrolls()) {
+        const bar = composerBoxRef.current?.getBoundingClientRect();
+        const over = edge - (bar ? bar.top : window.innerHeight);
+        if (over > 0) scrollTo(window.scrollY + over);
+      } else {
+        const over = edge - el.getBoundingClientRect().bottom;
+        if (over > 0) scrollTo(el.scrollTop + over);
+      }
+    };
+    // After the commit that drew the card, the taller panel and the
+    // question's own scroll.
+    const frame = requestAnimationFrame(reveal);
+    const observer =
+      card && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(reveal)
+        : null;
+    if (card) observer?.observe(card);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
+  }, [needsAccount, messages.length, scrollTo, windowScrolls]);
+
+  /* A layout effect, so the first frame painted already holds the question
+     (and, for a visitor with no session, the account card): the state it
+     sets is applied before the browser paints. As a passive effect the
+     pop-up could paint the example chips for a frame first, which did not
+     matter in a frame of fixed height and does now that the account card's
+     frame ends where its content does (ChatInterface). */
+  const firedInitial = useRef(false);
+  useLayoutEffect(() => {
     if (initialPrompt && !firedInitial.current) {
       firedInitial.current = true;
       if (initialScope && !scopeLocked) {
@@ -566,7 +644,8 @@ export default function SocratesConversation({
       {/* ── Composer ── first in the DOM (tab order), drawn last once there
           are messages. One node, so moving it keeps focus and the picker. */}
       <div
-        className={`${composerOnTop ? "" : "order-last"} ${
+        ref={composerBoxRef}
+        className={`${composerHidden ? "hidden" : ""} ${composerOnTop ? "" : "order-last"} ${
           composerOnTop
             ? "px-1 pb-2 pt-1 sm:px-2"
             : variant === "page"
@@ -706,15 +785,14 @@ export default function SocratesConversation({
         ) : messages.length === 0 ? (
           <SocratesEmptyState
             onAsk={(q) => {
-              if (variant === "page") {
-                // Prefill: the visitor reads the question and presses send,
-                // so a click never spends a question by itself.
+              if (pickSends) {
+                send(q);
+              } else {
                 setInput(q);
                 composer.current?.focus();
-              } else {
-                send(q);
               }
             }}
+            sends={pickSends}
             full={variant === "page"}
             companyName={scope?.companyName}
           />
@@ -842,7 +920,11 @@ export default function SocratesConversation({
               )}
 
             {needsAccount && (
-              <div className="rounded-xl border border-gold-500/40 bg-slate-900/70 p-5 animate-slide-in-up">
+              <div
+                ref={cardRef}
+                data-testid="account-card"
+                className="rounded-xl border border-gold-500/40 bg-slate-900/70 p-5 animate-slide-in-up"
+              >
                 <p className="mb-1 font-semibold text-white">
                   {fromEmail
                     ? questionSaved
@@ -895,14 +977,14 @@ export default function SocratesConversation({
                     </button>
                   </div>
                 )}
-                {proofAnswer && (
+                {proofLink && (
                   <a
-                    href={`${ASK_SOCRATES_PATH}/q/${proofAnswer.slug}`}
+                    href={`${ASK_SOCRATES_PATH}/q/${proofLink.slug}`}
                     target="_blank"
                     rel="noopener"
                     onClick={() =>
                       trackSocrates("answer_click", {
-                        slug: proofAnswer.slug,
+                        slug: proofLink.slug,
                         via: "account_card",
                       })
                     }
@@ -913,7 +995,7 @@ export default function SocratesConversation({
                         tied to the last word so it never wraps alone. */}
                     Read an answer he gave:{" "}
                     <span className="text-slate-300">
-                      {proofAnswer.title}
+                      {proofLink.title}
                       {"\u00a0"}
                       <span aria-hidden="true">&rarr;</span>
                     </span>

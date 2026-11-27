@@ -722,6 +722,7 @@ export default function ClosedFinancingsClient() {
                                 formatCurrency,
                               )}
                               companyId={financing.company_id}
+                              companyName={financing.company_name}
                               via="financing_row"
                             />
                           </div>

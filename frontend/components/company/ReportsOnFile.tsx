@@ -97,6 +97,7 @@ export default function ReportsOnFile({
             <AskSocratesLink
               question={`What does ${r.title} assume?`}
               companyId={company.id}
+              companyName={company.name}
               via="report_row"
               className="self-start shrink-0"
             />

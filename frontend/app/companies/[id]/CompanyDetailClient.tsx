@@ -3061,6 +3061,7 @@ export default function CompanyDetailClient({
                                     <AskSocratesLink
                                       question={`What does the release "${release.title}" add to what ${company.name} said before?`}
                                       companyId={company.id}
+                                      companyName={company.name}
                                       via="profile_news"
                                     />
                                   </div>
@@ -3231,6 +3232,7 @@ export default function CompanyDetailClient({
                                   "financing"
                                 ).toLowerCase()} announced ${f.announced_date} compare with its previous raises?`}
                                 companyId={company.id}
+                                companyName={company.name}
                                 via="profile_financing"
                                 className="mt-4"
                               />

@@ -966,6 +966,7 @@ function OpenFinancingCard({
                 <AskSocratesLink
                   question={financingQuestion(financing, formatCurrency)}
                   companyId={financing.company_id}
+                  companyName={financing.company_name}
                   via="financing_row"
                 />
               </div>

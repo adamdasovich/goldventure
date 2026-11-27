@@ -169,7 +169,17 @@ export default function CompanyChatbot({
         </CardHeader>
 
         <CardContent className="flex min-h-0 flex-1 flex-col !p-0">
-          <div className="flex h-[min(26rem,55dvh)] min-h-0 flex-col">
+          {/* While the account card shows, a short screen gives the list the
+              height it has (never past the card's own cap above): at 55dvh
+              a phone on its side left it 91px and the card's button was out
+              of view (SocratesConversation has the numbers). */}
+          <div
+            className={`flex min-h-0 flex-col ${
+              chat.needsAccount
+                ? "h-[min(26rem,max(55dvh,calc(100dvh-7rem)))]"
+                : "h-[min(26rem,55dvh)]"
+            }`}
+          >
             <SocratesConversation
               chat={chat}
               variant="dock"

@@ -60,23 +60,36 @@ export default function ChatInterface({
   const fullPage = chat.dialogueId
     ? `${ASK_SOCRATES_PATH}?dialogue=${chat.dialogueId}`
     : ASK_SOCRATES_PATH;
+  /* The account card is up, or is about to be: a question opened the pop-up
+     and there is no session to send it with. Known from the first render, so
+     the card does not open at one height and grow a frame later. */
+  const accountCard =
+    chat.needsAccount ||
+    (Boolean(initialPrompt) && !chat.isSignedIn && !chat.authLoading);
+  /* The card's frame. Normally a fixed 70dvh, so answers of any length
+     scroll inside one steady box. With the first-question offer up, a short
+     screen gets a taller one (up to 36rem, never past the modal's own cap):
+     at 70dvh a 375x667 phone left the list 222px and the offer's button sat
+     below it; it keeps that height once the question is sent, so nothing
+     jumps. With the account card up the frame ends where the card ends, up
+     to that same cap: the card is all there is (its composer is hidden),
+     and at a fixed height a 1366x900 screen showed 220px of blank panel
+     under it (the owner, 2026-11-26: "get rid of the empty space"). On a
+     phone the card is taller than the cap, so the frame is the cap and the
+     list scrolls, as measured in SocratesConversation. */
+  const frame = welcome
+    ? "h-[max(70dvh,min(calc(100dvh-2rem),36rem))] max-h-[calc(100dvh-2rem)]"
+    : accountCard
+      ? "max-h-[max(70dvh,min(calc(100dvh-2rem),36rem))]"
+      : "h-[70dvh] max-h-[70dvh]";
 
   return (
     <Card
       id="chat-panel"
       variant="glass-strong"
-      /* Height comes from the modal; the card just fills it. Opaque rather
-         than glass: over a modal scrim the translucency let the page bleed
-         through and the panel looked unfinished. */
-      /* With the first-question offer up, a short screen gets a taller card
-         (up to 36rem, never past the modal's own cap): at 70dvh a 375x667
-         phone left the list 222px and the offer's button sat below it. It
-         keeps that height once the question is sent, so nothing jumps. */
-      className={`flex w-full flex-col !bg-slate-900 !backdrop-blur-none border border-slate-700 ${
-        welcome
-          ? "h-[max(70dvh,min(calc(100dvh-2rem),36rem))] max-h-[calc(100dvh-2rem)]"
-          : "h-[70dvh] max-h-[70dvh]"
-      } ${className}`}
+      /* Opaque rather than glass: over a modal scrim the translucency let
+         the page bleed through and the panel looked unfinished. */
+      className={`flex w-full flex-col !bg-slate-900 !backdrop-blur-none border border-slate-700 ${frame} ${className}`}
     >
       <CardHeader className="border-b border-slate-700/50 !py-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -160,8 +173,10 @@ export default function ChatInterface({
           welcome={welcome}
           hint={welcome ? WELCOME_COMPOSER_HINT : undefined}
           /* With the offer up the button is the first thing to press; an
-             open keyboard on a phone would cover it. */
-          autoFocus={Boolean(onClose) && !welcome}
+             open keyboard on a phone would cover it. Nor when a question
+             opened the pop-up: a visitor's next press is the account
+             card's button, and a member's box is disabled while he reads. */
+          autoFocus={Boolean(onClose) && !welcome && !initialPrompt}
         />
       </CardContent>
     </Card>

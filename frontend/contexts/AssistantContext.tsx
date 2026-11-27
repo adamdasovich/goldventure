@@ -19,6 +19,7 @@ import {
 } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
 import { takePendingAction } from "@/lib/pendingAction";
+import { loadProofAnswer, loadSignupOffer } from "@/lib/accountCardData";
 import { useAuth } from "./AuthContext";
 
 /* Lazy so Socrates does not sit in the shared bundle on every route.
@@ -43,6 +44,11 @@ interface AssistantContextValue {
     via?: string,
     scope?: SocratesPromptScope | null,
   ) => void;
+  /** A visitor is about to use a launcher that asks a question (pointer
+   *  over it, a finger on it, focus in it). With no session, what the
+   *  account card shows is asked for now, once a page load, so the pop-up
+   *  opens at its full height (lib/accountCardData.ts). Sends nothing. */
+  warm: () => void;
   /** Open the assistant on the first-question offer: nothing is sent until
    *  the new member taps it. Not a launcher, so no `socrates_open`. */
   openWelcome: (offer: SocratesWelcomeOffer) => void;
@@ -81,11 +87,26 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
   const welcomeShown = useRef<SocratesWelcomeOffer | null>(null);
   const welcomeAsked = useRef(false);
 
+  const { accessToken } = useAuth();
+
+  const warm = useCallback(() => {
+    if (accessToken) return;
+    void loadSignupOffer();
+    void loadProofAnswer();
+  }, [accessToken]);
+
   /* `via` names the launcher (header, mobile_header, guide_chip, ...). Until
      2026-11-26 every launcher sent the same bare event, so GA4 could not
      tell the header button from the phone menu. */
   const open = useCallback(
     (next?: string, via?: string, scope?: SocratesPromptScope | null) => {
+      if (next && !accessToken) {
+        // A question with no session to send it: the account card is what
+        // opens. Ask now for what it shows, so it is there when the pop-up
+        // first draws (lib/accountCardData.ts).
+        void loadSignupOffer();
+        void loadProofAnswer(scope?.companyId);
+      }
       setPrompt(next);
       setPromptScope(scope ?? null);
       welcomeShown.current = null;
@@ -96,7 +117,7 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
         via ? { surface: "modal", via } : { surface: "modal" },
       );
     },
-    [],
+    [accessToken],
   );
 
   const openWelcome = useCallback((offer: SocratesWelcomeOffer) => {
@@ -133,7 +154,6 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
      sign-up reload (lib/pendingAction.ts): reopen the modal on the same
      page with it, under the company it was scoped to with @, and the
      conversation sends it on mount. */
-  const { accessToken } = useAuth();
   const replayed = useRef(false);
   useEffect(() => {
     if (replayed.current || !accessToken) return;
@@ -179,8 +199,8 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
   }, [pathname, isOpen, close]);
 
   const value = useMemo(
-    () => ({ open, openWelcome, close, isOpen }),
-    [open, openWelcome, close, isOpen],
+    () => ({ open, warm, openWelcome, close, isOpen }),
+    [open, warm, openWelcome, close, isOpen],
   );
 
   return (
@@ -191,11 +211,13 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
           onClose={close}
           size="2xl"
           labelledBy="assistant-title"
-          /* The offer opens by itself, with no click before it, so the
-             browser draws the focus ring on whatever takes focus: the
-             panel, a square gold outline around a rounded card. The panel
+          /* The panel takes focus when nothing inside it does: the offer,
+             which opens by itself, and since 2026-11-26 any pop-up a
+             question opened (its box is no longer focused then). After a
+             question sent with Enter the browser draws the focus ring
+             there, a square gold outline around a rounded card. The panel
              is not a control; the ring stays on everything inside it. */
-          className={welcome ? "focus-visible:!outline-none" : ""}
+          className="focus-visible:!outline-none"
         >
           <ChatInterface
             initialPrompt={prompt}

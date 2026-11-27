@@ -149,6 +149,7 @@ export function ToolAskSocrates({
         <AskSocratesLink
           question={question}
           companyId={scoped?.id}
+          companyName={scoped?.name}
           via="tool_page"
           variant="chip"
         >

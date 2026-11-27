@@ -304,8 +304,10 @@ export default function CompaniesClient({
 
           {/* A question for Socrates, the first thing under the headline
               (2026-11-26): 159 visitors in 28 days, 5 to 7 pressed Ask, and
-              nothing on the page named him but the header button. A chip
-              fills the box; nothing is sent until Ask is pressed. Both
+              nothing on the page named him but the header button. A
+              member's chip fills the box and nothing is sent until Ask is
+              pressed; a visitor with no session gets the chip's question
+              asked in the pop-up, with the account card (AskBox). Both
               chips' questions were asked on production that day (8.5 s and
               7.1 s). A third, "which gold juniors closed a financing in
               the last 30 days", took 103 s and 19 tool calls and was left

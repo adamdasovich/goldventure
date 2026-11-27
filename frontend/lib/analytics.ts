@@ -93,6 +93,15 @@ export type SocratesEvent =
      are not questions asked; the funnel counts "question" separately. */
   | "qotd_prefill"
   | "agora_prefill"
+  /* The page's six example chips, which sent nothing until 2026-11-26:
+     a member's pick filled the box (`label`). */
+  | "example_prefill"
+  /* A visitor with no session picked a suggestion on the page and it was
+     asked at once, which shows the account card (lib/chipAsk.ts). `via`:
+     page_example (with `label`), page_qotd, page_agora. The site's other
+     chips say the same with `socrates_open` (their own `via`, surface
+     modal) or `box_ask`; `signin_prompt` follows each. */
+  | "chip_ask"
   | "guide_prompt"
   /* A signed-out visitor pressed Ask and got the account card: the gap
      between `open` and `question` that was invisible before. */

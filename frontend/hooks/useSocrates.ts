@@ -8,11 +8,8 @@ import {
   type SocratesCompanyBrief,
   type SocratesDialogueBrief,
 } from "@/lib/api";
-import {
-  fetchSignupOfferClient,
-  SIGNUP_OFFER_FALLBACK,
-  type SignupOffer,
-} from "@/lib/signupOffer";
+import { SIGNUP_OFFER_FALLBACK, type SignupOffer } from "@/lib/signupOffer";
+import { loadSignupOffer, peekSignupOffer } from "@/lib/accountCardData";
 import type { ChatMessage, ChatMode } from "@/types/api";
 import {
   CROSS_EXAMINE_MESSAGE,
@@ -58,7 +55,12 @@ const dayKey = () => new Date().toDateString();
  * sign-in gate, same quota handling.
  */
 export function useSocrates(options: UseSocratesOptions) {
-  const { accessToken, subscription, refreshAccessToken } = useAuth();
+  const {
+    accessToken,
+    subscription,
+    refreshAccessToken,
+    isLoading: authLoading,
+  } = useAuth();
   const [messages, setMessages] = useState<SocratesMessage[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -90,7 +92,12 @@ export function useSocrates(options: UseSocratesOptions) {
   /* Sources that arrive mid-stream, before the answer has a message to
      hang them on. Folded into the assistant message on completion. */
   const [liveSources, setLiveSources] = useState<SocratesSource[]>([]);
-  const [offer, setOffer] = useState<SignupOffer>(SIGNUP_OFFER_FALLBACK);
+  /* From the page load's copy when it has already arrived (the pop-up asks
+     for it at the click that opens it, lib/accountCardData.ts), so the
+     account card draws with its real offer line the first time. */
+  const [offer, setOffer] = useState<SignupOffer>(
+    () => peekSignupOffer() ?? SIGNUP_OFFER_FALLBACK,
+  );
   /* Bumped whenever a dialogue is created or deleted so a rail can refetch. */
   const [dialoguesVersion, setDialoguesVersion] = useState(0);
 
@@ -98,7 +105,7 @@ export function useSocrates(options: UseSocratesOptions) {
   // WELCOME_FREE_MONTH_ENABLED has since turned off.
   useEffect(() => {
     let cancelled = false;
-    fetchSignupOfferClient().then((o) => {
+    loadSignupOffer().then((o) => {
       if (!cancelled) setOffer(o);
     });
     return () => {
@@ -494,6 +501,9 @@ export function useSocrates(options: UseSocratesOptions) {
     tier,
     dailyLimit,
     isSignedIn: Boolean(accessToken),
+    /** The session is still being restored from storage: `isSignedIn` is
+     *  false for a member too until this clears. */
+    authLoading,
     send,
     crossExamine,
     reset,

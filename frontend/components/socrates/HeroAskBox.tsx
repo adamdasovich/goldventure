@@ -56,7 +56,7 @@ function useMediaQuery(query: string): boolean {
 export default function HeroAskBox({ dailyLimit }: HeroAskBoxProps) {
   const [question, setQuestion] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const { open } = useAssistant();
+  const { open, warm } = useAssistant();
   const { user } = useAuth();
   const wide = useMediaQuery("(min-width: 1024px)");
   const narrow = useMediaQuery("(max-width: 359px)");
@@ -76,6 +76,11 @@ export default function HeroAskBox({ dailyLimit }: HeroAskBoxProps) {
   return (
     <form
       onSubmit={onSubmit}
+      /* Before a question is put: what the account card shows
+         (lib/accountCardData). */
+      onPointerEnter={warm}
+      onTouchStart={warm}
+      onFocus={warm}
       aria-label="Ask Socrates"
       className="mb-4 w-full max-w-2xl"
     >

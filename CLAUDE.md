@@ -1460,13 +1460,14 @@ in `claude_integration/client_optimized.py` streams it.
     Socrates nowhere but the header.
     - `components/socrates/AskBox.tsx` is the box: an input and its button
       on one row at every width, optionally chips (`chipMode` "fill" puts
-      the question in the box, "send" asks at once). A typed question
+      the question in the box for a member and asks at once for a visitor
+      with no session, "send" asks at once for everyone). A typed question
       opens the pop-up already sent. GA4: `socrates_box_ask` and
       `socrates_box_prefill`, with `via` (`companies_ask_box`,
       `guide_ask_box`, `profile_ask_box`) on those and on `socrates_open`.
       The home page's `HeroAskBox` stays its own component.
     - /companies: in the hero, under the description, with two screening
-      chips that fill the box. A chip goes there only after its question
+      chips that fill the box (a member's). A chip goes there only after its question
       has been asked on production: "which gold juniors closed a financing
       in the last 30 days" gave a correct answer in 103 s, 19 tool calls
       and US$0.43, and was left out.
@@ -1494,15 +1495,116 @@ in `claude_integration/client_optimized.py` streams it.
       in 28 days), and a bar fixed to the bottom of guides on phones (the
       header has "Ask Socrates" there, and the corner is the editor
       launcher's).
+  - One click to the account card (2026-11-26, item 8 of the engagement
+    plan). Measured on production that day, signed out, at every chip
+    place (the home hero's three, a /news row, an /open-financings row,
+    /indexes and an index page, an insider row, a tool page, a profile's
+    News and Financings rows and a report on file, a published answer's
+    "Socrates asks", the full page's examples and "Socrates asks today",
+    /companies' two): the first click gave a filled box and nothing about
+    an account, and the card came on the second.
+    - `lib/chipAsk.ts` is the rule. `chipAsksAtOnce(authLoading, signedIn)`
+      is true only once the session has been looked for and there is none;
+      a member's click fills the box everywhere, as before, because a send
+      spends one of the day's three. `isPlainClick` leaves Ctrl / Cmd /
+      Shift / middle clicks to the browser: the chip's address is still the
+      `?q=` prefill, which never sends (new tabs, crawlers, no script).
+    - `AskQuestionLink` (in `AskSocratesLink.tsx`; the chip is that link
+      plus its look) asks in the pop-up where the visitor is:
+      `open(question, via, scope)`. The scope wants the company's name, so
+      every call site that passes `companyId` passes `companyName`; without
+      it the question is asked unscoped. The saved question is the
+      pop-up's (`surface: "modal"`, the page's path), so sign-up reloads
+      that page and `AssistantProvider` sends it there.
+    - On a company's profile a chip about that company asks in the page's
+      dock, as the Overview box does (`chipAsksInDock`: the company the
+      dock published in `lib/pageCompany.ts` is the chip's; then
+      `askCompanyDock`, saved as `surface: "dock"`). One conversation a
+      page, and the row that was clicked stays in view beside it. The
+      owner left the choice open on 2026-11-26 ("do what you think is
+      best"); the first build used the pop-up there. A profile sub-route
+      has no dock and uses the pop-up.
+    - On /ask-socrates the examples, "Socrates asks today" and the Agora
+      rows call `send` (`pickSends` in `SocratesConversation`); /companies'
+      two chips (`AskBox`, `chipMode` "fill") ask in the pop-up. The
+      published answer's "Socrates asks" link is an `AskQuestionLink`
+      (`via: answer_follow_up`).
+    - /closed-financings lists nothing without a session, so its chip is a
+      member's only. The Agora was empty that day (`{"results":[]}`); its
+      row was tried with a stand-in.
+    - GA4: a signed-out chip sends `socrates_open` with its own `via` and
+      `surface: modal` (or `socrates_box_ask` on /companies), then
+      `socrates_signin_prompt`. On the full page: `socrates_chip_ask` with
+      `via` `page_example` (and `label`), `page_qotd` or `page_agora`. The
+      page's six example chips sent nothing at all before; a member's pick
+      is now `socrates_example_prefill`.
+    - The account card's button was not on screen (found while measuring,
+      live since the guides' chips of October). The list is what the
+      panel's header and composer leave: in the pop-up 314px of a 390x844
+      phone (button cut), 190px at 375x667 (button out of view; with a
+      news row's question only the question showed), under 70px at 320x568
+      and on a phone held sideways; in a company's dock the button was cut
+      at 1366x900. Eight of twenty-five places measured showed the button
+      (the pop-up 2 of 10, the full page 6 of 10, the dock 0 of 5); all
+      twenty-five do now. While the card shows: the composer is hidden
+      in the pop-up and the dock (`composerHidden`; nothing can be asked
+      without a session, and its two-line hint cost 120 to 180px on a
+      phone), the panel takes the height a short screen has
+      (`ChatInterface`, up to the height the first-question offer uses;
+      `CompanyChatbot`), and the list, or the window on the page below lg,
+      scrolls the button's lower edge into view, again whenever the card
+      changes height: the offer line is the fallback until the server's
+      arrives, a line or two longer, and a single scroll at the first
+      frame left the button 13 to 36px short on three phones.
+    - The pop-up ends where the account card ends (`frame` in
+      `ChatInterface`: no fixed height while the card shows, only the cap).
+      At a fixed 70dvh, with the composer gone, a 1366x900 screen showed
+      about 220px of blank panel under the card; the owner: "get rid of
+      the empty space". 13px now (the list's padding). On a phone the card
+      is taller than the cap, so nothing changes there. Two things keep a
+      frame of that kind from moving after it opens, both checked by
+      sampling its height every animation frame:
+      - the question a launcher opened with is sent from a layout effect,
+        so the first frame painted holds the question and the card, never
+        the example chips or the composer;
+      - what the card shows from the server (the offer line, one published
+        answer to link) lives in `lib/accountCardData.ts`, kept for the
+        page load and asked for before the card exists: when a visitor's
+        pointer, finger or focus first reaches a launcher
+        (`useAssistant().warm`, on `AskQuestionLink`, `AskBox`,
+        `HeroAskBox`, the guides' block and /platform's presets; nothing
+        for a member) and again at the click, where a chip's company is
+        known. Fetched after the card drew, the pop-up grew twice in its
+        first third of a second (367, 390, 455px). Asked for at the click
+        alone, on a connection not yet open, the link still came late in
+        three openings of four; with a pointer resting on the chip first,
+        eleven of eleven opened at one height. A scoped card links the
+        newest answer until the company's own list is in. `useSocrates`
+        reads the offer through the same module, so it is fetched once a
+        page load, not once per conversation mounted.
+    - A pop-up opened by a question no longer focuses its box (a phone's
+      keyboard would cover the card; a member's box is disabled while he
+      reads), so the panel holds the focus and its outline is off for
+      every pop-up, not only the offer.
+    - `next dev` cannot show the answer after sign-in (StrictMode, above):
+      the reload reopened the pop-up and made one request to
+      `/companies/1/chat/stream/` with the saved question, and the dock
+      one to `/companies/38/chat/stream/`. Check the answer on production
+      with the harness.
+    - Tests: `tests/unit/chipAsk.test.mjs`,
+      `tests/mobile/chip-ask.spec.ts` (home chip, a full-page chip and the
+      dock's card at every width, the button measured against the list
+      that shows).
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
     `?company=` filter). It is linked from the empty state, the dock, under
     the homepage's platform map, the map's Ask Socrates card (shown on
     /platform only since 2026-11-09, `socratesCard` on `PlatformMap`) and
     the sitemap.
   - `components/socrates/AskSocratesLink.tsx` is the contextual "Ask
-    Socrates" chip, a `?q=` prefill that never sends, tagged `via`. It sits
-    on news, financing, insider, index, tool, report, MD&A and briefing
-    rows.
+    Socrates" chip, tagged `via`: for a member a `?q=` prefill that never
+    sends, for a visitor with no session a question asked in the pop-up
+    (below, "One click to the account card"). It sits on news, financing,
+    insider, index, tool, report, MD&A and briefing rows.
   - Sources gain kind `tool`: links to the investor tool filtered to the
     company (`tool_links()` in `claude_integration/socrates.py`). Since
     2026-11-07 also with the answer's filters (Stock Comparator, Portfolio
@@ -1841,15 +1943,15 @@ journalctl -u celery-scrape -n 50 --no-pager     # output goes to journald
 
 ## Key Models
 
-| Model                                    | Purpose                                                      |
-| ---------------------------------------- | ------------------------------------------------------------ |
-| `Company`                                | Mining company profiles                                      |
+| Model                                    | Purpose                                                        |
+| ---------------------------------------- | -------------------------------------------------------------- |
+| `Company`                                | Mining company profiles                                        |
 | `NewsRelease`                            | Company news/press releases (`CompanyNews` retired 2026-11-26) |
-| `NewsReleaseFlag` / `DismissedNewsURL`   | Financing flags & dismissed false positives                  |
-| `Financing`                              | Investment rounds                                            |
-| `ScrapingJob` / `DocumentProcessingJob`  | Job tracking                                                 |
-| `NewsArticle` / `NewsScrapeJob`          | Industry news (homepage)                                     |
-| `InsiderFiling` / `InsiderCoverageState` | SEDI insider trades via TMX Money; coverage gaps per company |
+| `NewsReleaseFlag` / `DismissedNewsURL`   | Financing flags & dismissed false positives                    |
+| `Financing`                              | Investment rounds                                              |
+| `ScrapingJob` / `DocumentProcessingJob`  | Job tracking                                                   |
+| `NewsArticle` / `NewsScrapeJob`          | Industry news (homepage)                                       |
+| `InsiderFiling` / `InsiderCoverageState` | SEDI insider trades via TMX Money; coverage gaps per company   |
 
 ---
 
