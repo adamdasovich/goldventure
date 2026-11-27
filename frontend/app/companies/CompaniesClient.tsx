@@ -22,6 +22,22 @@ import { LoginModal, RegisterModal } from "@/components/auth";
 import { FreeAccountCTA } from "@/components/FreeAccountCTA";
 import type { SignupOffer } from "@/lib/signupOffer";
 import ExportCompaniesButton from "@/components/ExportCompaniesButton";
+import AskBox, { type AskBoxChip } from "@/components/socrates/AskBox";
+
+// The Socrates box's chips: screens of the directory, each asked on
+// production before it was put here (see the box in the hero below).
+const COMPANIES_ASK_CHIPS: AskBoxChip[] = [
+  {
+    label: "Copper juniors in BC under C$50M",
+    prompt:
+      "Which copper juniors in British Columbia have a market cap under C$50 million?",
+  },
+  {
+    label: "Most insider buying, 90 days",
+    prompt:
+      "Which companies had the most net insider buying in the last 90 days?",
+  },
+];
 
 // Commodity filter options grouped by category
 const COMMODITY_GROUPS = {
@@ -285,6 +301,24 @@ export default function CompaniesClient({
             390+ juniors exploring gold, silver, lithium, copper and critical
             minerals — with resource estimates, financings and project data.
           </p>
+
+          {/* A question for Socrates, the first thing under the headline
+              (2026-11-26): 159 visitors in 28 days, 5 to 7 pressed Ask, and
+              nothing on the page named him but the header button. A chip
+              fills the box; nothing is sent until Ask is pressed. Both
+              chips' questions were asked on production that day (8.5 s and
+              7.1 s). A third, "which gold juniors closed a financing in
+              the last 30 days", took 103 s and 19 tool calls and was left
+              out: test a chip before adding it here. */}
+          <AskBox
+            id="companies-ask-box"
+            via="companies_ask_box"
+            hint="Ask Socrates to screen these companies…"
+            hintShort="Screen these companies…"
+            chips={COMPANIES_ASK_CHIPS}
+            align="center"
+            className="mx-auto mb-8 animate-slide-in-up"
+          />
 
           {/* Eight chips wrapped to four rows on a phone and pushed the
               listings below the fold. One swipeable row below sm, wrapped

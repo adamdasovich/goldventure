@@ -24,6 +24,7 @@ import {
 } from "@/lib/api";
 import SiteHeader from "@/components/SiteHeader";
 import CompanyChatbot from "@/components/CompanyChatbot";
+import CompanyAskBox from "@/components/socrates/CompanyAskBox";
 import { CompanyForum, FloatingForumButton } from "@/components/forum";
 import { EventBanner } from "@/components/events";
 import { LoginModal, RegisterModal } from "@/components/auth";
@@ -1999,6 +2000,15 @@ export default function CompanyDetailClient({
                   role="tabpanel"
                   aria-labelledby="tab-overview"
                 >
+                  {/* A question box for Socrates, with four of the dock's
+                      own questions: the first thing in the tab. */}
+                  {company && (
+                    <CompanyAskBox
+                      companyId={parseInt(companyId)}
+                      companyName={company.name}
+                    />
+                  )}
+
                   {/* Heading matches the server-rendered sections below
                       (text-2xl, no subtitle); the other tabs keep 3xl. */}
                   <div className="flex items-center justify-between mb-4">

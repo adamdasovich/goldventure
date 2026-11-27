@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
   COMPANY_DATABASE,
@@ -141,6 +142,7 @@ export default function CriticalMineralsGuide() {
               powering the energy transition—lithium, copper, rare earths,
               nickel, cobalt, graphite, and uranium.
             </p>
+            <GuideAskRow guide="critical-minerals-guide" topic="critical minerals" />
           </div>
         </header>
 

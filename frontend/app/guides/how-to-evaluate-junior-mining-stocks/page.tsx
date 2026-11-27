@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAskRow from "@/components/guides/GuideAskRow";
 import IndexContextCard from "@/components/indexes/IndexContextCard";
 import {
   RelatedResources,
@@ -220,6 +221,7 @@ export default function HowToEvaluateJuniorMiningStocksGuide() {
               <span>16 min read</span>
               <span>3,800 words</span>
             </div>
+            <GuideAskRow guide="how-to-evaluate-junior-mining-stocks" topic="a junior miner" />
           </div>
         </div>
 

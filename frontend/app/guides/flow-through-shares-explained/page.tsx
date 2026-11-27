@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -227,6 +228,7 @@ export default function FlowThroughSharesExplainedGuide() {
               <span>16 min read</span>
               <span>4,200 words</span>
             </div>
+            <GuideAskRow guide="flow-through-shares-explained" topic="flow-through shares" />
           </div>
         </div>
 

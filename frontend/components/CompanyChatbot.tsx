@@ -11,6 +11,7 @@ import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
 import { socratesAPI } from "@/lib/api";
 import { trackSocrates } from "@/lib/analytics";
 import { usePublishPageCompany } from "@/lib/pageCompany";
+import { onCompanyDockAsk } from "@/lib/companyDock";
 import SocratesConversation from "@/components/socrates/SocratesConversation";
 
 interface CompanyChatbotProps {
@@ -42,6 +43,18 @@ export default function CompanyChatbot({
     onReplay: () => setIsOpen(true),
   });
   const glossary = useGlossaryTerms(isOpen);
+
+  // A question put in the Overview tab's box (lib/companyDock.ts): the dock
+  // opens and sends it, as if it had been typed here.
+  const { send } = chat;
+  useEffect(
+    () =>
+      onCompanyDockAsk((question) => {
+        setIsOpen(true);
+        void send(question);
+      }),
+    [send],
+  );
 
   /* Published answers about this company, readable without an account:
      what an answer looks like before spending a question. Fetched when the

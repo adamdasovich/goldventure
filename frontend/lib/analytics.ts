@@ -120,6 +120,13 @@ export type SocratesEvent =
   | "first_offer_shown"
   | "first_offer_sent"
   | "first_offer_closed"
+  /* The question boxes on /companies, the guides and a company's Overview
+     tab (components/socrates/AskBox.tsx). `box_ask`: a question was put
+     through one, typed or by a chip that sends; `box_prefill`: a chip
+     filled the box and nothing was sent. Both carry `via` (which box) and,
+     for a chip, `label`; the guides add `guide`. */
+  | "box_ask"
+  | "box_prefill"
   | "fart";
 
 export function trackSocrates(

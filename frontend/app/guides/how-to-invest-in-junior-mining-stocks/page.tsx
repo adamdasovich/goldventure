@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
   COMPANY_DATABASE,
@@ -225,6 +226,7 @@ export default function HowToInvestGuide() {
               <span>Updated: November 17, 2026</span>
               <span>9 min read</span>
             </div>
+            <GuideAskRow guide="how-to-invest-in-junior-mining-stocks" topic="a junior miner" />
           </div>
         </div>
 

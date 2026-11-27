@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -284,6 +285,7 @@ export default function FinancingPillarGuide() {
               <span>22 min read</span>
               <span>5,600 words</span>
             </div>
+            <GuideAskRow guide="how-junior-mining-companies-raise-money" topic="a financing" />
           </div>
         </div>
 

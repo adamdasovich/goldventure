@@ -188,6 +188,43 @@ export const EXAMPLE_PROMPTS: { label: string; prompt: string }[] = [
   },
 ];
 
+/** The questions about one company: the dock's chips and, the first four,
+ *  the question box at the top of a profile's Overview tab. */
+export function companyPrompts(
+  name: string,
+): { label: string; prompt: string }[] {
+  return [
+    {
+      label: "Full dossier",
+      prompt: `Give me the dossier on ${name}: projects, resource, cash, financings, insider trades and latest news.`,
+    },
+    {
+      label: "Latest releases",
+      prompt: `What has ${name} announced in its last five press releases?`,
+    },
+    {
+      label: "How it is funded",
+      prompt: `How has ${name} been funding itself, and on what terms?`,
+    },
+    {
+      label: "Insider buying",
+      prompt: `Have ${name}'s insiders been buying or selling?`,
+    },
+    {
+      label: "Resource over time",
+      prompt: `Has ${name}'s resource grown over time, and in which category?`,
+    },
+    {
+      label: "Technical report",
+      prompt: `What does ${name}'s most recent technical report assume?`,
+    },
+    {
+      label: "Against its index",
+      prompt: `How has ${name} done against its JMI index?`,
+    },
+  ];
+}
+
 export function pickOne<T>(items: T[], seed?: number): T {
   const n = items.length;
   const i =

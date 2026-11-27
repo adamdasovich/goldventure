@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
   COMPANY_DATABASE,
@@ -285,6 +286,7 @@ export default function HowToReadNI43101Guide() {
               <span>20 min read</span>
               <span>5,200 words</span>
             </div>
+            <GuideAskRow guide="how-to-read-ni-43-101-report" topic="a technical report" />
           </div>
         </div>
 

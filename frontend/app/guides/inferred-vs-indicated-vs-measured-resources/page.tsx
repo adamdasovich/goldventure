@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
   COMPANY_DATABASE,
@@ -213,6 +214,7 @@ export default function InferredIndicatedMeasuredGuide() {
               <span>9 min read</span>
               <span>2,300 words</span>
             </div>
+            <GuideAskRow guide="inferred-vs-indicated-vs-measured-resources" topic="a resource estimate" />
           </div>
         </div>
 

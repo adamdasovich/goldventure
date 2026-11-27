@@ -350,11 +350,13 @@ export default function GuidesPage() {
             >
               Explore Companies
             </Link>
+            {/* "Try AI Chat" pointed at the home page until 2026-11-26:
+                the assistant has a name and a page of its own. */}
             <Link
-              href="/"
+              href="/ask-socrates"
               className="bg-slate-700 hover:bg-slate-600 text-white font-semibold px-6 py-3 rounded-lg transition-colors"
             >
-              Try AI Chat
+              Ask Socrates
             </Link>
           </div>
         </section>

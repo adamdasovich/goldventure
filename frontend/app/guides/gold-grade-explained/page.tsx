@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -222,6 +223,7 @@ export default function GoldGradeExplainedGuide() {
               <span>9 min read</span>
               <span>2,200 words</span>
             </div>
+            <GuideAskRow guide="gold-grade-explained" topic="gold grades" />
           </div>
         </div>
 

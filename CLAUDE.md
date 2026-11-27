@@ -1415,7 +1415,11 @@ in `claude_integration/client_optimized.py` streams it.
       `manage.py send_first_question_notes --existing [--send] [--limit N]`
       (a dry run by default; ids, never addresses). Logged as
       `WeeklyMailLog(kind='first_question')` (migration 0144, choices
-      only), `week_ending` the day sent.
+      only), `week_ending` the day sent. That send went out on 2026-11-26:
+      108 notes, none failed. User 24 (role label "admin", not staff) was
+      left out on the owner's word, by a one-off script around the same
+      run, and is the one account still on the `--existing` list: do not
+      run `--existing --send` again as it stands.
     - Its unsubscribe link stops every email
       (`email/unsubscribe/`, `all_email_unsubscribe` in
       `views/dashboard.py`: the Friday, Saturday and alerts flags), and
@@ -1430,6 +1434,47 @@ in `claude_integration/client_optimized.py` streams it.
     - Not built: a one-tap sign-in link in emails (wants a security
       review). Tests: `core/tests_socrates_emails.py`,
       `tests/unit/emailVisit.test.mjs`.
+  - Question boxes where visitors land (2026-11-26, item 7 of the
+    engagement plan). In the 28 days to 2026-11-25: /companies 159 visitors
+    (54% of views on phones), the guides 220 (78% desktop), company profiles
+    190 (81% desktop), and 5 to 7 pressed Ask on each; /companies named
+    Socrates nowhere but the header.
+    - `components/socrates/AskBox.tsx` is the box: an input and its button
+      on one row at every width, optionally chips (`chipMode` "fill" puts
+      the question in the box, "send" asks at once). A typed question
+      opens the pop-up already sent. GA4: `socrates_box_ask` and
+      `socrates_box_prefill`, with `via` (`companies_ask_box`,
+      `guide_ask_box`, `profile_ask_box`) on those and on `socrates_open`.
+      The home page's `HeroAskBox` stays its own component.
+    - /companies: in the hero, under the description, with two screening
+      chips that fill the box. A chip goes there only after its question
+      has been asked on production: "which gold juniors closed a financing
+      in the last 30 days" gave a correct answer in 103 s, 19 tool calls
+      and US$0.43, and was left out.
+    - Guides: `components/guides/GuideAskRow.tsx`, one row at the end of
+      each guide's header (15 pages; `topic` finishes "Ask Socrates about
+      …"). The full `AskSocratesBlock` stays after section 1: the owner
+      left it there on 2026-11-04 and again that day. Measured, it sits
+      1.5 to 3.2 screens down on a desktop and 2.4 to 5 on a phone, and
+      moving it above section 1 would gain about one screen, the
+      introductions being long. The guides hub's "Try AI Chat" (it went
+      to the home page) is "Ask Socrates" to /ask-socrates.
+    - Company profile: `CompanyAskBox` at the top of the Overview tab,
+      with four of the dock's questions (`companyPrompts` in
+      `lib/socrates.ts`, shared with the dock). A typed question or a chip
+      goes to the dock through `lib/companyDock.ts` (a window event), which
+      opens and sends it under the company.
+    - The grey hint is the longest of three that fits the box, measured
+      (`useFittingHint`): the same box is 494px wide in a guide's header
+      and 399px in a profile's card at one screen width, so a hint chosen
+      by breakpoint was cut in nine of twenty-two places measured. For a
+      text input Chrome's `clientWidth` already leaves the padding out;
+      take the room from the border box.
+    - Not built, the owner's call: chip rows on /insiders, /metals,
+      /open-financings and the Weekly Snapshot (36 visitors between them
+      in 28 days), and a bar fixed to the bottom of guides on phones (the
+      header has "Ask Socrates" there, and the corner is the editor
+      launcher's).
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
     `?company=` filter). It is linked from the empty state, the dock, under
     the homepage's platform map, the map's Ask Socrates card (shown on

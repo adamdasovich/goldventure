@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -204,6 +205,7 @@ export default function PrivatePlacementsWarrantsGuide() {
               <span>Updated: August 10, 2026</span>
               <span>10 min read</span>
             </div>
+            <GuideAskRow guide="private-placements-and-warrants" topic="a private placement" />
           </div>
         </div>
 

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAskRow from "@/components/guides/GuideAskRow";
 import IndexContextCard from "@/components/indexes/IndexContextCard";
 import {
   RelatedResources,
@@ -207,6 +208,7 @@ export default function JuniorMiningIndexGuide() {
               <span>Published: October 17, 2026</span>
               <span>9 min read</span>
             </div>
+            <GuideAskRow guide="junior-mining-index" topic="the JMI indexes" />
           </div>
         </div>
 

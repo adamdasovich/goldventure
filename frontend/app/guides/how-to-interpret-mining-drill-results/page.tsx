@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -278,6 +279,7 @@ export default function DrillResultsGuide() {
               <span>18 min read</span>
               <span>4,800 words</span>
             </div>
+            <GuideAskRow guide="how-to-interpret-mining-drill-results" topic="a drill result" />
           </div>
         </div>
 
