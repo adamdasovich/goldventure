@@ -574,36 +574,6 @@ def process_single_job(job: DocumentProcessingJob):
                 except Exception as e:
                     logger.warning(f"Failed to send NI 43-101 notification: {str(e)}")
 
-            # Update CompanyNews record if this was a news_release
-            if job.document_type == 'news_release':
-                try:
-                    from core.models import CompanyNews
-                    # Find the associated news record
-                    news_record = CompanyNews.objects.filter(processing_job=job).first()
-                    if news_record:
-                        # Persist the processed flag FIRST. The old code set it
-                        # in memory, then died reading Document.raw_text (a
-                        # field that does not exist) before ever saving — every
-                        # news_release job left its CompanyNews unprocessed.
-                        news_record.is_processed = True
-                        news_record.save(update_fields=['is_processed'])
-                        # Get extracted content from the document's chunks
-                        if job.document_id:
-                            document = Document.objects.filter(id=job.document_id).first()
-                            if document:
-                                text = '\n'.join(
-                                    document.chunks.order_by('chunk_index')
-                                    .values_list('text', flat=True)[:50]
-                                )
-                                if text:
-                                    news_record.content = text[:10000]
-                                    if not news_record.summary:
-                                        news_record.summary = text[:500].strip() + "..."
-                                    news_record.save()
-                        logger.info(f"   Updated CompanyNews record: {news_record.title[:50]}...")
-                except Exception as e:
-                    logger.warning(f"Failed to update CompanyNews record: {str(e)}")
-
         else:
             # Processing failed
             error_msg = result.get('error', 'Unknown error occurred')
@@ -635,9 +605,8 @@ def process_single_job(job: DocumentProcessingJob):
 
 
 def _storable_scrape_item(url: str, title: str):
-    """(url, title) as the release tables can hold them, or ('', title) for an
-    item that cannot be stored. NewsRelease.url and CompanyNews.source_url are
-    500 characters: one longer URL (Yukon Metals' URL-encoded PDF names,
+    """(url, title) as the release table can hold them, or ('', title) for an
+    item that cannot be stored. NewsRelease.url is 500 characters: one longer URL (Yukon Metals' URL-encoded PDF names,
     2026-11-24) failed the whole company's insert with DataError, the task
     retried three times and stored nothing, every run. A cut URL would be a
     dead link, so the item is skipped; a long headline is cut to fit."""
@@ -805,20 +774,9 @@ def scrape_company_news_task(self, company_id):
                 from core.tasks_news_bodies import enqueue_body_fetch
                 enqueue_body_fetch(obj.id)
 
-            # Also create/update CompanyNews record (used by frontend API).
-            # The date is create-only here too, as on NewsRelease above.
-            from core.models import CompanyNews
-            news_record, _ = CompanyNews.upsert_from_scrape(
-                company=company,
-                url=url,
-                defaults={
-                    "title": title,
-                },
-                create_defaults={
-                    "publication_date": release_date,
-                    "news_type": "corporate",
-                },
-            )
+            # No CompanyNews copy: that table is retired (2026-11-26). Nothing
+            # read it, and the news embedder chunked both, so 9,935 releases
+            # were embedded twice.
 
             # PDF news releases are NOT queued to the GPU any more.
             #
@@ -2998,8 +2956,7 @@ def embed_recent_news_for_rag_task(self, days: int = 7, max_companies: int = 40,
     is missing chunks, and leans on _process_company_news, which already skips
     individual items that have them.
 
-    Deliberately bounded. Neither NewsRelease.full_text nor CompanyNews.content
-    is ever populated by the scrapers, so embedding an item means fetching its
+    Deliberately bounded. An item without a stored body means fetching its
     article — roughly 9 seconds each. A day's new releases is about 20 items,
     a couple of minutes; the full historical backlog is 30,000 items and some
     38 hours of crawling, which belongs in a supervised command, not a beat
@@ -3022,7 +2979,7 @@ def embed_recent_news_for_rag_task(self, days: int = 7, max_companies: int = 40,
 
     from celery.exceptions import SoftTimeLimitExceeded
 
-    from .models import Company, CompanyNews, NewsChunk, NewsRelease
+    from .models import Company, NewsChunk, NewsRelease
     from core.chromadb_isolated import process_company_news_isolated
 
     started = _news_embed_clock()
@@ -3038,10 +2995,9 @@ def embed_recent_news_for_rag_task(self, days: int = 7, max_companies: int = 40,
 
     embedded_nr = NewsChunk.objects.filter(
         news_release__isnull=False).values('news_release_id')
-    embedded_cn = NewsChunk.objects.filter(
-        company_news__isnull=False).values('company_news_id')
 
-    # Companies with recent news that has no vectors.
+    # Companies with recent news that has no vectors. NewsRelease only:
+    # CompanyNews is retired (2026-11-26) and never embedded.
     from core.news_bodies import FINAL, MAX_ATTEMPTS
     pending = set(
         NewsRelease.objects
@@ -3051,14 +3007,6 @@ def embed_recent_news_for_rag_task(self, days: int = 7, max_companies: int = 40,
         # they would hold their company in this set every night.
         .exclude(Q(full_text='') & (Q(body_status__in=FINAL) | Q(body_attempts__gte=MAX_ATTEMPTS)))
         .values_list('company_id', flat=True)
-    ) | set(
-        # A row whose release is also a NewsRelease is never embedded
-        # (CompanyNews.release_twin); it would hold its company here nightly.
-        cn.company_id for cn in CompanyNews.objects
-        .filter(publication_date__gte=cutoff)
-        .exclude(id__in=embedded_cn)
-        .only('id', 'company_id', 'source_url', 'publication_date', 'title')
-        if cn.release_twin() is None
     )
 
     # Shuffled, not sorted. With pending above the cap, a stable order means

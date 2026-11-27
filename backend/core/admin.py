@@ -1015,12 +1015,21 @@ class CompanyDocumentAdmin(admin.ModelAdmin):
 
 @admin.register(CompanyNews)
 class CompanyNewsAdmin(admin.ModelAdmin):
-    """Admin interface for company news (scraped)"""
+    """Read-only: the table is retired (2026-11-26) and kept only until it is
+    dropped. Releases live in NewsRelease."""
     list_display = ['title', 'company', 'publication_date', 'is_pdf', 'extracted_at']
     list_select_related = ['company']
     list_filter = ['company', 'is_pdf', 'publication_date']
     search_fields = ['title', 'company__name']
-    readonly_fields = ['extracted_at']
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(ScrapingJob)

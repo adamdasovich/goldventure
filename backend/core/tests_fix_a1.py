@@ -7,9 +7,7 @@ Jev is switched off (TYPESAFE_API_KEY=''), so every flag decision runs the
 keyword path; notifications and the automatic Claude extraction are patched.
 """
 import importlib
-import sys
 import tempfile
-import types
 from datetime import date, timedelta
 from decimal import Decimal
 from io import StringIO
@@ -22,7 +20,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from core.models import (
-    Company, CompanyNews, DismissedNewsURL, Financing, NewsRelease,
+    Company, DismissedNewsURL, Financing, NewsRelease,
     NewsReleaseFlag, NewsReportFlag, User,
 )
 
@@ -390,35 +388,16 @@ class ScrapeFlaggerTests(A1Base):
 
 
 class OnboardingNewsTests(A1Base):
-    """b31 / b32 / b33 / b91: onboarding saves news and leaves flagging to the scrape task."""
+    """b31 / b32 / b33 / b91: onboarding leaves the news, and its flagging, to
+    the scrape task. Its own saver wrote CompanyNews alone and went with that
+    table (2026-11-26); a NewsRelease written before the scrape task would make
+    it treat the company as existing (7-day window instead of 90)."""
 
-    def test_financing_item_creates_no_release_or_flag(self):
-        from core.views.onboarding import _save_news
-        today = timezone.localtime().date().isoformat()
-        _save_news(self.company, [{'title': 'Test Corp Closes $3M Private Placement Financing',
-                                   'source_url': 'https://example.com/news/closes-3m', 'publication_date': today}])
-        self.assertEqual(CompanyNews.objects.filter(company=self.company).count(), 1)
-        # A NewsRelease here would make scrape_company_news_task treat the
-        # company as existing (7-day window instead of 90).
-        self.assertFalse(NewsRelease.objects.filter(company=self.company).exists())
-        self.assertEqual(NewsReleaseFlag.objects.count(), 0)
-
-    def test_crawler_fallback_unpacks_the_tuple(self):
-        from core.views.onboarding import _save_news
-        self.company.website = 'https://example.com'
-        self.company.save(update_fields=['website'])
-        today = timezone.localtime().date().isoformat()
-
-        async def fake_crawl(url, months=6, **kw):
-            return ([{'title': 'Test Corp Reports Drill Results', 'url': 'https://example.com/news/drill',
-                      'date': today}], 'https://example.com/news')
-
-        fake = types.ModuleType('mcp_servers.website_crawler')
-        fake.crawl_news_releases = fake_crawl
-        with patch.dict(sys.modules, {'mcp_servers.website_crawler': fake}):
-            _save_news(self.company, [])
-        self.assertTrue(CompanyNews.objects.filter(company=self.company,
-                                                   source_url='https://example.com/news/drill').exists())
+    def test_onboarding_has_no_news_saver(self):
+        import core.views.onboarding as onboarding
+        self.assertFalse(hasattr(onboarding, '_save_news'))
+        self.assertNotIn('_save_news', open(onboarding.__file__, encoding='utf-8').read().split(
+            'def _save_scraped_company_data', 1)[1].split('def _queue_management_read', 1)[0])
 
 
 class BackfillFinancingFlagsTests(A1Base):

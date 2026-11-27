@@ -242,7 +242,7 @@ def company_news_releases(request, company_id):
         }
 
     Financial news is the company's releases typed 'financing'.
-    Company updates come from NewsRelease (all news), with fallback to CompanyNews if empty.
+    Company updates come from NewsRelease (all news).
 
     `?fields=id,title,...` keeps only those keys on every item of both
     buckets (unknown names are ignored; absent or empty, the items are
@@ -251,8 +251,6 @@ def company_news_releases(request, company_id):
     at 3.3 MB, over Next's 2 MB fetch-cache ceiling, so the page re-fetched
     the whole list on every revalidation.
     """
-    from core.models import CompanyNews
-
     try:
         company = Company.objects.get(id=company_id, is_active=True)
     except Company.DoesNotExist:
@@ -271,10 +269,7 @@ def company_news_releases(request, company_id):
     ).order_by('-release_date')[:5]
     financial_data = NewsReleaseSerializer(financial_releases, many=True).data
 
-    # Get company news from NewsRelease (primary source - updated by daily scraper)
-    # The daily scraper (crawl_news_releases) writes to NewsRelease, which has
-    # the most up-to-date data. CompanyNews is only populated during onboarding
-    # and was stale (missing recent releases like Feb 10th).
+    # Company news from NewsRelease, which the daily scraper writes.
     news_releases = NewsRelease.objects.filter(company=company).order_by('-release_date')[:20]
     non_financial_data = []
     last_updated = None

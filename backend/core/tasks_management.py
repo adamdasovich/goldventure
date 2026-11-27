@@ -590,11 +590,8 @@ class RunLock(CacheLock):
 
 
 def _release_urls(company) -> List[str]:
-    from .models import CompanyNews, NewsRelease
-    urls = list(NewsRelease.objects.filter(company=company).exclude(url='').values_list('url', flat=True))
-    urls += list(CompanyNews.objects.filter(company=company).exclude(source_url='')
-                 .values_list('source_url', flat=True))
-    return urls
+    from .models import NewsRelease
+    return list(NewsRelease.objects.filter(company=company).exclude(url='').values_list('url', flat=True))
 
 
 def _keys_of(page) -> set:

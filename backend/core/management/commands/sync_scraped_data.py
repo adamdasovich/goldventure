@@ -2,8 +2,8 @@
 Bring the stores in line with "everything scraped lives in Postgres AND
 ChromaDB" — the three gaps the 2026-09-03 dual-store audit found.
 
-1. **Bodies** — NewsRelease.full_text and CompanyNews.content were empty on
-   every row of both tables: the embed pipeline fetched each article, chunked
+1. **Bodies** — NewsRelease.full_text (and CompanyNews.content, a table
+   retired 2026-11-26) were empty on every row: the embed pipeline fetched each article, chunked
    it, and threw the text away. The pipeline now writes bodies as it fetches;
    this command recovers the ~9,000 already-fetched ones from their stored
    chunks, with no re-fetching. The chunker is deterministic (400 tokens,
@@ -34,7 +34,7 @@ import time
 
 from django.core.management.base import BaseCommand
 
-from core.models import CompanyNews, NewsArticle, NewsChunk, NewsRelease
+from core.models import NewsArticle, NewsChunk, NewsRelease
 from mcp_servers.news_scraper import _looks_like_tag_list
 
 OVERLAP = 50
@@ -73,7 +73,6 @@ class Command(BaseCommand):
         started = time.time()
         for model, fk, body_field in (
             (NewsRelease, 'news_release_id', 'full_text'),
-            (CompanyNews, 'company_news_id', 'content'),
         ):
             written = failed_proof = 0
             source_ids = (

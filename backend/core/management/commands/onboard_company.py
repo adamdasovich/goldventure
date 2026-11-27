@@ -9,15 +9,12 @@ Usage:
 """
 
 import asyncio
-from datetime import datetime
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 from asgiref.sync import sync_to_async
-import re
-from decimal import Decimal
 from core.models import (
     Company, Project, CompanyDocument,
-    CompanyNews, ScrapingJob, FailedCompanyDiscovery, User,
+    ScrapingJob, FailedCompanyDiscovery, User,
     DocumentProcessingJob
 )
 
@@ -95,221 +92,6 @@ class Command(BaseCommand):
     # unrecognised name came out gold, and 'mine' / 'mill' / 'pea' matched
     # inside "Mineral Creek", "Miller" and "Peak". Projects now go through
     # core.views.onboarding._save_projects like every other onboarding path.
-
-    def _classify_news(self, title: str) -> dict:
-        """
-        Classify a news release based on its title.
-        Returns a dict with news_type, is_material, financing info, and drill result info.
-        """
-        title_lower = title.lower()
-        result = {
-            'news_type': 'general',
-            'is_material': False,
-            'financing_type': 'none',
-            'financing_amount': None,
-            'financing_price_per_unit': None,
-            'has_drill_results': False,
-            'best_intercept': '',
-        }
-
-        # ===== DRILL RESULTS DETECTION =====
-        drill_patterns = [
-            r'drill\s*result',
-            r'drilling\s*result',
-            r'intersect',
-            r'intercept',
-            r'assay\s*result',
-            r'returns?\s+\d+',  # "returns 5.2 g/t"
-            r'\d+\.?\d*\s*g/t',  # grade mentions
-            r'\d+\.?\d*\s*%\s*(cu|zn|pb|ni)',  # percentage grades
-            r'metres?\s+of\s+\d+',  # "10 metres of 5 g/t"
-            r'meters?\s+of\s+\d+',
-            r'grading\s+\d+',
-        ]
-        for pattern in drill_patterns:
-            if re.search(pattern, title_lower):
-                result['news_type'] = 'drill_results'
-                result['is_material'] = True
-                result['has_drill_results'] = True
-                # Try to extract best intercept
-                intercept_match = re.search(
-                    r'(\d+\.?\d*)\s*(m|metres?|meters?)\s*(of|@|at)\s*(\d+\.?\d*)\s*(g/t|%)',
-                    title_lower
-                )
-                if intercept_match:
-                    result['best_intercept'] = intercept_match.group(0)
-                break
-
-        # ===== RESOURCE ESTIMATE DETECTION =====
-        resource_patterns = [
-            r'resource\s*estimate',
-            r'mineral\s*resource',
-            r'indicated\s*resource',
-            r'inferred\s*resource',
-            r'measured\s*resource',
-            r'resource\s*update',
-            r'ni\s*43-?101',
-            r'43-?101',
-            r'million\s*(oz|ounces)',
-            r'moz',
-            r'resource\s*of\s*\d+',
-        ]
-        if result['news_type'] == 'general':
-            for pattern in resource_patterns:
-                if re.search(pattern, title_lower):
-                    result['news_type'] = 'resource_estimate'
-                    result['is_material'] = True
-                    break
-
-        # ===== FINANCING DETECTION =====
-        financing_patterns = {
-            'private_placement': [
-                r'private\s*placement',
-                r'non-?brokered',
-                r'closes?\s*private',
-                r'announces?\s*private',
-            ],
-            'bought_deal': [
-                r'bought\s*deal',
-                r'brokered\s*offering',
-                r'underwritten\s*offering',
-                r'prospectus\s*offering',
-            ],
-            'flow_through': [
-                r'flow-?through',
-                r'flow\s*through\s*shares?',
-                r'fts\s*financing',
-            ],
-            'rights_offering': [
-                r'rights\s*offering',
-                r'rights\s*issue',
-            ],
-            'warrant_exercise': [
-                r'warrant\s*exercise',
-                r'exercises?\s*warrants?',
-            ],
-            'debt': [
-                r'debt\s*financing',
-                r'loan\s*facility',
-                r'credit\s*facility',
-                r'convertible\s*debenture',
-            ],
-        }
-
-        for financing_type, patterns in financing_patterns.items():
-            for pattern in patterns:
-                if re.search(pattern, title_lower):
-                    result['news_type'] = 'financing'
-                    result['is_material'] = True
-                    result['financing_type'] = financing_type
-                    # Try to extract financing amount
-                    amount_match = re.search(
-                        r'\$?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(million|m\b)',
-                        title_lower
-                    )
-                    if amount_match:
-                        try:
-                            amount_str = amount_match.group(1).replace(',', '')
-                            result['financing_amount'] = Decimal(amount_str) * 1000000
-                        except (ValueError, TypeError, AttributeError):
-                            pass
-                    # Try to extract price per unit
-                    price_match = re.search(
-                        r'\$\s*(\d+\.?\d*)\s*per\s*(unit|share)',
-                        title_lower
-                    )
-                    if price_match:
-                        try:
-                            result['financing_price_per_unit'] = Decimal(price_match.group(1))
-                        except (ValueError, TypeError, AttributeError):
-                            pass
-                    break
-            if result['financing_type'] != 'none':
-                break
-
-        # ===== ACQUISITION/MERGER DETECTION =====
-        acquisition_patterns = [
-            r'acqui(re|sition)',
-            r'merger',
-            r'amalgamat',
-            r'take-?over',
-            r'business\s*combination',
-            r'purchase\s*agreement',
-            r'option\s*agreement',
-            r'earn-?in',
-        ]
-        if result['news_type'] == 'general':
-            for pattern in acquisition_patterns:
-                if re.search(pattern, title_lower):
-                    result['news_type'] = 'acquisition'
-                    result['is_material'] = True
-                    break
-
-        # ===== MANAGEMENT CHANGE DETECTION =====
-        management_patterns = [
-            r'appoint',
-            r'ceo\s*(change|transition|resign|depart)',
-            r'new\s*(ceo|cfo|president|director)',
-            r'board\s*(change|appointment)',
-            r'management\s*change',
-            r'executive\s*change',
-        ]
-        if result['news_type'] == 'general':
-            for pattern in management_patterns:
-                if re.search(pattern, title_lower):
-                    result['news_type'] = 'management'
-                    break
-
-        # ===== EXPLORATION UPDATE =====
-        exploration_patterns = [
-            r'exploration\s*update',
-            r'exploration\s*program',
-            r'field\s*program',
-            r'sampling\s*result',
-            r'geophysic',
-            r'survey\s*result',
-            r'commence.*drill',
-            r'start.*drill',
-        ]
-        if result['news_type'] == 'general':
-            for pattern in exploration_patterns:
-                if re.search(pattern, title_lower):
-                    result['news_type'] = 'exploration'
-                    break
-
-        # ===== PRODUCTION UPDATE =====
-        production_patterns = [
-            r'production\s*update',
-            r'production\s*result',
-            r'quarterly\s*production',
-            r'annual\s*production',
-            r'gold\s*pour',
-            r'first\s*pour',
-            r'commercial\s*production',
-        ]
-        if result['news_type'] == 'general':
-            for pattern in production_patterns:
-                if re.search(pattern, title_lower):
-                    result['news_type'] = 'production'
-                    result['is_material'] = True
-                    break
-
-        # ===== REGULATORY/PERMITTING =====
-        regulatory_patterns = [
-            r'permit',
-            r'environmental\s*assessment',
-            r'eia\b',
-            r'regulatory\s*approv',
-            r'license\s*grant',
-            r'licence\s*grant',
-        ]
-        if result['news_type'] == 'general':
-            for pattern in regulatory_patterns:
-                if re.search(pattern, title_lower):
-                    result['news_type'] = 'regulatory'
-                    break
-
-        return result
 
     async def _process_company(self, url: str, options: dict):
         """Process a single company URL."""
@@ -397,23 +179,20 @@ class Command(BaseCommand):
                 ))
                 self.stdout.write(f"Completeness score: {company.data_completeness_score}%")
 
-                # Queue RAG processing as background Celery tasks
-                # This is non-blocking and uses Voyage AI for fast embeddings
-                news_count = len(data.get('news', []))
-                if news_count > 0:
+                # The releases come from the onboarding news scrape, which
+                # stores them and embeds a new company's news. The command's
+                # own news list went to CompanyNews alone, retired 2026-11-26.
+                if company.website:
                     @sync_to_async
-                    def queue_rag_processing():
-                        from core.tasks import process_company_news_for_rag_task, store_company_profile_in_rag_task
-                        # Queue news processing task
-                        news_task = process_company_news_for_rag_task.delay(company.id, limit=20)
-                        # Queue profile storage task
+                    def queue_news_and_profile():
+                        from core.tasks import scrape_company_news_task, store_company_profile_in_rag_task
+                        news_task = scrape_company_news_task.delay(company.id)
                         profile_task = store_company_profile_in_rag_task.delay(company.id)
                         return news_task.id, profile_task.id
 
-                    self.stdout.write(f"Queuing {news_count} news items for RAG processing (background task)...")
-                    news_task_id, profile_task_id = await queue_rag_processing()
+                    news_task_id, profile_task_id = await queue_news_and_profile()
                     self.stdout.write(self.style.SUCCESS(
-                        f"  Queued news RAG task: {news_task_id}"
+                        f"  Queued news scrape: {news_task_id}"
                     ))
                     self.stdout.write(self.style.SUCCESS(
                         f"  Queued profile RAG task: {profile_task_id}"
@@ -637,95 +416,6 @@ class Command(BaseCommand):
 
         if doc_jobs_created > 0:
             self.stdout.write(self.style.SUCCESS(f"  Created {doc_jobs_created} document processing jobs"))
-
-        # Save news with classification and document processing
-        news_data = data.get('news', [])
-        saved_news_count = 0
-        material_news_count = 0
-
-        for news_item in news_data:
-            if saved_news_count >= 50:  # Limit to 50 news items
-                break
-
-            # IMPORTANT: Skip news items without dates - they are low quality
-            pub_date = None
-            if news_item.get('publication_date'):
-                try:
-                    pub_date = datetime.strptime(news_item['publication_date'], '%Y-%m-%d').date()
-                except (ValueError, TypeError):
-                    pass
-
-            if not pub_date:
-                continue  # Skip items without valid dates
-
-            news_title = news_item.get('title', '').strip()
-
-            # Skip items with no title or very short titles
-            if not news_title or len(news_title) < 10:
-                continue
-
-            # Skip titles that are just dates (bad scrape artifacts)
-            date_only_pattern = r'^(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}$'
-            if re.match(date_only_pattern, news_title, re.IGNORECASE):
-                continue
-
-            # Skip non-news items (investor reports, third-party coverage without attribution)
-            skip_patterns = [
-                r'Harbour Insight',  # Investor report, not a news release
-                r'^The Northern Miner\s*[–—-]',  # Third-party coverage
-                r'^Mining\.com\s*[–—-]',  # Third-party coverage
-                r'^Kitco\s*[–—-]',  # Third-party coverage
-                r'Skip to content',  # Navigation artifact
-            ]
-            should_skip = False
-            for pattern in skip_patterns:
-                if re.search(pattern, news_title, re.IGNORECASE):
-                    should_skip = True
-                    break
-            if should_skip:
-                continue
-
-            # Truncate fields to fit DB constraints
-            news_title = news_title[:500]  # title max_length=500
-            source_url = news_item.get('source_url', '')[:200]  # source_url max_length=200
-            is_pdf = '.pdf' in source_url.lower()
-
-            # Classify the news item
-            classification = self._classify_news(news_title)
-            if classification['is_material']:
-                material_news_count += 1
-
-            # Create or update the news record with classification data
-            news_record, created = CompanyNews.upsert_from_scrape(
-                company=company,
-                url=source_url,
-                defaults={
-                    'title': news_title,
-                    'publication_date': pub_date,
-                    'is_pdf': is_pdf,
-                    'news_type': classification['news_type'],
-                    'is_material': classification['is_material'],
-                    'financing_type': classification['financing_type'],
-                    'financing_amount': classification['financing_amount'],
-                    'financing_price_per_unit': classification['financing_price_per_unit'],
-                    'has_drill_results': classification['has_drill_results'],
-                    'best_intercept': classification['best_intercept'][:200] if classification['best_intercept'] else '',
-                }
-            )
-
-            # PDF news releases are no longer queued to the GPU. The news
-            # processor reads a PDF's text layer directly now, so this content
-            # reaches news_chunks via embed_recent_news_for_rag_task instead of
-            # costing GPU droplet time and diluting the technical-document
-            # collection. See the same change in core/tasks.py.
-
-            saved_news_count += 1
-
-        # Log summary
-        if material_news_count > 0:
-            self.stdout.write(self.style.SUCCESS(
-                f"  Found {material_news_count} material news items (drill results, financings, etc.)"
-            ))
 
         # Save projects through the onboarding view's saver: scraped
         # commodity first, the shared matching rule, blank rather than

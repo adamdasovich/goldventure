@@ -3,10 +3,8 @@ Embed historical news that has no vectors, oldest backlog first.
 
 Why this is a supervised command and not a beat task
 ----------------------------------------------------
-Neither NewsRelease.full_text nor CompanyNews.content is ever populated — the
-scrapers deliberately skip body extraction, because fetching every article
-would add hundreds of requests per company to the nightly crawl. So embedding
-an item means fetching its article, roughly 5 seconds each. The nightly
+An item whose body is not stored yet means fetching its article, roughly 5
+seconds each. The nightly
 `embed_recent_news_for_rag_task` keeps up with new news, about 20 items a day.
 Clearing the historical backlog is a different size of job: six months is
 ~4,000 items and ~6 hours of crawling against ~340 external sites, which
@@ -32,7 +30,7 @@ from datetime import timedelta
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from core.models import Company, CompanyNews, NewsChunk, NewsRelease
+from core.models import Company, NewsChunk, NewsRelease
 
 # Per-item budget observed live: ~5.3s, dominated by the article fetch.
 SECONDS_PER_ITEM = 6
@@ -154,19 +152,10 @@ class Command(BaseCommand):
             NewsChunk.objects.filter(news_release__isnull=False)
             .values_list('news_release_id', flat=True)
         )
-        embedded_cn = set(
-            NewsChunk.objects.filter(company_news__isnull=False)
-            .values_list('company_news_id', flat=True)
-        )
+        # NewsRelease only: CompanyNews is retired (2026-11-26).
         counts = {}
         for cid, rid in NewsRelease.objects.filter(
                 release_date__gte=cutoff).values_list('company_id', 'id'):
             if rid not in embedded_nr:
                 counts[cid] = counts.get(cid, 0) + 1
-        # A row whose release is also a NewsRelease is never embedded
-        # (CompanyNews.release_twin), so it is not pending either.
-        for cn in CompanyNews.objects.filter(publication_date__gte=cutoff).exclude(
-                id__in=embedded_cn).only('id', 'company_id', 'source_url', 'publication_date', 'title'):
-            if cn.release_twin() is None:
-                counts[cn.company_id] = counts.get(cn.company_id, 0) + 1
         return counts

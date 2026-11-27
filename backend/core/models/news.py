@@ -1535,7 +1535,13 @@ class CompanyDocument(models.Model):
 
 class CompanyNews(ScrapedNewsMixin, models.Model):
     """
-    News releases and press releases scraped from company websites.
+    RETIRED 2026-11-26: nothing writes or reads this table; it stays only until
+    it is dropped. Releases live in NewsRelease.
+
+    It repeated NewsRelease: onboarding and the history scrape wrote both, the
+    daily crawl only NewsRelease, no page read it, and the news embedder
+    chunked both, so 9,935 releases were embedded twice. The releases found
+    only here (onboarding's own scraper) were moved into NewsRelease.
     """
     # This model names its URL and date columns differently to NewsRelease.
     URL_FIELD = "source_url"
@@ -1625,17 +1631,11 @@ class CompanyNews(ScrapedNewsMixin, models.Model):
         return f"{self.title} ({self.company.name})"
 
     def release_twin(self):
-        """The NewsRelease stored for this row's release, or None.
-
-        This table repeats NewsRelease: onboarding and the history scrape
-        write both, the daily crawl only NewsRelease (since 2026-01-10). The
-        news embedder chunked both, so a release on file in both was fetched
-        and embedded twice: 9,935 releases, 68,979 of the 254,000 news chunks
-        on 2026-11-26, and news search, which keeps one copy of a chunk but
-        not of a release, could fill two of its five results with one
-        passage. A row with a twin is not embedded; the twin is. Matched as
+        """The NewsRelease stored for this row's release, or None. Matched as
         the scrape matches: the address, the same release at another address
-        on its day, or the same headline within SAME_HEADLINE_DAYS."""
+        on its day, or the same headline within SAME_HEADLINE_DAYS. Used by
+        the retirement's data move (2026-11-26) to tell the rows already in
+        NewsRelease from the ones found only here."""
         return (NewsRelease.match_scraped(self.company_id, self.source_url, self.publication_date)
                 or NewsRelease.match_same_headline(self.company_id, self.title, self.publication_date))
 

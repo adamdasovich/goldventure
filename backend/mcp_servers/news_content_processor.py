@@ -129,7 +129,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from core.models import (
-    Company, NewsRelease, NewsArticle, CompanyNews, NewsChunk
+    Company, NewsRelease, NewsArticle, NewsChunk
 )
 from core.security_utils import is_safe_url, validate_redirect_url
 from .base import BaseMCPServer
@@ -681,7 +681,6 @@ class NewsContentProcessor(BaseMCPServer):
     # Where each content type keeps its body, for the duplicate check.
     _BODY_FIELDS = {
         'news_release': (NewsRelease, 'full_text'),
-        'company_news': (CompanyNews, 'content'),
     }
 
     def _body_rejection(self, content_type: str, source_id: int, company,
@@ -796,16 +795,14 @@ class NewsContentProcessor(BaseMCPServer):
 
         # Persist the body to its source row. Until 2026-09-03 the fetch
         # was thrown away after chunking: ~9,000 items were fetched for
-        # embedding while NewsRelease.full_text and CompanyNews.content
-        # stayed empty on every row of both tables — so a re-embed meant a
-        # re-fetch, and a rotted URL lost text we had already held.
-        # A queryset update, so no save() side effects and no race.
+        # embedding while NewsRelease.full_text stayed empty on every row —
+        # so a re-embed meant a re-fetch, and a rotted URL lost text we had
+        # already held. A queryset update, so no save() side effects and no
+        # race.
         if content_type == 'news_release':
             from django.utils import timezone as _tz
             NewsRelease.objects.filter(id=source_id).update(
                 full_text=text, body_status='stored', body_checked_at=_tz.now())
-        elif content_type == 'company_news':
-            CompanyNews.objects.filter(id=source_id).update(content=text)
 
         # Prepend title for context
         full_text = f"Title: {title}\n\n{text}"
@@ -841,8 +838,6 @@ class NewsContentProcessor(BaseMCPServer):
                     chunk_kwargs['news_release_id'] = source_id
                 elif content_type == 'news_article':
                     chunk_kwargs['news_article_id'] = source_id
-                elif content_type == 'company_news':
-                    chunk_kwargs['company_news_id'] = source_id
 
                 NewsChunk.objects.create(**chunk_kwargs)
 
@@ -934,32 +929,8 @@ class NewsContentProcessor(BaseMCPServer):
                 except Exception as e:
                     errors.append(f"NewsRelease {nr.id}: {str(e)}")
 
-            # Process CompanyNews items (scraped news). A row whose release is
-            # also a NewsRelease is not embedded: the NewsRelease is
-            # (CompanyNews.release_twin).
-            company_news = CompanyNews.objects.filter(company=company).order_by('-publication_date')[:limit]
-            for cn in company_news:
-                if not reprocess and NewsChunk.objects.filter(company_news=cn).exists():
-                    continue
-                if cn.release_twin() is not None:
-                    continue
-
-                try:
-                    text = cn.content if cn.content else None
-                    num_chunks = self._process_news_item(
-                        content_type='company_news',
-                        source_id=cn.id,
-                        company=company,
-                        title=cn.title,
-                        url=cn.source_url,
-                        source_date=cn.publication_date,
-                        existing_text=text
-                    )
-                    if num_chunks > 0:
-                        processed_count += 1
-                        chunks_created += num_chunks
-                except Exception as e:
-                    errors.append(f"CompanyNews {cn.id}: {str(e)}")
+            # No CompanyNews pass: that table is retired (2026-11-26). Its
+            # copies of releases already here were embedded a second time.
 
             return {
                 "success": True,
@@ -1117,10 +1088,7 @@ def process_all_company_news(limit_per_company: int = 50) -> Dict:
 
     for company in companies:
         # Check if company has any news
-        has_news = (
-            NewsRelease.objects.filter(company=company).exists() or
-            CompanyNews.objects.filter(company=company).exists()
-        )
+        has_news = NewsRelease.objects.filter(company=company).exists()
 
         if not has_news:
             continue

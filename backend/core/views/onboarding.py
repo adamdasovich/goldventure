@@ -30,7 +30,7 @@ from ..models import (
     # Glossary
     GlossaryTerm, GlossaryTermSubmission,
     # Additional models for this module
-    CompanyNews, CompanyDocument, CompanyPerson,
+    CompanyDocument, CompanyPerson,
 
 )
 
@@ -649,7 +649,9 @@ def _save_scraped_company_data(data: dict, source_url: str, update_existing: boo
     processing_jobs = _save_documents(company, data.get('documents', []), user)
     data['_processing_jobs_created'] = processing_jobs
     _set_presentation_url(company)
-    _save_news(company, data.get('news', []))
+    # The scraper's news is not saved: it went to CompanyNews alone, which is
+    # retired (2026-11-26). The releases come from scrape_company_news_task,
+    # which the post-save verification queues.
     _save_projects(company, data.get('projects', []))
     _queue_management_read(company)
     return company
@@ -866,96 +868,6 @@ def _set_presentation_url(company):
     if doc and doc.source_url and not company.presentation:
         company.presentation = doc.source_url
         company.save(update_fields=['presentation'])
-
-
-def _save_news(company, news_items: list) -> None:
-    """Save scraped news with classification.
-
-    Creates no financing flags: scrape_company_news_task, which onboarding
-    queues straight after this, flags through _maybe_flag_financing (dismissal
-    gate, Jev, notification). The flag this used to create also created the
-    company's first NewsRelease, which made that task treat a brand-new
-    company as an existing one and use the 7-day window instead of 90.
-
-    Creates no processing jobs. PDF news releases used to be queued to the GPU
-    from here; the news processor reads their text layer directly now, so the
-    content reaches news_chunks through embed_recent_news_for_rag_task instead.
-    """
-    import re
-    from datetime import datetime
-    from core.models import CompanyNews
-
-    # Fallback: use website_crawler if no news from company_scraper
-    if not news_items and company and company.website:
-        try:
-            import asyncio
-            from mcp_servers.egress_proxy import proxy_url_for
-            from mcp_servers.website_crawler import crawl_news_releases
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                # Returns (releases, the URL that worked). Iterating the tuple
-                # took the list itself as one item, n.get() raised, and the
-                # fallback never yielded anything.
-                crawler_news, _working_url = loop.run_until_complete(crawl_news_releases(
-                    company.website, months=12, proxy_url=proxy_url_for(company, 'news crawl')))
-                news_items = [{'title': n.get('title', ''), 'source_url': n.get('url', ''),
-                               'publication_date': n.get('date')} for n in crawler_news]
-                logger.info(f"website_crawler found {len(news_items)} news items")
-            finally:
-                loop.close()
-        except Exception as e:
-            logger.warning(f"website_crawler error: {e}")
-
-    date_only_re = re.compile(
-        r'^(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}$',
-        re.IGNORECASE
-    )
-
-    for news_item in news_items[:50]:
-        pub_date = None
-        if news_item.get('publication_date'):
-            try:
-                pub_date = datetime.strptime(news_item['publication_date'], '%Y-%m-%d').date()
-            except (ValueError, TypeError):
-                pass
-        if not pub_date:
-            continue
-
-        news_url = news_item.get('source_url', '')
-        news_title = news_item.get('title', 'Untitled')[:500]
-        if len(news_url) > 200 or len(news_title) < 10 or date_only_re.match(news_title.strip()):
-            continue
-
-        is_pdf = '.pdf' in news_url.lower()
-        classification = _classify_news(news_title)
-
-        news_record, _ = CompanyNews.upsert_from_scrape(
-            company=company, url=news_url,
-            defaults={
-                'title': news_title, 'publication_date': pub_date, 'is_pdf': is_pdf,
-                'news_type': classification['news_type'], 'is_material': classification['is_material'],
-                'financing_type': classification['financing_type'],
-                'financing_amount': classification['financing_amount'],
-                'financing_price_per_unit': classification['financing_price_per_unit'],
-                'has_drill_results': classification['has_drill_results'],
-                'best_intercept': classification['best_intercept'][:200] if classification['best_intercept'] else '',
-            }
-        )
-
-        # No financing flag here. _create_financing_flag, removed 2026-09-28,
-        # put titles through _classify_news and a second 17-keyword list
-        # before Jev ever saw them ("Closes $3M Financing" and tranche
-        # closings never got through), skipped the dismissal gate and the
-        # notification, and created the NewsRelease that switched the
-        # follow-up scrape to the 7-day window. scrape_company_news_task
-        # flags these releases on the same path as every daily scrape.
-
-        # PDF news releases are no longer queued to the GPU. The news
-        # processor reads a PDF's text layer directly now, so this content
-        # reaches news_chunks via embed_recent_news_for_rag_task instead of
-        # costing GPU droplet time and diluting the technical-document
-        # collection. See the same change in core/tasks.py.
 
 
 def _save_projects(company, projects_data: list):
@@ -1212,10 +1124,8 @@ def retry_failed_discovery(request, discovery_id):
         # here ('Gold Creek' -> rare earths, 'Mineral Creek' -> production).
         # The post-save verifier is not run inline: it fetches pages with a
         # browser and calls Claude, and this request already holds a full
-        # scrape against gunicorn's 300s timeout. _save_news does still run
-        # its crawl_news_releases fallback inline when the scrape found no
-        # news -- a second browser crawl inside this request. Handing the save
-        # to the onboarding Celery task would take both off the request.
+        # scrape against gunicorn's 300s timeout. Handing the save to the
+        # onboarding Celery task would take it off the request.
         company = _save_scraped_company_data(
             data, discovery.website_url, update_existing=True, user=request.user,
         )

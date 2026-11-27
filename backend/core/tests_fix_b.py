@@ -327,9 +327,8 @@ class ScrapeTaskTests(TestCase):
         self.assertEqual(self.chroma_calls, 1)  # patched: a new company's first scrape
         self._check_first_run()
         self._check_second_run_keeps_fields(scrape_company_news_task)
-        # The CompanyNews copy keeps its first date too (b20, fallback table).
-        cn = CompanyNews.objects.get(source_url__endswith='management-changes')
-        self.assertEqual(cn.publication_date, date(2026, 9, 7))
+        # No CompanyNews copy: the table is retired (2026-11-26).
+        self.assertFalse(CompanyNews.objects.exists())
 
     def test_onboarding_task_passes_the_cached_listing_for_a_thorough_crawl(self):
         # The page the daily crawl reads, so its older pages are read; only

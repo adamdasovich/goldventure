@@ -1,18 +1,18 @@
 """
-A CompanyNews row whose release is also a NewsRelease is not embedded
-(CompanyNews.release_twin, 2026-11-26).
+CompanyNews is retired (2026-11-26): nothing writes or embeds it.
 
-Onboarding and the history scrape write both tables and the news embedder
+Onboarding and the history scrape wrote both tables and the news embedder
 chunked both, so 9,935 releases were embedded twice (68,979 chunks). Each
-copy has its own chunk ids, so news search kept both.
+copy had its own chunk ids, so news search kept both. CompanyNews.release_twin
+stays for the data move that took the rows found only there into NewsRelease.
 """
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from django.test import TestCase
 from django.utils import timezone
 
-from core.models import Company, CompanyNews, NewsChunk, NewsRelease
+from core.models import Company, CompanyNews, NewsRelease
 
 
 def _company(name='Harfang Exploration Inc.'):
@@ -69,41 +69,50 @@ class ReleaseTwinTests(TestCase):
         self.assertIsNone(cn.release_twin())
 
 
-class EmbedderSkipsTwinsTests(TestCase):
+class NothingReadsCompanyNewsTests(TestCase):
+    """A CompanyNews row with no NewsRelease twin, recent and without chunks:
+    before the retirement every one of these paths picked it up."""
+
     def setUp(self):
         self.company = _company()
         self.day = timezone.localdate()
-        self.release = _release(self.company, 'Harfang Drills 5.2 g/t Gold over 12 Metres at Lake Ewart',
-                                'https://harfang.ca/news/2026/drills-5-2', self.day)
-        NewsChunk.objects.create(news_release=self.release, company=self.company, content_type='news_release',
-                                 chunk_index=0, text='chunk', token_count=1,
-                                 chroma_id=f'news_release_{self.release.id}_chunk_0')
-        self.twin = _news(self.company, 'Harfang Drills 5.2 g/t Gold', 'https://harfang.ca/news/2026/drills-5-2',
-                          self.day)
+        self.cn = _news(self.company, 'Harfang Closes Flow-Through Private Placement of $2,000,000',
+                        'https://harfang.ca/news/2026/closes-placement', self.day)
 
-    def test_processor_embeds_the_orphan_and_not_the_twin(self):
-        orphan = _news(self.company, 'Harfang Closes Flow-Through Private Placement of $2,000,000',
-                       'https://harfang.ca/news/2026/closes-placement', self.day)
+    def test_processor_never_embeds_a_company_news_row(self):
         proc = _processor()
         with patch.object(proc, '_process_news_item', return_value=0) as item:
             proc._process_company_news(self.company.name, limit=10)
-        seen = [(c.kwargs['content_type'], c.kwargs['source_id']) for c in item.call_args_list]
-        self.assertIn(('company_news', orphan.id), seen)
-        self.assertNotIn(('company_news', self.twin.id), seen)
+        self.assertNotIn('company_news', [c.kwargs['content_type'] for c in item.call_args_list])
 
-    def test_nightly_task_does_not_count_a_twin_as_pending(self):
+    def test_nightly_task_does_not_count_it_as_pending(self):
         from core.tasks import embed_recent_news_for_rag_task
         result = embed_recent_news_for_rag_task.apply(kwargs={'dry_run': True}).get()
         self.assertEqual(result['companies_pending'], 0)
-        _news(self.company, 'Harfang Closes Flow-Through Private Placement of $2,000,000',
-              'https://harfang.ca/news/2026/closes-placement', self.day)
-        result = embed_recent_news_for_rag_task.apply(kwargs={'dry_run': True}).get()
-        self.assertEqual(result['companies_pending'], 1)
 
-    def test_backfill_does_not_count_a_twin_as_pending(self):
+    def test_backfill_does_not_count_it_as_pending(self):
         from core.management.commands.backfill_news_embeddings import Command
-        cutoff = self.day - timedelta(days=30)
-        self.assertEqual(Command._pending_by_company(cutoff), {})
-        _news(self.company, 'Harfang Closes Flow-Through Private Placement of $2,000,000',
-              'https://harfang.ca/news/2026/closes-placement', self.day)
-        self.assertEqual(Command._pending_by_company(cutoff), {self.company.id: 1})
+        self.assertEqual(Command._pending_by_company(self.day - timedelta(days=30)), {})
+
+    def test_management_scraper_reads_release_addresses_from_news_release_only(self):
+        from core.tasks_management import _release_urls
+        _release(self.company, 'Harfang Drills 5.2 g/t Gold over 12 Metres at Lake Ewart',
+                 'https://harfang.ca/news/2026/drills-5-2', self.day)
+        self.assertEqual(_release_urls(self.company), ['https://harfang.ca/news/2026/drills-5-2'])
+
+
+class NothingWritesCompanyNewsTests(TestCase):
+    def test_daily_scrape_writes_none(self):
+        from core.tasks import scrape_single_company_news_task
+        company = _company()
+        company.website = 'https://harfang.ca'
+        company.save(update_fields=['website'])
+        items = [{'title': 'Harfang Drills 5.2 g/t Gold over 12 Metres at Lake Ewart',
+                  'url': 'https://harfang.ca/news/2026/drills-5-2', 'date': timezone.localdate().isoformat()}]
+        with patch('core.tasks.crawl_news_releases', new=AsyncMock(return_value=(items, None))), \
+                patch('core.tasks._maybe_flag_financing'), patch('core.tasks._maybe_flag_report'), \
+                patch('core.tasks_news_bodies.enqueue_body_fetch'), \
+                patch('core.release_type_decisions.classify_created_release', return_value=None):
+            scrape_single_company_news_task(company.id)
+        self.assertTrue(NewsRelease.objects.filter(company=company).exists())
+        self.assertFalse(CompanyNews.objects.exists())

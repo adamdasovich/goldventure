@@ -6,8 +6,7 @@ response to the HTML parser, which returned the file's raw bytes. The
 body backfill of 2026-10-14..17 stored 283 such bodies (median 190K
 characters, up to 2.5M) and chunked 234 of them: 138,176 chunks and as many
 vectors, 45% of the news collection. A few hundred more byte chunks sat on
-releases whose stored body is text or empty, and on company_news rows (a
-Word file read as text).
+releases whose stored body is text or empty.
 
 For each affected release:
   body is bytes  -> fetched again (the PDF path now reads the text layer).
@@ -18,9 +17,8 @@ For each affected release:
   body is empty  -> fetched as above; when that fails, only the byte chunks
                     are deleted.
 A text body the embed gate refuses (a duplicate, a numbers-only page) keeps
-its other chunks: only the byte chunks go.
-company_news rows: rebuilt from `content` when it is text, else the byte
-chunks deleted and a byte `content` cleared.
+its other chunks: only the byte chunks go. (company_news rows were handled
+too until that table was retired, 2026-11-26.)
 
 "Bytes" is the strict test below (looks_like_bytes): over 5% control / C1 /
 U+FFFD characters, or PDF / Office markers. Not
@@ -40,7 +38,7 @@ from urllib.parse import urlparse
 from django.core.management.base import BaseCommand
 from django.db.models.functions import Substr
 
-from core.models import CompanyNews, NewsChunk, NewsRelease
+from core.models import NewsChunk, NewsRelease
 from core.news_bodies import _REASON_TO_STATUS, _record, fetch_release_body
 
 BODY_SAMPLE = 4000
@@ -85,25 +83,22 @@ class Command(BaseCommand):
                   .values('id', 'head').iterator(chunk_size=2000)):
             if looks_like_bytes(r['head']):
                 byte_bodies.add(r['id'])
-        byte_chunks = {'news_release': defaultdict(list), 'company_news': defaultdict(list)}
-        for c in (NewsChunk.objects.filter(content_type__in=('news_release', 'company_news'))
+        byte_chunks = {'news_release': defaultdict(list)}
+        for c in (NewsChunk.objects.filter(content_type='news_release')
                   .annotate(head=Substr('text', 1, CHUNK_SAMPLE))
-                  .values('id', 'head', 'content_type', 'news_release_id', 'company_news_id')
+                  .values('id', 'head', 'news_release_id')
                   .iterator(chunk_size=5000)):
             if not looks_like_bytes(c['head'], CHUNK_SAMPLE):
                 continue
-            parent = c['news_release_id'] if c['content_type'] == 'news_release' else c['company_news_id']
-            if parent:
-                byte_chunks[c['content_type']][parent].append(c['id'])
+            if c['news_release_id']:
+                byte_chunks['news_release'][c['news_release_id']].append(c['id'])
 
         releases = sorted(byte_bodies | set(byte_chunks['news_release']))
         if opts['limit']:
             releases = releases[:opts['limit']]
         n_byte_chunks = sum(len(v) for v in byte_chunks['news_release'].values())
         out(f"Byte bodies: {len(byte_bodies)}. Byte chunks: {n_byte_chunks} on "
-            f"{len(byte_chunks['news_release'])} releases, "
-            f"{sum(len(v) for v in byte_chunks['company_news'].values())} on "
-            f"{len(byte_chunks['company_news'])} company_news rows. "
+            f"{len(byte_chunks['news_release'])} releases. "
             f"{'Applying' if apply else 'Dry run'}{'' if fetch else ' without fetching'}; "
             f"{len(releases)} releases to go.")
 
@@ -159,27 +154,6 @@ class Command(BaseCommand):
             outcomes[outcome] += 1
             if i % 25 == 0:
                 out(f'  {i}/{len(releases)} {dict(outcomes)}')
-
-        for cid, chunk_ids in sorted(byte_chunks['company_news'].items()):
-            item = CompanyNews.objects.select_related('company').filter(id=cid).first()
-            if item is None:
-                continue
-            content = item.content or ''
-            usable = (content.strip() and not looks_like_bytes(content)
-                      and processor._body_rejection('company_news', cid, item.company, item.title, content) is None)
-            if usable:
-                outcomes['company_news rebuilt'] += 1
-                if apply:
-                    deleted += processor._delete_chunks(NewsChunk.objects.filter(company_news_id=cid))
-                    created += processor._process_news_item(
-                        'company_news', cid, item.company, item.title, item.source_url,
-                        item.publication_date, existing_text=content)
-            else:
-                outcomes['company_news byte chunks deleted'] += 1
-                if apply:
-                    deleted += processor._delete_chunks(NewsChunk.objects.filter(id__in=chunk_ids))
-                    if looks_like_bytes(content):
-                        CompanyNews.objects.filter(id=cid).update(content='')
 
         out('\nOutcomes: ' + ', '.join(f'{k} {v}' for k, v in outcomes.most_common()))
         if apply:

@@ -12,7 +12,7 @@ from django.core.management import call_command
 from django.test import TestCase
 
 from core import financing_extraction as fx
-from core.models import Company, CompanyNews, NewsChunk, NewsRelease
+from core.models import Company, NewsChunk, NewsRelease
 
 RELEASE_BODY = (
     "Harfang Exploration Inc. is pleased to announce that it has closed its "
@@ -36,13 +36,11 @@ def _release(company, title, full_text="", url="https://example.com/news/1.pdf")
                                       release_type="other", release_date=date(2026, 1, 20), url=url)
 
 
-def _chunk(release, idx, text, content_type="news_release", company_news=None):
-    parent_id = company_news.id if company_news else release.id
+def _chunk(release, idx, text):
     return NewsChunk.objects.create(
-        news_release=release if content_type == "news_release" else None,
-        company_news=company_news, company=(release or company_news).company,
-        content_type=content_type, chunk_index=idx, text=text, token_count=3,
-        chroma_id=f"{content_type}_{parent_id}_chunk_{idx}", source_title="t")
+        news_release=release, company=release.company,
+        content_type="news_release", chunk_index=idx, text=text, token_count=3,
+        chroma_id=f"news_release_{release.id}_chunk_{idx}", source_title="t")
 
 
 class _WordTokenizer:
@@ -176,12 +174,6 @@ class RepairCommandTests(TestCase):
         self.table = _release(self.company, "Harfang assays", full_text=RELEASE_BODY.replace("closed", "assayed"),
                               url="https://example.com/news/4")
         _chunk(self.table, 0, DRILL_TABLE)
-        # company_news with a Word file read as text
-        self.cn = CompanyNews.objects.create(company=self.company, title="Corporate update",
-                                             source_url="https://example.com/u.docx",
-                                             content="PK!2[Content_Types].xml ���" * 50)
-        _chunk(None, 0, "Title: Corporate update\n\nPK!2[Content_Types].xml ��",
-               content_type="company_news", company_news=self.cn)
         self.proc = _processor()
 
     def _run(self, *args):
@@ -233,11 +225,6 @@ class RepairCommandTests(TestCase):
 
         self.assertEqual(NewsChunk.objects.get(news_release=self.table).text, DRILL_TABLE)  # untouched
 
-        self.cn.refresh_from_db()
-        self.assertEqual(self.cn.content, "")
-        self.assertFalse(NewsChunk.objects.filter(company_news=self.cn).exists())
-
         deleted = {i for call in self.proc._collection.delete.call_args_list for i in call.kwargs["ids"]}
         self.assertIn(f"news_release_{self.pdf_ok.id}_chunk_2", deleted)
-        self.assertIn(f"company_news_{self.cn.id}_chunk_0", deleted)
         self.assertIn("Bodies that could not be re-read (1)", report)

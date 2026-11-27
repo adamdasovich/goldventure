@@ -32,12 +32,9 @@ recomputed from the new headline only when the keyword classifier owned them
 (source '' or 'keywords'); a Jev-decided type stays until Jev is asked again.
 The backup records the old type and materiality beside the provenance.
 
-The CompanyNews row stored for the same URL gets the same headline and
-date: the scrape no longer rewrites its date either.
-
---apply writes every changed row's old title, date and type provenance (and
-the title and date of the CompanyNews rows it touches) to
-data_backups/repair_release_titles_dates-<timestamp>.json first.
+--apply writes every changed row's old title, date and type provenance to
+data_backups/repair_release_titles_dates-<timestamp>.json first. (The
+CompanyNews copy was changed too until that table was retired, 2026-11-26.)
 
 A cleaner headline can change the type, and a type Jev or the keywords
 decided from the old headline is stale. So a row whose headline changes has
@@ -55,7 +52,7 @@ from datetime import date
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from core.models import CompanyNews, NewsRelease
+from core.models import NewsRelease
 from mcp_servers.website_crawler import (
     is_valid_news_title,
     reconcile_day_month_with_url,
@@ -148,15 +145,6 @@ class Command(BaseCommand):
             self.stdout.write('Nothing to change.')
             return
 
-        # The CompanyNews copy of each changed release, matched on company and URL.
-        wanted = {(nr.company_id, nr.url): (new_title, new_date) for nr, new_title, new_date in changes.values()}
-        paired = []
-        for cn in CompanyNews.objects.filter(source_url__in={url for _, url in wanted}).only(
-                'id', 'company_id', 'source_url', 'title', 'publication_date'):
-            target = wanted.get((cn.company_id, cn.source_url))
-            if target and (cn.title, cn.publication_date) != target:
-                paired.append((cn, *target))
-
         path = write_backup('repair_release_titles_dates', {
             'fields': ['title', 'release_date', 'release_type', 'is_material', *PROVENANCE_FIELDS],
             'rows': [
@@ -164,10 +152,6 @@ class Command(BaseCommand):
                  'release_type': nr.release_type, 'is_material': nr.is_material,
                  **{f: getattr(nr, f) for f in PROVENANCE_FIELDS}}
                 for nr, _, _ in changes.values()
-            ],
-            'company_news': [
-                {'id': cn.id, 'title': cn.title, 'publication_date': cn.publication_date}
-                for cn, _, _ in paired
             ],
         }, opts['backup_dir'])
         self.stdout.write(f"Backup written: {path}")
@@ -192,11 +176,8 @@ class Command(BaseCommand):
                                       is_material=is_material_release_type(new_type))
                     reask.append(nr.id)
                 NewsRelease.objects.filter(id=nr.id).update(**fields)
-            for cn, new_title, new_date in paired:
-                CompanyNews.objects.filter(id=cn.id).update(title=new_title, publication_date=new_date)
         self.stdout.write(self.style.SUCCESS(
-            f"Updated {len(changes)} releases ({len(title_changes)} headlines, {len(date_changes)} dates) "
-            f"and {len(paired)} CompanyNews rows."
+            f"Updated {len(changes)} releases ({len(title_changes)} headlines, {len(date_changes)} dates)."
         ))
         if reask:
             ids = ','.join(str(i) for i in sorted(reask))
