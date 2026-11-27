@@ -19,6 +19,7 @@ import {
   SOCRATES_ANSWERS_PATH,
   companyPrompts,
   examplePromptsFor,
+  type ExamplePrompt,
   pickOne,
 } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
@@ -200,41 +201,65 @@ export default function SocratesEmptyState({
   // A reader's examples follow the role they chose at sign-up (item 17):
   // a prospector or a mining company had an investor's six.
   const { user } = useAuth();
-  const chips = companyName
+  const chips: ExamplePrompt[] = companyName
     ? companyPrompts(companyName)
     : examplePromptsFor(user?.user_type);
+
+  const chip = (c: { label: string; prompt: string }) => (
+    <button
+      key={c.label}
+      type="button"
+      title={c.prompt}
+      onClick={() => {
+        // The page's example chips sent no event at all until
+        // 2026-11-26. The modal's and the dock's still send none of
+        // their own: there a pick is a `socrates_question`.
+        if (full) {
+          if (sends) {
+            trackSocrates("chip_ask", {
+              via: "page_example",
+              label: c.label,
+            });
+          } else {
+            trackSocrates("example_prefill", { label: c.label });
+          }
+        }
+        onAsk(c.prompt);
+      }}
+      className="inline-flex min-h-11 shrink-0 items-center rounded-full border border-slate-700/50 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-300 transition-all hover:border-gold-500/30 hover:bg-gold-500/10 hover:text-gold-400"
+    >
+      {c.label}
+    </button>
+  );
 
   const chipRow = (
     <div
       className={`flex flex-wrap gap-2 ${full ? "justify-start" : "justify-center"}`}
     >
-      {chips.map((c) => (
-        <button
-          key={c.label}
-          type="button"
-          title={c.prompt}
-          onClick={() => {
-            // The page's example chips sent no event at all until
-            // 2026-11-26. The modal's and the dock's still send none of
-            // their own: there a pick is a `socrates_question`.
-            if (full) {
-              if (sends) {
-                trackSocrates("chip_ask", {
-                  via: "page_example",
-                  label: c.label,
-                });
-              } else {
-                trackSocrates("example_prefill", { label: c.label });
-              }
-            }
-            onAsk(c.prompt);
-          }}
-          className="inline-flex min-h-11 items-center rounded-full border border-slate-700/50 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-300 transition-all hover:border-gold-500/30 hover:bg-gold-500/10 hover:text-gold-400"
-        >
-          {c.label}
-        </button>
-      ))}
+      {chips.map((c) => chip(c))}
     </div>
+  );
+
+  // The full page's "What he can do" (item 1 of the engagement plan, built
+  // 2026-11-27): each example with one line on what he does with it, so a
+  // reader learns his range without spending a question on "What are your
+  // capabilities?", which the mascot's hint offers.
+  const canList = (
+    <ul className="space-y-2">
+      {chips.map((c) => (
+        <li
+          key={c.label}
+          className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3"
+        >
+          {chip(c)}
+          {c.does && (
+            <span className="px-1 text-sm leading-snug text-slate-400 sm:px-0">
+              {c.does}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 
   if (!full) {
@@ -290,12 +315,12 @@ export default function SocratesEmptyState({
 
         <DisclosureRow
           id="socrates-try"
-          label={companyName ? `Ask about ${companyName}` : "Try one of these"}
+          label={companyName ? `Ask about ${companyName}` : "What he can do"}
           hint={String(chips.length)}
           open={tryOpen}
           onToggle={toggleTry}
         >
-          {chipRow}
+          {companyName ? chipRow : canList}
         </DisclosureRow>
 
         <DisclosureRow

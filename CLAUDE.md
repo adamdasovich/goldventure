@@ -1963,6 +1963,14 @@ presets` and `check_socrates_presets --new --ask` like any chip. Under
     re-asks; one tap also switches the Saturday email on, as at the cap. Its
     GA4 event is still `socrates_cap_saturday`, now with `at_cap` (1 at the
     cap, 0 before). The full page's dialogue menu keeps its own switch.
+  - "What he can do" (2026-11-27, the rest of item 1 of the engagement
+    plan): on /ask-socrates the example row (a disclosure, open by default)
+    is titled "What he can do" and lists each chip with its `does` line
+    (`ExamplePrompt.does` in `lib/socrates.ts`, written for every chip of
+    `EXAMPLE_PROMPTS` and `ROLE_EXAMPLE_PROMPTS`), so his range reads without
+    spending a question on "What are your capabilities?". The pop-up, the
+    dock and a company's own row keep plain chips. The mascot's hint is the
+    owner's own (2026-11-22) and was left as it is.
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
     `?company=` filter). It is linked from the empty state, the dock, under
     the homepage's platform map, the map's Ask Socrates card (shown on

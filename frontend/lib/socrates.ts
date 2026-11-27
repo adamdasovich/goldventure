@@ -180,39 +180,54 @@ export const CITES_NOT_RECOMMENDS = "Socrates cites. He does not recommend.";
 
 export const MASCOT_TOOLTIP = "Ask Socrates. (Right-click at your own risk.)";
 
+/** An example chip: its label, the question it sends and, for the full
+ *  page's "What he can do" list (item 1 of the engagement plan, built
+ *  2026-11-27), one line on what he does with it. */
+export interface ExamplePrompt {
+  label: string;
+  prompt: string;
+  does?: string;
+}
+
 /** Short label on the chip, full question sent.
  *  One chip per thing the consolidated tools (2026-10-14) answer in one
  *  call: a company's dossier, the screener, a named person, a release
  *  read in full, the index. The old chips ("unusual volume", "sector
  *  capital raised") leaned on tools that were retired. */
-export const EXAMPLE_PROMPTS: { label: string; prompt: string }[] = [
+export const EXAMPLE_PROMPTS: ExamplePrompt[] = [
   {
     label: "Dossier on a company",
+    does: "One company's projects, resource, cash, financings, insider trades and news, in one answer.",
     prompt:
       "Give me the dossier on Aston Bay Holdings: projects, resource, cash, financings, insider trades and latest news.",
   },
   {
     label: "Screen: copper juniors under C$50M",
+    does: "Screens the database by commodity, region, stage and market value.",
     prompt:
       "Which copper juniors in British Columbia have a market cap under C$50 million?",
   },
   {
     label: "Who is buying their own stock?",
+    does: "Reads the SEDI insider filings across the sector.",
     prompt:
       "Which companies had the most net insider buying in the last 90 days?",
   },
   {
     label: "Who is this person?",
+    does: "Finds a director or financier: the companies, filings and rounds behind the name.",
     prompt:
       "Who is David Harquail, and which junior mining companies has he backed?",
   },
   {
     label: "Read a release",
+    does: "Reads a press release in full and says what it actually states.",
     prompt:
       "What did Discovery Silver's most recent news release actually say?",
   },
   {
     label: "How are gold juniors doing?",
+    does: "Reads the JMI indexes and the members that moved them.",
     prompt:
       "How is the JMI Gold index doing this month, and which members moved it?",
   },
@@ -226,41 +241,45 @@ export const EXAMPLE_PROMPTS: { label: string; prompt: string }[] = [
    `check_socrates_presets --new --ask` first. */
 const PLACEMENTS_THIS_WEEK = {
   label: "Placements this week",
+  does: "Lists the week's private placements and their price.",
   prompt:
     "What private placements were announced in the past 7 days, and at what price per share?",
 };
 const RAISING_NOW = {
   label: "Who is raising right now?",
+  does: "Lists the financings open now, with their terms.",
   prompt:
     "Which junior miners have a financing open right now, and at what price?",
 };
-export const ROLE_EXAMPLE_PROMPTS: Record<
-  string,
-  { label: string; prompt: string }[]
-> = {
+export const ROLE_EXAMPLE_PROMPTS: Record<string, ExamplePrompt[]> = {
   prospector: [
     {
       label: "What is a claim worth?",
+      does: "Explains what drives the price of a mineral claim.",
       prompt:
         "What is a mineral claim worth per hectare, and what drives the price?",
     },
     {
       label: "Who is drilling now?",
+      does: "Reads the releases for drill programs under way.",
       prompt: "Which junior miners have a drill program running right now?",
     },
     {
       label: "Best recent drill results",
+      does: "Finds the month's drill results and their best intercepts.",
       prompt:
         "What were the most notable drill results announced by junior miners in the last 30 days?",
     },
     {
       label: "New resource estimates",
+      does: "Finds the resource estimates published in the last 30 days.",
       prompt:
         "Which juniors published an updated resource estimate in the last 30 days?",
     },
     RAISING_NOW,
     {
       label: "Reading an NI 43-101",
+      does: "Says what to check first in a technical report.",
       prompt:
         "What should I check first when reading an NI 43-101 technical report?",
     },
@@ -270,6 +289,7 @@ export const ROLE_EXAMPLE_PROMPTS: Record<
     RAISING_NOW,
     {
       label: "Studies this month",
+      does: "Finds the PEAs and feasibility studies of the last 30 days.",
       prompt:
         "Which juniors announced a PEA, pre-feasibility or feasibility study in the last 30 days?",
     },
@@ -282,11 +302,13 @@ export const ROLE_EXAMPLE_PROMPTS: Record<
     RAISING_NOW,
     {
       label: "Warrants near the money",
+      does: "Measures warrant overhang against the share price.",
       prompt:
         "Which juniors have the most warrants close to their current share price?",
     },
     {
       label: "Thinly traded names",
+      does: "Measures how long a position would take to sell.",
       prompt:
         "Which junior miners trade too thinly to sell a position quickly?",
     },
@@ -297,9 +319,7 @@ export const ROLE_EXAMPLE_PROMPTS: Record<
 
 /** The example chips for a reader: their role's, else EXAMPLE_PROMPTS
  *  (investors, the roles with no set, and a visitor with no session). */
-export function examplePromptsFor(
-  userType?: string | null,
-): { label: string; prompt: string }[] {
+export function examplePromptsFor(userType?: string | null): ExamplePrompt[] {
   return (userType && ROLE_EXAMPLE_PROMPTS[userType]) || EXAMPLE_PROMPTS;
 }
 
