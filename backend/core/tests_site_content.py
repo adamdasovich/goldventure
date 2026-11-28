@@ -723,6 +723,21 @@ class FinancingListWindowTests(TestCase):
         self.assertEqual(result['summary']['rounds'], 4)
         self.assertEqual(result['summary']['total_raised'], 57100000.0)
 
+    def test_the_summary_totals_each_type_apart(self):
+        # "40 open financings, roughly $988 million" (2026-11-27) was 31
+        # placements of C$292.1M beside debt facilities and a base shelf.
+        from core.models import Financing
+        Financing.objects.create(company=self.open_no_date.company, financing_type='debt', status='announced',
+                                 announced_date=self.TODAY - timedelta(days=6),
+                                 amount_raised_usd=Decimal('95000000'), notes='credit facility')
+        summary = self.rows(status='open')['summary']
+        self.assertEqual(summary['total_raised'], 152100000.0)
+        self.assertEqual(summary['by_type'], {
+            'debt': {'rounds': 1, 'total_raised': 95000000.0},
+            'private_placement': {'rounds': 4, 'total_raised': 57100000.0},
+        })
+        self.assertEqual(list(summary['by_type']), ['debt', 'private_placement'])
+
     def test_a_date_that_is_not_one_is_said(self):
         from mcp_servers.financial_data import FinancialDataServer
         server = FinancialDataServer()

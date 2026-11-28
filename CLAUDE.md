@@ -2062,7 +2062,9 @@ presets` and `check_socrates_presets --new --ask` like any chip. Under
       came in closing-date order and the result filter cut 50 of them to
       about 30 (31 of 542 handed over, 6 of a week's 13 placements
       listed). The result gives `total_count`, `returned` and how many more
-      match. The chat client's filter keeps a list to 30 rows unless the
+      match, and its summary `by_type` (rounds and total for each type,
+      since 2026-11-28: "40 open financings, roughly $988 million" was 31
+      placements of C$292.1M beside debt, a shelf and royalties). The chat client's filter keeps a list to 30 rows unless the
       call's own `limit` asks for more, hence the default. `recent_only`
       now means announced or closed in the last 12 months, and the schema's
       `financing_type` values are the model's own (it had listed

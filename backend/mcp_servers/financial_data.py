@@ -471,10 +471,20 @@ class FinancialDataServer(BaseMCPServer):
                 total_raised = financings.aggregate(total=Sum('amount_raised_usd'))['total']
                 avg_raise = financings.aggregate(avg=Avg('amount_raised_usd'))['avg']
 
+                # The total mixes every type of round that matched: on
+                # 2026-11-27 "40 open financings, roughly $988 million" was
+                # 31 placements of C$292.1M beside debt facilities, a base
+                # shelf and royalties. Each type's own count and total.
+                by_type = {
+                    row['financing_type']: {"rounds": row['n'], "total_raised": float(row['amount'] or 0)}
+                    for row in (financings.order_by().values('financing_type')
+                                .annotate(n=Count('id'), amount=Sum('amount_raised_usd')))
+                }
                 result["summary"] = {
                     "rounds": total,
                     "total_raised": float(total_raised or 0),
                     "average_raise": float(avg_raise or 0),
+                    "by_type": dict(sorted(by_type.items(), key=lambda kv: -kv[1]["total_raised"])),
                     # Amounts are stored in the financing's NATIVE currency,
                     # usually CAD (see the Financing model docstring) — the
                     # old "USD" label misstated CAD figures by ~38%
