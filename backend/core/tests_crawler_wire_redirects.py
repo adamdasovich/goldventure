@@ -30,6 +30,14 @@ class WireRedirectTests(SimpleTestCase):
         self.assertTrue(wc.is_valid_news_url(RELEASE))
         self.assertTrue(wc.is_valid_news_url('https://api.newsfilecorp.com/release/271828'))
 
+    def test_a_newsfile_company_page_is_not_a_release_address(self):
+        # 2026-11-28: Omega Pacific's Aug 5 "Read More" button linked here
+        self.assertFalse(wc.is_valid_news_url(
+            'https://www.newsfilecorp.com/company/11671/Omega-Pacific-Resources-Inc.'))
+        self.assertFalse(wc.is_valid_news_url('https://feeds.newsfilecorp.com/company/7416'))
+        self.assertTrue(wc.is_valid_news_url(
+            'https://www.newsfilecorp.com/release/308086/Omega-Pacific-Closes-Private-Placement'))
+
     def test_the_sentence_is_refused_at_the_gate_whatever_reader_found_it(self):
         collected = {}
         sentence = {'title': 'see Company press release dated December 4, 2024', 'url': REDIRECT,

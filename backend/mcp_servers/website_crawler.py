@@ -1232,6 +1232,13 @@ def is_valid_news_url(url):
     # of that day (11 such rows at five companies by 2026-11-25).
     if parsed.netloc.endswith('newsfilecorp.com') and path.startswith('/redirect/'):
         return False
+    # A Newsfile company page (/company/<id>/<name>) is the issuer's list of
+    # releases, not one of them. Omega Pacific's site links its Aug 5, 2026
+    # release's "Read More" button there, and the row was stored with the
+    # list's excerpts as its text (repointed to /release/308086 on
+    # 2026-11-28).
+    if parsed.netloc.endswith('newsfilecorp.com') and path.startswith('/company/'):
+        return False
 
     has_id_param = bool(
         re.search(r'\b(id|content_id|news_id|article|post|release)=', parsed.query or '')
