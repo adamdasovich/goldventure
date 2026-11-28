@@ -35,6 +35,11 @@ import {
   type StructureTerms,
 } from "@/lib/financing";
 
+/** A closing is recorded from the release that reports it, so its date is
+ *  never after today; the server refuses it too (refuse_future_closing). */
+const FUTURE_CLOSING_ERROR =
+  "The closing date is after today. A round is recorded as closed from the release that reports the closing; if this release announces the round, record the announcement with this as its expected closing date.";
+
 /** The lifecycle endpoints' response, as far as the wizard reads it. */
 type SaveResponse = {
   id?: number;
@@ -551,6 +556,7 @@ export function FinancingWizard({
       if (!parseAmount(trancheAmount))
         return "Enter the amount of this tranche.";
       if (!closingDate) return "Enter the tranche closing date.";
+      if (closingDate > localToday()) return FUTURE_CLOSING_ERROR;
       return null;
     }
     if (isEquity) {
@@ -569,6 +575,7 @@ export function FinancingWizard({
     }
     if (!announcedDate) return "Enter the announced date.";
     if (isClose && !closingDate) return "Enter the closing date.";
+    if (isClose && closingDate > localToday()) return FUTURE_CLOSING_ERROR;
     if (closingDate && announcedDate && closingDate < announcedDate)
       return "Closing date cannot be before the announced date.";
     return null;
@@ -879,6 +886,17 @@ export function FinancingWizard({
                   )}
                   {extraction.notes && (
                     <p className="text-xs text-slate-400">{extraction.notes}</p>
+                  )}
+                  {isClose && extraction.stage === "announcement" && (
+                    <p className="text-xs text-amber-300">
+                      This release reads as an announcement, not a closing.
+                      Saving here records the round as closed. Use &quot;Create
+                      Financing&quot; to record the announcement
+                      {extraction.closing_date
+                        ? `, with ${extraction.closing_date} as its expected closing date`
+                        : ""}
+                      .
+                    </p>
                   )}
                   {extraction.stage === "tranche_closing" &&
                     !target &&

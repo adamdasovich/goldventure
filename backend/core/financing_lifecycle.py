@@ -294,6 +294,22 @@ def _bust_hero_cache():
     cache.delete('hero_section_data')
 
 
+def refuse_future_closing(closing_date, name: str = 'closing_date') -> None:
+    """A closing (final or tranche) is recorded from the release that
+    reports it, so its date cannot be after today (Toronto). An
+    announcement's "expected to close on or before" date is the open
+    round's closing_date, never a closing. American Eagle's South32 top-up
+    (#600) was recorded closed on 2026-11-16 from its announcement, dated
+    the expected 2026-12-04, and sat on /closed-financings for 12 days."""
+    from core.trading_calendar import today_et
+    if closing_date and closing_date > today_et():
+        raise FinancingError({name: (
+            f'{closing_date.isoformat()} is after today: a round is recorded as closed '
+            'from the release that reports the closing. If this release announces the '
+            'round, record the announcement with this as its expected closing date.'
+        )})
+
+
 def _lock(financing: Financing) -> None:
     """Row-lock the round for the rest of the transaction and reload it, so
     the is_open check that follows reads the committed row. Two reviewers
@@ -479,6 +495,7 @@ def record_tranche(financing: Financing, amount, effective_date, user,
     effective_date = _date(effective_date, 'effective_date')
     if not effective_date:
         raise FinancingError({'effective_date': 'is required'})
+    refuse_future_closing(effective_date, 'effective_date')
 
     before = financing.amount_closed_to_date or Decimal('0')
     financing.amount_closed_to_date = before + amount
@@ -534,6 +551,7 @@ def close(financing: Optional[Financing], company, fields: dict,
     closing_date = fields.get('closing_date')
     if not closing_date:
         raise FinancingError({'closing_date': 'is required'})
+    refuse_future_closing(closing_date)
 
     comparison = {'announced': None, 'closed': None}
     amendment = None

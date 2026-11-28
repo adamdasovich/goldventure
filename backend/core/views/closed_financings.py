@@ -441,6 +441,9 @@ def update_closed_financing(request, financing_id):
         from django.db import transaction
         structures = None
         try:
+            # Moving a row onto /closed-financings is a closing too.
+            if financing.is_closed:
+                lifecycle.refuse_future_closing(financing.closing_date)
             if request.data.get('structures') is not None:
                 structures = lifecycle.parse_structures(request.data['structures'])
             elif 'amount_raised_usd' in request.data:
