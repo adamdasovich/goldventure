@@ -1381,8 +1381,8 @@ def dilution_tracker(request):
     # A round before a consolidation issued shares of its day; the running
     # total and the share of today's count are in today's shares
     # (core/share_terms.py). Strike Point read 123% until 2026-11-28.
-    from ..share_terms import consolidations, describe, financing_day, to_current_terms
-    known = consolidations([company.id]).get(company.id, [])
+    from ..share_terms import current_counts, describe
+    in_current_terms, known = current_counts(company.id, financings)
 
     rows = []
     cumulative_shares = 0
@@ -1395,7 +1395,7 @@ def dilution_tracker(request):
         # the flat column is the first class alone, and the tracker read a
         # units-plus-flow-through round as its units only until 2026-11-27.
         shares = f.securities_issued or 0
-        current_terms = to_current_terms(shares, financing_day(f), known) or 0
+        current_terms = in_current_terms.get(f.id) or 0
         cumulative_shares += current_terms
         total_shares += current_terms
         total_raised += float(f.amount_raised_usd or 0)

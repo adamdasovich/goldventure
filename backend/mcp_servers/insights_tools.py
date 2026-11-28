@@ -1216,8 +1216,8 @@ class InsightsToolsServer(BaseMCPServer):
                 "message": "No financing records on file for this company.",
             }
 
-        from core.share_terms import consolidations, describe, financing_day, to_current_terms
-        known = consolidations([company.id]).get(company.id, [])
+        from core.share_terms import current_counts, describe
+        in_current_terms, known = current_counts(company.id, financings)
 
         today = timezone.localdate()
         rows = []
@@ -1230,7 +1230,7 @@ class InsightsToolsServer(BaseMCPServer):
             # (Financing.securities_issued), counted in today's shares when a
             # consolidation came after it (core/share_terms.py).
             issued = f.securities_issued
-            current_terms = to_current_terms(issued, financing_day(f), known)
+            current_terms = in_current_terms.get(f.id)
             total_shares += current_terms or 0
             total_raised += float(f.amount_raised_usd or 0)
             warrant_active = bool(

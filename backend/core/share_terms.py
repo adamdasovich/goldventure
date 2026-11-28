@@ -18,6 +18,7 @@ consolidation whose marker a later restatement of the same rows replaced.
 
 from __future__ import annotations
 
+import math
 from datetime import date
 from decimal import Decimal
 from typing import Dict, Iterable, List, Optional, Tuple
@@ -32,17 +33,52 @@ def consolidations(company_ids: Iterable[int]) -> Dict[int, List[Consolidation]]
             for cid, ms in split_markers(company_ids).items()}
 
 
-def to_current_terms(count: Optional[int], on: Optional[date], known: List[Consolidation]) -> Optional[int]:
+def priced_in_new_shares(price, close, a: Decimal, b: Decimal) -> bool:
+    """A round dated before a consolidation may still have been sold in new
+    shares: subscription receipts that convert after it (Strike Point's
+    C$191M at C$2.00 on 2026-09-09, its placements of that month at C$0.20,
+    the 10:1 effective 2026-10-06). The stored history before the
+    consolidation is restated into new shares, so a round sold in old shares
+    is priced near its day's close x B/A and one sold in new shares near the
+    close itself; whichever is nearer (on a log scale) says which."""
+    price, close = float(price or 0), float(close or 0)
+    if price <= 0 or close <= 0 or a <= 0 or b <= 0:
+        return False
+    old = close * float(b) / float(a)
+    return abs(math.log(price / close)) < abs(math.log(price / old))
+
+
+def to_current_terms(count: Optional[int], on: Optional[date], known: List[Consolidation],
+                     price=None, close=None) -> Optional[int]:
     """`count` shares dated `on`, in today's shares: times B/A for every
-    consolidation whose old-share days include `on`. Unchanged with no date
-    or none known."""
+    consolidation whose old-share days include `on`, unless the round's
+    `price` against the restated `close` of its day says it was sold in new
+    shares (priced_in_new_shares). Unchanged with no date or none known."""
     if not count or on is None:
         return count
     value = Decimal(count)
     for a, b, through in known:
         if on <= through and a > 0:
+            if price and close and priced_in_new_shares(price, close, a, b):
+                continue
             value = value * b / a
     return int(value.to_integral_value())
+
+
+def current_counts(company_id: int, financings) -> Tuple[Dict[int, Optional[int]], List[Consolidation]]:
+    """({financing id: securities issued in today's shares}, the company's
+    consolidations), for the Dilution Tracker and insights_dilution_history."""
+    from core.index_calc import closes_as_of
+    known = consolidations([company_id]).get(company_id, [])
+    out = {}
+    for f in financings:
+        count, day = f.securities_issued, financing_day(f)
+        close = None
+        if known and count and day and f.price_per_share and any(day <= t for _a, _b, t in known):
+            row = closes_as_of([company_id], day).get(company_id)
+            close = row[0] if row else None
+        out[f.id] = to_current_terms(count, day, known, f.price_per_share, close)
+    return out, known
 
 
 def financing_day(financing) -> Optional[date]:
