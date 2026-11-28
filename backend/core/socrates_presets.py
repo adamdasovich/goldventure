@@ -58,6 +58,11 @@ MAX_CONSECUTIVE_ERRORS = 3
 # New Found Gold Corp: the company the welcome email's dossier link names, with
 # releases, financings, insider filings and technical reports on file.
 SAMPLE_COMPANY_ID = 38
+# A chip about something the sample company does not have is asked about one
+# that has it, or it is asked about a profile that never shows the chip: New
+# Found Gold has no MD&A processed and is in no JMI index (2026-11-27). 1911
+# Gold (id 2) has eight MD&As and is in JMI and JMI Gold. {preset id: company id}
+SAMPLE_COMPANY_FOR = {'panel.7': 2, 'row.mda': 2}
 SAMPLE_INDEX_CODE = 'jmi-gold'
 SAMPLE_MDA_SECTION = 'liquidity and capital resources'
 SAMPLE_DAYS = 7
@@ -243,18 +248,25 @@ def ask_key(question: str, company_id: Optional[int]) -> str:
 
 
 def plan(presets: Iterable[Preset], values: Dict[str, str],
-         sample_company_id: Optional[int]) -> Tuple[List[Ask], List[Tuple[Preset, str]]]:
+         sample_company_id: Optional[int],
+         samples: Optional[Dict[str, Tuple[int, Dict[str, str]]]] = None,
+         ) -> Tuple[List[Ask], List[Tuple[Preset, str]]]:
     """Each distinct question once, in the list's order, with every place
     that uses it; and the presets that could not be worded, with the blank
-    that had nothing to fill it."""
+    that had nothing to fill it. ``samples`` gives a preset its own sample
+    company: {preset id: (company id, its values)} (SAMPLE_COMPANY_FOR)."""
     asks: Dict[str, Ask] = {}
     skipped: List[Tuple[Preset, str]] = []
+    samples = samples or {}
     for p in presets:
-        question, missing = resolve(p, values)
+        p_values, p_sample = values, sample_company_id
+        if p.id in samples:
+            p_sample, p_values = samples[p.id]
+        question, missing = resolve(p, p_values)
         if question is None:
             skipped.append((p, missing))
             continue
-        company_id = p.company_id or (sample_company_id if p.scope == 'company' else None)
+        company_id = p.company_id or (p_sample if p.scope == 'company' else None)
         if p.scope == 'company' and not company_id:
             skipped.append((p, 'company'))
             continue

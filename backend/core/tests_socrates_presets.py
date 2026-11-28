@@ -128,6 +128,16 @@ class PlanTests(SimpleTestCase):
                           {'company': 'Acme'}, 38)
         self.assertEqual((asks[0].question, asks[0].company_id), ('Dossier on Acme?', 38))
 
+    def test_a_chip_with_its_own_sample_is_asked_about_that_company(self):
+        # The MD&A chip was asked about New Found Gold, which has no MD&A.
+        presets = [preset('panel.1', 'Dossier on {company}?', kind='company', scope='company'),
+                   preset('row.mda', "What does {company}'s latest MD&A say?", kind='row', scope='company')]
+        asks, _ = sp.plan(presets, {'company': 'New Found Gold'}, 38,
+                          {'row.mda': (2, {'company': '1911 Gold'})})
+        self.assertEqual([(a.question, a.company_id) for a in asks],
+                         [('Dossier on New Found Gold?', 38), ("What does 1911 Gold's latest MD&A say?", 2)])
+        self.assertEqual(set(sp.SAMPLE_COMPANY_FOR), {'panel.7', 'row.mda'})
+
     def test_what_cannot_be_worded_is_reported_not_asked(self):
         asks, skipped = sp.plan(
             [preset('row.report', 'What does {report} assume?', kind='row', scope='company'),

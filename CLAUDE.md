@@ -1676,7 +1676,10 @@ socratesPresets.test.mjs` fails when a chip is added or reworded and
       asks it under one. Wordings with a blank are asked about
       `SAMPLE_COMPANY_ID` (38, New Found Gold) and its newest release,
       round, insider filing and technical report, and the JMI Gold index;
-      a blank with no row behind it is reported, not asked.
+      a blank with no row behind it is reported, not asked. Since
+      2026-11-28 a chip about something New Found Gold does not have is
+      asked about a company that has it (`SAMPLE_COMPANY_FOR`: the MD&A
+      row chip and the panel's "Against its index" chip, 1911 Gold, id 2).
     - The rule is the plan's: answered from the library (no web search or
       fetch), with a source, in 30 seconds or less. Otherwise the record
       carries its reasons: `slow`, `web`, `nothing_found`, `empty`,

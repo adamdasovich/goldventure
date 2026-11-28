@@ -74,7 +74,14 @@ class Command(BaseCommand):
         company_id = opts.get('company') or sp.SAMPLE_COMPANY_ID
         company = Company.objects.filter(pk=company_id).first()
         values = sp.sample_values(company) if company else {}
-        asks, skipped = sp.plan(presets, values, company.id if company else None)
+        # A chip's own sample (SAMPLE_COMPANY_FOR), unless --company names one
+        # for the whole run.
+        samples = {}
+        if not opts.get('company'):
+            own = {cid: Company.objects.filter(pk=cid).first() for cid in set(sp.SAMPLE_COMPANY_FOR.values())}
+            samples = {pid: (cid, sp.sample_values(own[cid]))
+                       for pid, cid in sp.SAMPLE_COMPANY_FOR.items() if own.get(cid)}
+        asks, skipped = sp.plan(presets, values, company.id if company else None, samples)
         previous = sp.last_results(directory)
         chosen = sp.select(asks, surfaces=opts.get('surface'), ids=opts.get('ids'), previous=previous,
                            only_new=opts['new'], only_failed=opts['failed'], limit=opts.get('limit'))
@@ -91,6 +98,8 @@ class Command(BaseCommand):
                 say(f'  {{{name}}}: ' + (sp._cut(values[name], 110) if name in values else 'NOTHING ON FILE'))
         else:
             say(f'Sample company {company_id} is not on file: wordings with a blank cannot be asked')
+        for pid, (cid, v) in sorted(samples.items()):
+            say(f'  {pid} has its own sample: {v.get("company")} (id {cid})')
         if skipped:
             say(f'{len(skipped)} presets cannot be worded and will not be asked:')
             for p, missing in skipped:
