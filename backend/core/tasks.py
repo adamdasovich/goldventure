@@ -304,9 +304,13 @@ def _maybe_flag_financing(news_release_obj, company, title, url, release_date, i
     title_lower = (title or '').lower()
     detected_keywords = [kw for kw in ALL_FINANCING_KEYWORDS if kw in title_lower]
 
-    # For NEW companies (onboarding): 90-day rule to show recent financing
-    # history. For EXISTING companies: 7-day rule so old news is not re-flagged.
-    cutoff_days = NEWS_FLAG_DAYS_ONBOARDING if is_new_company else NEWS_FLAG_DAYS_DAILY
+    # 90 days for every company (2026-11-28). This runs only for a row just
+    # stored, so nothing is flagged twice; the 7 days existing companies had
+    # meant a release found late (a crawler fix reading older listing pages,
+    # a 48-month history scrape) was never asked: 80 such releases since
+    # March 2026, Galleon Gold's C$30M bought deal and Goldgroup's US$122M
+    # placement among them. `is_new_company` is kept for the callers.
+    cutoff_days = NEWS_FLAG_DAYS_ONBOARDING
     cutoff_date = timezone.localtime().date() - timedelta(days=cutoff_days)
     if release_date < cutoff_date:
         if detected_keywords:
@@ -354,8 +358,8 @@ def _maybe_flag_financing(news_release_obj, company, title, url, release_date, i
 # News scraping configuration
 NEWS_SCRAPE_MONTHS_ONBOARDING = 48  # Months to look back for new companies
 NEWS_SCRAPE_MONTHS_DAILY = 3  # Months to look back for daily scrapes
-NEWS_FLAG_DAYS_ONBOARDING = 90  # Days to flag financing news for new companies
-NEWS_FLAG_DAYS_DAILY = 7  # Days to flag financing news for existing companies
+NEWS_FLAG_DAYS_ONBOARDING = 90  # Days to flag financing news: every newly stored release, since 2026-11-28
+NEWS_FLAG_DAYS_DAILY = 7  # No longer the financing flag window (see _maybe_flag_financing)
 
 # Technical-report flag windows, kept separate from the financing ones above.
 # A financing decays — a placement announced eight months ago is not news, and

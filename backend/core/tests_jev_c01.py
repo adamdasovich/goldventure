@@ -278,7 +278,12 @@ class FlagWithSharedAssessmentTests(Base):
         from core.tasks import _maybe_flag_financing
         fa = FinancingAssessment(probability=0.99, financing_type='private_placement', type_confidence=0.9,
                                  model='m', input_tokens=1)
-        old = self.release('Discovery Closes Private Placement', days_ago=30)
+        # 90 days for every company since 2026-11-28 (was 7 for an existing one)
+        found_late = self.release('Discovery Closes Bought Deal', days_ago=30)
+        self.assertIsNotNone(_maybe_flag_financing(found_late, self.company, found_late.title, found_late.url,
+                                                   found_late.release_date, False, assessment=fa))
+        NewsReleaseFlag.objects.filter(news_release=found_late).delete()
+        old = self.release('Discovery Closes Private Placement', days_ago=91)
         self.assertIsNone(_maybe_flag_financing(old, self.company, old.title, old.url, old.release_date,
                                                 False, assessment=fa))
         title = 'Discovery Announces Brokered Private Placement'
