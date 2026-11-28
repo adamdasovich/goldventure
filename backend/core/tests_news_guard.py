@@ -399,3 +399,43 @@ class AdminActionTests(TestCase):
         self.assertFalse(admin_obj.has_add_permission(request))
         self.assertIn('1 stored as releases now', said.call_args_list[0].args[1])
         self.assertEqual(list(NewsRelease.objects.values_list('url', flat=True)), [SPAM[2][1]])
+
+
+class ScrapeTaskGuardTests(TestCase):
+    """The two scrape tasks put every crawl through the guard before they
+    store a release: the daily one (verified on production on 2026-11-27 in a
+    rolled-back transaction) and the 48-month one (never run with it until
+    these tests). The crawl, Jev, the body fetch and the flaggers are mocked;
+    the store is real."""
+
+    setUp = GuardTests.setUp
+
+    def _run(self, task):
+        from core.models import HeldNewsItem, NewsRelease
+        items = [self.real, *self.spam]
+
+        async def crawl(*args, **kwargs):
+            return [dict(i) for i in items], None
+
+        with mock.patch('core.tasks.crawl_news_releases', new=crawl), \
+                mock.patch('core.notifications.mail_recipients_once', return_value=True), \
+                mock.patch('core.tasks_news_bodies.enqueue_body_fetch'), \
+                mock.patch('core.release_type_decisions.classify_created_release', return_value=None), \
+                mock.patch('core.tasks._maybe_flag_report'), \
+                mock.patch('core.tasks._maybe_flag_financing'):
+            result = task.apply(args=[self.company.id]).result
+        stored = set(NewsRelease.objects.filter(company=self.company).values_list('url', flat=True))
+        self.assertIn(self.real['url'], stored)
+        self.assertFalse(stored & {s['url'] for s in self.spam})
+        self.assertEqual(HeldNewsItem.objects.filter(company=self.company).count(), 4)
+        return result
+
+    def test_the_daily_scrape_holds_the_posts(self):
+        from core.tasks import scrape_single_company_news_task
+        result = self._run(scrape_single_company_news_task)
+        self.assertEqual(result.get('created'), 1)
+
+    def test_the_history_scrape_holds_the_posts(self):
+        from core.tasks import scrape_company_news_task
+        result = self._run(scrape_company_news_task)
+        self.assertEqual(result.get('status'), 'success')
