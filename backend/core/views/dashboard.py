@@ -697,7 +697,8 @@ def build_briefing(user, weekly=False):
         insider_rows = insider_by_company.get(company.id, [])
         insider_buys = [r for r in insider_rows if r['is_buy'] and r['category'] == 'open_market']
         insider_sells = [r for r in insider_rows if not r['is_buy'] and r['category'] == 'open_market']
-        insider_placements = [r for r in insider_rows if r['category'] == 'private']
+        insider_placements = [r for r in insider_rows
+                              if r['category'] == 'private' and not r.get('private_trade')]
         cad = lambda rows: float(sum((r['value'] or 0) for r in rows if r['currency'] == 'CAD'))  # noqa: E731
         cluster = cluster_json(clusters_by_company.get(company.id))
         if cluster:

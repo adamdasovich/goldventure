@@ -563,16 +563,26 @@ def company_insider_summary(company_id: int, today=None) -> Dict:
         return cached
     base = InsiderFiling.objects.filter(company_id=company_id)
     signal = base.signal()
-    placements = base.placements()
+    # Shares bought privately from another holder, not from the issuer
+    # (PRIVATE_TRADE): counted apart since 2026-11-28, when they had been
+    # New Found Gold's whole 12-month "placements". One that matches a round
+    # of the company's (window and price, as the Insider Placement Tracker
+    # matches) stays a placement.
+    from .insider_signals import private_trades_matching_rounds
+    from .models.insiders import PRIVATE_TRADE
+    take_up = private_trades_matching_rounds(company_id, today - timedelta(days=365), today)
+    placements = base.placements(private_trades=True).filter(~PRIVATE_TRADE | Q(id__in=take_up))
+    private_purchases = base.private_purchases().exclude(id__in=take_up)
     windows = {}
     for days in (30, 90, 365):
         since = today - timedelta(days=days)
         w = _window_stats(signal.filter(transaction_date__gte=since))
-        p = placements.filter(transaction_date__gte=since).aggregate(
-            n=Count('id'), value=Sum('market_value', filter=CAD), foreign=Count('id', filter=~CAD),
-            insiders=Count('insider_number', distinct=True))
-        w['placements'] = {'count': p['n'], 'value': p['value'] or Decimal(0),
-                           'insiders': p['insiders'], 'foreign_count': p['foreign']}
+        for key, qs in (('placements', placements), ('private_purchases', private_purchases)):
+            p = qs.filter(transaction_date__gte=since).aggregate(
+                n=Count('id'), value=Sum('market_value', filter=CAD), foreign=Count('id', filter=~CAD),
+                insiders=Count('insider_number', distinct=True))
+            w[key] = {'count': p['n'], 'value': p['value'] or Decimal(0),
+                      'insiders': p['insiders'], 'foreign_count': p['foreign']}
         windows[str(days)] = w
     currencies = sorted(set(base.exclude(price_currency='').values_list('price_currency', flat=True)))
     latest = base.order_by('-transaction_date').values_list('transaction_date', flat=True).first()

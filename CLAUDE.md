@@ -2198,6 +2198,18 @@ renamed / graduated issuers — `/admin/insider-coverage` and
 `symbol_override`. Models `core/models/insiders.py`, task
 `core/tasks_insiders.py`, client `mcp_servers/tmx_insider_client.py`.
 
+Since 2026-11-28 (`PRIVATE_TRADE`, `PLAUSIBLE_PRICE` in
+`core/models/insiders.py`): a trade "carried out privately" (TMX code 5,
+category `private` like the placements of codes 2 and 7) is a purchase from
+another holder, not a placement, unless it falls in one of the company's
+rounds at its price (`private_trades_matching_rounds`, the Insider Placement
+Tracker's match); the company summary and Socrates' `insiders_company_summary`
+give it as `private_purchases`. And a filed unit price over 1,000x the
+company's `current_price` is a typo kept out of every sum (`signal()`,
+`placements()` and the direct sums): 40 rows that day, most the share count
+typed as the price (2,000,000 @ C$2,000,000), which had made the 12-month
+placement total C$313.3 billion (C$459M without them and the private trades).
+
 ---
 
 ## Management Tab (management / board from company websites)

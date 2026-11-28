@@ -25,7 +25,7 @@ from rest_framework.response import Response
 from core.entitlements import FREE_PREVIEW_COUNT, meets_tier, resolve_effective_tier, tier_gated
 from core.insider_signals import to_float
 from core.models import InsiderFiling
-from core.models.insiders import EQUITY_DESIGNATION
+from core.models.insiders import EQUITY_DESIGNATION, PLAUSIBLE_PRICE, PRIVATE_TRADE
 from core.serializers.insiders import InsiderFilingSerializer
 from core.tasks_insiders import CAD
 
@@ -39,7 +39,11 @@ MAX_FILINGS = 300
 # are not insider buying of the stock.
 BUY = Q(category='open_market', amount__gt=0) & EQUITY_DESIGNATION
 SELL = Q(category='open_market', amount__lt=0) & EQUITY_DESIGNATION
-PLACEMENT = Q(category='private', amount__gt=0) & EQUITY_DESIGNATION
+# A private trade between holders is not a placement (PRIVATE_TRADE); and a
+# filed price that is a typo stays out of the dollar sums (PLAUSIBLE_PRICE).
+PLACEMENT = Q(category='private', amount__gt=0) & EQUITY_DESIGNATION & ~PRIVATE_TRADE
+BUY_VALUE = BUY & CAD & PLAUSIBLE_PRICE
+SELL_VALUE = SELL & CAD & PLAUSIBLE_PRICE
 
 
 def _latest_names(numbers):
@@ -62,8 +66,8 @@ def _person_rows(qs):
                 companies=Count('company_id', distinct=True),
                 buy_count=Count('id', filter=BUY),
                 sell_count=Count('id', filter=SELL),
-                buy_value=Sum('market_value', filter=BUY & CAD),
-                sell_value=Sum('market_value', filter=SELL & CAD),
+                buy_value=Sum('market_value', filter=BUY_VALUE),
+                sell_value=Sum('market_value', filter=SELL_VALUE),
                 last_date=Max('transaction_date'),
                 first_date=Min('transaction_date'),
             ))
@@ -158,8 +162,8 @@ def insider_person(request, insider_number):
                        buy_count=Count('id', filter=BUY),
                        sell_count=Count('id', filter=SELL),
                        placement_count=Count('id', filter=PLACEMENT),
-                       buy_value=Sum('market_value', filter=BUY & CAD),
-                       sell_value=Sum('market_value', filter=SELL & CAD),
+                       buy_value=Sum('market_value', filter=BUY_VALUE),
+                       sell_value=Sum('market_value', filter=SELL_VALUE),
                        first_date=Min('transaction_date'),
                        last_date=Max('transaction_date'),
                    ).order_by('-last_date'))
@@ -183,8 +187,8 @@ def insider_person(request, insider_number):
         filings=Count('id'),
         buy_count=Count('id', filter=BUY),
         sell_count=Count('id', filter=SELL),
-        buy_value=Sum('market_value', filter=BUY & CAD),
-        sell_value=Sum('market_value', filter=SELL & CAD),
+        buy_value=Sum('market_value', filter=BUY_VALUE),
+        sell_value=Sum('market_value', filter=SELL_VALUE),
         first_date=Min('transaction_date'), last_date=Max('transaction_date'),
     )
     bv, sv = to_float(totals['buy_value'] or 0), to_float(totals['sell_value'] or 0)

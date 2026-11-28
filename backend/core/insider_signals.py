@@ -18,11 +18,12 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Dict, Iterable, List, Optional
 
-from django.db.models import Count, F, Max, Q, Sum, Window
+from django.db.models import BooleanField, Count, ExpressionWrapper, F, Max, Q, Sum, Window
 from django.db.models.functions import RowNumber
 from django.utils import timezone
 
 from .models import Financing, InsiderFiling
+from .models.insiders import PLAUSIBLE_PRICE, PRIVATE_TRADE, PRIVATE_TRADE_CODE
 from .tasks_insiders import CAD
 
 ZERO = Decimal('0')
@@ -170,12 +171,17 @@ def compact(f: InsiderFiling) -> Dict:
         'insider': f.insider_name,
         'relationship': f.relationship,
         'category': f.category,
+        # Bought or sold privately from another holder (PRIVATE_TRADE_CODE),
+        # not a placement although its category is 'private'.
+        'private_trade': f.tmx_type_code == PRIVATE_TRADE_CODE,
         'transaction_type': f.transaction_type,
         'security': f.security_designation,
         'units': f.amount,
         'unit_price': f.unit_price,
         'currency': f.price_currency or 'CAD',
-        'value': f.market_value,
+        # None for a filed price that is a typo (PLAUSIBLE_PRICE, marked by
+        # filings_in_window): the briefing and the tools add these values up.
+        'value': f.market_value if getattr(f, 'price_ok', True) is not False else None,
         'is_buy': f.amount > 0,
     }
 
@@ -193,7 +199,8 @@ def filings_in_window(company_ids: Iterable[int], start: date, end: date,
     qs = _window_qs(ids, start, end, categories, equity_only)
     # Newest `per_company` rows per company, cut in the database: a window
     # rank rather than fetching every filing for the whole directory.
-    ranked = (qs.annotate(rank=Window(RowNumber(), partition_by=[F('company_id')],
+    ranked = (qs.annotate(price_ok=ExpressionWrapper(PLAUSIBLE_PRICE, output_field=BooleanField()))
+              .annotate(rank=Window(RowNumber(), partition_by=[F('company_id')],
                                       order_by=[F('transaction_date').desc(), F('tmx_transaction_id').desc()]))
               .filter(rank__lte=per_company)
               .order_by('-transaction_date', '-tmx_transaction_id'))
@@ -228,15 +235,15 @@ def counts_in_window(company_ids: Iterable[int], start: date, end: date,
             .annotate(count=Count('id'),
                       buys=Count('id', filter=Q(category='open_market', amount__gt=0)),
                       sells=Count('id', filter=Q(category='open_market', amount__lt=0)),
-                      placements=Count('id', filter=Q(category='private')),
+                      placements=Count('id', filter=Q(category='private') & ~PRIVATE_TRADE),
                       # Values over the same uncapped selection. A caller
                       # that counts here but sums the capped row list can
                       # call a company a net buyer on a partial total that
                       # contradicts the counts beside it.
                       buy_value=Sum('market_value', filter=Q(
-                          category='open_market', amount__gt=0) & CAD),
+                          category='open_market', amount__gt=0) & CAD & PLAUSIBLE_PRICE),
                       sell_value=Sum('market_value', filter=Q(
-                          category='open_market', amount__lt=0) & CAD)))
+                          category='open_market', amount__lt=0) & CAD & PLAUSIBLE_PRICE)))
     return {r['company_id']: {'count': r['count'], 'buys': r['buys'], 'sells': r['sells'],
                               'placements': r['placements'],
                               'buy_value': to_float(r['buy_value'] or 0),
@@ -258,6 +265,30 @@ def _price_matches(fin: Financing, unit_price) -> bool:
     return abs(Decimal(unit_price) - ref) <= ref * PLACEMENT_PRICE_TOLERANCE
 
 
+def private_trades_matching_rounds(company_id: int, since: date, until: date) -> set:
+    """Ids of the company's private trades between holders (PRIVATE_TRADE)
+    dated in [since, until] that fall inside one of its rounds' windows at
+    the round's price, as the Insider Placement Tracker matches them: such a
+    trade is taken as the insider's take-up of that round (a placement filed
+    under the private code), the rest as private purchases."""
+    trades = list(InsiderFiling.objects.placements(private_trades=True).filter(PRIVATE_TRADE)
+                  .filter(company_id=company_id, transaction_date__gte=since, transaction_date__lte=until)
+                  .only('id', 'transaction_date', 'unit_price'))
+    if not trades:
+        return set()
+    earliest = since - timedelta(days=PLACEMENT_MAX_SPAN_DAYS + PLACEMENT_AFTER_DAYS)
+    fins = list(Financing.objects.filter(company_id=company_id, is_deleted=False,
+                                         announced_date__gte=earliest, announced_date__lte=until))
+    out = set()
+    for f in trades:
+        for fin in fins:
+            start, end = _round_window(fin)
+            if start <= f.transaction_date <= end and _price_matches(fin, f.unit_price):
+                out.add(f.id)
+                break
+    return out
+
+
 def participation_by_financing(financings: Iterable[Financing]) -> Dict[int, Dict]:
     """
     Insider take-up per round: placement filings (an insider acquiring
@@ -275,7 +306,7 @@ def participation_by_financing(financings: Iterable[Financing]) -> Dict[int, Dic
     company_ids = {f.company_id for f in fins}
     lo = min(_round_window(f)[0] for f in fins)
     hi = max(_round_window(f)[1] for f in fins)
-    filings = list(InsiderFiling.objects.placements()
+    filings = list(InsiderFiling.objects.placements(private_trades=True)
                    .filter(company_id__in=company_ids, transaction_date__gte=lo, transaction_date__lte=hi)
                    .order_by('transaction_date'))
     by_company: Dict[int, List[InsiderFiling]] = defaultdict(list)

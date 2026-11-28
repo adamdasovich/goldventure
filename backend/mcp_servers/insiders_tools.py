@@ -50,6 +50,8 @@ def _locked_windows(windows: Dict) -> Dict:
                 'net_units': None, 'net_value': None,
                 'placements': {'count': w['placements'].get('count'), 'value': None,
                                'insiders': None, 'foreign_count': None},
+                'private_purchases': {'count': (w.get('private_purchases') or {}).get('count'),
+                                      'value': None, 'insiders': None, 'foreign_count': None},
             }
         else:
             out[days] = None
@@ -107,8 +109,9 @@ class InsidersToolsServer(BaseMCPServer):
         self.register_tool(
             'insiders_company_summary',
             "Insider trading at one company from SEDI filings: open-market buys vs sells over 30, "
-            "90 and 365 days (Canadian dollars), insiders taking up placements, and the latest "
-            "filings. Use for 'are insiders buying X', 'who sold at X', 'insider activity at X'.",
+            "90 and 365 days (Canadian dollars), insiders taking up placements (from the issuer), "
+            "shares insiders bought privately from another holder (private_purchases: not a "
+            "placement), and the latest filings. Use for 'are insiders buying X', 'who sold at X', 'insider activity at X'.",
             {
                 'type': 'object',
                 'properties': {
@@ -169,6 +172,9 @@ class InsidersToolsServer(BaseMCPServer):
             'sells': {k: _f(v) for k, v in w['sells'].items()},
             'net_units': _f(w['net_units']), 'net_value': _f(w['net_value']),
             'placements': {k: _f(v) for k, v in w['placements'].items()},
+            # Bought privately from another holder, not a placement (SEDI's
+            # "carried out privately"); absent from a summary cached before.
+            'private_purchases': {k: _f(v) for k, v in (w.get('private_purchases') or {}).items()},
         }
 
     # ------------------------------------------------------------------ handlers

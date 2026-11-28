@@ -15,7 +15,7 @@ Fetcher: mcp_servers/tmx_insider_client.py. Task: core/tasks_insiders.py.
 """
 
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 
 from mcp_servers.tmx_insider_client import CATEGORY_CHOICES
 
@@ -43,6 +43,28 @@ _DERIVATIVE = (
 )
 EQUITY_DESIGNATION = _EQUITY_CLASS & ~_DERIVATIVE
 
+# SEDI's "Acquisition or disposition carried out privately" (TMX code 5): a
+# trade between holders, which TMX_TYPE_CATEGORY files under 'private' with
+# the placements (codes 2 and 7, under a prospectus or an exemption). Not a
+# placement unless it matches one of the issuer's rounds (the Insider
+# Placement Tracker's match, `placements(private_trades=True)`): New Found
+# Gold's C$3.2M of "placements" in 12 months was Eric Sprott's and Sprott
+# Mining's purchase from Dundee on 2025-12-16, at $4.00, matching no round
+# (2026-11-28). Counted on their own as private purchases.
+PRIVATE_TRADE_CODE = 5
+PRIVATE_TRADE = Q(tmx_type_code=PRIVATE_TRADE_CODE)
+
+# A filed unit price this many times the company's current price is a typo,
+# and its value is kept out of every sum: Metals Creek's 2,500,000 shares at
+# C$125,000 on 2026-03-03 (row 32095) were C$312.5 billion of a C$312.9
+# billion year of private trades. One-sided and wide, so neither a
+# consolidation since (old filings priced lower) nor a crash (old filings
+# priced higher, up to 99.9%) is caught by it. No price to judge by: kept.
+IMPLAUSIBLE_PRICE_RATIO = 1000
+PLAUSIBLE_PRICE = (Q(unit_price__isnull=True) | Q(company__current_price__isnull=True)
+                   | Q(company__current_price__lte=0)
+                   | Q(unit_price__lte=F('company__current_price') * IMPLAUSIBLE_PRICE_RATIO))
+
 from .users import Company
 
 
@@ -59,14 +81,29 @@ class InsiderFilingQuerySet(models.QuerySet):
         are corporate actions, not insider conviction."""
         return self.exclude(relationship='Issuer')
 
+    def plausible(self):
+        """Filings whose unit price is not a typo (PLAUSIBLE_PRICE)."""
+        return self.filter(PLAUSIBLE_PRICE)
+
     def signal(self):
         """Open-market trades of equity shares: the buys and sells we sum."""
-        return self.filter(category='open_market').common_shares().by_people()
+        return self.filter(category='open_market').common_shares().by_people().plausible()
 
-    def placements(self):
-        """Insiders — including 10% holders — taking up a financing
-        (prospectus / exemption / private)."""
-        return self.filter(category='private', amount__gt=0).common_shares().by_people()
+    def placements(self, private_trades: bool = False):
+        """Insiders — including 10% holders — taking up a financing (under a
+        prospectus or an exemption). `private_trades=True` adds the trades
+        carried out privately, for a reader that matches each filing to a
+        round itself."""
+        qs = self.filter(category='private', amount__gt=0)
+        if not private_trades:
+            qs = qs.exclude(PRIVATE_TRADE)
+        return qs.common_shares().by_people().plausible()
+
+    def private_purchases(self):
+        """Equity shares an insider bought privately from another holder
+        (PRIVATE_TRADE), not from the issuer."""
+        return (self.filter(category='private', amount__gt=0).filter(PRIVATE_TRADE)
+                .common_shares().by_people().plausible())
 
 
 class InsiderFiling(models.Model):

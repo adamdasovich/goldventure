@@ -578,13 +578,14 @@ INSIDER_MONTHLY_HEADER = [
 
 def build_insiders(values, user):
     """Never names, insider numbers or post-trade holdings (decision 3)."""
+    from core.models.insiders import PRIVATE_TRADE
     from core.tasks_insiders import CAD
 
     scope = Scope(user, values, exchange=None, commodity=None)
     qs = _date_window(InsiderFiling.objects.filter(company_id__in=scope.ids), 'transaction_date', values)
 
     if values.get('view') == 'monthly':
-        monthly = (qs.common_shares().by_people()
+        monthly = (qs.common_shares().by_people().plausible()
                    .annotate(month=TruncMonth('transaction_date')).order_by()
                    .values('company_id', 'month')
                    .annotate(
@@ -592,7 +593,9 @@ def build_insiders(values, user):
                        sells=Count('id', filter=Q(category='open_market', amount__lt=0)),
                        buy_value=Sum('market_value', filter=Q(category='open_market', amount__gt=0) & CAD),
                        sell_value=Sum('market_value', filter=Q(category='open_market', amount__lt=0) & CAD),
-                       placement_value=Sum('market_value', filter=Q(category='private', amount__gt=0) & CAD),
+                       # A private trade between holders is not a placement (PRIVATE_TRADE).
+                       placement_value=Sum('market_value', filter=Q(category='private', amount__gt=0)
+                                           & ~PRIVATE_TRADE & CAD),
                        insiders=Count('insider_number', distinct=True,
                                       filter=Q(category__in=['open_market', 'private'])))
                    .order_by('company__name', 'month'))
