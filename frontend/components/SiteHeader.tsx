@@ -11,6 +11,7 @@ import AskAssistantButton from "@/components/AskAssistantButton";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import { apiFetch } from "@/lib/api";
 import { trackToolsMenuClick } from "@/lib/analytics";
+import { lockPageScroll, unlockPageScroll } from "@/lib/scrollLock";
 import dynamic from "next/dynamic";
 
 /* The tool count and the question column read the investor-tools
@@ -276,26 +277,19 @@ export default function SiteHeader({
 
      The header's place is read again whenever it can change with the panel
      open: a scroll (an old Safari ignores the lock), a resize, and the
-     page's height (the beta banner dismissed above it). */
+     page's height (the beta banner dismissed above it). The lock itself is
+     lib/scrollLock.ts since 2026-11-28, shared and counted with the
+     dialogs', so a dialog opened from the menu does not undo it. */
   useEffect(() => {
     if (!menuOpen) return;
-    const root = document.documentElement;
-    const previous = root.style.overflow;
-    const previousPadding = root.style.paddingRight;
-    // A classic scrollbar (a narrow desktop window) takes width the page
-    // gets back when it goes: pad by it, so nothing moves sideways. 0 on a
-    // phone.
-    const scrollbar = window.innerWidth - root.clientWidth;
-    root.style.overflow = "hidden";
-    if (scrollbar > 0) root.style.paddingRight = `${scrollbar}px`;
+    lockPageScroll();
     const measure = () => setHeaderTop(topOnScreen(navRef.current));
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, { passive: true });
     const observer = new ResizeObserver(measure);
     observer.observe(document.body);
     return () => {
-      root.style.overflow = previous;
-      root.style.paddingRight = previousPadding;
+      unlockPageScroll();
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure);
       observer.disconnect();

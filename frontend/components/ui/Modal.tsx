@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { lockPageScroll, unlockPageScroll } from "@/lib/scrollLock";
 
 const SIZE_CLASSES = {
   sm: "max-w-sm",
@@ -19,26 +20,12 @@ const FOCUSABLE = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(",");
 
-/* Nested overlays (the upgrade modal opened from the cart sidebar) must not
-   release the lock when only the inner one closes, so the lock is counted
-   rather than toggled. */
-let lockCount = 0;
-let previousOverflow = "";
-
-function lockBodyScroll() {
-  if (lockCount === 0) {
-    previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-  }
-  lockCount += 1;
-}
-
-function unlockBodyScroll() {
-  lockCount = Math.max(0, lockCount - 1);
-  if (lockCount === 0) {
-    document.body.style.overflow = previousOverflow;
-  }
-}
+/* The open dialogs, innermost last. A key pressed with the focus outside
+   every panel belongs to the innermost one: a control that held the focus
+   can be disabled or removed under it (the Socrates composer once a
+   question is sent), the focus falls to <body>, and the overlay's own
+   onKeyDown never hears Esc again (2026-11-26, fixed 2026-11-28). */
+const openDialogs: object[] = [];
 
 export interface UseDialogOptions {
   /** Called on Esc (when dismissible). */
@@ -52,7 +39,7 @@ export interface UseDialogOptions {
 
 /**
  * The dialog behaviour behind `Modal`, for panels that keep their own
- * overlay markup: body scroll lock (counted, so nested dialogs work), focus
+ * overlay markup: the page scroll lock (lib/scrollLock.ts, counted), focus
  * moved into the panel on open and restored on close, Tab/Shift+Tab trapped
  * inside the panel, Esc closes.
  *
@@ -67,11 +54,41 @@ export function useDialog({
 }: UseDialogOptions) {
   const panelRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const [token] = useState(() => ({}));
+
+  useEffect(() => {
+    if (!active) return;
+    openDialogs.push(token);
+    return () => {
+      const at = openDialogs.lastIndexOf(token);
+      if (at !== -1) openDialogs.splice(at, 1);
+    };
+  }, [active, token]);
+
+  // Esc with the focus outside every panel (see openDialogs). A key inside
+  // a panel is left to that panel's own onKeyDown.
+  useEffect(() => {
+    if (!active || !dismissible) return;
+    const onDocumentKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const focused = document.activeElement;
+      if (
+        focused &&
+        focused !== document.body &&
+        focused.closest('[aria-modal="true"]')
+      )
+        return;
+      if (openDialogs[openDialogs.length - 1] !== token) return;
+      onClose();
+    };
+    document.addEventListener("keydown", onDocumentKey);
+    return () => document.removeEventListener("keydown", onDocumentKey);
+  }, [active, dismissible, onClose, token]);
 
   useEffect(() => {
     if (!active) return;
     restoreFocusRef.current = document.activeElement as HTMLElement | null;
-    lockBodyScroll();
+    lockPageScroll();
 
     // Move focus into the panel so the dialog reads correctly and Esc lands
     // here.
@@ -82,7 +99,7 @@ export function useDialog({
     }
 
     return () => {
-      unlockBodyScroll();
+      unlockPageScroll();
       restoreFocusRef.current?.focus?.();
     };
   }, [active]);

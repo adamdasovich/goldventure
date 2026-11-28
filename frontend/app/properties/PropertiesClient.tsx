@@ -15,6 +15,7 @@ import {
 } from "@/types/property";
 import { PropertyCard } from "@/components/properties/PropertyCard";
 import { PropertyFilters } from "@/components/properties/PropertyFilters";
+import { lockPageScroll, unlockPageScroll } from "@/lib/scrollLock";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -151,14 +152,13 @@ export default function PropertiesClient({
   // past lg while it's open (the sidebar takes over there).
   useEffect(() => {
     if (!filtersOpen) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    lockPageScroll();
     const onResize = () => {
       if (window.innerWidth >= 1024) setFiltersOpen(false);
     };
     window.addEventListener("resize", onResize);
     return () => {
-      document.body.style.overflow = previous;
+      unlockPageScroll();
       window.removeEventListener("resize", onResize);
     };
   }, [filtersOpen]);

@@ -1377,9 +1377,10 @@ in `claude_integration/client_optimized.py` streams it.
       two pages and checks the header, the panel's ends, both buttons and
       that the page behind does not move. A classic scrollbar's width is
       padded back while the lock holds, so a narrow desktop window does not
-      shift. `Modal`'s lock and `PropertiesClient`'s are still on body: the
-      header leaves the screen behind those overlays too (unseen behind a
-      full-screen one) and the page behind them still scrolls.
+      shift. Since 2026-11-28 the menu, `Modal` / `useDialog` and the
+      property filters sheet share one counted lock, `lib/scrollLock.ts`
+      (until then the other two locked body, with the same faults), so a
+      dialog opened from the menu does not release the menu's lock.
     - `next dev` runs React StrictMode (`reactStrictMode` in
       `next.config.ts`), which mounts, unmounts and mounts again: the
       modal's first question is sent, aborted by the unmount, and not sent
@@ -1441,9 +1442,12 @@ in `claude_integration/client_optimized.py` streams it.
       beside every answer was a strip 28px wide and as tall as the answer
       (419px measured on production): Tailwind's preflight gives an `img`
       `height: auto`, which a flex row stretches, so `Avatar` sets its size
-      as a style. Not fixed: after a question is sent the composer is
-      disabled, focus drops to the page, and Escape no longer closes the
-      pop-up until something inside it is clicked.
+      as a style. After a question is sent the composer is disabled and
+      focus drops to the page; until 2026-11-28 Escape then did nothing
+      until something inside the pop-up was clicked. `useDialog` now also
+      hears Escape on the document when the focus is outside every dialog
+      panel, for the innermost open dialog only (`openDialogs` in
+      `components/ui/Modal.tsx`).
   - Socrates in the emails (2026-11-26, item 4 of the engagement plan;
     `core/socrates_emails.py`). In the 28 days to 2026-11-25 every email
     together brought 19 visits from 12 people (Saturday briefing 13,
