@@ -142,7 +142,7 @@ Pillow==13.0.0              # 69 findings in 11.3.0
 # from deploy/requirements-gpu.txt. (docling 2.64.1 pinning pillow<12 is what
 # held Pillow at 11.3.0 with its 69 findings until 2026-10-23.) Realising the
 # removal on the server is a fresh venv build + swap, not a pip uninstall.
-Twisted==26.4.0             # daphne
+Twisted==26.10.0            # daphne
 autobahn==26.10.2           # daphne
 txaio==26.6.1               # autobahn
 kubernetes==37.0.1          # chromadb client dep; 34.x pinned urllib3<2.4
@@ -158,12 +158,12 @@ multidict==7.1.0
 msgpack==1.2.3              # channels-redis wants ~=1.0
 orjson==3.13.0
 protobuf==6.33.6
-pyasn1==0.6.4
+pyasn1==0.6.5
 Pygments==2.21.0
-oauthlib==4.0.0
+oauthlib==4.0.1
 requests-oauthlib==2.0.0    # imported by core/social/x_client.py; was only reaching the venv via kubernetes
 beautifulsoup4==4.15.0      # imported by claude_validator, financing_extraction, import_guides; was only via crawl4ai
-soupsieve==3.0.4            # beautifulsoup4
+soupsieve==4.1.3            # beautifulsoup4
 sqlparse==0.6.0             # Django
 ujson==6.0.0                # autobahn
 Werkzeug==3.1.9
