@@ -11,9 +11,15 @@ by `index_calc.split_markers`): A old shares became B new, and DATE is the
 last day priced in old shares. A count dated on or before DATE is in old
 shares.
 
-Not seen: a consolidation whose history came restated from Yahoo with no
-marker (`fix_listing`: Sunday Lake Gold's 20:1 of 2026-10), and an earlier
-consolidation whose marker a later restatement of the same rows replaced.
+A consolidation whose history came restated from Yahoo has no marker
+(`fix_listing`: Sunday Lake Gold's 20:1 of 2026-10-19, whose two Wallbridge
+rounds read 788.5% of today's shares until 2026-11-28): it is recorded as a
+`ShareConsolidation` row (Django admin, "Share consolidations"), read here
+beside the markers. A row that a marker already records (the same ratio, its
+last old-share day within MARKER_SLACK_DAYS) is not counted twice.
+
+Not seen: an earlier consolidation whose marker a later restatement of the
+same rows replaced, unless it has a row.
 """
 
 from __future__ import annotations
@@ -26,11 +32,27 @@ from typing import Dict, Iterable, List, Optional, Tuple
 # (A old shares, B new shares, the last day in old shares)
 Consolidation = Tuple[Decimal, Decimal, date]
 
+# A ShareConsolidation row and a price-row marker for the same event: the
+# marker's `through` is the day adjust_price_history was told, which can sit
+# a few trading days from the row's.
+MARKER_SLACK_DAYS = 10
+
 
 def consolidations(company_ids: Iterable[int]) -> Dict[int, List[Consolidation]]:
     from core.index_calc import split_markers
-    return {cid: [(a, b, through) for _marker, a, b, through in ms]
-            for cid, ms in split_markers(company_ids).items()}
+    from core.models import ShareConsolidation
+    company_ids = list(company_ids)
+    out: Dict[int, List[Consolidation]] = {
+        cid: [(a, b, through) for _marker, a, b, through in ms]
+        for cid, ms in split_markers(company_ids).items()}
+    for row in ShareConsolidation.objects.filter(company_id__in=company_ids):
+        known = out.setdefault(row.company_id, [])
+        if any(a * row.new_shares == b * row.old_shares
+               and abs((through - row.last_old_day).days) <= MARKER_SLACK_DAYS
+               for a, b, through in known):
+            continue
+        known.append((row.old_shares, row.new_shares, row.last_old_day))
+    return {cid: sorted(ms, key=lambda c: c[2]) for cid, ms in out.items() if ms}
 
 
 def priced_in_new_shares(price, close, a: Decimal, b: Decimal) -> bool:

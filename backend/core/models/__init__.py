@@ -28,6 +28,7 @@ from .indexes import (  # noqa: F401
     IndexConstituent,
     IndexValue,
     IndexEvent,
+    ShareConsolidation,
     ShareCountSnapshot,
 )
 from .news import (  # noqa: F401

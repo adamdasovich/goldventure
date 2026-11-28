@@ -2568,6 +2568,14 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
   warrant per unit at the first strike and called its proceeds a ceiling,
   and reports stored before keep `max_proceeds_usd`, which the page still
   reads
+- A round before a consolidation is counted in today's shares
+  (`core/share_terms.py`, the Dilution Tracker and Socrates' dilution
+  history) from the 'split-adj' markers `adjust_price_history` writes and,
+  since 2026-11-28, `ShareConsolidation` rows (migration 0147, Django admin):
+  a history written already restated (`fix_listing`, `backfill_price_history`
+  take Yahoo's split-adjusted series) leaves no marker, and Sunday Lake
+  Gold's two Wallbridge rounds read 788.5% of today's shares. Never write a
+  marker onto price rows to say so: the index then restates closed spells
 - Seven financing rows (ids 2 to 8: Aston Bay 3, 1911 Gold 4) were created
   on 2025-11-16 with no release behind them and were quoted by Socrates as
   those companies' history until 2026-11-27, when they were marked deleted

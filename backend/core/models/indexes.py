@@ -233,6 +233,40 @@ class ShareCountSnapshot(models.Model):
         return f"{self.company_id} {self.date}: {self.shares}"
 
 
+class ShareConsolidation(models.Model):
+    """A consolidation (or split) recorded apart from the price rows:
+    `old_shares` became `new_shares`, and `last_old_day` is the last day
+    priced in old shares. `core/share_terms.py` reads these beside the
+    'split-adj' markers that `adjust_price_history` writes on StockPrice.
+
+    For a history that arrived already restated, with no marker: `fix_listing`
+    and `backfill_price_history` write Yahoo's split-adjusted series, so
+    Sunday Lake Gold's 20:1 of 2026-10-19 left nothing on the price rows and
+    its two pre-consolidation rounds read 788.5% of today's shares on the
+    Dilution Tracker (2026-11-28). Not a marker on the price rows: a marker
+    there sets off the index's restatement of closed spells
+    (`index_calc.restate_closed_spells`), which would divide counts that are
+    already right. The index never reads this table."""
+    company = models.ForeignKey('core.Company', on_delete=models.CASCADE, related_name='share_consolidations')
+    old_shares = models.DecimalField(max_digits=12, decimal_places=4,
+                                     help_text='A in A:B: old shares that became B new ones (20 for a 20:1)')
+    new_shares = models.DecimalField(max_digits=12, decimal_places=4, default=1,
+                                     help_text='B in A:B (1 for a 20:1 consolidation)')
+    last_old_day = models.DateField(help_text='The last trading day priced in old shares')
+    source = models.CharField(max_length=40, blank=True, default='',
+                              help_text="Where the ratio was read: 'release', 'yahoo', 'admin'")
+    note = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'share_consolidations'
+        unique_together = [('company', 'last_old_day')]
+        ordering = ['company_id', 'last_old_day']
+
+    def __str__(self):
+        return f"{self.company_id} {self.old_shares.normalize():f}:{self.new_shares.normalize():f} to {self.last_old_day}"
+
+
 # A change to a definition (is_published, live_from) must reach the public
 # API at once, not when its 10-minute cache rolls.
 from django.db.models.signals import post_save  # noqa: E402

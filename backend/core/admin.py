@@ -1600,6 +1600,21 @@ class ShareCountSnapshotAdmin(admin.ModelAdmin):
     raw_id_fields = ['company']
 
 
+from .models import ShareConsolidation  # noqa: E402
+
+
+@admin.register(ShareConsolidation)
+class ShareConsolidationAdmin(admin.ModelAdmin):
+    """Consolidations whose price history carries no 'split-adj' marker
+    (core/share_terms.py): the Dilution Tracker and Socrates' dilution
+    history count a round before one in today's shares. The index never
+    reads this table."""
+    list_display = ['company', 'old_shares', 'new_shares', 'last_old_day', 'source', 'created_at']
+    list_select_related = ['company']
+    search_fields = ['company__name', 'company__ticker_symbol']
+    raw_id_fields = ['company']
+
+
 @admin.register(ExportLog)
 class ExportLogAdmin(admin.ModelAdmin):
     """Every export request, served or refused (docs/DATA_EXPORTS.md §2.5).

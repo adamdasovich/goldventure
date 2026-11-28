@@ -487,6 +487,37 @@ class IndexAndFinancingDetailTests(TestCase):
                          [6_000_000, 11_000_000, 11_200_000])
         self.assertEqual(page['summary']['issued_shares_pct_of_current'], 122.0)
 
+    def test_a_consolidation_recorded_without_a_price_marker_counts_too(self):
+        # Sunday Lake Gold: fix_listing wrote Yahoo's already-restated
+        # history, so its 20:1 of 2026-10-19 left no marker and two rounds
+        # before it read 788.5% of today's shares.
+        from core.models import Company, Financing, ShareConsolidation, StockPrice
+        from core.share_terms import consolidations
+        from mcp_servers.insights_tools import InsightsToolsServer
+        cache.clear()
+        c = Company.objects.create(name='Restated Corp', ticker_symbol='RST', exchange='tsxv', is_active=True,
+                                   status='public', shares_outstanding=10_000_000)
+        for d, close in ((date(2026, 3, 2), '1.00'), (date(2026, 10, 16), '1.00'), (date(2026, 10, 19), '0.95')):
+            StockPrice.objects.create(company=c, date=d, open_price=Decimal(close), high_price=Decimal(close),
+                                      low_price=Decimal(close), close_price=Decimal(close), volume=1000,
+                                      source='Yahoo')
+        Financing.objects.create(company=c, financing_type='private_placement', status='closed', is_closed=True,
+                                 announced_date=date(2026, 3, 2), closing_date=date(2026, 3, 2),
+                                 amount_raised_usd=Decimal('2000000'), shares_issued=40_000_000,
+                                 price_per_share=Decimal('0.05'))
+        tool = InsightsToolsServer()._dilution_history({'company_name': 'Restated Corp'})
+        self.assertEqual(tool['financings'][0]['shares_in_current_terms'], 40_000_000)
+        ShareConsolidation.objects.create(company=c, old_shares=Decimal('20'), new_shares=Decimal('1'),
+                                          last_old_day=date(2026, 10, 16), source='release')
+        tool = InsightsToolsServer()._dilution_history({'company_name': 'Restated Corp'})
+        self.assertEqual(tool['financings'][0]['shares_in_current_terms'], 2_000_000)
+        self.assertEqual(tool['issued_shares_pct_of_current'], 20.0)
+        self.assertEqual(tool['consolidations'], [{'ratio': '20:1', 'last_old_share_day': '2026-10-16'}])
+        # The same event as a price-row marker a few days off is counted once.
+        StockPrice.objects.filter(company=c, date__lte=date(2026, 10, 16)).update(
+            source='Yahoo (split-adj 20:1 to 2026-10-14)')
+        self.assertEqual(consolidations([c.id])[c.id], [(Decimal('20'), Decimal('1'), date(2026, 10, 14))])
+
     def _round(self, company, classes, announced, amount, expiry=None, strike='0.15'):
         """A closed placement sold in `classes`: (kind, count, price) each."""
         from core.models import Financing, FinancingStructure
