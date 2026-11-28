@@ -228,7 +228,10 @@ export default function JuniorGoldMiningCompaniesGuide() {
               <span>⏱️ 15 min read</span>
               <span>📊 3,500+ words</span>
             </div>
-            <GuideAskRow guide="junior-gold-mining-companies-guide" topic="a gold junior" />
+            <GuideAskRow
+              guide="junior-gold-mining-companies-guide"
+              topic="a gold junior"
+            />
           </div>
         </div>
 

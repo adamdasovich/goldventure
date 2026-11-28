@@ -280,7 +280,10 @@ export default function DrillResultsGuide() {
               <span>18 min read</span>
               <span>4,800 words</span>
             </div>
-            <GuideAskRow guide="how-to-interpret-mining-drill-results" topic="a drill result" />
+            <GuideAskRow
+              guide="how-to-interpret-mining-drill-results"
+              topic="a drill result"
+            />
           </div>
         </div>
 

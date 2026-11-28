@@ -221,7 +221,10 @@ export default function HowToEvaluateJuniorMiningStocksGuide() {
               <span>16 min read</span>
               <span>3,800 words</span>
             </div>
-            <GuideAskRow guide="how-to-evaluate-junior-mining-stocks" topic="a junior miner" />
+            <GuideAskRow
+              guide="how-to-evaluate-junior-mining-stocks"
+              topic="a junior miner"
+            />
           </div>
         </div>
 
