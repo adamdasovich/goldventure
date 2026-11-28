@@ -106,17 +106,28 @@ test.describe("auth dialogs", () => {
       .first()
       .tap();
 
+    // The lock is on the root element (lib/scrollLock.ts), never on <body>:
+    // <html>'s overflow-x makes a body with overflow: hidden a scroll
+    // container of its own, and the sticky header leaves the screen.
     const dialog = page.locator('[role="dialog"]');
     await expect(dialog).toBeVisible();
-    expect(
-      await page.evaluate(() => getComputedStyle(document.body).overflow),
-    ).toBe("hidden");
+    const overflow = () =>
+      page.evaluate(() => ({
+        root: document.documentElement.style.overflow,
+        body: document.body.style.overflow,
+      }));
+    expect(await overflow()).toEqual({ root: "hidden", body: "" });
 
+    // Opened from the phone menu, whose lock is the same counted one: the
+    // dialog closing leaves the page locked while the menu is still open.
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
-    expect(
-      await page.evaluate(() => getComputedStyle(document.body).overflow),
-    ).not.toBe("hidden");
+    const menuOpen = await page.locator("#site-menu").isVisible();
+    expect((await overflow()).root).toBe(menuOpen ? "hidden" : "");
+    if (menuOpen) {
+      await page.locator('button[aria-label="Close menu"]').first().tap();
+      await expect.poll(async () => (await overflow()).root).toBe("");
+    }
   });
 
   test("switching login -> register keeps the dialog usable", async ({
