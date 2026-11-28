@@ -162,28 +162,28 @@ export default function WarrantRadarPage() {
               </p>
               <p>
                 <strong className="text-slate-100">
-                  The most important caveat is that warrant counts are
-                  estimates, not facts.
+                  The most important caveat is that the figures are what full
+                  exercise would bring, not what will happen.
                 </strong>{" "}
                 Placements are sold as units of one share plus a{" "}
-                <em>fraction</em> of a warrant — a half, a third, sometimes a
-                whole one. That fraction is stated in the original press release
-                but is not recorded as a structured field, so the warrant count
-                is derived from an assumed coverage ratio of half a warrant per
-                unit, which is the sector norm. The assumption is adjustable. If
-                a particular placement was a full-warrant deal, the true
-                overhang is roughly double what is shown; if it was a
-                third-warrant deal, considerably less.
+                <em>fraction</em> of a warrant: a half, a third, often a whole
+                one. Each class of units in a financing record carries its own
+                warrants per unit, strike and expiry, read from the press
+                release, and each class is a tranche here, so a round sold as
+                units and flow-through units at two strikes is two rows. Where a
+                record has no ratio, the tool assumes the one you choose (half a
+                warrant by default).
               </p>
-              <p>Everything derived from that count inherits the assumption:</p>
+              <p>Everything derived from the warrant count follows from it:</p>
               <ul className="list-disc pl-6 flex flex-col gap-3">
                 <li>
                   <strong className="text-slate-100">
-                    Estimated warrants, dilution and proceeds all scale directly
-                    with the coverage ratio.
+                    Estimated warrants, dilution and proceeds assume every
+                    warrant is exercised.
                   </strong>{" "}
-                  Treat them as an order of magnitude for comparing companies,
-                  not as a precise figure for one.
+                  Holders exercise only when the stock is above the strike, so
+                  treat the totals as a ceiling for comparing companies, not as
+                  cash a company will receive.
                 </li>
                 <li>
                   <strong className="text-slate-100">
@@ -223,7 +223,7 @@ export default function WarrantRadarPage() {
         },
         {
           q: "Why are the warrant numbers described as estimates?",
-          a: "Because placements are sold as units of one share plus a fraction of a warrant, and that fraction is disclosed in the press release rather than stored as structured data. The tool assumes half a warrant per unit, the sector norm, and lets you change it. A full-warrant placement carries roughly double the overhang shown; a third-warrant placement considerably less.",
+          a: "Because exercise is the holder's choice. The warrant count of each tranche comes from the financing record: the units issued in that class times the warrants per unit the press release states (where a record has no ratio, the tool assumes the one you choose). The proceeds and dilution shown are what full exercise would bring, and holders exercise only when the stock trades above the strike.",
         },
         {
           q: "Is warrant exercise bad for shareholders?",

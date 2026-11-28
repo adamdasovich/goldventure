@@ -490,11 +490,46 @@ class IndexAndFinancingDetailTests(TestCase):
         client = APIClient()
         client.force_authenticate(user)
         data = client.get('/api/tools/warrant-radar/', {'coverage': '1'}).json()
-        units = {t['financing_id']: t['units_issued'] for t in data['tranches']}
+        units = {}
+        for t in data['tranches']:
+            units[t['financing_id']] = units.get(t['financing_id'], 0) + t['units_issued']
         # Neither two-class round is dropped as implausible, and each counts its unit classes.
         self.assertEqual(units, {both.id: 15_000_000, mixed.id: 6_000_000})
         self.assertEqual(data['summary']['excluded_implausible'], 1)
         self.assertEqual(data['summary']['est_warrants'], 21_000_000)
+        # Each unit class is a tranche of its own, keyed apart.
+        keys = [t['tranche_key'] for t in data['tranches']]
+        self.assertEqual(len(keys), 3)
+        self.assertEqual(len(set(keys)), 3)
+
+    def test_the_warrant_radar_reads_each_class_ratio_and_strike(self):
+        # Until 2026-11-28 every round was half a warrant per unit at its
+        # first class's strike; 222 of 302 live classes carry a full warrant.
+        from core.models import Company, FinancingStructure
+        cache.clear()
+        today = timezone.now().date()
+        expiry = today + timedelta(days=300)
+        c = Company.objects.create(name='Ratio Corp', ticker_symbol='RAT', exchange='tsxv', is_active=True,
+                                   status='public', shares_outstanding=100_000_000)
+        f = self._round(c, [('wc_units', 10_000_000, '0.10'), ('ft_units', 4_000_000, '0.125')],
+                        today, '1500000', expiry, strike='0.15')
+        FinancingStructure.objects.filter(financing=f, kind='ft_units').update(
+            warrants_per_unit=Decimal('0.5'), warrant_strike_price=Decimal('0.20'))
+        user = get_user_model().objects.create_superuser(username='owner-wr2', email='w2@example.com',
+                                                         password='a-long-password-1')
+        client = APIClient()
+        client.force_authenticate(user)
+        data = client.get('/api/tools/warrant-radar/', {'company_id': c.id}).json()
+        rows = sorted((t['units_issued'], t['warrants_per_unit'], t['strike_price'], t['est_warrants'],
+                       t['est_proceeds'], t['ratio_on_file']) for t in data['tranches'])
+        self.assertEqual(rows, [(4_000_000, 0.5, 0.2, 2_000_000, 400_000.0, True),
+                                (10_000_000, 1.0, 0.15, 10_000_000, 1_500_000.0, True)])
+        self.assertEqual((data['summary']['tranches_ratio_on_file'], data['summary']['tranches_ratio_assumed']),
+                         (2, 0))
+        # The coverage setting does not override a ratio on file.
+        cache.clear()
+        again = client.get('/api/tools/warrant-radar/', {'company_id': c.id, 'coverage': '0.25'}).json()
+        self.assertEqual(again['summary']['est_warrants'], 12_000_000)
 
     def test_the_weekly_snapshot_counts_every_class_of_a_round(self):
         from core.models import Company

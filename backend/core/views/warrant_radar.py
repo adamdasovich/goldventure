@@ -12,12 +12,15 @@ investor actually has:
   * What does the stock have to reach before any of that happens?
   * When does the overhang expire, and how much of it at once?
 
-Caveat that shapes the whole endpoint: placements are sold as units of one
-share plus a *fraction* of a warrant, and that fraction is stated in the press
-release but is not a field on Financing. Warrant counts are therefore estimates
-derived from an assumed coverage ratio, which the caller can override. Every
-warrant-derived figure is labelled as an estimate in the response rather than
-presented as fact.
+Placements are sold as units of one share plus a whole or a *fraction* of a
+warrant. Each unit class of a round (FinancingStructure) records its own
+warrants per unit, strike and expiry, and each is a tranche here. Until
+2026-11-28 every round was counted at an assumed half a warrant per unit and
+priced at its first class's strike: 222 of the 302 live unit classes carry a
+full warrant, so their warrants and proceeds read half what they are. The
+assumed coverage (the caller can set it) now applies only to a round with no
+structure rows or a class with no ratio stored. Warrant-derived figures stay
+labelled estimates: exercise is the holder's choice.
 """
 
 from django.core.cache import cache
@@ -31,7 +34,8 @@ from ..entitlements import tier_gated
 
 from ..models import Financing, StockPrice
 
-# Half a warrant per unit is the sector norm.
+# The ratio assumed where a round's record has none (no structure rows, or a
+# unit class without warrants_per_unit).
 DEFAULT_WARRANT_COVERAGE = 0.5
 
 # Cap the tranche list on the sector-wide view so the payload stays sane.
@@ -85,8 +89,32 @@ def _latest_prices(company_ids):
     return prices
 
 
+def _warrant_classes(fin, coverage, today):
+    """[(key, units, ratio, ratio_on_file, strike, expiry)] for the round: one
+    per unit class with units on file (FinancingStructure), each with its own
+    warrants per unit, strike and expiry, falling back to the round's flat
+    columns and to `coverage`; or one for the whole round when it has no unit
+    class (its flat columns). A class whose warrants have expired is left out."""
+    classes = [s for s in fin.structures.all() if s.is_units and s.securities_count]
+    if not classes:
+        return [(str(fin.id), int(fin.warrant_units or 0), coverage, False,
+                 fin.warrant_strike_price, fin.warrant_expiry_date)]
+    out = []
+    for s in classes:
+        strike = s.warrant_strike_price or fin.warrant_strike_price
+        expiry = s.warrant_expiry_date or fin.warrant_expiry_date
+        if strike is None or expiry is None or expiry < today:
+            continue
+        on_file = s.warrants_per_unit is not None and s.warrants_per_unit > 0
+        ratio = float(s.warrants_per_unit) if on_file else coverage
+        key = str(fin.id) if len(classes) == 1 else f'{fin.id}-{s.id}'
+        out.append((key, int(s.securities_count), ratio, on_file, strike, expiry))
+    return out
+
+
 def _build_tranches(financings, coverage, today):
-    """Expand financings into priced warrant tranches against the latest close."""
+    """Expand financings into priced warrant tranches against the latest close:
+    one per unit class (_warrant_classes)."""
     from core.insider_signals import participation_by_financing, participation_json
     # Insider take-up of each round, one query for the whole set.
     participation = participation_by_financing(financings)
@@ -94,49 +122,53 @@ def _build_tranches(financings, coverage, today):
     tranches = []
 
     for fin in financings:
-        strike = float(fin.warrant_strike_price)
-        # The units that carry warrants, every unit class of the round and no
-        # share class (Financing.warrant_units), not the first class alone.
-        units = int(fin.warrant_units or 0)
-        warrants = int(units * coverage)
-
-        price_row = prices.get(fin.company_id)
-        price = float(price_row['close_price']) if price_row else None
-        in_the_money = bool(price and price > strike)
-
-        shares_out = fin.company.shares_outstanding
-
-        tranches.append({
-            'financing_id': fin.id,
-            'insider_participation': participation_json(participation.get(fin.id)),
-            'company_id': fin.company_id,
-            'company_name': fin.company.name,
-            'ticker': fin.company.ticker_symbol,
-            'exchange': fin.company.exchange,
-            'financing_type': fin.financing_type,
-            'announced_date': fin.announced_date.isoformat(),
-            'expiry_date': fin.warrant_expiry_date.isoformat(),
-            'days_to_expiry': (fin.warrant_expiry_date - today).days,
-            'strike_price': round(strike, 4),
-            'current_price': round(price, 4) if price else None,
-            'price_currency': price_row['currency'] if price_row else None,
-            'in_the_money': in_the_money,
-            # How far the stock still has to travel to make this exercisable.
-            'pct_to_strike': (
-                round((strike - price) / price * 100, 1)
-                if price and price > 0 and not in_the_money else None
-            ),
-            'units_issued': units,
-            'est_warrants': warrants,
-            # Cash to treasury on exercise, in the strike's own currency.
-            'est_proceeds': round(warrants * strike, 2),
-            'est_dilution_pct': (
-                round(warrants / shares_out * 100, 2)
-                if shares_out and warrants else None
-            ),
-        })
-
+        for key, units, ratio, ratio_on_file, strike_value, expiry in _warrant_classes(fin, coverage, today):
+            tranches.append(_tranche(fin, key, units, ratio, ratio_on_file, float(strike_value), expiry,
+                                     prices.get(fin.company_id), participation, today))
     return tranches
+
+
+def _tranche(fin, key, units, ratio, ratio_on_file, strike, expiry, price_row, participation, today):
+    """One priced warrant tranche: a unit class of `fin` (or the whole round)."""
+    from core.insider_signals import participation_json
+    warrants = int(units * ratio)
+    price = float(price_row['close_price']) if price_row else None
+    in_the_money = bool(price and price > strike)
+    shares_out = fin.company.shares_outstanding
+    return {
+        # financing_id is no longer unique: a round with two unit classes is
+        # two tranches. The page keys its rows on this.
+        'tranche_key': key,
+        'financing_id': fin.id,
+        'insider_participation': participation_json(participation.get(fin.id)),
+        'company_id': fin.company_id,
+        'company_name': fin.company.name,
+        'ticker': fin.company.ticker_symbol,
+        'exchange': fin.company.exchange,
+        'financing_type': fin.financing_type,
+        'announced_date': fin.announced_date.isoformat(),
+        'expiry_date': expiry.isoformat(),
+        'days_to_expiry': (expiry - today).days,
+        'strike_price': round(strike, 4),
+        'current_price': round(price, 4) if price else None,
+        'price_currency': price_row['currency'] if price_row else None,
+        'in_the_money': in_the_money,
+        # How far the stock still has to travel to make this exercisable.
+        'pct_to_strike': (
+            round((strike - price) / price * 100, 1)
+            if price and price > 0 and not in_the_money else None
+        ),
+        'units_issued': units,
+        'warrants_per_unit': ratio,
+        'ratio_on_file': ratio_on_file,
+        'est_warrants': warrants,
+        # Cash to treasury on exercise, in the strike's own currency.
+        'est_proceeds': round(warrants * strike, 2),
+        'est_dilution_pct': (
+            round(warrants / shares_out * 100, 2)
+            if shares_out and warrants else None
+        ),
+    }
 
 
 def _expiry_wall(tranches):
@@ -271,6 +303,7 @@ def warrant_radar(request):
     tranches.sort(key=lambda t: t['expiry_date'])
 
     in_the_money = [t for t in tranches if t['in_the_money']]
+    assumed = sum(1 for t in tranches if not t['ratio_on_file'])
 
     data = {
         'summary': {
@@ -283,6 +316,8 @@ def warrant_radar(request):
             'est_proceeds_in_the_money': round(sum(t['est_proceeds'] for t in in_the_money), 2),
             'next_expiry': tranches[0]['expiry_date'] if tranches else None,
             'excluded_implausible': excluded,
+            'tranches_ratio_on_file': len(tranches) - assumed,
+            'tranches_ratio_assumed': assumed,
         },
         'expiry_wall': _expiry_wall(tranches),
         'companies': _roll_up_companies(tranches),
@@ -293,10 +328,14 @@ def warrant_radar(request):
         'assumptions': {
             'warrant_coverage': coverage,
             'warrants': (
-                f"Warrant counts assume {coverage:g} warrant per unit issued. "
-                "Financing records store units issued and the strike price, but "
-                "not the warrant ratio, so warrant counts, proceeds and dilution "
-                "are estimates. Adjust coverage to match a specific deal."
+                f"Warrant counts use each unit class's own warrants per unit, strike and "
+                f"expiry from the financing record ({len(tranches) - assumed} of "
+                f"{len(tranches)} tranches); "
+                + (f"the other {assumed} assume {coverage:g} warrant per unit, which the "
+                   "coverage setting changes. " if assumed else "the coverage setting applies "
+                   "only to a round whose ratio is not on file. ")
+                + "Proceeds and dilution are what full exercise would bring: holders "
+                "exercise only when it pays."
             ),
             'currency': (
                 "Strikes and proceeds are in the currency of the original "

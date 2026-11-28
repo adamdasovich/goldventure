@@ -2555,9 +2555,13 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
   round as a parse error and left 28 of the 274 live warrant rounds off the
   page; where shares came first the count was a class with no warrants
   (Japan Gold: 8,908,915 for 78,775,000 units). Prefetch `structures` when
-  reading either for many rounds. Not changed: the radar still assumes half
-  a warrant per unit though `warrants_per_unit` is stored, and a round with
-  two unit classes at different strikes is priced at the first's
+  reading either for many rounds. Since 2026-11-28 the radar makes each unit
+  class a tranche with its own `warrants_per_unit`, strike and expiry
+  (`tranche_key`; the assumed coverage only where no ratio is stored): until
+  then every round was half a warrant per unit at its first class's strike,
+  and 222 of the 302 live classes carry a full warrant. The weekly report's
+  warrant section still assumes one per unit and calls its proceeds a
+  ceiling
 - Seven financing rows (ids 2 to 8: Aston Bay 3, 1911 Gold 4) were created
   on 2025-11-16 with no release behind them and were quoted by Socrates as
   those companies' history until 2026-11-27, when they were marked deleted

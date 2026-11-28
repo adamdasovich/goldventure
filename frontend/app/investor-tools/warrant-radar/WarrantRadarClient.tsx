@@ -12,6 +12,8 @@ import { toolsAPI } from "@/lib/api";
 /* ---------- types ---------- */
 
 interface Tranche {
+  // A round with two unit classes is two tranches (2026-11-28).
+  tranche_key?: string;
   financing_id: number;
   company_id: number;
   company_name: string;
@@ -27,6 +29,8 @@ interface Tranche {
   in_the_money: boolean;
   pct_to_strike: number | null;
   units_issued: number;
+  warrants_per_unit?: number;
+  ratio_on_file?: boolean;
   est_warrants: number;
   est_proceeds: number;
   est_dilution_pct: number | null;
@@ -73,6 +77,8 @@ interface RadarData {
     est_proceeds_in_the_money: number;
     next_expiry: string | null;
     excluded_implausible: number;
+    tranches_ratio_on_file?: number;
+    tranches_ratio_assumed?: number;
   };
   expiry_wall: WallBucket[];
   companies: CompanyRow[];
@@ -255,7 +261,11 @@ export default function WarrantRadarClient() {
                 <Tile
                   label="Est. warrants outstanding"
                   value={fmtCount(s!.est_warrants)}
-                  sub={`at ${data.assumptions.warrant_coverage} per unit`}
+                  sub={
+                    s!.tranches_ratio_on_file != null
+                      ? `${s!.tranches_ratio_on_file} of ${s!.live_tranches} at their own ratio`
+                      : `at ${data.assumptions.warrant_coverage} per unit`
+                  }
                 />
                 <Tile
                   label="Treasury if all exercised"
@@ -327,7 +337,7 @@ export default function WarrantRadarClient() {
                 </div>
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">
-                    Warrants per unit
+                    Warrants per unit, where not on file
                   </label>
                   <select
                     value={coverage}
@@ -533,7 +543,9 @@ export default function WarrantRadarClient() {
                                       <tbody>
                                         {tranches.map((t) => (
                                           <tr
-                                            key={t.financing_id}
+                                            key={
+                                              t.tranche_key ?? t.financing_id
+                                            }
                                             className="border-b border-slate-800/50"
                                           >
                                             <td className="py-2 pr-3 text-slate-400">
