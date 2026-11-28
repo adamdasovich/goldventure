@@ -181,9 +181,12 @@ write_unit celery-scrape.service \
   "Celery Worker (scrape queue) for GoldVenture" \
   "scrape" "scrape@%%h" 4 "4000M" "4800M" 25 "1024M"
 
+# 2026-11-28: 700M / 900M to 1000M / 1200M. Two 48-month crawls at once
+# peaked at 799 MB on 2026-11-23 (onboarding's crawl now runs the full sweep,
+# 2 to 6 minutes); ~7 GB of the 16 GB box was available that day.
 write_unit celery-interactive.service \
   "Celery Worker (interactive queue) for GoldVenture" \
-  "interactive" "interactive@%%h" 2 "700M" "900M" 25
+  "interactive" "interactive@%%h" 2 "1000M" "1200M" 25
 
 write_unit celery-worker.service \
   "Celery Worker (default queue) for GoldVenture" \

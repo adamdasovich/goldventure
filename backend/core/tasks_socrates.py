@@ -152,7 +152,8 @@ def ask_recurring(dialogue, week_start: datetime) -> str:
     model is called, with a conditional UPDATE, so two runs (the beat and a
     manual --apply, or a redelivery after a restart) cannot both ask it.
     A question that produced no answer gives the claim back, and
-    answer_question gives back the reserved question.
+    answer_question gives back the reserved question; one cut by the task's
+    soft time limit keeps the claim, its requests being billed already.
     """
     import anthropic
     from django.db.models import Q
@@ -216,7 +217,13 @@ def ask_recurring(dialogue, week_start: datetime) -> str:
                        dialogue.pk)
         raise
     except SoftTimeLimitExceeded:
-        unclaim()
+        # The claim stays (2026-11-28): the soft limit fired while the answer
+        # was underway, so its requests so far are billed, and giving the
+        # week back let a manual --apply or a redelivery the same week ask
+        # and bill the whole answer again. The dialogue misses this week's
+        # answer instead; the run's summary line says it stopped here.
+        logger.warning('[SOCRATES RECURRING] dialogue %s: soft time limit during the answer; '
+                       'kept for the week, not asked again', dialogue.pk)
         raise
     except anthropic.APIStatusError as e:
         unclaim()

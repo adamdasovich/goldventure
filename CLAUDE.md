@@ -2080,7 +2080,9 @@ presets` and `check_socrates_presets --new --ask` like any chip. Under
       celery-worker's memory cap). The re-ask turn is saved with
       `mode='recurring'`, counts against that day's cap, and is idempotent
       per Toronto week. It stops at 7:50 AM whenever it started (the scrape
-      queue can be busy at 6:00).
+      queue can be busy at 6:00). An answer the task's soft limit cuts keeps
+      the week's claim (2026-11-28): its requests are billed, and a manual
+      run the same week would have asked and billed it again.
     - `recurring_answers(user)` feeds the 8:00 AM Saturday email, reading
       answers since 00:00 on the most recent Saturday.
     - `manage.py run_recurring_socrates` is a dry run by default.
@@ -2365,7 +2367,7 @@ for hours. `CELERY_TASK_ROUTES` in `config/settings.py` splits the work:
 | Queue         | Unit                         | Concurrency | MemoryMax | Carries                                                                                                                         |
 | ------------- | ---------------------------- | ----------- | --------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `scrape`      | `celery-scrape.service`      | 4           | 4800M     | Bulk crawling. Browser-heavy; ~1 GB and ~1.4 cores per slot. Raised from 2/2400M on 2026-09-16 after the 8 vCPU / 16 GB resize. |
-| `interactive` | `celery-interactive.service` | 2           | 900M      | User-triggered onboarding/manual scrapes.                                                                                       |
+| `interactive` | `celery-interactive.service` | 2           | 1200M     | User-triggered onboarding/manual scrapes.                                                                                       |
 | `default`     | `celery-worker.service`      | 2           | 850M      | Health checks, cleanups, prices, emails, reports.                                                                               |
 
 ```bash

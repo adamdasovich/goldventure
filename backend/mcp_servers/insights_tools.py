@@ -858,7 +858,12 @@ class InsightsToolsServer(BaseMCPServer):
                 "project": study.project.name,
                 "study_type": study.get_study_type_display(),
                 "release_date": study.release_date.isoformat(),
-                "original_npv_5pct_usd_m": _f(study.npv_5_usd),
+                # In the study's own reporting currency: `npv_5_usd` holds the
+                # figure as the report states it, and four studies on file
+                # state it in C$ (Snowline's Rogue C$3,367M was handed over as
+                # "US$3.37 billion", 2026-11-27). No rate is stored to convert.
+                "original_npv_5pct_m": _f(study.npv_5_usd),
+                "npv_currency": "as stated in the study (usually US$; some Canadian studies report C$)",
                 "original_irr_pct": _f(study.irr_percent),
                 "gold_price_assumption": _f(study.gold_price_assumption),
                 "aisc_per_oz": _f(study.aisc_per_oz),
@@ -877,7 +882,19 @@ class InsightsToolsServer(BaseMCPServer):
                 continue
 
             entry["price_delta_per_oz"] = round(current_price - assumed, 2)
-            entry["price_change_pct"] = _pct(current_price, assumed)
+            # Today's price against the assumption, named by its direction: as
+            # a bare "price_change_pct" of 69.77 an answer called a US$2,150
+            # assumption "69.7% below" a US$3,650 spot (2026-11-27).
+            spot_vs = _pct(current_price, assumed)
+            entry["spot_vs_assumption_pct"] = spot_vs
+            if spot_vs is not None:
+                entry["spot_vs_assumption"] = (
+                    f"Today's gold price (US${current_price:,.0f}/oz) is "
+                    f"{abs(spot_vs):.1f}% {'above' if spot_vs >= 0 else 'below'} the study's "
+                    f"US${assumed:,.0f}/oz assumption; the assumption is "
+                    f"{abs(_pct(assumed, current_price)):.1f}% "
+                    f"{'below' if spot_vs >= 0 else 'above'} today's price."
+                )
 
             # Lifetime undiscounted pre-tax cash-flow swing from the price move.
             if study.annual_production_oz and study.mine_life_years:
@@ -894,7 +911,7 @@ class InsightsToolsServer(BaseMCPServer):
                 if margin_old > 0:
                     leverage = margin_new / margin_old
                     entry["margin_leverage_factor"] = round(leverage, 2)
-                    entry["rerated_npv_estimate_usd_m"] = round(
+                    entry["rerated_npv_estimate_m"] = round(
                         _f(study.npv_5_usd) * leverage, 1
                     )
                 else:
@@ -917,7 +934,10 @@ class InsightsToolsServer(BaseMCPServer):
             "price_source": price_source,
             "studies": rerated,
             "methodology": (
-                "Re-rate is an approximation. 'rerated_npv_estimate' scales the "
+                "NPV figures ('original_npv_5pct_m', 'rerated_npv_estimate_m') are "
+                "in millions of the study's own reporting currency, as the report "
+                "states it: name the currency from the report (US$ or C$), never "
+                "assume US$. Re-rate is an approximation. 'rerated_npv_estimate' scales the "
                 "original NPV by the change in operating margin per ounce "
                 "(margin = gold price - AISC) - a standard rule of thumb, NOT a "
                 "rebuilt cash-flow model. It ignores taxes, royalties, "
