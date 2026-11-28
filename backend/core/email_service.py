@@ -225,7 +225,7 @@ class EmailService:
 
         try:
             html_content = EmailService._render_order_confirmation_html(context)
-            text_content = strip_tags(html_content)
+            text_content = html_unescape(strip_tags(html_content))
         except Exception as e:
             logger.error(f"Failed to render order confirmation email for order {order.id}: {str(e)}")
             return False
@@ -549,7 +549,7 @@ class EmailService:
 </html>
             '''
 
-            text_content = strip_tags(html_content)
+            text_content = html_unescape(strip_tags(html_content))
 
         except Exception as e:
             logger.error(f"Failed to render shipping notification for order {order.id}: {str(e)}")
@@ -720,7 +720,7 @@ class EmailService:
 </html>
             '''
 
-            text_content = strip_tags(html_content)
+            text_content = html_unescape(strip_tags(html_content))
 
         except Exception as e:
             logger.error(f"Failed to render subscription confirmation email for company {company.id}: {str(e)}")
@@ -784,7 +784,7 @@ class EmailService:
                 ),
                 'welcome',
             )
-            text_content = strip_tags(html_content)
+            text_content = html_unescape(strip_tags(html_content))
         except Exception as e:
             logger.error(f"Failed to render welcome email to {recipient_email}: {str(e)}")
             return False
@@ -1027,7 +1027,7 @@ class EmailService:
                 ),
                 'saturday_briefing',
             )
-            text_content = strip_tags(html_content)
+            text_content = html_unescape(strip_tags(html_content))
             subject = (
                 "Your Saturday watchlist briefing"
                 if briefing.get('has_watchlist')
@@ -1142,7 +1142,7 @@ class EmailService:
             # unsubscribe and /api/ browser-view links are left alone.
             html_content = add_utm(html_content, 'weekly_report')
 
-            text_content = strip_tags(html_content) + (
+            text_content = html_unescape(strip_tags(html_content)) + (
                 f"\n\nUnsubscribe: {unsubscribe_url}\n"
                 f"Junior Mining Intelligence, {postal_address}\n"
             )
@@ -1302,7 +1302,7 @@ class EmailService:
             ),
             'alerts_digest',
         )
-        text_content = strip_tags(html_content) + (
+        text_content = html_unescape(strip_tags(html_content)) + (
             f"\n\nUnsubscribe: {unsubscribe_url}\n"
             f"Junior Mining Intelligence, {postal_address}\n"
         )

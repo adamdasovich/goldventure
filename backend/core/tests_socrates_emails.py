@@ -239,6 +239,14 @@ class SnapshotEmailTests(SimpleTestCase):
         with self.assertRaises(SoftTimeLimitExceeded):
             self.send(self.BODY, block_error=SoftTimeLimitExceeded())
 
+    def test_the_plain_text_part_prints_characters_not_entities(self):
+        # strip_tags does not unescape: "Gold &amp; Silver &mdash; up" until 2026-11-28.
+        sent, send = self.send('<html><body><p>Gold &amp; Silver &mdash; up</p></body></html>')
+        self.assertTrue(sent)
+        text = send.call_args[0][3]
+        self.assertIn('Gold & Silver — up', text)
+        self.assertIn('Unsubscribe: https://x.test/u/', text)
+
 
 class WelcomeEmailTests(TestCase):
     def setUp(self):
@@ -281,6 +289,16 @@ class WelcomeEmailTests(TestCase):
         html = self.render()
         self.check(html)
         self.assertIn('Three questions a day, free.', html)
+
+    def test_the_plain_text_part_prints_characters_not_entities(self):
+        self.user.first_name = "O'Neil"
+        self.user.save()
+        with mock.patch.object(EmailService, 'is_configured', return_value=True), \
+                mock.patch.object(EmailService, '_send_html', return_value=True) as send:
+            self.assertTrue(EmailService.send_welcome_email(self.user))
+        html, text = send.call_args[0][2], send.call_args[0][3]
+        self.assertRegex(html, r'&(?:[a-z]+|#\d+|#x[0-9a-f]+);')
+        self.assertNotRegex(text, r'&(?:[a-z]+|#\d+|#x[0-9a-f]+);')
 
     @override_settings(BETA_FREE_ACCESS=False)
     def test_the_copy_outside_the_beta(self):
