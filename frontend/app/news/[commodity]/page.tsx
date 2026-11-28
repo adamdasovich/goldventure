@@ -5,6 +5,7 @@ import SiteHeader from "@/components/SiteHeader";
 import { ALL_FACETS, getFacet } from "@/lib/commodityFacets";
 import {
   COMMODITY_FEED_DAYS,
+  FEED_DAYS,
   MAX_COMMODITY_ROWS,
   commodityPageIndexable,
   distinctCompanies,
@@ -191,7 +192,7 @@ export default async function CommodityNewsPage({ params }: Props) {
                 href="/news"
                 className="px-3 py-1.5 rounded-lg border border-gold-500/30 text-gold-300 hover:bg-gold-500/10 transition-colors text-sm"
               >
-                &larr; All news this week
+                &larr; All news, past {FEED_DAYS} days
               </Link>
               {others.map(({ facet: f, count }) => (
                 <Link

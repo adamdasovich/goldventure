@@ -5,7 +5,7 @@ import SiteHeader from "@/components/SiteHeader";
 import { companyHref, parseCompanyIdParam } from "@/lib/companyUrl";
 import { companyStaticParams } from "@/lib/companyStaticParams";
 import { tickerLine } from "@/lib/companySeo";
-import { fetchWithRetry } from "@/lib/newsFeed";
+import { FEED_DAYS, fetchWithRetry } from "@/lib/newsFeed";
 import { releaseHref } from "@/lib/newsReleases";
 import { jsonLd } from "@/lib/jsonLd";
 
@@ -534,7 +534,7 @@ export default async function CompanyNewsPage({ params }: Props) {
                 href="/news"
                 className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
               >
-                All junior mining news this week &rarr;
+                All junior mining news, past {FEED_DAYS} days &rarr;
               </Link>
               <Link
                 href="/companies"

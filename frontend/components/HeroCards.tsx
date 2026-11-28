@@ -305,7 +305,7 @@ export function HeroCards({ onLoginClick, initialData }: HeroCardsProps) {
               </>
             ) : (
               <p className="py-8 text-sm text-slate-400">
-                No company events scheduled this week.{" "}
+                No company events scheduled in the next 14 days.{" "}
                 <Link
                   href="/companies"
                   className="text-gold-400 hover:underline"
