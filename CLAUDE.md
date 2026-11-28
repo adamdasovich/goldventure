@@ -121,9 +121,9 @@ systemctl reload gunicorn
 > ```
 >
 > `chromadb.service` (`venv/bin/chroma run`) is not in `swap_venv.sh`'s restart
-> list and keeps running from the venv it started in: do not delete that
-> directory (after the 2026-11-28 swap, `venv-prev` -> venv-20261031-2049)
-> until chromadb has been restarted on the new one.
+> list and keeps running from the venv it started in: restart it after a swap
+> (`systemctl restart chromadb`; heartbeat in 3 s on 2026-11-28, collection
+> counts unchanged) before deleting the old directory.
 
 > **NOTE:** `backend/gunicorn.conf.py` (auto-discovered via the unit's
 > WorkingDirectory; holds the RAG-warmup `post_worker_init` hook) is only
