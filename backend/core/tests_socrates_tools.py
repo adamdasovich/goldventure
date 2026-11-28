@@ -326,6 +326,15 @@ class ContextTests(_Base):
         self.assertEqual(find_companies("what is the gold price doing"), [])
         self.assertEqual(find_companies("tell me about gold terra"), [self.gt.id])
 
+    def test_a_one_word_name_written_in_mixed_case(self):
+        # "GoldMining Inc" was looked for as "Goldmining" and not found.
+        gm = Company.objects.create(name="GoldMining Inc.", ticker_symbol="GOLD", exchange="tsx",
+                                    is_active=True, status="public")
+        cache.delete('socrates-ctx-names')
+        self.assertEqual(find_companies("What did GoldMining Inc report at YAR-45?"), [gm.id])
+        self.assertEqual(find_companies("is goldmining worth a look"), [])
+        self.assertEqual(find_companies("Goldmining's resource"), [gm.id])
+
     def test_people_only_when_on_file(self):
         self.assertEqual(find_people("how many financings has David Harquail been involved with"), ["David Harquail"])
         self.assertEqual(find_people("what did Pierre Lassonde say"), [])

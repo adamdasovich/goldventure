@@ -118,8 +118,14 @@ def find_companies(message: str) -> List[int]:
                 if ' ' not in core and len(core) < 5:
                     continue
                 if _present(core, lower):
-                    if ' ' not in core and not re.search(r'\b' + re.escape(core[0].upper() + core[1:]), text):
-                        continue   # a one-word name must be written as a name
+                    # A one-word name must be written as a name: an occurrence
+                    # that opens with a capital. Not the name with only its
+                    # first letter raised: "GoldMining Inc" was not
+                    # "Goldmining" and went unresolved until 2026-11-28.
+                    if ' ' not in core and not any(
+                            m.group(0)[0].isupper() for m in re.finditer(
+                                r'(?<![A-Za-z0-9])' + re.escape(core) + r'(?![A-Za-z0-9])', text, re.I)):
+                        continue
                     pos = lower.find(core)
                     break
         if pos is not None:
