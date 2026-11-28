@@ -1216,6 +1216,9 @@ class InsightsToolsServer(BaseMCPServer):
                 "message": "No financing records on file for this company.",
             }
 
+        from core.share_terms import consolidations, describe, financing_day, to_current_terms
+        known = consolidations([company.id]).get(company.id, [])
+
         today = timezone.localdate()
         rows = []
         total_shares = 0
@@ -1224,9 +1227,11 @@ class InsightsToolsServer(BaseMCPServer):
 
         for f in financings:
             # Every class of security the round sold, not its first alone
-            # (Financing.securities_issued).
+            # (Financing.securities_issued), counted in today's shares when a
+            # consolidation came after it (core/share_terms.py).
             issued = f.securities_issued
-            total_shares += issued or 0
+            current_terms = to_current_terms(issued, financing_day(f), known)
+            total_shares += current_terms or 0
             total_raised += float(f.amount_raised_usd or 0)
             warrant_active = bool(
                 f.has_warrants
@@ -1242,6 +1247,7 @@ class InsightsToolsServer(BaseMCPServer):
                 "amount_raised": _f(f.amount_raised_usd),
                 "currency": "native (usually CAD)",
                 "shares_issued": issued,
+                "shares_in_current_terms": current_terms,
                 "price_per_share": _f(f.price_per_share),
                 "has_warrants": f.has_warrants,
                 "warrant_strike_price": _f(f.warrant_strike_price),
@@ -1270,11 +1276,15 @@ class InsightsToolsServer(BaseMCPServer):
             "capital_currency": "native (usually CAD)",
             "issued_shares_pct_of_current": issued_pct,
             "active_warrant_tranches": active_warrant_tranches,
+            "consolidations": describe(known),
             "financings": rows,
             "note": (
                 "'issued_shares_pct_of_current' is shares issued through "
                 "recorded financings as a % of current shares outstanding - an "
                 "approximate dilution gauge, not an exact float reconstruction. "
+                "A round before a consolidation listed under 'consolidations' "
+                "is counted in today's shares ('shares_in_current_terms'); "
+                "'shares_issued' is the count of its day. "
                 "Warrant share counts are not stored, so overhang is reported "
                 "as a count of tranches still within their expiry date."
             ),

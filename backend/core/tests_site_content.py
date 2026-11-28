@@ -445,6 +445,37 @@ class IndexAndFinancingDetailTests(TestCase):
         self.assertEqual((page['summary']['total_shares_issued'], page['summary']['issued_shares_pct_of_current']),
                          (35_947_666, 35.9))
 
+    def test_rounds_before_a_consolidation_count_in_todays_shares(self):
+        # Strike Point Gold: two placements before its 10:1 of 2026-10-05
+        # read as 123% of today's shares outstanding.
+        from core.models import Company, Financing, StockPrice
+        from mcp_servers.insights_tools import InsightsToolsServer
+        cache.clear()
+        c = Company.objects.create(name='Consolidated Corp', ticker_symbol='CNS', exchange='tsxv', is_active=True,
+                                   status='public', shares_outstanding=10_000_000)
+        for d, close, src in ((date(2026, 10, 2), '0.50', 'Stockwatch (split-adj 10:1 to 2026-10-02)'),
+                              (date(2026, 10, 6), '0.48', 'Stockwatch')):
+            StockPrice.objects.create(company=c, date=d, open_price=Decimal(close), high_price=Decimal(close),
+                                      low_price=Decimal(close), close_price=Decimal(close), volume=1000, source=src)
+        for day, count in ((date(2026, 3, 2), 60_000_000), (date(2026, 11, 2), 1_000_000)):
+            Financing.objects.create(company=c, financing_type='private_placement', status='closed', is_closed=True,
+                                     announced_date=day, closing_date=day, amount_raised_usd=Decimal('100000'),
+                                     shares_issued=count)
+        tool = InsightsToolsServer()._dilution_history({'company_name': 'Consolidated Corp'})
+        self.assertEqual([(r['shares_issued'], r['shares_in_current_terms']) for r in tool['financings']],
+                         [(60_000_000, 6_000_000), (1_000_000, 1_000_000)])
+        self.assertEqual((tool['total_shares_issued_via_financings'], tool['issued_shares_pct_of_current']),
+                         (7_000_000, 70.0))
+        self.assertEqual(tool['consolidations'], [{'ratio': '10:1', 'last_old_share_day': '2026-10-02'}])
+        user = get_user_model().objects.create_superuser(username='owner-dil2', email='o2@example.com',
+                                                         password='a-long-password-1')
+        client = APIClient()
+        client.force_authenticate(user)
+        page = client.get('/api/tools/dilution-tracker/', {'company_id': c.id}).json()
+        self.assertEqual([r['shares_issued'] for r in page['financings']], [60_000_000, 1_000_000])
+        self.assertEqual([r['cumulative_shares'] for r in page['financings']], [6_000_000, 7_000_000])
+        self.assertEqual(page['summary']['issued_shares_pct_of_current'], 70.0)
+
     def _round(self, company, classes, announced, amount, expiry=None, strike='0.15'):
         """A closed placement sold in `classes`: (kind, count, price) each."""
         from core.models import Financing, FinancingStructure

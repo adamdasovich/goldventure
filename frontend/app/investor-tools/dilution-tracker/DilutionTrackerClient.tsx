@@ -45,6 +45,8 @@ interface DilutionSummary {
   issued_shares_pct_of_current: number | null;
   active_warrant_tranches: number;
   rounds_with_insider_participation?: number;
+  // Consolidations the counts were converted across (2026-11-28).
+  consolidations?: { ratio: string; last_old_share_day: string }[];
 }
 
 interface DilutionData {
@@ -102,7 +104,10 @@ export default function DilutionTrackerClient() {
   useEffect(() => {
     (async () => {
       try {
-        const res = (await toolsAPI.dilutionTracker({}, { count: false })) as DilutionData;
+        const res = (await toolsAPI.dilutionTracker(
+          {},
+          { count: false },
+        )) as DilutionData;
         setAvailable(res.available_companies || []);
       } catch {
         setError("Failed to load the company list. Please refresh.");
@@ -124,7 +129,6 @@ export default function DilutionTrackerClient() {
       .slice(0, 8);
   }, [search, available]);
 
-
   // Monotonic request counter: a slow earlier response must not overwrite
   // the result of a later change; only the newest request writes state.
   const fetchSeq = useRef(0);
@@ -144,7 +148,10 @@ export default function DilutionTrackerClient() {
       setData(res);
     } catch (e) {
       if (seq !== fetchSeq.current) return;
-      setError((e as { message?: string } | undefined)?.message || "Failed to load dilution history.");
+      setError(
+        (e as { message?: string } | undefined)?.message ||
+          "Failed to load dilution history.",
+      );
     } finally {
       if (seq === fetchSeq.current) setLoading(false);
     }
@@ -297,6 +304,19 @@ export default function DilutionTrackerClient() {
                   <p className="text-[11px] text-slate-500 mt-1">
                     of current shares outstanding
                   </p>
+                  {(data.summary.consolidations ?? []).length > 0 && (
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Rounds before the{" "}
+                      {(data.summary.consolidations ?? [])
+                        .map(
+                          (c) =>
+                            `${c.ratio} consolidation (old shares to ${fmtDate(c.last_old_share_day)})`,
+                        )
+                        .join(" and ")}{" "}
+                      count in today&apos;s shares here and in the cumulative
+                      column.
+                    </p>
+                  )}
                 </div>
                 <div className="glass-card rounded-xl p-5">
                   <p className="text-xs text-slate-400 uppercase tracking-wider mb-1">
@@ -452,10 +472,13 @@ export default function DilutionTrackerClient() {
                             {f.insider_participation ? (
                               <span
                                 className="text-gold-300"
-                                title={participationLabel(f.insider_participation)}
+                                title={participationLabel(
+                                  f.insider_participation,
+                                )}
                               >
                                 {formatMoney(f.insider_participation.value)}
-                                {f.insider_participation.share_of_round != null &&
+                                {f.insider_participation.share_of_round !=
+                                  null &&
                                   ` · ${Math.round(f.insider_participation.share_of_round * 100)}%`}
                                 {` · ${f.insider_participation.insiders}`}
                               </span>
