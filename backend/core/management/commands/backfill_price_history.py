@@ -156,9 +156,17 @@ class Command(BaseCommand):
 
             have = {d: c for d, c in stored}      # stored date -> stored close
             missing = [b for b in bars if date.fromisoformat(b['date']) not in have]
+            # Yahoo's series is split-adjusted: a consolidation inside it
+            # leaves no marker, and the Dilution Tracker would count the
+            # rounds before it in old shares (Sunday Lake Gold, 2026-11-28).
+            from core.share_terms import unrecorded_consolidation_releases
+            unrecorded = unrecorded_consolidation_releases(
+                company.id, date.fromisoformat(bars[0]['date']), date.fromisoformat(bars[-1]['date']))
+            warn = ''.join(f"; WARNING consolidation release {rid} of {day} inside this history, none "
+                           f"recorded: add a ShareConsolidation row" for rid, day, _t in unrecorded)
             rows.append((company, len(stored),
                          f"{len(bars)} bars {bars[0]['date']}..{bars[-1]['date']}, "
-                         f"{len(missing)} missing", len(missing)))
+                         f"{len(missing)} missing{warn}", len(missing)))
             if opts['apply'] and missing:
                 total_written += self._write(company, bars, have)
 

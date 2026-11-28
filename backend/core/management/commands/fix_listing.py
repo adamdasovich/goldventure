@@ -107,6 +107,15 @@ class Command(BaseCommand):
             raise CommandError(f"{a['close']} on {a['date']} -> {b['close']} on {b['date']}: a consolidation "
                                f"or split Yahoo does not adjust; re-run with --since {b['date']}")
         w(f"  Yahoo: {len(bars)} bars {bars[0]['date']}..{bars[-1]['date']}, last close {bars[-1]['close']}")
+        # Yahoo's series is split-adjusted, so a consolidation inside it
+        # leaves no marker and the Dilution Tracker would count the rounds
+        # before it in old shares (Sunday Lake Gold, 2026-11-28).
+        from core.share_terms import unrecorded_consolidation_releases
+        for rid, day, title in unrecorded_consolidation_releases(
+                company.id, date.fromisoformat(bars[0]['date']), date.fromisoformat(bars[-1]['date'])):
+            w(self.style.WARNING(
+                f"  consolidation release {rid} of {day} ({title[:80]}) inside this history, none recorded: "
+                f"add a ShareConsolidation row (Django admin) with its ratio and last old-share day"))
 
         # 3. What goes, and what the index holds.
         old_prices = list(StockPrice.objects.filter(company=company).order_by('date'))

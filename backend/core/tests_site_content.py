@@ -518,6 +518,23 @@ class IndexAndFinancingDetailTests(TestCase):
             source='Yahoo (split-adj 20:1 to 2026-10-14)')
         self.assertEqual(consolidations([c.id])[c.id], [(Decimal('20'), Decimal('1'), date(2026, 10, 14))])
 
+    def test_a_consolidation_release_in_a_yahoo_history_is_named_until_recorded(self):
+        from core.models import Company, NewsRelease, ShareConsolidation
+        from core.share_terms import unrecorded_consolidation_releases
+        c = Company.objects.create(name='Unrecorded Corp', ticker_symbol='UNR', exchange='tsxv', is_active=True,
+                                   status='public')
+        for i, (day, title) in enumerate(((date(2026, 2, 12), 'Unrecorded Announces Share Consolidation'),
+                                          (date(2026, 5, 12), 'Unrecorded Consolidates District-Scale Position'),
+                                          (date(2026, 6, 1), 'Unrecorded Completes 10 to 1 Consolidation'))):
+            NewsRelease.objects.create(company=c, title=title, url=f'https://unrecorded.example/{i}',
+                                       release_date=day)
+        found = unrecorded_consolidation_releases(c.id, date(2026, 1, 1), date(2026, 11, 27))
+        self.assertEqual([t for _id, _d, t in found], ['Unrecorded Announces Share Consolidation',
+                                                       'Unrecorded Completes 10 to 1 Consolidation'])
+        self.assertEqual(unrecorded_consolidation_releases(c.id, date(2026, 7, 1), date(2026, 11, 27)), [])
+        ShareConsolidation.objects.create(company=c, old_shares=Decimal('10'), last_old_day=date(2026, 5, 29))
+        self.assertEqual(unrecorded_consolidation_releases(c.id, date(2026, 1, 1), date(2026, 11, 27)), [])
+
     def _round(self, company, classes, announced, amount, expiry=None, strike='0.15'):
         """A closed placement sold in `classes`: (kind, count, price) each."""
         from core.models import Financing, FinancingStructure

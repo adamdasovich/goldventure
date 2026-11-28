@@ -25,6 +25,7 @@ same rows replaced, unless it has a row.
 from __future__ import annotations
 
 import math
+import re
 from datetime import date
 from decimal import Decimal
 from typing import Dict, Iterable, List, Optional, Tuple
@@ -68,6 +69,32 @@ def priced_in_new_shares(price, close, a: Decimal, b: Decimal) -> bool:
         return False
     old = close * float(b) / float(a)
     return abs(math.log(price / close)) < abs(math.log(price / old))
+
+
+# A release headline that names a share consolidation, not a land package
+# ("Waratah Consolidates Spur Gold District", "Consolidates District-Scale
+# Position at Sixtymile").
+CONSOLIDATION_TITLE = re.compile(
+    r'share consolidation|consolidation of (its |the )?(common )?shares|post-consolidation|'
+    r'\d+[- ](to|for)[- ](1|one)\b|reverse (stock )?split', re.I)
+
+
+def unrecorded_consolidation_releases(company_id: int, start: date, end: date) -> list:
+    """Releases from `start` to `end` whose headline names a share
+    consolidation, when the company has neither a 'split-adj' marker nor a
+    ShareConsolidation row with its last old-share day in that span. For
+    `fix_listing` and `backfill_price_history`, which write Yahoo's
+    split-adjusted series: the history they write carries no marker, so
+    nothing else would record the consolidation (Sunday Lake Gold, 2026-11-28).
+    [(release id, date, title)]."""
+    from core.models import NewsRelease
+    known = consolidations([company_id]).get(company_id, [])
+    if any(start <= through <= end for _a, _b, through in known):
+        return []
+    return [(r.id, r.release_date, r.title) for r in
+            NewsRelease.objects.filter(company_id=company_id, release_date__gte=start, release_date__lte=end)
+            .order_by('release_date').only('id', 'release_date', 'title')
+            if CONSOLIDATION_TITLE.search(r.title or '')]
 
 
 def to_current_terms(count: Optional[int], on: Optional[date], known: List[Consolidation],
