@@ -333,6 +333,9 @@ export interface WeeklyData {
   warrant_radar?: {
     items: {
       financing_id: number;
+      // One row per unit class since 2026-11-28 (a round with two classes
+      // is two rows); reports stored before then have one per round.
+      tranche_key?: string;
       company_id: number;
       company_name: string;
       ticker: string;
@@ -341,7 +344,12 @@ export interface WeeklyData {
       strike: number | null;
       current_price: number | null;
       moneyness_pct: number | null;
-      max_proceeds_usd: number | null;
+      // Reports stored before 2026-11-28: one warrant per unit assumed.
+      max_proceeds_usd?: number | null;
+      // Since then: the class's own warrants per unit.
+      est_proceeds?: number | null;
+      warrants_per_unit?: number;
+      ratio_on_file?: boolean;
       financing_type: string;
       announced_date: string;
     }[];
@@ -828,6 +836,9 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
   const ff = data.financial_filings;
   const ia = data.insider_activity;
   const radar = data.warrant_radar;
+  // Per-class rows since 2026-11-28; a report stored before reads as it was.
+  const radarPerClass = !!radar?.items.some((w) => w.tranche_key != null);
+  const radarAssumed = !!radar?.items.some((w) => w.ratio_on_file === false);
   const corp = mats.filter(
     (r) => r.release_type === "acquisition" || r.release_type === "management",
   );
@@ -2275,7 +2286,12 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                 {radar.items.length === 1 ? "" : "s"} expiring within 90 days of{" "}
                 {fmtDate(data.week_ending)}, out of {radar.outstanding_count}{" "}
                 outstanding on record. Strike against the current price;
-                proceeds assume full exercise.
+                {radarPerClass
+                  ? " proceeds are each unit class's warrants at its strike, if all are exercised"
+                  : " proceeds assume full exercise"}
+                {radarAssumed
+                  ? ", with half a warrant per unit where the round's ratio is not on file."
+                  : "."}
               </p>
               {radar.items.length > 0 ? (
                 <div className="overflow-x-auto">
@@ -2288,7 +2304,9 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                           "Strike",
                           "Price",
                           "In / out of money",
-                          "Max proceeds",
+                          radarPerClass
+                            ? "Proceeds if exercised"
+                            : "Max proceeds",
                           "From",
                         ].map((h, i) => (
                           <th
@@ -2303,7 +2321,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                     <tbody>
                       {radar.items.map((w) => (
                         <tr
-                          key={w.financing_id}
+                          key={w.tranche_key ?? w.financing_id}
                           className="border-b border-slate-200"
                         >
                           <td className="px-2 py-2">
@@ -2329,7 +2347,11 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                             {pct(w.moneyness_pct)}
                           </td>
                           <td className="px-2 py-2 text-right">
-                            {money(w.max_proceeds_usd)}
+                            {money(
+                              radarPerClass
+                                ? (w.est_proceeds ?? null)
+                                : (w.max_proceeds_usd ?? null),
+                            )}
                           </td>
                           <td className="px-2 py-2 text-xs text-slate-500">
                             {label(w.financing_type)} of{" "}

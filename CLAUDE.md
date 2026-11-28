@@ -2560,8 +2560,12 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
   (`tranche_key`; the assumed coverage only where no ratio is stored): until
   then every round was half a warrant per unit at its first class's strike,
   and 222 of the 302 live classes carry a full warrant. The weekly report's
-  warrant section still assumes one per unit and calls its proceeds a
-  ceiling
+  warrant section (`get_warrant_radar`) reads the same classes through the
+  radar's `_warrant_classes` and `_units_look_sane` since 2026-11-28, one
+  row per class (`tranche_key`, `est_proceeds`); until then it assumed one
+  warrant per unit at the first strike and called its proceeds a ceiling,
+  and reports stored before keep `max_proceeds_usd`, which the page still
+  reads
 - Seven financing rows (ids 2 to 8: Aston Bay 3, 1911 Gold 4) were created
   on 2025-11-16 with no release behind them and were quoted by Socrates as
   those companies' history until 2026-11-27, when they were marked deleted

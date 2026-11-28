@@ -925,44 +925,74 @@ def get_open_financings(week_ending: date) -> dict[str, Any]:
 
 def get_warrant_radar(week_ending: date, horizon_days: int = 90) -> dict[str, Any]:
     """Warrant tranches expiring within the horizon, strike against the
-    current price. Proceeds assume one warrant per unit issued, fully
-    exercised, so they are a ceiling. The units are every unit class of the
-    round and no share class (Financing.warrant_units): the flat column is
-    the round's first class, whatever it is."""
-    items = []
+    current price, read as the Warrant Radar reads them: one tranche per unit
+    class of a round (`core.views.warrant_radar._warrant_classes`), each with
+    its own warrants per unit, strike and expiry, the radar's assumed half a
+    warrant only where no ratio is on file, and a round whose units contradict
+    its amount and price left out as a parse error (`_units_look_sane`).
+    Proceeds are what full exercise would bring, in the strike's currency.
+
+    Until 2026-11-28 the section assumed one warrant per unit at the round's
+    first strike and called the proceeds a ceiling, while the radar read 79
+    of the 302 live unit classes at half a warrant. Reports stored before
+    then carry `shares_issued` / `max_proceeds_usd` in their items; the page
+    reads both shapes."""
+    from core.views.warrant_radar import (
+        DEFAULT_WARRANT_COVERAGE, _units_look_sane, _warrant_classes,
+    )
+    horizon_end = week_ending + timedelta(days=horizon_days)
     qs = (
         Financing.objects
         .filter(is_deleted=False, has_warrants=True,
-                warrant_expiry_date__gte=week_ending,
-                warrant_expiry_date__lte=week_ending + timedelta(days=horizon_days))
+                warrant_strike_price__isnull=False,
+                warrant_expiry_date__gte=week_ending)
         .select_related('company')
         .prefetch_related('structures')
-        .order_by('warrant_expiry_date')
     )
+    items, outstanding, excluded = [], 0, 0
     for f in qs:
+        if not _units_look_sane(f):
+            excluded += 1
+            continue
+        classes = [
+            row for row in _warrant_classes(f, DEFAULT_WARRANT_COVERAGE, week_ending)
+            if row[4] is not None and row[5] is not None and row[5] >= week_ending
+        ]
+        outstanding += len(classes)
+        due = [row for row in classes if row[5] <= horizon_end]
+        if not due:
+            continue
         c = f.company
-        strike = _d(f.warrant_strike_price)
         current = _market_price_at(c, week_ending)
-        units = f.warrant_units
-        items.append({
-            'financing_id': f.id,
-            'company_id': f.company_id,
-            'company_name': c.name,
-            'ticker': c.ticker_symbol,
-            'slug': c.slug,
-            'expiry': f.warrant_expiry_date.isoformat(),
-            'strike': strike,
-            'current_price': current,
-            'moneyness_pct': round((current / strike - 1) * 100, 1) if current and strike else None,
-            'shares_issued': units,
-            'max_proceeds_usd': round(units * strike) if units and strike else None,
-            'financing_type': f.financing_type,
-            'announced_date': f.announced_date.isoformat(),
-        })
-    outstanding = Financing.objects.filter(
-        is_deleted=False, has_warrants=True, warrant_expiry_date__gte=week_ending,
-    ).count()
-    return {'items': items, 'outstanding_count': outstanding}
+        for key, units, ratio, ratio_on_file, strike_value, expiry in due:
+            strike = _d(strike_value)
+            warrants = int(units * ratio)
+            items.append({
+                'financing_id': f.id,
+                'tranche_key': key,
+                'company_id': f.company_id,
+                'company_name': c.name,
+                'ticker': c.ticker_symbol,
+                'slug': c.slug,
+                'expiry': expiry.isoformat(),
+                'strike': strike,
+                'current_price': current,
+                'moneyness_pct': round((current / strike - 1) * 100, 1) if current and strike else None,
+                'units_issued': units,
+                'warrants_per_unit': ratio,
+                'ratio_on_file': ratio_on_file,
+                'est_warrants': warrants,
+                'est_proceeds': round(warrants * strike) if warrants and strike else None,
+                'financing_type': f.financing_type,
+                'announced_date': f.announced_date.isoformat(),
+            })
+    items.sort(key=lambda i: (i['expiry'], i['company_name'], i['tranche_key']))
+    return {
+        'items': items,
+        'outstanding_count': outstanding,
+        'excluded_implausible': excluded,
+        'assumed_coverage': DEFAULT_WARRANT_COVERAGE,
+    }
 
 
 def get_reports_due(week_ending: date) -> list[dict[str, Any]]:

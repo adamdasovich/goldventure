@@ -586,7 +586,35 @@ class IndexAndFinancingDetailTests(TestCase):
         self.assertEqual((row['shares_issued'], row['dilution_pct']), (15_000_000, 15.0))
         radar = next(i for i in get_warrant_radar(week_ending)['items'] if i['financing_id'] == f.id)
         # Warrants ride on the units only: 10,000,000 at the $0.15 strike.
-        self.assertEqual((radar['shares_issued'], radar['max_proceeds_usd']), (10_000_000, 1_500_000))
+        self.assertEqual((radar['units_issued'], radar['est_proceeds']), (10_000_000, 1_500_000))
+
+    def test_the_weekly_warrant_section_reads_each_class_as_the_radar_does(self):
+        # Until 2026-11-28 the section took one warrant per unit at the
+        # round's first strike; the radar reads each class's own terms.
+        from core.models import Company, FinancingStructure
+        from core.reports.weekly_industry import get_warrant_radar
+        week_ending = date(2026, 11, 20)
+        c = Company.objects.create(name='Weekly Ratio Corp', ticker_symbol='WRC', exchange='tsxv', is_active=True,
+                                   status='public', shares_outstanding=100_000_000)
+        f = self._round(c, [('wc_units', 10_000_000, '0.10'), ('ft_units', 4_000_000, '0.125')],
+                        date(2026, 11, 18), '1500000', expiry=date(2027, 1, 30), strike='0.15')
+        # The flow-through class: half a warrant at $0.20, expiring outside the 90 days.
+        FinancingStructure.objects.filter(financing=f, kind='ft_units').update(
+            warrants_per_unit=Decimal('0.5'), warrant_strike_price=Decimal('0.20'),
+            warrant_expiry_date=date(2027, 6, 30))
+        # A unit class with no ratio stored takes the radar's assumed half warrant.
+        g = self._round(c, [('wc_units', 2_000_000, '0.10')], date(2026, 11, 18), '200000',
+                        expiry=date(2026, 12, 30), strike='0.12')
+        FinancingStructure.objects.filter(financing=g).update(warrants_per_unit=None)
+        radar = get_warrant_radar(week_ending)
+        rows = sorted((i['financing_id'], i['units_issued'], i['warrants_per_unit'], i['strike'], i['est_warrants'],
+                       i['est_proceeds'], i['ratio_on_file']) for i in radar['items'])
+        self.assertEqual(rows, [(f.id, 10_000_000, 1.0, 0.15, 10_000_000, 1_500_000, True),
+                                (g.id, 2_000_000, 0.5, 0.12, 1_000_000, 120_000, False)])
+        # The class past the horizon is outstanding, not due.
+        self.assertEqual(radar['outstanding_count'], 3)
+        keys = {i['tranche_key'] for i in radar['items']}
+        self.assertEqual(len(keys), 2)
 
     def test_peer_valuation_ranks_active_companies_only_and_gives_each_its_page(self):
         from core.models import Company, Project, ResourceEstimate
