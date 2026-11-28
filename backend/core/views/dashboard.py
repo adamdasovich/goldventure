@@ -484,6 +484,12 @@ def _generate_ai_briefing(blocks, stats, company_count, indexes=(), session=None
         max_tokens=240,
         messages=[{'role': 'user', 'content': prompt}],
     )
+    if getattr(response, 'stop_reason', None) == 'max_tokens':
+        # A headline cut mid-sentence is worse than the template. The prompt
+        # asks for 2-3 short sentences; since 2026-11-24 it carries more
+        # facts and trial answers ran to about 100 words.
+        logger.info('[BRIEFING] headline stopped at max_tokens; using the template')
+        return None
     text = ''.join(
         b.text for b in response.content if hasattr(b, 'text')
     ).strip()

@@ -253,6 +253,31 @@ class HeadlinePeriodTests(SimpleTestCase):
             'The JMI Junior Mining Index is down 10.6% on the week. AUMB.TSXV finished'))
 
 
+class AiHeadlineEndTests(SimpleTestCase):
+    """The written headline (_generate_ai_briefing): one cut at max_tokens is
+    dropped for the template, never shown mid-sentence."""
+
+    STATS = {'top_gainer': None, 'top_loser': None, 'movers_up': 2, 'movers_down': 1,
+             'news_count': 1, 'financing_count': 0, 'document_count': 0}
+
+    def _write(self, stop_reason, text):
+        import anthropic
+        from core.views import dashboard
+        client = mock.MagicMock()
+        client.messages.create.return_value = SimpleNamespace(
+            stop_reason=stop_reason, content=[SimpleNamespace(type='text', text=text)])
+        with mock.patch.object(anthropic, 'Anthropic', return_value=client):
+            return dashboard._generate_ai_briefing([], self.STATS, 3, weekly=True)
+
+    def test_a_finished_headline_is_used(self):
+        self.assertEqual(self._write('end_turn', ' Your watchlist had a steady week. '),
+                         'Your watchlist had a steady week.')
+
+    def test_a_headline_cut_at_the_ceiling_falls_back(self):
+        with self.assertLogs('core.views.dashboard', level='INFO'):
+            self.assertIsNone(self._write('max_tokens', 'Your watchlist had a steady week, with AUMB'))
+
+
 class IndexSessionAndBuilderTests(TestCase):
     """The day the index vouches for, and what the builder does with it."""
 
