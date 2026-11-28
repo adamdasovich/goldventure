@@ -69,6 +69,32 @@ def _trim(value: Any, limit: int) -> Any:
 # readers, and two methodology notes about it.
 WEEKLY_HIDDEN_KEYS = frozenset({'ga4_top_companies', 'attention_excluded_countries', 'attention_ranked_by'})
 
+# Snapshot keys handed over under another name. The report stores a round's
+# price against the stock's as `discount_pct` (the page and the email label
+# it "vs market"), positive when the round is priced ABOVE the market: asked
+# "at what discount", Socrates read three premiums as discounts on
+# 2026-11-27. Stored reports keep the key; the model gets one that says
+# what the figure is.
+WEEKLY_RENAMED_KEYS = {'discount_pct': 'price_vs_market_pct'}
+WEEKLY_PRICE_NOTE = ('price_vs_market_pct is the round\'s price against the stock\'s price when the report '
+                     'was built: negative is a discount to the market, positive a premium over it.')
+
+
+def _rename_keys(value):
+    if isinstance(value, list):
+        return [_rename_keys(v) for v in value]
+    if isinstance(value, dict):
+        return {WEEKLY_RENAMED_KEYS.get(k, k): _rename_keys(v) for k, v in value.items()}
+    return value
+
+
+def _mentions(value, key):
+    if isinstance(value, list):
+        return any(_mentions(v, key) for v in value)
+    if isinstance(value, dict):
+        return key in value or any(_mentions(v, key) for v in value.values())
+    return False
+
 # company_web_read: how much of a page and how many of its links reach the
 # model, how long a read is kept, and the links that are files, not pages.
 COMPANY_WEB_MAX_CHARS = 6000
@@ -319,13 +345,17 @@ class SiteToolsServer(BaseMCPServer):
             if key not in available:
                 return {**out, 'found': False, 'error': f'No section "{section}" in this report.'}
             out['section'] = key
-            out[key] = _trim(snapshot.get(key), max(1, min(int(limit or 15), 50)))
+            out[key] = _rename_keys(_trim(snapshot.get(key), max(1, min(int(limit or 15), 50))))
+            if _mentions(out[key], 'price_vs_market_pct'):
+                out['note'] = WEEKLY_PRICE_NOTE
             return out
 
         n = max(1, min(int(limit or 5), 50))
         out['executive_summary'] = report.executive_summary or None
-        out['digest'] = {k: _trim(snapshot.get(k), n) for k in WEEKLY_DIGEST_KEYS if k in snapshot}
+        out['digest'] = _rename_keys({k: _trim(snapshot.get(k), n) for k in WEEKLY_DIGEST_KEYS if k in snapshot})
         out['note'] = 'A digest: name a section for it in full. Amounts are as the report states them.'
+        if _mentions(out['digest'], 'price_vs_market_pct'):
+            out['note'] += ' ' + WEEKLY_PRICE_NOTE
         return out
 
     # ------------------------------------------------------ company websites

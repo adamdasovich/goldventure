@@ -285,7 +285,9 @@ class SiteToolTests(TestCase):
         snapshot = {'week_ending': '2026-11-06', 'window_start': '2026-10-31', 'window_end': '2026-11-06',
                     'coverage': {'companies': 400}, 'stock_movers': [{'company': f'Co {i}'} for i in range(20)],
                     'metals': [{'metal': 'gold'}], 'ga4_top_companies': [{'company': 'X'}],
-                    'attention': [{'company': 'Y'}]}
+                    'attention': [{'company': 'Y'}],
+                    'financings': {'count': 2, 'items': [{'company': 'Above', 'discount_pct': 18.8},
+                                                         {'company': 'Below', 'discount_pct': -12.5}]}}
         WeeklyIndustryReport.objects.create(week_ending=date(2026, 11, 6), status='completed',
                                             data_snapshot=snapshot, executive_summary='Gold rose.')
         WeeklyIndustryReport.objects.create(week_ending=date(2026, 10, 30), status='completed',
@@ -324,6 +326,20 @@ class SiteToolTests(TestCase):
         self.assertEqual(movers['stock_movers'][-1], {'_more': 17})
         self.assertEqual(s._reports_weekly(week_ending='2026-11-01')['week_ending'], '2026-10-30')
         self.assertFalse(s._reports_weekly(section='ga4_top_companies')['found'])
+
+    def test_round_price_against_the_market_is_named_for_what_it_is(self):
+        # Stored as discount_pct, positive for a premium: three premiums were
+        # read as discounts on 2026-11-27.
+        s = self.server()
+        for out, rows in ((s._reports_weekly(), lambda o: o['digest']['financings']['items']),
+                          (s._reports_weekly(section='financings'), lambda o: o['financings']['items'])):
+            self.assertEqual([r['price_vs_market_pct'] for r in rows(out)], [18.8, -12.5])
+            self.assertNotIn('discount_pct', str(out))
+            self.assertIn('positive a premium', out['note'])
+        self.assertNotIn('premium', s._reports_weekly(section='stock movers').get('note', ''))
+        from core.models import WeeklyIndustryReport
+        stored = WeeklyIndustryReport.objects.get(week_ending=date(2026, 11, 6)).data_snapshot
+        self.assertEqual(stored['financings']['items'][0]['discount_pct'], 18.8)
 
     def test_events_merge_both_kinds_in_date_order_and_skip_the_past_and_far(self):
         out = self.server()._events_upcoming()
