@@ -106,3 +106,21 @@ class PlacementTakeupToolTests(TestCase):
         for name in ('insiders_placement_takeup', 'insights_liquidity'):
             self.assertTrue(reg.is_chat_tool(name), name)
             self.assertIn(name, RULES)
+
+    def test_a_filing_is_one_rounds_take_up(self):
+        # A second round of Alpha Ridge, announced a week after the first, at the
+        # same price: the one filing used to count for both.
+        today = timezone.localdate()
+        second = Financing.objects.create(company=self.a, financing_type='private_placement',
+                                          announced_date=today - timedelta(days=33),
+                                          closing_date=today - timedelta(days=31),
+                                          price_per_share=Decimal('0.50'), amount_raised_usd=Decimal('500000'))
+        rounds = self.run_tool()['rounds']
+        arc = [r for r in rounds if r['ticker'] == 'ARC']
+        self.assertEqual(len(arc), 1)
+        # the filing of 30 days ago is the first round's: it closed that day
+        # (the second closed 31 days ago)
+        self.assertEqual(arc[0]['financing_id'], self.fa.id)
+        from core.insider_signals import participation_by_financing
+        # the same answer when only the second round is asked about
+        self.assertEqual(participation_by_financing([second]), {})

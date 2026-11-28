@@ -309,15 +309,39 @@ def participation_by_financing(financings: Iterable[Financing]) -> Dict[int, Dic
     filings = list(InsiderFiling.objects.placements(private_trades=True)
                    .filter(company_id__in=company_ids, transaction_date__gte=lo, transaction_date__lte=hi)
                    .order_by('transaction_date'))
-    by_company: Dict[int, List[InsiderFiling]] = defaultdict(list)
-    for f in filings:
-        by_company[f.company_id].append(f)
+    # Each filing is one round's take-up (2026-11-28). Rounds of one company
+    # whose windows overlap each claimed the same filings: Generation
+    # Mining's C$89.2M was the take-up of four rounds (June 17 and 22,
+    # September 14 and 21) and the first four places of the ranking. A filing
+    # goes to the round whose price it is nearest, then the round whose close
+    # (or announcement) is nearest its date, chosen among every live round of
+    # the company, so the answer does not depend on the rounds passed in.
+    span = timedelta(days=PLACEMENT_MAX_SPAN_DAYS + PLACEMENT_AFTER_DAYS)
+    rivals = [f for f in Financing.objects.filter(company_id__in=company_ids, is_deleted=False,
+                                                    announced_date__gte=lo - span, announced_date__lte=hi)
+              if f.announced_date]
+    candidates = {f.id: f for f in rivals}
+    candidates.update({f.id: f for f in fins})
+    by_round: Dict[int, List[InsiderFiling]] = defaultdict(list)
+    for filing in filings:
+        claims = []
+        for fin in candidates.values():
+            if fin.company_id != filing.company_id:
+                continue
+            start, end = _round_window(fin)
+            if start <= filing.transaction_date <= end and _price_matches(fin, filing.unit_price):
+                if fin.price_per_share and filing.unit_price:
+                    gap = abs(Decimal(filing.unit_price) - Decimal(fin.price_per_share)) / Decimal(fin.price_per_share)
+                else:
+                    gap = Decimal(10)   # a known price match beats an unknown one
+                day = fin.closing_date or fin.announced_date
+                claims.append((gap, abs((filing.transaction_date - day).days), -fin.id, fin.id))
+        if claims:
+            by_round[min(claims)[3]].append(filing)
 
     out: Dict[int, Dict] = {}
     for fin in fins:
-        start, end = _round_window(fin)
-        matched = [f for f in by_company.get(fin.company_id, [])
-                   if start <= f.transaction_date <= end and _price_matches(fin, f.unit_price)]
+        matched = by_round.get(fin.id, [])
         if not matched:
             continue
         value = sum((f.market_value or ZERO) for f in matched if (f.price_currency or 'CAD') == 'CAD')
