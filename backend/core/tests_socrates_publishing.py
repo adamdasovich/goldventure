@@ -417,6 +417,10 @@ class QueueTests(PublishingBase):
         ])
         empty = dialogue(self.editor, question='Rank them')
         add_turns(empty, 'Do it', '')
+        # A search came back with rows and the answer found nothing in them.
+        found_nothing = dialogue(self.editor, question='What did Theta Mines say about its mill?',
+                                 answer='I could not find anything on a mill at Theta Mines.')
+        SocratesTurn.objects.filter(dialogue=found_nothing, role='assistant').update(negative=True)
 
         rows = {r['id']: r for r in self.ed.get('/api/admin/socrates-answers/').json()['results']}
         codes = {pk: {f['code'] for f in rows[pk]['flags']} for pk in rows}
@@ -428,6 +432,7 @@ class QueueTests(PublishingBase):
         self.assertEqual(rows[consulted.pk]['sources'], 0)
         self.assertNotIn('no_sources', codes[cited.pk])
         self.assertEqual(rows[cited.pk]['sources'], 1)
+        self.assertTrue({'negative', 'no_sources'} <= codes[found_nothing.pk])
         self.assertIn('empty_answer', codes[empty.pk])
         self.assertTrue(rows[empty.pk]['blocked'])
         self.assertFalse(rows[repeat.pk]['blocked'])

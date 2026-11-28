@@ -306,7 +306,11 @@ def screen(d, turns: List, published_keys=frozenset()) -> List[dict]:
         add('negative', 'An answer found nothing')
     elif any(_NOTHING_RE.search(t.content or '') for t in answers):
         add('nothing_words', 'An answer says something is not on file')
-    if not any(cited_sources(t) for t in answers):
+    # An answer that found nothing cites nothing, whatever rows its searches
+    # returned: a news search that came back with ten releases about other
+    # things put ten "sources" under "I could not find that" (review of
+    # 2026-11-23, fixed 2026-11-28).
+    if not any(cited_sources(t) for t in answers if not t.negative):
         add('no_sources', 'No sources listed')
     if any(_OPINION_RE.search(t.content or '') for t in questions + answers):
         add('opinion', 'Reads like a view on a stock: read it first')
