@@ -356,6 +356,29 @@ class Phase1DatabaseTests(TestCase):
         self.assertTrue(out['hint'].endswith('Do not write "this week", "the week" or "today" for it.'))
         self.assertEqual(len(out['companies']), 20)
 
+    def test_a_watchlist_over_thirty_reaches_the_model_whole(self):
+        # The filter kept lists to 30 rows: a 40-company watchlist reached
+        # the model as 30 and an omitted count.
+        from datetime import date
+        from decimal import Decimal
+        from claude_integration.client_optimized import OptimizedClaudeClient
+        from core.models import Company, StockPrice, User, Watchlist
+        user = User.objects.create_user(username='reader', email='reader@x.test', password='x' * 16)
+        wl = Watchlist.objects.create(user=user, name='Mine', is_default=True)
+        for n in range(40):
+            company = Company.objects.create(name=f'Big List Company Number {n}', ticker_symbol=f'BL{n}',
+                                             exchange='tsxv', is_active=True, status='public')
+            wl.companies.add(company)
+            for day in (16, 20, 23):
+                StockPrice.objects.create(company=company, date=date(2026, 11, day),
+                                          close_price=Decimal('1.00'), volume=1000)
+        with mock.patch('core.trading_calendar.today_et', return_value=date(2026, 11, 24)):
+            client = OptimizedClaudeClient(user=user)
+            client.user_tier = 'prospector'
+            out = client._route_tool_call('insights_daily_briefing', {})
+        self.assertEqual(len(out['companies']), 40)
+        self.assertNotIn('omitted_count', str(out['companies'][-1]))
+
     def test_days_back_sent_as_null_or_as_words_is_the_default(self):
         # int(None) and int('7 days') raised, and the reader got no briefing.
         from core.models import User, Watchlist

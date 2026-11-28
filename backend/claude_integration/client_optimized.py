@@ -242,6 +242,11 @@ def _drain(gen):
 
 _LIMIT_PARAMS = ("limit", "n_results", "max_results", "top_n")
 MAX_DECLARED_LIMIT = 200
+# Tools whose lists are the whole answer and take no `limit` of their own:
+# a watchlist of more than 30 companies reached Socrates as its 30 most
+# active and an omitted count (2026-11-24; the largest on 2026-11-28 was 9).
+# The briefing already keeps its closes to about 150 a watchlist.
+TOOL_ROW_CEILINGS = {"insights_daily_briefing": 100}
 
 
 def _declared_limit(parameters: Dict) -> int:
@@ -539,7 +544,7 @@ class OptimizedClaudeClient:
         # rule: the full-text tools bound it with max_chars themselves.
         if TokenEstimator.should_filter(result, max_tokens=3000):
             result = DataFilter.filter_result(result, FilterConfig(
-                max_items=max(30, _declared_limit(parameters)),
+                max_items=max(30, _declared_limit(parameters), TOOL_ROW_CEILINGS.get(tool_name, 0)),
                 max_string_length=400,
                 summarize_lists=False,
             ))
