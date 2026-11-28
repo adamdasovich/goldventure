@@ -455,7 +455,16 @@ class InsightsToolsServer(BaseMCPServer):
     # ------------------------------------------------------------------ #
 
     def _compare_stock_performance(self, params: Dict) -> Dict:
-        from core.models import StockPrice
+        # Every company over the same span, the briefing's (core/briefing_prices):
+        # from the last close on or before `session - days` to the last close on
+        # or before the session. Until 2026-11-28 each was measured from its own
+        # first stored close inside the window, so one ranking mixed spans, and
+        # weekend-stamped rows counted.
+        from core.briefing_prices import (
+            add_carried_bases, closes_by_company, index_session, move_pct, read_window,
+            session_date, window_closes,
+        )
+        from core.trading_calendar import today_et
 
         companies = params.get("companies") or []
         if not isinstance(companies, list) or len(companies) < 1:
@@ -464,39 +473,42 @@ class InsightsToolsServer(BaseMCPServer):
             return {"error": "Compare at most 10 companies at once."}
         days = _whole(params, "days", 90, 7, 400)
 
-        results = []
+        resolved = []
         unresolved = []
         for ident in companies:
             company = self._resolve_company(ident)
             if company is None:
                 unresolved.append(ident)
-                continue
+            elif all(c.id != company.id for c in resolved):
+                resolved.append(company)
 
-            history = list(StockPrice.get_company_history(company, days=days))
-            if len(history) < 2:
+        closes = closes_by_company([c.id for c in resolved], today_et(), days)
+        session = session_date(closes, today_et(), index_session())
+        add_carried_bases(closes, session, days)
+
+        results = []
+        for company in resolved:
+            rows = closes.get(company.id, [])
+            window = read_window(rows, session, days)
+            if window is None or window.base is None:
                 results.append({
                     "company": company.name,
                     "company_id": company.id,
                     "ticker": self._ticker_display(company),
                     "error": "Not enough price history in this window.",
-                    "data_points": len(history),
+                    "data_points": len(rows),
                 })
                 continue
 
-            first, last = history[0], history[-1]
-            start_price = _f(first.close_price)
-            end_price = _f(last.close_price)
-
-            # Daily % returns for volatility.
-            returns = []
-            for prev, curr in zip(history, history[1:]):
-                if prev.close_price:
-                    returns.append(
-                        float(curr.close_price - prev.close_price) / float(prev.close_price)
-                    )
+            series = window_closes(rows, window, 1000)
+            # Daily % returns for volatility, between consecutive closes on file.
+            returns = [s["change_pct"] / 100 for s in series if s.get("change_pct") is not None]
             volatility = (
                 round(statistics.pstdev(returns) * 100, 2) if len(returns) >= 2 else None
             )
+            start_price = _f(window.base.close_price)
+            end_price = _f(window.latest.close_price)
+            change = move_pct(window.latest.close_price, window.base.close_price)
 
             results.append({
                 "company": company.name,
@@ -504,14 +516,17 @@ class InsightsToolsServer(BaseMCPServer):
                 # which otherwise looks each company up by name.
                 "company_id": company.id,
                 "ticker": self._ticker_display(company),
-                "currency": last.currency,
-                "start_date": first.date.isoformat(),
+                "currency": window.latest.currency,
+                "start_date": window.base.date.isoformat(),
                 "start_price": start_price,
-                "end_date": last.date.isoformat(),
+                "end_date": window.latest.date.isoformat(),
                 "end_price": end_price,
-                "pct_change": _pct(end_price, start_price),
+                "pct_change": change,
                 "daily_volatility_pct": volatility,
-                "data_points": len(history),
+                "data_points": len(series),
+                **({} if change is not None or start_price is None else {
+                    "note": "The move is outside the feed's 5x band: a feed error or an unrestated "
+                            "consolidation, so no change is given."}),
             })
 
         ranked = sorted(
@@ -522,6 +537,10 @@ class InsightsToolsServer(BaseMCPServer):
 
         return {
             "window_days": days,
+            # One span for every company: the close on or before this day
+            # to the close on or before the session.
+            "session": session.isoformat() if session else None,
+            "window_start": (session - timedelta(days=days)).isoformat() if session else None,
             "companies_compared": len(ranked),
             "ranking_best_to_worst": [r["ticker"] for r in ranked],
             "best_performer": ranked[0] if ranked else None,

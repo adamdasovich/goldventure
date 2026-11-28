@@ -374,3 +374,36 @@ class IndexSessionAndBuilderTests(TestCase):
         # is not vouched for: the briefing stays on Friday.
         self.assertEqual(data['session_date'], '2026-11-20')
         self.assertEqual(data['companies'][0]['price']['as_of'], '2026-11-20')
+
+
+class StockComparisonWindowTests(TestCase):
+    """insights_compare_stock_performance reads the briefing's window: every
+    company over one span, weekend rows left out. Until 2026-11-28 each was
+    measured from its own first close inside the window."""
+
+    def test_two_companies_over_the_same_span(self):
+        from core.models import Company, StockPrice
+        from mcp_servers.insights_tools import InsightsToolsServer
+
+        def company(name, ticker, closes):
+            c = Company.objects.create(name=name, ticker_symbol=ticker, exchange='tsxv', is_active=True,
+                                       status='public')
+            for d, p in closes:
+                StockPrice.objects.create(company=c, date=d, open_price=Decimal(p), high_price=Decimal(p),
+                                          low_price=Decimal(p), close_price=Decimal(p), volume=1000, currency='CAD')
+            return c
+
+        company('Every Day Gold', 'EDG', [(date(2026, 11, 13), '1.00'), (MON_16, '1.10'), (FRI_20, '1.20'),
+                                          (MON_23, '1.32')])
+        # No close from the 13th to the 18th, and a row stamped Saturday the 21st.
+        company('Thin Gold', 'THN', [(date(2026, 11, 13), '0.50'), (WED_18, '0.55'), (date(2026, 11, 21), '0.70'),
+                                     (MON_23, '0.60')])
+        with mock.patch('core.trading_calendar.today_et', return_value=TUE_24):
+            out = InsightsToolsServer()._compare_stock_performance({'companies': ['EDG', 'THN'], 'days': 7})
+        rows = {r['ticker'].split('.')[0].split(':')[-1]: r for r in out['results']}
+        self.assertEqual((out['session'], out['window_start']), ('2026-11-23', '2026-11-16'))
+        self.assertEqual((rows['EDG']['start_date'], rows['EDG']['pct_change']), ('2026-11-16', 20.0))
+        # The close carried into the window, not the first one inside it
+        # (0.55 on the 18th gave +9.1%); the Saturday row is not a session.
+        self.assertEqual((rows['THN']['start_date'], rows['THN']['pct_change']), ('2026-11-13', 20.0))
+        self.assertEqual(rows['THN']['data_points'], 3)
