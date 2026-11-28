@@ -32,6 +32,8 @@ interface Audience {
   period_start: string;
   period_end: string;
   excluded_countries: string[];
+  // Since the snapshot of December 2026; absent on older ones.
+  excluded_screens?: { resolution: string; os: string }[];
   ga4: {
     totals?: Totals;
     by_month?: ({ month: string } & Totals)[];
@@ -206,6 +208,12 @@ export default async function AdvertisePage() {
                 Google Analytics for {monthLabel(a.period_start)}, with traffic
                 from {a.excluded_countries.join(" and ")} left out: crawler
                 farms there have inflated this site&apos;s numbers before.
+                {(a.excluded_screens ?? []).length > 0 &&
+                  ` So are sessions on a ${(a.excluded_screens ?? [])
+                    .map((s) => `${s.resolution} ${s.os}`)
+                    .join(
+                      " or ",
+                    )} screen, a crawler that leaves after one page.`}
                 Accounts, email recipients and answers are counted in our own
                 database. The figures are frozen on the first of each month.
               </p>

@@ -706,7 +706,10 @@ crawl_service_releases --provider ID [--news-url URL] [--apply]`.
   migration 0138; terms and default prices in `core/advertising.py`
   `CORE_SHACK_RATES`; a save clears the API cache and the page's ISR is
   60 s) and the month's audience from `AudienceSnapshot` (migration 0137):
-  GA4 with Singapore and China excluded plus the database's own counts,
+  GA4 with Singapore and China excluded and, since 2026-11-28, sessions
+  on a 1280x1200 Windows screen (`EXCLUDED_SCREENS`, the proxy crawler the
+  GA4 tag marks: 291 of November's first 2,041 sessions, 13 of them
+  engaged; October 6) plus the database's own counts,
   frozen on the 1st at 5:20 AM ET (`tasks_advertising`, `default`);
   `manage.py refresh_audience_snapshot [--month YYYY-MM] [--apply]`.
   API `advertise/` (public, cached an hour).

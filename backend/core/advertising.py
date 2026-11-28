@@ -9,8 +9,12 @@ Core Shack); the directory's paid tiers are named as coming.
 
 The audience is GA4 for the last full calendar month (Toronto), with the
 crawler countries excluded (Singapore, as core/reports/ga4.py does, and
-China, whose sessions are bot-shaped: 0.15 s from scattered ISP addresses),
-plus the platform's own counts from the database. GA4 credentials live in
+China, whose sessions are bot-shaped: 0.15 s from scattered ISP addresses)
+and the proxy crawler's screen (EXCLUDED_SCREENS: Windows at 1280x1200, the
+test components/GoogleAnalytics.tsx tags; 743 of 3,057 sessions in the 28
+days to 2026-11-26, from 30 countries; the GA4 data filter of 2026-11-26
+drops it at collection from then on but is not retroactive), plus the
+platform's own counts from the database. GA4 credentials live in
 /etc/goldventure/ga4.env, which the Celery worker and beat load; the
 management command reads that file itself when the variables are missing.
 """
@@ -44,6 +48,8 @@ DIRECTORY_FOUNDING = 300
 # paid_by='company_plan'; plan_weeks() is the count the form checks.
 COMPANY_PLAN_CORE_SHACK_WEEKS = 2
 EXCLUDED_COUNTRIES = ('Singapore', 'China')
+# (screenResolution, operatingSystem) pairs left out of the audience.
+EXCLUDED_SCREENS = (('1280x1200', 'Windows'),)
 GA4_ENV_FILE = '/etc/goldventure/ga4.env'
 
 PRICE_RANGE = (0, 100_000)
@@ -205,10 +211,28 @@ def _load_ga4_env() -> None:
         pass
 
 
+def audience_filter():
+    """The GA4 dimension filter every audience request carries: none of the
+    EXCLUDED_COUNTRIES and none of the EXCLUDED_SCREENS."""
+    from google.analytics.data_v1beta.types import Filter, FilterExpression, FilterExpressionList
+
+    def exact(field, value):
+        return FilterExpression(filter=Filter(field_name=field, string_filter=Filter.StringFilter(
+            value=value, match_type=Filter.StringFilter.MatchType.EXACT)))
+
+    left_out = [FilterExpression(filter=Filter(
+        field_name='country', in_list_filter=Filter.InListFilter(values=list(EXCLUDED_COUNTRIES))))]
+    for resolution, os_name in EXCLUDED_SCREENS:
+        left_out.append(FilterExpression(and_group=FilterExpressionList(expressions=[
+            exact('screenResolution', resolution), exact('operatingSystem', os_name)])))
+    return FilterExpression(and_group=FilterExpressionList(expressions=[
+        FilterExpression(not_expression=e) for e in left_out]))
+
+
 def ga4_figures(start: date, end: date) -> Dict:
     """{'totals', 'by_month', 'countries', 'core_shack_impressions'} for the
-    period, crawler countries excluded; {'error': ...} when GA4 is not
-    reachable. by_month covers the two months before the period too."""
+    period, crawler countries and screens excluded; {'error': ...} when GA4
+    is not reachable. by_month covers the two months before the period too."""
     _load_ga4_env()
     if not (os.environ.get('GA4_PROPERTY_ID') and os.environ.get('GA4_CREDENTIALS_PATH')):
         return {'error': 'GA4 is not configured'}
@@ -224,8 +248,7 @@ def ga4_figures(start: date, end: date) -> Dict:
             os.environ['GA4_CREDENTIALS_PATH'], scopes=['https://www.googleapis.com/auth/analytics.readonly'])
         client = BetaAnalyticsDataClient(credentials=creds)
         prop = f"properties/{os.environ['GA4_PROPERTY_ID']}"
-        not_bots = FilterExpression(not_expression=FilterExpression(filter=Filter(
-            field_name='country', in_list_filter=Filter.InListFilter(values=list(EXCLUDED_COUNTRIES)))))
+        not_bots = audience_filter()
         mets = ['sessions', 'engagedSessions', 'screenPageViews', 'activeUsers']
 
         def run(dims, metrics, rng, extra=None, limit=50, order=None):
@@ -306,7 +329,8 @@ def build_snapshot(start: Optional[date] = None, end: Optional[date] = None) -> 
         start, end = last_full_month()
     return {'period_start': start.isoformat(), 'period_end': end.isoformat(),
             'ga4': ga4_figures(start, end), 'platform': platform_figures(start, end),
-            'excluded_countries': list(EXCLUDED_COUNTRIES)}
+            'excluded_countries': list(EXCLUDED_COUNTRIES),
+            'excluded_screens': [{'resolution': res, 'os': os_name} for res, os_name in EXCLUDED_SCREENS]}
 
 
 def save_snapshot(data: Dict):

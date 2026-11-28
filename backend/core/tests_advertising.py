@@ -1,6 +1,10 @@
 """core/advertising.py: the media kit's month and rate card. No database."""
 
+import os
+import unittest
 from datetime import date
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
@@ -65,3 +69,67 @@ class AdvertisingTests(SimpleTestCase):
         card = ad.rate_card()
         self.assertEqual(card['company_plan_weeks'], ad.COMPANY_PLAN_CORE_SHACK_WEEKS)
         self.assertEqual(card['company_plan_annual'], 500)
+
+
+try:
+    from google.analytics.data_v1beta.types import Filter
+    HAVE_GA4 = True
+except ImportError:
+    HAVE_GA4 = False
+
+
+@unittest.skipUnless(HAVE_GA4, 'google-analytics-data not installed')
+@patch.dict(os.environ, {'GA4_PROPERTY_ID': '123', 'GA4_CREDENTIALS_PATH': '/nonexistent.json'})
+class AudienceRequestTests(SimpleTestCase):
+    """The request the snapshot sends GA4: the library's real proto, the client mocked."""
+
+    def _requests(self):
+        client = MagicMock()
+        client.run_report.return_value = SimpleNamespace(rows=[])
+        with patch('google.oauth2.service_account.Credentials.from_service_account_file'), \
+                patch('google.analytics.data_v1beta.BetaAnalyticsDataClient', return_value=client):
+            out = ad.ga4_figures(date(2026, 11, 1), date(2026, 11, 30))
+        self.assertNotIn('error', out)
+        return [c.args[0] for c in client.run_report.call_args_list]
+
+    def _left_out(self, expression):
+        """The not-expressions of the audience filter, as plain tuples."""
+        out = []
+        for e in expression.and_group.expressions:
+            inner = e.not_expression
+            if 'filter' in inner:
+                out.append((inner.filter.field_name, tuple(inner.filter.in_list_filter.values)))
+            else:
+                out.append(tuple((x.filter.field_name, x.filter.string_filter.value,
+                                  x.filter.string_filter.match_type)
+                                 for x in inner.and_group.expressions))
+        return out
+
+    def test_countries_and_the_crawler_screen_are_left_out(self):
+        exact = Filter.StringFilter.MatchType.EXACT
+        self.assertEqual(self._left_out(ad.audience_filter()), [
+            ('country', ('Singapore', 'China')),
+            (('screenResolution', '1280x1200', exact), ('operatingSystem', 'Windows', exact)),
+        ])
+
+    def test_every_request_carries_the_filter(self):
+        requests = self._requests()
+        self.assertEqual(len(requests), 4)
+        expected = self._left_out(ad.audience_filter())
+        plain = [r for r in requests if 'not_expression' in r.dimension_filter.and_group.expressions[0]]
+        self.assertEqual(len(plain), 3)
+        for r in plain:
+            self.assertEqual(self._left_out(r.dimension_filter), expected)
+        # The Core Shack count: the audience filter and the event, together.
+        shack = [r for r in requests if r not in plain]
+        self.assertEqual(len(shack), 1)
+        audience, event = shack[0].dimension_filter.and_group.expressions
+        self.assertEqual(self._left_out(audience), expected)
+        self.assertEqual(event.filter.string_filter.value, 'core_shack_impression')
+
+    def test_snapshot_names_what_it_left_out(self):
+        with patch.object(ad, 'ga4_figures', return_value={}), \
+                patch.object(ad, 'platform_figures', return_value={}):
+            data = ad.build_snapshot(date(2026, 11, 1), date(2026, 11, 30))
+        self.assertEqual(data['excluded_countries'], ['Singapore', 'China'])
+        self.assertEqual(data['excluded_screens'], [{'resolution': '1280x1200', 'os': 'Windows'}])
