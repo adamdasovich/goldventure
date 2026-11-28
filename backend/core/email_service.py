@@ -12,6 +12,7 @@ Uses SendGrid Web API for reliable email delivery.
 import logging
 import os
 import re
+from html import unescape as html_unescape
 from django.conf import settings
 from django.utils.html import escape, strip_tags
 from celery.exceptions import SoftTimeLimitExceeded
@@ -963,7 +964,9 @@ class EmailService:
                     "not sending. Check for formatter-split template tags."
                 )
                 return False
-            text_content = strip_tags(html_content)
+            # strip_tags leaves entities as written ("&bull;", "&mdash;",
+            # autoescape's "&#x27;"), which a plain-text part prints as is.
+            text_content = html_unescape(strip_tags(html_content))
         except Exception as e:
             logger.error(
                 f"Failed to render grant expiry notice to {recipient_email}: {str(e)}"
