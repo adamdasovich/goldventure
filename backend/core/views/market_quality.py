@@ -65,35 +65,10 @@ def _median(values):
     return (float(ordered[mid - 1]) + float(ordered[mid])) / 2
 
 
-@api_view(['GET'])
-@permission_classes([AllowAny])
-@tier_gated(stub=('results',))
-def liquidity_screener(request):
-    """
-    How long it takes to exit a position, per company.
-
-    GET /api/tools/liquidity-screener/?position=25000&participation=0.2&band=
-    """
-    try:
-        position = float(request.GET.get('position', 25_000))
-    except (TypeError, ValueError):
-        position = 25_000.0
-    position = min(max(position, 100.0), 100_000_000.0)
-
-    try:
-        participation = float(request.GET.get('participation', PARTICIPATION_RATE))
-    except (TypeError, ValueError):
-        participation = PARTICIPATION_RATE
-    participation = min(max(participation, 0.01), 1.0)
-
-    band_filter = request.GET.get('band', '').strip()
-
-    # Keyed on the parsed parameters, not the raw query string (2026-10-24).
-    cache_key = f"liquidity_screener_{position}_{participation}_{band_filter[:20]}"
-    cached = cache.get(cache_key)
-    if cached:
-        return Response(cached)
-
+def liquidity_data(position: float, participation: float, band_filter: str = '') -> dict:
+    """The Liquidity Screener's payload, also read by Socrates' `insights_liquidity`
+    (2026-11-28): every company with five or more traded sessions in the
+    lookback, thinnest first."""
     cutoff = timezone.now().date() - timedelta(days=LIQUIDITY_LOOKBACK * 2)
 
     # Pull recent bars for every company in one query, then reduce in Python.
@@ -189,7 +164,39 @@ def liquidity_screener(request):
         },
         'bands': [label for label, _ in LIQUIDITY_BANDS],
     }
+    return data
 
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@tier_gated(stub=('results',))
+def liquidity_screener(request):
+    """
+    How long it takes to exit a position, per company.
+
+    GET /api/tools/liquidity-screener/?position=25000&participation=0.2&band=
+    """
+    try:
+        position = float(request.GET.get('position', 25_000))
+    except (TypeError, ValueError):
+        position = 25_000.0
+    position = min(max(position, 100.0), 100_000_000.0)
+
+    try:
+        participation = float(request.GET.get('participation', PARTICIPATION_RATE))
+    except (TypeError, ValueError):
+        participation = PARTICIPATION_RATE
+    participation = min(max(participation, 0.01), 1.0)
+
+    band_filter = request.GET.get('band', '').strip()
+
+    # Keyed on the parsed parameters, not the raw query string (2026-10-24).
+    cache_key = f"liquidity_screener_{position}_{participation}_{band_filter[:20]}"
+    cached = cache.get(cache_key)
+    if cached:
+        return Response(cached)
+
+    data = liquidity_data(position, participation, band_filter)
     cache.set(cache_key, data, 1800)
     return Response(data)
 

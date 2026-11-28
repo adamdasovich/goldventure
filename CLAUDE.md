@@ -1053,8 +1053,12 @@ in `claude_integration/client_optimized.py` streams it.
   return visits from `last_briefing_seen` or the outstanding-token table.
 - Markdown in answers is rendered by `components/socrates/SocratesMarkdown.tsx`
   (no dependency; bold, lists, tables, links, glossary underlines).
-- **Tools (2026-10-14 consolidation):** 39 tools (with the two `services_`
-  tools of 2026-11-09), all sent on every message.
+- **Tools (2026-10-14 consolidation):** 41 tools (with the two `services_`
+  tools of 2026-11-09, and since 2026-11-28 `insights_liquidity` and
+  `insiders_placement_takeup`: the Liquidity Screener's and the Insider
+  Placement Tracker's own data, ranked in one call; `liquidity_data()` in
+  `core/views/market_quality.py` is shared with the page; both gated as their
+  pages in `tool_gates.RULES`), all sent on every message.
   `mcp_servers/socrates_tools.py` holds the seven that replaced 29 overlapping
   ones (`ToolRegistry.RETIRED_TOOLS`): `company_dossier` (one call per
   company), `screen_companies` (the screener), `news_search` (keyword via the

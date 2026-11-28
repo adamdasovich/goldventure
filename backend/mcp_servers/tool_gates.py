@@ -252,6 +252,9 @@ RULES: Dict[str, Rule] = {
     'insights_unusual_activity': _truncate('unusual_days'),
     'insights_dilution_history': _stub('financings'),
     'insights_peer_valuation': _stub('results', also_lock=('most_expensive',)),
+    # The pages' own gates (tier_gated(stub=...) on their views), 2026-11-28.
+    'insights_liquidity': _stub('results', also_lock=('company',)),
+    'insiders_placement_takeup': _stub('rounds'),
 }
 
 

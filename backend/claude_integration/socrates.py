@@ -463,6 +463,14 @@ def _preset_rows(tool_name: str, result: Dict) -> List[Dict]:
         row = _source("tool", "Insider Activity board", f"/insiders?{params}&{VIA}", None,
                       "Open-market buying and selling, every company")
         return [row] if row else []
+    if tool_name == "insiders_placement_takeup" and result.get("rounds"):
+        title, path, subtitle = INSIDER_PLACEMENTS_PAGE
+        row = _source("tool", title, f"{path}?{VIA}", None, subtitle)
+        return [row] if row else []
+    if tool_name == "insights_liquidity" and (result.get("results") or result.get("company")):
+        row = _source("tool", "Liquidity Screener", f"/investor-tools/liquidity-screener?{VIA}", None,
+                      "Median daily dollar volume and days to exit, every company")
+        return [row] if row else []
     return []
 
 
@@ -624,6 +632,8 @@ _TOOL_RESULT_LABELS = {
     "insiders_company_summary": "SEDI filings",
     "insiders_search_insider": "SEDI filings",
     "insiders_recent_buying": "SEDI filings",
+    "insiders_placement_takeup": "SEDI filings and financings",
+    "insights_liquidity": "trading volume",
     "financial_list_financings": "financings",
     "reports_get_content": "document",
     "glossary_search": "glossary",
@@ -787,6 +797,26 @@ def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
                           " · ".join(x for x in (r.get("ticker"),
                                                  f"US${per_oz:,.2f} per ounce" if isinstance(per_oz, (int, float)) else "")
                                      if x))
+            if row and row.get("url"):
+                out.append(row)
+        return out
+
+    # Liquidity ranking and insider take-up (2026-11-28): the companies listed.
+    if tool_name in ("insights_liquidity", "insiders_placement_takeup") and isinstance(result, dict):
+        listed = ([result["company"]] if isinstance(result.get("company"), dict)
+                  else _rows(result, "results", "rounds"))
+        for r in listed[:8]:
+            cid = r.get("company_id")
+            if not cid:
+                continue
+            if tool_name == "insights_liquidity":
+                dv = r.get("median_daily_dollar_volume")
+                note = f"${dv:,.0f} median daily dollar volume" if isinstance(dv, (int, float)) else ""
+            else:
+                v = r.get("insider_value_cad")
+                note = f"insiders C${v:,.0f} of the {r.get('announced')} round" if isinstance(v, (int, float)) else ""
+            row = _source("company", r.get("company_name") or r.get("company"), f"/companies/{int(cid)}", None,
+                          " · ".join(x for x in (r.get("ticker"), note) if x))
             if row and row.get("url"):
                 out.append(row)
         return out

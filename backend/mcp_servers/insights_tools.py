@@ -418,6 +418,35 @@ class InsightsToolsServer(BaseMCPServer):
                     "required": [],
                 },
             },
+            {
+                "name": "insights_liquidity",
+                "description": (
+                    "How tradeable juniors' stocks are, as the site's Liquidity Screener "
+                    "measures it: median daily dollar volume over the last 60 traded "
+                    "sessions, the band (untradeable under $1K, very thin under $5K, thin "
+                    "under $25K, moderate under $100K, liquid above), and the days to exit "
+                    "a position at 20% of a session's volume. One call ranks every company: "
+                    "use it for 'most / least liquid juniors', 'how long to sell a $X "
+                    "position in Y', liquidity of one company."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "company_name": {"type": "string",
+                                         "description": "Optional: one company (name or ticker)."},
+                        "order": {"type": "string", "enum": ["most_liquid", "least_liquid"],
+                                  "description": "Ranking order (default most_liquid)."},
+                        "band": {"type": "string",
+                                 "enum": ["untradeable", "very_thin", "thin", "moderate", "liquid"],
+                                 "description": "Optional: only companies in this band."},
+                        "exchange": {"type": "string", "description": "Optional: 'tsx', 'tsxv' or 'cse'."},
+                        "position": {"type": "number",
+                                     "description": "Position size for days-to-exit, in the trading currency (default 25000)."},
+                        "limit": {"type": "integer", "description": "Rows to return (default 20, max 50)."},
+                    },
+                    "required": [],
+                },
+            },
         ]
 
     # ------------------------------------------------------------------ #
@@ -436,6 +465,7 @@ class InsightsToolsServer(BaseMCPServer):
             "insights_dilution_history": self._dilution_history,
             "insights_capital_flow": self._capital_flow,
             "insights_peer_valuation": self._peer_valuation,
+            "insights_liquidity": self._liquidity,
         }
         handler = handlers.get(tool_name)
         if handler is None:
@@ -945,6 +975,46 @@ class InsightsToolsServer(BaseMCPServer):
                 "as indicative."
             ),
         }
+
+    def _liquidity(self, params: Dict) -> Dict:
+        """The Liquidity Screener's own computation (core.views.market_quality.
+        liquidity_data), ranked or filtered here so one call answers a ranking
+        (2026-11-28: the chip had no tool and became a how-it-works question)."""
+        from core.views.market_quality import PARTICIPATION_RATE, liquidity_data
+
+        try:
+            position = float(params.get("position") or 25_000)
+        except (TypeError, ValueError):
+            position = 25_000.0
+        position = min(max(position, 100.0), 100_000_000.0)
+        try:
+            limit = max(1, min(int(params.get("limit") or 20), 50))
+        except (TypeError, ValueError):
+            limit = 20
+        band = (params.get("band") or "").strip()
+        data = liquidity_data(position, PARTICIPATION_RATE, band)
+        rows = data["results"]
+        exchange = (params.get("exchange") or "").strip().lower()
+        if exchange:
+            rows = [r for r in rows if (r.get("exchange") or "").lower() == exchange]
+        out = {"position_size": position, "participation_rate": PARTICIPATION_RATE,
+               "method": data["assumptions"]["method"], "currency": data["assumptions"]["currency"],
+               "companies_measured": data["count"], "distribution": data["distribution"]}
+        if params.get("company_name"):
+            company = self._resolve_company(params.get("company_name"))
+            if company is None:
+                return {"error": f"Company '{params.get('company_name')}' not found."}
+            ranked = sorted(data["results"], key=lambda r: -r["median_daily_dollar_volume"])
+            for i, r in enumerate(ranked, 1):
+                if r["company_id"] == company.id:
+                    return {**out, "company": r, "rank_most_liquid": i, "of": len(ranked)}
+            return {**out, "company": None,
+                    "note": f"{company.name} has fewer than five traded sessions in the lookback, or no price data."}
+        most = (params.get("order") or "most_liquid") != "least_liquid"
+        rows = sorted(rows, key=lambda r: r["median_daily_dollar_volume"], reverse=most)
+        return {**out, "order": "most_liquid" if most else "least_liquid",
+                "band_filter": band or None, "exchange_filter": exchange or None,
+                "matching": len(rows), "results": rows[:limit]}
 
     # ------------------------------------------------------------------ #
     # Tool 11: Daily briefing for a user's watchlist

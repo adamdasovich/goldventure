@@ -987,6 +987,8 @@ class OptimizedClaudeClient:
         "insiders_company_summary": "Asking SEDI who bought what",
         "insiders_recent_buying": "Asking SEDI who has been buying",
         "insiders_search_insider": "Looking the insider up on SEDI",
+        "insiders_placement_takeup": "Matching insiders to the placements",
+        "insights_liquidity": "Measuring how the stocks trade",
         "financial_get_market_data": "Pulling the price history",
         "financial_list_financings": "Reading the financing terms",
         "financial_get_company_financings": "Reading the financing terms",

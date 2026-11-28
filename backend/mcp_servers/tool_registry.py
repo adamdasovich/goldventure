@@ -246,6 +246,13 @@ class ToolRegistry:
             ["insider", "SEDI", "director", "officer", "person", "who is", "insider of",
              "filings by", "bought", "sold"],
         )
+        self._register_metadata(
+            "insiders_placement_takeup", ToolCategory.MARKET,
+            "Rounds ranked by insider take-up (the Insider Placement Tracker): insiders' dollars "
+            "and share of each placement, every company",
+            ["insider", "placement", "take-up", "participation", "insiders bought into",
+             "own money", "financing", "private placement"],
+        )
 
         # People — mcp_servers/people_tools.py. The one tool for a question
         # about a named person: management table, SEDI filings, the releases
@@ -315,6 +322,11 @@ class ToolRegistry:
             "Rank companies by market cap per contained resource ounce",
             ["valuation", "peer", "cheap", "undervalued", "per ounce", "EV/oz",
              "market cap per ounce", "screener", "comparison"])
+        self._register_metadata("insights_liquidity", ToolCategory.MARKET,
+            "Rank companies by trading liquidity (the Liquidity Screener): median daily dollar "
+            "volume, band, days to exit a position",
+            ["liquidity", "liquid", "illiquid", "volume", "tradeable", "days to exit",
+             "thinly traded", "dollar volume"])
 
         # Search/RAG tools
         self._register_metadata("search_documents", ToolCategory.SEARCH,

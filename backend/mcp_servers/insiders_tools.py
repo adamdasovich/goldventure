@@ -151,6 +151,25 @@ class InsidersToolsServer(BaseMCPServer):
             },
             self._search_insider,
         )
+        self.register_tool(
+            'insiders_placement_takeup',
+            "Which recent placements insiders put the most of their own money into, across every "
+            "company, as the Insider Placement Tracker computes it: each round with the insiders' "
+            "SEDI acquisitions matched to its window and price, their dollar value (Canadian dollars) "
+            "and share of the round. One call ranks every round: use it for 'which placements did "
+            "insiders take up most', 'biggest insider participation in financings'.",
+            {
+                'type': 'object',
+                'properties': {
+                    'days': {'type': 'integer', 'description': 'Rounds announced in the last N days (30-730, default 365)'},
+                    'sort': {'type': 'string', 'enum': ['value', 'share'],
+                             'description': "'value' (insider dollars, default) or 'share' (of the round)"},
+                    'exchange': {'type': 'string', 'description': "Optional: 'tsx', 'tsxv' or 'cse'"},
+                    'limit': {'type': 'integer', 'description': 'Rounds to return (default 15, max 50)'},
+                },
+            },
+            self._placement_takeup,
+        )
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
@@ -214,6 +233,61 @@ class InsidersToolsServer(BaseMCPServer):
             out['conviction'] = {k: v for k, v in out['conviction'].items()
                                  if k in ('score', 'label', 'window_days', 'as_of')}
         return gate_result(out, stub=('latest_filings',))
+
+    def _placement_takeup(self, days: int = 365, sort: str = 'value', exchange: str = '', limit: int = 15) -> Dict:
+        """The Insider Placement Tracker's rows (core/views/insider_placements.py),
+        ranked here (2026-11-28: its chip took 25 tool calls and named different
+        rounds on each of three asks)."""
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from core.insider_signals import participation_by_financing, participation_json
+        from core.models import Financing
+        try:
+            days = max(30, min(int(days or 365), 730))
+        except (TypeError, ValueError):
+            days = 365
+        try:
+            limit = max(1, min(int(limit or 15), 50))
+        except (TypeError, ValueError):
+            limit = 15
+        by_share = (sort or 'value') == 'share'
+        exchange = (exchange or '').strip().lower()
+        today = timezone.localdate()
+        qs = (Financing.objects
+              .filter(is_deleted=False, company__is_active=True, company__is_deleted=False,
+                      announced_date__gte=today - timedelta(days=days), announced_date__lte=today)
+              .select_related('company'))
+        if exchange:
+            qs = qs.filter(company__exchange=exchange)
+        financings = list(qs)
+        participation = participation_by_financing(financings)
+        rows = []
+        for fin in financings:
+            p = participation_json(participation.get(fin.id))
+            if not p:
+                continue
+            rows.append({
+                'company_id': fin.company_id, 'company': fin.company.name, 'ticker': fin.company.ticker_symbol,
+                'exchange': fin.company.exchange, 'financing_id': fin.id,
+                'type': fin.get_financing_type_display(), 'announced': fin.announced_date.isoformat(),
+                'closed': fin.closing_date.isoformat() if fin.closing_date else None,
+                'round_amount': _f(fin.amount_raised_usd), 'price_per_share': _f(fin.price_per_share),
+                'insider_value_cad': p['value'], 'insiders': p['insiders'], 'filings': p['filings'],
+                'share_of_round': p['share_of_round'], 'foreign_currency_filings': p['foreign_count'],
+            })
+        key = (lambda r: (r['share_of_round'] is not None, r['share_of_round'] or 0)) if by_share             else (lambda r: r['insider_value_cad'] or 0)
+        rows.sort(key=key, reverse=True)
+        return {
+            'days': days, 'exchange': exchange or None, 'sort': 'share' if by_share else 'value',
+            'rounds_in_window': len(financings), 'rounds_with_insider_take_up': len(rows),
+            'rounds': rows[:limit],
+            'method': ("An insider's SEDI acquisition under a prospectus or an exemption (or bought privately "
+                       "at the round's price) dated from shortly before the announcement to 45 days after the "
+                       "close, at the round's price within tolerance, counts as take-up. Values in Canadian "
+                       "dollars; share_of_round caps at 1."),
+        }
 
     def _recent_buying(self, days: int = 30, exchange: str = '', limit: int = 10) -> Dict:
         from core.insider_signals import cluster_buys
