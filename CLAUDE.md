@@ -106,6 +106,24 @@ systemctl reload gunicorn
 > `pip install --dry-run -r requirements.txt` before pushing it. torch comes
 > from PyTorch's CPU index (the `--extra-index-url` line); the droplet has no GPU,
 > and the CPU wheels took the venv from 8.4 GB to 2.9 GB.
+>
+> **Not every package is pinned** (found 2026-11-28): about 50 transitive
+> packages are not in the file (kombu, billiard, amqp, openai, onnxruntime,
+> langchain-core, uritools ...), so a fresh build takes their newest release,
+> and a `--dry-run` against the live venv does not show it (it keeps what is
+> installed). To change only what you meant to, build with the live venv's
+> versions as constraints:
+>
+> ```bash
+> venv/bin/pip freeze | sed 's/^Twisted==26.4.0$/Twisted==26.10.0/' > /root/constraints.txt   # one sed per bump
+> PIP_CONSTRAINT=/root/constraints.txt nohup bash deploy/build_venv_new.sh > /root/build_venv_new.log 2>&1 &
+> diff <(venv/bin/pip freeze | sort) <(venv-new/bin/pip freeze | sort)   # only the bumps
+> ```
+>
+> `chromadb.service` (`venv/bin/chroma run`) is not in `swap_venv.sh`'s restart
+> list and keeps running from the venv it started in: do not delete that
+> directory (after the 2026-11-28 swap, `venv-prev` -> venv-20261031-2049)
+> until chromadb has been restarted on the new one.
 
 > **NOTE:** `backend/gunicorn.conf.py` (auto-discovered via the unit's
 > WorkingDirectory; holds the RAG-warmup `post_worker_init` hook) is only
