@@ -2180,8 +2180,10 @@ presets` and `check_socrates_presets --new --ask` like any chip. Under
       (`usd_millions()`); the project page, the weekly report, the
       Bullboard post and Socrates' dossier, project and rerate tools name
       the currency; the data export has a Study Currency column. AISC and
-      the metal-price assumption stay per ounce in US$. The extraction that
-      creates studies does not read the currency yet: a new study is blank.
+      the metal-price assumption stay per ounce in US$. Since 2026-11-29
+      `extract_resources` asks for the currency the report writes beside the
+      figures and records CAD or USD (`Command._currency`); a study whose
+      report does not say stays blank.
     - `indexes_levels` hands `day_change_pct`, `change_7d_pct`,
       `month_change_pct` and `since_base_pct`, percentages as
       `core/index_briefing.py` gives them. As ratios under names with no

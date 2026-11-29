@@ -94,6 +94,7 @@ Return ONLY a JSON object, no prose and no markdown fence, in exactly this shape
   "economic_study": {
     "study_type": "<pea|pfs|fs, or null if this is not an economic study>",
     "release_date": "<YYYY-MM-DD or null>",
+    "currency": "<CAD|USD: the currency the report writes beside the NPV and initial capex, or null>",
     "npv_5_usd_millions": <number or null>,
     "irr_percent": <number or null>,
     "payback_years": <number or null>,
@@ -118,6 +119,11 @@ Rules:
 - Use "mni" for a combined Measured & Indicated row.
 - Return an empty mineral_resources list if the excerpts contain no resource table.
 - Set economic_study.study_type to null if the excerpts contain no economic study.
+- npv_5_usd_millions and initial_capex_usd_millions are the figures in the
+  currency the report states them in, despite their names: never convert
+  between currencies. economic_study.currency is "CAD" when the report
+  writes them in Canadian dollars (C$, CAD, Cdn$), "USD" for US dollars
+  (US$, USD), null when the text does not say.
 - Never repeat a Measured & Indicated total as separate Measured and Indicated rows.
 - If the message lists the company's projects already on file and the report
   covers one of them, return that project_name exactly as listed."""
@@ -442,6 +448,17 @@ class Command(BaseCommand):
             saved += 1
         return saved
 
+    @staticmethod
+    def _currency(value):
+        """'CAD' or 'USD' from the model's answer, else '' (not recorded,
+        read as US$ as before). The answer may come as a code or a sign."""
+        text = str(value or '').strip().upper().replace(' ', '')
+        if text in ('CAD', 'C$', 'CA$', 'CDN', 'CDN$', 'CANADIANDOLLARS'):
+            return 'CAD'
+        if text in ('USD', 'US$', 'U.S.$', 'US', 'USDOLLARS'):
+            return 'USD'
+        return ''
+
     def _save_study(self, document, project, study):
         study_type = (study.get('study_type') or '').lower().strip()
         if study_type not in dict(EconomicStudy.STUDY_TYPES):
@@ -456,6 +473,7 @@ class Command(BaseCommand):
             project=project,
             study_type=study_type,
             release_date=release,
+            currency=self._currency(study.get('currency')),
             **{
                 'npv_5_usd': self._decimal(study.get('npv_5_usd_millions'), '0.01'),
                 'irr_percent': self._decimal(study.get('irr_percent'), '0.01'),

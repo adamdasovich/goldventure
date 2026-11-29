@@ -40,6 +40,33 @@ class HelperTests(SimpleTestCase):
         self.assertIn('NPV5 $120M', html)    # a report stored before the field says what it said
 
 
+class ExtractionCurrencyTests(TestCase):
+    """extract_resources records the currency the model reads beside the
+    figures; a new study was blank until 2026-11-29."""
+
+    def test_the_answer_is_normalised(self):
+        from core.management.commands.extract_resources import Command
+        for answer, code in (('CAD', 'CAD'), ('C$', 'CAD'), ('cdn$', 'CAD'), ('USD', 'USD'), ('US$', 'USD'),
+                             (None, ''), ('', ''), ('AUD', ''), ('null', '')):
+            self.assertEqual(Command._currency(answer), code, answer)
+
+    def test_the_study_is_saved_with_it(self):
+        from types import SimpleNamespace
+
+        from core.management.commands.extract_resources import Command
+        co = Company.objects.create(name='Currency Test Corp', is_active=True)
+        proj = Project.objects.create(company=co, name='Rogue', project_stage='pea',
+                                      primary_commodity='gold', country='Canada')
+        doc = SimpleNamespace(id=987654, document_date=date(2025, 7, 1))
+        saved = Command()._save_study(doc, proj, {'study_type': 'pea', 'currency': 'CAD',
+                                                  'npv_5_usd_millions': 3367, 'initial_capex_usd_millions': 1200})
+        self.assertEqual(saved, 1)
+        study = EconomicStudy.objects.get(project=proj)
+        self.assertEqual((study.currency, study.npv_5_usd, study.report_url), ('CAD', Decimal('3367.00'), 'doc:987654'))
+        Command()._save_study(doc, proj, {'study_type': 'pea', 'npv_5_usd_millions': 500})
+        self.assertEqual(EconomicStudy.objects.get(project=proj).currency, '')   # not stated: blank, read as US$
+
+
 class PeerTests(TestCase):
     def test_p_nav_divides_by_us_dollars(self):
         from core.views.investor_tools import peer_comparison
