@@ -110,7 +110,7 @@ export const TOOLS: Tool[] = [
       company:
         "How much of {company} trades each day, and how long would a position take to sell?",
       sector:
-        "How is trading liquidity measured for a junior miner, and what counts as thin?",
+        "Which junior miners trade too thinly to sell a position quickly?",
     },
   },
   {

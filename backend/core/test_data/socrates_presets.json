@@ -998,7 +998,7 @@
       "kind": "fixed",
       "scope": null,
       "label": "Liquidity & Days to Exit",
-      "question": "How is trading liquidity measured for a junior miner, and what counts as thin?",
+      "question": "Which junior miners trade too thinly to sell a position quickly?",
       "source": "app/investor-tools/tools.ts"
     },
     {
