@@ -126,16 +126,30 @@ def news_articles_list(request):
 
     # Filter to visible articles from last N days (or with no published date - treated as recent)
     cutoff_date = timezone.now() - timedelta(days=days)
-    from django.db.models import Q
-    from django.db.models.functions import Coalesce
+    from django.db.models import F, Q, Window
+    from django.db.models.functions import Coalesce, RowNumber, TruncDate
     queryset = NewsArticle.objects.filter(
         Q(is_visible=True) & (Q(published_at__gte=cutoff_date) | Q(published_at__isnull=True))
-    ).select_related('source').order_by(Coalesce('published_at', 'scraped_at').desc())
+    )
 
     if source_id:
         queryset = queryset.filter(source_id=source_id)
 
     total_count = queryset.count()
+
+    # Newest day first, and within a day one article from each source in
+    # turn (each source's own newest first). Every source stores only the
+    # day (midnight Toronto), so a day's articles all tie on the date, and
+    # Postgres returned the tie in whatever order it liked: on 2026-11-29
+    # the homepage's five slots were five Northern Miner rows, with that
+    # day's mining.com articles from 10th place down.
+    when = Coalesce('published_at', 'scraped_at')
+    day = TruncDate(when, tzinfo=timezone.get_current_timezone())
+    queryset = queryset.select_related('source').annotate(
+        day=day,
+        turn=Window(RowNumber(), partition_by=[F('source_id'), day],
+                    order_by=[when.desc(), F('id').desc()]),
+    ).order_by('-day', 'turn', when.desc(), 'source_id')
     articles = queryset[offset:offset + limit]
 
     return Response({
