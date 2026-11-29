@@ -115,25 +115,32 @@ class SocratesToolsServer(BaseMCPServer):
 
     # ------------------------------------------------------------ servers
     def _server(self, name: str):
+        # A sub-server gets the reader, never the chat's company. These tools
+        # name their company on every sub-server call, or name none to mean
+        # every company; a sub-server's own default scope would narrow the
+        # second kind. NI43101ReportsServer._resolve_company falls back on it,
+        # so once 2fcfdf7f passed the scope on, documents_search with no
+        # company searched technical reports everywhere and financial filings
+        # of the chat's company only, while saying `company: None` (2026-11-29).
         if name not in self._servers:
             if name == 'mining':
                 from .mining_data import MiningDataServer
-                self._servers[name] = MiningDataServer(self.company_id, self.user)
+                self._servers[name] = MiningDataServer(None, self.user)
             elif name == 'financial':
                 from .financial_data import FinancialDataServer
-                self._servers[name] = FinancialDataServer(self.company_id, self.user)
+                self._servers[name] = FinancialDataServer(None, self.user)
             elif name == 'reports':
                 from .ni43101_reports import NI43101ReportsServer
-                self._servers[name] = NI43101ReportsServer(self.company_id, self.user)
+                self._servers[name] = NI43101ReportsServer(None, self.user)
             elif name == 'insiders':
                 from .insiders_tools import InsidersToolsServer
-                self._servers[name] = InsidersToolsServer(self.company_id, self.user)
+                self._servers[name] = InsidersToolsServer(None, self.user)
             elif name == 'news_content':
                 from .news_content_processor import NewsContentProcessor
-                self._servers[name] = NewsContentProcessor(self.company_id, self.user)
+                self._servers[name] = NewsContentProcessor(None, self.user)
             elif name == 'industry':
                 from .industry_data import IndustryDataServer
-                self._servers[name] = IndustryDataServer(self.company_id, self.user)
+                self._servers[name] = IndustryDataServer(None, self.user)
         return self._servers[name]
 
     # ------------------------------------------------------------ registry

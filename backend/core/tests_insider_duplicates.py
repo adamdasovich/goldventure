@@ -72,6 +72,7 @@ def rep(i, balance, day=DAY, amount=10000, price='0.45', code=1, filed=None, ins
 
 
 BEFORE = DAY - timedelta(days=30)
+AFTER = DAY + timedelta(days=7)
 
 
 class RepeatTests(SimpleTestCase):
@@ -83,8 +84,10 @@ class RepeatTests(SimpleTestCase):
         self.assertEqual(duplicate_ids(rows), {1, 2, 3})   # the highest transaction id stands
 
     def test_a_blank_copy_the_balance_proves(self):
-        # Kuzmich at Athena: 10,000 before, one 10,000 buy filed twice, the second time with the balance
-        rows = [rep(1, '10000', day=BEFORE), rep(2, None), rep(3, '20000', filed=DAY + timedelta(days=1))]
+        # Kuzmich at Athena: 10,000 before, one 10,000 buy filed twice, the second time with the balance;
+        # his next buy (5,000) starts from the 20,000 shown
+        rows = [rep(1, '10000', day=BEFORE), rep(2, None), rep(3, '20000', filed=DAY + timedelta(days=1)),
+                rep(4, '25000', day=AFTER, amount=5000)]
         self.assertEqual(duplicate_ids(rows), {2})
 
     def test_two_trades_by_the_balance_stay(self):
@@ -92,8 +95,20 @@ class RepeatTests(SimpleTestCase):
         rows = [rep(1, '20000', day=BEFORE), rep(2, None), rep(3, '40000')]
         self.assertEqual(duplicate_ids(rows), set())
 
+    def test_a_second_trade_after_the_one_shown_stays(self):
+        # 20,000 before; the first 10,000 buy filed with 30,000, the second blank. The test before the day
+        # passes (20,000 + 10,000 = 30,000); the next filing starts from 40,000, so the blank one was a trade.
+        rows = [rep(1, '20000', day=BEFORE), rep(2, '30000'), rep(3, None),
+                rep(4, '45000', day=AFTER, amount=5000)]
+        self.assertEqual(duplicate_ids(rows), set())
+
     def test_no_earlier_balance_no_proof(self):
-        self.assertEqual(duplicate_ids([rep(2, None), rep(3, '20000')]), set())
+        self.assertEqual(duplicate_ids([rep(2, None), rep(3, '20000'), rep(4, '25000', day=AFTER, amount=5000)]),
+                         set())
+
+    def test_no_later_balance_no_proof(self):
+        # the balance shown may be the first of two trades that day: nothing after it says which
+        self.assertEqual(duplicate_ids([rep(1, '10000', day=BEFORE), rep(2, None), rep(3, '20000')]), set())
 
     def test_balances_that_differ_are_separate_trades(self):
         # Robillard: two 2,000-share buys the same day, the balance moving by 2,000
@@ -105,7 +120,8 @@ class RepeatTests(SimpleTestCase):
 
     def test_two_type_codes_are_not_one_report(self):
         # an option exercise beside an open-market buy of the same size: a misfiling, perhaps, not a repeat
-        rows = [rep(1, '10000', day=BEFORE), rep(2, None, code=1), rep(3, '20000', code=22)]
+        rows = [rep(1, '10000', day=BEFORE), rep(2, None, code=1), rep(3, '20000', code=22),
+                rep(4, '25000', day=AFTER, amount=5000)]
         self.assertEqual(duplicate_ids(rows), set())
 
     def test_another_security_or_holding_is_another_trade(self):
@@ -172,6 +188,7 @@ class MarkTests(TestCase):
 
         buy(101, '10000', day=when - timedelta(days=40))
         copy, kept = buy(102, None), buy(103, '20000')
+        buy(104, '30000', day=when + timedelta(days=3))   # the next buy starts from the 20,000 shown
         out = mark([self.co.id], apply=True)
         self.assertIn(copy.id, out['marked_ids'])
         self.assertEqual(set(InsiderFiling.objects.signal().filter(transaction_date=when)), {kept})

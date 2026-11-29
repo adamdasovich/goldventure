@@ -1237,7 +1237,11 @@ in `claude_integration/client_optimized.py` streams it.
   `company_id` and `user` to `BaseMCPServer.__init__`, which assigns both:
   until 2026-11-29 `SocratesToolsServer` set them and then called it bare,
   so the dossier's sub-servers had no reader and its insider block was
-  gated for everyone, beta or not (2fcfdf7f).
+  gated for everyone, beta or not (2fcfdf7f). Its sub-servers get the
+  reader and no company (`_server`): `NI43101ReportsServer._resolve_company`
+  falls back on its own `company_id`, and with the chat's company passed on,
+  `documents_search` with no company searched every company's technical
+  reports but only the chat company's financial filings.
 - **Result size and hints (2026-11-24):** past about 3,000 estimated tokens
   `_route_tool_call` cuts every string in a tool result to 400 characters
   and every list to 30 rows (`mcp_servers/data_filter.py`). Keys in
@@ -2417,10 +2421,14 @@ has been in the server `.env` since. A second pass of the same module
 (`repeat_ids`, 2026-11-29) marks one insider's own report listed more than
 once: same company, day, amount, price, ownership, security and TMX type
 code, with the same balance after (Gandel's -6,000,000 Alkane shares listed
-four times), or with no balance beside one balance that the insider's
-previous balance plus the amount proves (one trade, not two). Balances that
-differ, two type codes in one group, no earlier balance to test, and groups
-with every copy blank are left alone.
+four times), or with no balance beside one balance K that the arithmetic
+proves on both sides of the day: the insider's previous balance plus the
+amount is K, and the next filing after the day starts from K (its balance
+less its own amount). The first version tested the previous balance alone,
+which a second trade made after the one showing K also passes (it marked 88
+blank copies that way). Balances that differ, two type codes in one group,
+no earlier or no later balance to test, and groups with every copy blank are
+left alone.
 
 ---
 

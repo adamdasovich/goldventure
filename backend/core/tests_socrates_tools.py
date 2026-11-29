@@ -105,6 +105,24 @@ class DossierTests(_Base):
             ins = SocratesToolsServer(None, reader).execute_tool("company_dossier", {"company": "Gold Terra"})["insiders"]
         self.assertTrue(ins.get("is_locked"))
 
+    def test_a_sub_server_carries_no_scope(self):
+        # Under a chat's company, documents_search with no company must search every company's filings: the
+        # reports server's _resolve_company falls back on its own company_id, which is the scope if passed on.
+        from core.models import User
+        reader = User.objects.create_user(username="reader-scope", email="s@example.com", password="x" * 12)
+        srv = SocratesToolsServer(self.gt.id, reader)
+        reports = srv._server("reports")
+        self.assertEqual((reports.company_id, reports.user), (None, reader))
+        self.assertIsNone(reports._resolve_company(None))
+        with mock.patch.object(type(reports), "_financials_search", autospec=True,
+                               side_effect=lambda server, params: {"found": False, "scope": server._resolve_company(
+                                   params.get("company_name"))}) as fin, \
+                mock.patch.object(type(reports), "_vector_search", return_value={"found": False}):
+            out = srv.execute_tool("documents_search", {"query": "going concern", "kind": "all"})
+        self.assertEqual(fin.call_count, 1)
+        self.assertIsNone(out["financial"]["scope"])
+        self.assertIsNone(out["company"])
+
     def test_one_call_carries_the_company(self):
         r = self.tool("company_dossier", company="Gold Terra")
         self.assertTrue(r["found"], r)

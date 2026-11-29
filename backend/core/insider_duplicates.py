@@ -45,23 +45,34 @@ misfiling and its correction, and is left alone). In a group:
   each with the balance 7,311,747: C$18.5M of sells counted three times
   over.
 - a filing with no balance beside filings that all show one balance K is
-  an earlier or partial copy only when the arithmetic proves one trade:
-  the insider's last balance in that security and ownership before that
-  day, P, gives P + amount = K. Pan American's 1,263,416 New Pacific
-  shares of 2025-10-21 (19,807,848 before, 21,071,264 after) are one
-  placement filed twice. P + n x amount = K is n trades and stays; no P,
-  or neither sum, stays (Nemesia's 3,344,500 Faraday shares of
-  2026-08-31: other trades that day move the balance by 9,352,305).
+  an earlier or partial copy only when the arithmetic proves one trade on
+  both sides of the day, in that security and ownership:
+    before: the insider's last balance before that day, P, gives
+      P + amount = K (no second trade of that size came before the one
+      showing K). Pan American's 1,263,416 New Pacific shares of
+      2025-10-21 (19,807,848 before, 21,071,264 after) read as one
+      placement filed twice.
+    after: the insider's first balance after that day, N, with its own
+      amount b, gives N - b = K (the day ended at K). Without it a second
+      trade made after the one showing K is indistinguishable from a
+      copy: 20,000 held, 10,000 bought twice, the first filed with 30,000
+      and the second blank, passes the first test alone, and the next
+      filing would start from 40,000. Added the same day, after the first
+      version had marked 88 blank copies on the test before alone.
+  P + n x amount = K is n trades and stays; no P, no N, or a sum that
+  fails, stays (Nemesia's 3,344,500 Faraday shares of 2026-08-31: other
+  trades that day move the balance by 9,352,305).
 - a group where every filing is blank stays: there is nothing to test.
 
-Dry run of 2026-11-29: 99 filings (11 same-balance copies, 88 blank copies)
-beside the first rule's 598.
+Dry run of 2026-11-29, first version (the test before the day only): 99
+filings (11 same-balance copies, 88 blank copies) beside the first rule's
+598.
 """
 
 import logging
 from bisect import bisect_left
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Dict, Iterable, Optional, Set
 
@@ -114,7 +125,8 @@ def repeat_ids(rows: Iterable, already: Set[int] = frozenset()) -> Set[int]:
     for r in rows:
         balance = _opt(r, 'balance_after')
         if balance is not None:
-            history[_holding(r)].append((_get(r, 'transaction_date'), _get(r, 'tmx_transaction_id'), balance))
+            history[_holding(r)].append((_get(r, 'transaction_date'), _get(r, 'tmx_transaction_id'), balance,
+                                         _get(r, 'amount')))
     for h in history.values():
         h.sort()
 
@@ -122,6 +134,13 @@ def repeat_ids(rows: Iterable, already: Set[int] = frozenset()) -> Set[int]:
         h = history.get(_holding(r), [])
         i = bisect_left(h, (_get(r, 'transaction_date'),))
         return h[i - 1][2] if i else None
+
+    def start_of_next(r):
+        """The balance the insider's first filing after r's day started
+        from (its balance less its own amount), or None without one."""
+        h = history.get(_holding(r), [])
+        i = bisect_left(h, (_get(r, 'transaction_date') + timedelta(days=1),))
+        return h[i][2] - h[i][3] if i < len(h) else None
 
     groups = defaultdict(list)
     for r in rows:
@@ -145,9 +164,13 @@ def repeat_ids(rows: Iterable, already: Set[int] = frozenset()) -> Set[int]:
                 keep = max(same, key=_latest)
                 out.update(_get(r, 'id') for r in same if r is not keep)
         if blank and len(by_balance) == 1:
+            # One trade only when the balance before the day leads to the
+            # balance shown and the next filing starts from it (docstring).
             shown = next(iter(by_balance))
-            prior = balance_before(group[0])
-            if prior is not None and abs(prior + _get(group[0], 'amount') - shown) <= BALANCE_TOLERANCE:
+            prior, after = balance_before(group[0]), start_of_next(group[0])
+            if (prior is not None and after is not None
+                    and abs(prior + _get(group[0], 'amount') - shown) <= BALANCE_TOLERANCE
+                    and abs(after - shown) <= BALANCE_TOLERANCE):
                 out.update(_get(r, 'id') for r in blank)
     return out
 
