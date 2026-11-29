@@ -32,7 +32,7 @@ import html as html_lib
 import json
 import re
 from typing import Dict, List, Optional
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urlencode, urljoin, urlparse, urlunparse
 
 APP = "https://app.quotemedia.com/"
 PAGE_SIZE = 50
@@ -89,8 +89,21 @@ def page_spec(html, page_url: str) -> Optional[Dict]:
         "lang": lang,
         "src": _csv(params.get("src")),
         "no_src": _csv(params.get("noSrc")),
-        "story_base": urljoin(page_url, story),
+        "story_base": urljoin(_as_directory(page_url), story),
     }
+
+
+def _as_directory(page_url: str) -> str:
+    """The page's address as the base a browser resolves its relative links
+    against. A news page named without its trailing slash ("/investor-info/news")
+    is served at "/investor-info/news/": joined to the bare form, FCG's
+    "details-news?qmodStoryID=" became /investor-info/details-news?..., which
+    redirects to the listing and drops the story (31 rows, 2026-11-29)."""
+    parts = urlparse(page_url or "")
+    last = parts.path.rsplit("/", 1)[-1]
+    if parts.path and not parts.path.endswith("/") and "." not in last:
+        return urlunparse(parts._replace(path=parts.path + "/"))
+    return page_url
 
 
 def auth_url(spec: Dict) -> str:
@@ -123,6 +136,49 @@ def items(payload, spec: Dict) -> List[Dict]:
             out.append({"title": title, "href": f"{spec['story_base']}{newsid}", "date": day.group(0),
                         "newsid": str(newsid)})
     return out
+
+
+# ---------------------------------------------------------------------------
+# A story page: one release, drawn by the widget "fullnewsstory" (2026-11-29).
+# The page sends the loader and an empty widget; the release's id is the
+# page address's qmodStoryID. Read plainly, the page is the site's menus, which
+# is what the 94 Hercules and FCG rows of that day stored as their text. The
+# story is getStory.json, with a token for the tool "FullNewsStory".
+# ---------------------------------------------------------------------------
+STORY_TOOL = "FullNewsStory"
+_STORY_WIDGET_RE = re.compile(r"<div\b[^>]*\bdata-qmod-tool\s*=\s*[\"']fullnewsstory[\"']", re.IGNORECASE)
+_STORY_ID_RE = re.compile(r"[?&](?:qmodStoryID|storyId)=(\d{6,25})\b", re.IGNORECASE)
+
+
+def story_spec(html, page_url: str) -> Optional[Dict]:
+    """{'wmid', 'story_id'} for a QuoteMedia story page, else None."""
+    if isinstance(html, bytes):
+        html = html.decode("utf-8", "replace")
+    if not html or not _STORY_WIDGET_RE.search(html):
+        return None
+    loader = _LOADER_RE.search(html)
+    wmid = _WMID_RE.search(loader.group(0)) if loader else None
+    story = _STORY_ID_RE.search(page_url or "")
+    if not wmid or not story:
+        return None
+    return {"wmid": wmid.group(1), "story_id": story.group(1)}
+
+
+def story_auth_url(spec: Dict) -> str:
+    return f"{APP}auth/g/authenticate/dataTool/v0/{spec['wmid']}/{hashlib.sha256(STORY_TOOL.encode()).hexdigest()}"
+
+
+def story_url(spec: Dict, token: str) -> str:
+    query = [("storyId", spec["story_id"]), ("webmasterId", spec["wmid"]), ("qmodTool", STORY_TOOL), ("token", token)]
+    return f"{APP}datatool/getStory.json?{urlencode(query)}"
+
+
+def story_html(payload) -> str:
+    """The release's own HTML from a getStory.json answer ('' when there is none)."""
+    try:
+        return str(payload["qmcistory"]["qmnews"]["qmstory"].get("qmtext") or "")
+    except (KeyError, TypeError, AttributeError):
+        return ""
 
 
 def total_pages(payload) -> int:

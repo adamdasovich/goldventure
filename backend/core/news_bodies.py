@@ -339,7 +339,69 @@ def _plain(url: str, proxy_url: str = '') -> dict:
             article_text = ''
         if article_text and reads_like_release(article_text) and not reads_like_release(out['text'] or ''):
             out['text'] = article_text
+        # A QuoteMedia story page sends the site's menus and an empty widget
+        # (Hercules, First Canadian Graphite, 2026-11-29): the release is
+        # QuoteMedia's getStory.json (mcp_servers/quotemedia_news.py), taken
+        # when it reads like a release and the markup does not.
+        if not reads_like_release(out['text'] or ''):
+            try:
+                story_text = _quotemedia_story_text(body, final_url, proxy_url)
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception:  # noqa: BLE001  (the page's own text stands)
+                story_text = ''
+            if story_text and reads_like_release(story_text):
+                out['text'] = story_text
     return out
+
+
+_QMOD_TOKENS: dict = {}
+QMOD_TOKEN_TTL_S = 600
+
+
+def _quotemedia_story_text(html, page_url: str, proxy_url: str = '') -> str:
+    """The release text of a QuoteMedia story page: a token for the story
+    tool (kept ten minutes per webmaster id), then getStory.json. '' for a page
+    that is not one."""
+    import time
+    from urllib.parse import urlparse
+
+    import requests
+
+    from core.financing_extraction import html_to_text
+    from core.security_utils import check_url_safety
+    from mcp_servers import quotemedia_news
+
+    spec = quotemedia_news.story_spec(html, page_url)
+    if not spec:
+        return ''
+    parsed = urlparse(page_url)
+    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
+                             'Chrome/131.0.0.0 Safari/537.36',
+               'Origin': f'{parsed.scheme}://{parsed.netloc}', 'Referer': page_url, 'Accept': 'application/json'}
+    proxies = {'http': proxy_url, 'https': proxy_url} if proxy_url else None
+    cached = _QMOD_TOKENS.get(spec['wmid'])
+    token = cached[0] if cached and time.time() - cached[1] < QMOD_TOKEN_TTL_S else ''
+    if not token:
+        address = quotemedia_news.story_auth_url(spec)
+        if not check_url_safety(address):
+            return ''
+        response = requests.post(address, data=b'', headers=headers, proxies=proxies, timeout=20)
+        response.raise_for_status()
+        token = quotemedia_news.token(response.json())
+        if not token:
+            return ''
+        _QMOD_TOKENS[spec['wmid']] = (token, time.time())
+    address = quotemedia_news.story_url(spec, token)
+    if not check_url_safety(address):
+        return ''
+    response = requests.get(address, headers=headers, proxies=proxies, timeout=20)
+    if response.status_code in (401, 403):
+        _QMOD_TOKENS.pop(spec['wmid'], None)
+        return ''
+    response.raise_for_status()
+    story = quotemedia_news.story_html(response.json())
+    return html_to_text(story) if story else ''
 
 
 def _is_pdf_url(url: str) -> bool:

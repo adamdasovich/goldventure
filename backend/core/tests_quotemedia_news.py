@@ -51,6 +51,11 @@ class QuoteMediaWidgetTests(SimpleTestCase):
         self.assertEqual(fcg["lang"], "en")
         self.assertEqual(fcg["no_src"], ["qmciss", "qmr", "qmrc"])
         self.assertEqual(fcg["story_base"], "https://fcgraphite.com/investor-info/news/details-news?qmodStoryID=")
+        # the crawl names the page without its slash; the site serves it with one
+        bare = qm.page_spec(FCG, "https://fcgraphite.com/investor-info/news")
+        self.assertEqual(bare["story_base"], "https://fcgraphite.com/investor-info/news/details-news?qmodStoryID=")
+        self.assertEqual(qm.page_spec(FCG, "https://fcgraphite.com/news.php")["story_base"],
+                         "https://fcgraphite.com/details-news?qmodStoryID=")
 
     def test_the_token_address_is_the_widgets_own(self):
         # the addresses the two pages' widgets posted to on 2026-11-29
@@ -80,6 +85,22 @@ class QuoteMediaWidgetTests(SimpleTestCase):
         self.assertIsNone(qm.page_spec("<html><body>news</body></html>", "https://x.example/news/"))
         self.assertIsNone(qm.page_spec(HERCULES.replace('"storyURL":"https://herculesmetals.com/news-release?qmodStoryID=",', ""),
                                        "https://herculesmetals.com/news/"))
+
+    def test_a_story_page_names_its_story_and_webmaster(self):
+        page = ('<script id="qmod" type="application/javascript" src="https://qmod.quotemedia.com/js/qmodLoader.js" '
+                'data-qmod-wmid="104869" ></script><div data-qmod-tool="fullnewsstory" '
+                'data-qmod-params=\'{"socialshare":false}\' class="qtool"></div>')
+        spec = qm.story_spec(page, "https://herculesmetals.com/news-release/?qmodStoryID=8606185766338024")
+        self.assertEqual(spec, {"wmid": "104869", "story_id": "8606185766338024"})
+        # the address the story page's widget posted to on 2026-11-29
+        self.assertTrue(qm.story_auth_url(spec).endswith(
+            "/v0/104869/2c2863829c50c78505a5be30fd5e0df832c8dd6f7919d7fff81b5f3d9797b80c"))
+        self.assertIn("storyId=8606185766338024", qm.story_url(spec, "tok"))
+        self.assertIsNone(qm.story_spec(page, "https://herculesmetals.com/news/"))
+        self.assertIsNone(qm.story_spec(HERCULES, "https://herculesmetals.com/news-release/?qmodStoryID=1234567"))
+        answer = {"qmcistory": {"qmnews": {"qmstory": {"qmtext": "<p>Hercules Metals Closes ...</p>"}}}}
+        self.assertEqual(qm.story_html(answer), "<p>Hercules Metals Closes ...</p>")
+        self.assertEqual(qm.story_html({}), "")
 
     def test_a_story_page_is_a_release_address_with_its_own_slug(self):
         a = "https://herculesmetals.com/news-release?qmodStoryID=8606185766338024"
