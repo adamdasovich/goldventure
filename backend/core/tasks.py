@@ -309,10 +309,16 @@ def _maybe_flag_financing(news_release_obj, company, title, url, release_date, i
     # meant a release found late (a crawler fix reading older listing pages,
     # a 48-month history scrape) was never asked: 80 such releases since
     # March 2026, Galleon Gold's C$30M bought deal and Goldgroup's US$122M
-    # placement among them. `is_new_company` is kept for the callers.
-    cutoff_days = NEWS_FLAG_DAYS_ONBOARDING
-    cutoff_date = timezone.localtime().date() - timedelta(days=cutoff_days)
-    if release_date < cutoff_date:
+    # placement among them.
+    # Past 90 days (2026-11-29, the owner's choice): an existing company's
+    # release found that late is still flagged, back to the history
+    # scrape's 48 months, with a "Found late:" note and no automatic read
+    # (tasks_financing.FOUND_LATE_PREFIX). A company's first scrape keeps
+    # the 90 days: its backfill flags 12 months itself.
+    today = timezone.localtime().date()
+    cutoff_date = today - timedelta(days=NEWS_FLAG_DAYS_ONBOARDING)
+    found_late = release_date < cutoff_date
+    if found_late and (is_new_company or release_date < today - timedelta(days=FOUND_LATE_MAX_DAYS)):
         if detected_keywords:
             logger.info(f"  [SKIP] Old news (not flagging): {title[:50]}... (date: {release_date})")
         return None
@@ -338,14 +344,21 @@ def _maybe_flag_financing(news_release_obj, company, title, url, release_date, i
             logger.info(f"  [SKIP financing] {reason}: {title[:60]}...")
         return None
 
+    defaults = flag_defaults(assessment, detected_keywords, source)
+    if found_late:
+        from core.tasks_financing import FOUND_LATE_PREFIX
+        defaults['review_notes'] = (
+            f"{FOUND_LATE_PREFIX} stored {(today - release_date).days} days after its date "
+            f"({release_date}), so it was not read automatically.")
     flag, flag_created = NewsReleaseFlag.objects.get_or_create(
         news_release=news_release_obj,
-        defaults=flag_defaults(assessment, detected_keywords, source),
+        defaults=defaults,
     )
     if not flag_created:
         return flag
 
-    logger.info(f"   Flagged financing-related news ({source}, {reason}): {title[:60]}...")
+    logger.info(f"   Flagged financing-related news ({source}, {reason}"
+                f"{', found late' if found_late else ''}): {title[:60]}...")
     if detected_keywords:
         logger.info(f"     Keywords: {', '.join(detected_keywords)}")
     try:
@@ -359,6 +372,7 @@ def _maybe_flag_financing(news_release_obj, company, title, url, release_date, i
 NEWS_SCRAPE_MONTHS_ONBOARDING = 48  # Months to look back for new companies
 NEWS_SCRAPE_MONTHS_DAILY = 3  # Months to look back for daily scrapes
 NEWS_FLAG_DAYS_ONBOARDING = 90  # Days to flag financing news: every newly stored release, since 2026-11-28
+FOUND_LATE_MAX_DAYS = 1461  # An existing company's release found later than that is flagged "found late" back to 48 months
 NEWS_FLAG_DAYS_DAILY = 7  # No longer the financing flag window (see _maybe_flag_financing)
 
 # Technical-report flag windows, kept separate from the financing ones above.

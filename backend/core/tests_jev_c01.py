@@ -283,9 +283,17 @@ class FlagWithSharedAssessmentTests(Base):
         self.assertIsNotNone(_maybe_flag_financing(found_late, self.company, found_late.title, found_late.url,
                                                    found_late.release_date, False, assessment=fa))
         NewsReleaseFlag.objects.filter(news_release=found_late).delete()
+        # Past 90 days (2026-11-29): an existing company's release is flagged "found late", not read
+        # automatically; a company's first scrape and anything past 48 months are not flagged.
         old = self.release('Discovery Closes Private Placement', days_ago=91)
+        late = _maybe_flag_financing(old, self.company, old.title, old.url, old.release_date, False, assessment=fa)
+        self.assertTrue(late.review_notes.startswith('Found late: stored 91 days after its date'))
+        NewsReleaseFlag.objects.filter(news_release=old).delete()
         self.assertIsNone(_maybe_flag_financing(old, self.company, old.title, old.url, old.release_date,
-                                                False, assessment=fa))
+                                                True, assessment=fa))
+        ancient = self.release('Discovery Closes Flow-Through Placement', days_ago=1500)
+        self.assertIsNone(_maybe_flag_financing(ancient, self.company, ancient.title, ancient.url,
+                                                ancient.release_date, False, assessment=fa))
         title = 'Discovery Announces Brokered Private Placement'
         DismissedNewsURL.objects.create(
             company=self.company, url='https://discoverysilver.com/news/dismissed', title=title,

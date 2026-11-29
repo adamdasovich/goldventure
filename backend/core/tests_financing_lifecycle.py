@@ -662,6 +662,18 @@ class ExtractionTaskTests(LifecycleBase):
             self.flag('Test Corp Announces Private Placement')
         delay.assert_not_called()
 
+    def test_a_flag_found_late_is_not_read_automatically(self):
+        from unittest.mock import patch
+        from core import tasks_financing
+        release = NewsRelease.objects.create(company=self.company, title='Test Corp Closes Placement',
+                                             release_type='financing', release_date=date(2025, 3, 1),
+                                             url='https://example.com/late-closing')
+        with patch.object(tasks_financing.extract_financing_terms_task, 'delay') as delay, \
+             self.captureOnCommitCallbacks(execute=True):
+            NewsReleaseFlag.objects.create(news_release=release, detected_keywords=['private placement'],
+                                           review_notes=f'{tasks_financing.FOUND_LATE_PREFIX} stored 400 days ...')
+        delay.assert_not_called()
+
     def test_task_returns_stage_and_gives_up_without_text(self):
         from unittest.mock import patch
         from core import tasks_financing

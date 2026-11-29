@@ -161,12 +161,22 @@ def extract_financing_terms_task(self, flag_id: int, refresh: bool = False,
     }
 
 
+# The review note a flag on a release found more than 90 days after its date
+# opens with (core.tasks._maybe_flag_financing, 2026-11-29): such a flag is
+# not read automatically. A history scrape can store dozens of an existing
+# company's older rounds at once, and each read is an Opus-tier call.
+FOUND_LATE_PREFIX = 'Found late:'
+
+
 @receiver(post_save, sender=NewsReleaseFlag, dispatch_uid='financing_extraction_on_new_flag')
 def enqueue_extraction_for_new_flag(sender, instance, created, raw=False, **kwargs):
-    """A new flag gets read once the row is committed."""
+    """A new flag gets read once the row is committed, unless it was found
+    late (FOUND_LATE_PREFIX)."""
     if not created or raw or not auto_extraction_enabled():
         return
     if instance.extracted_terms:
+        return
+    if (instance.review_notes or '').startswith(FOUND_LATE_PREFIX):
         return
     if not _under_daily_cap():
         return
