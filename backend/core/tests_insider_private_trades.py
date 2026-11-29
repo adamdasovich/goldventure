@@ -110,3 +110,22 @@ class PrivateTradeTests(TestCase):
         by_units = {(f['units'], f['unit_price']): f for f in out['latest_filings']}
         self.assertIsNone(by_units[(10000.0, 90000.0)]['value'])
         self.assertEqual(by_units[(10000.0, 4.05)]['value'], 40500.0)
+
+    def test_the_monthly_export_counts_a_private_trade_that_matches_a_round(self):
+        # 2026-11-29: the data export's 'Placement Take-up (CAD)' uses the
+        # summary's match, so a code-5 trade at a round's price in its window
+        # is take-up there too; one that matches no round is not.
+        from core.data_exports.catalog import build_insiders
+
+        def take_up():
+            header, rows = build_insiders({'view': 'monthly', 'companies': [self.co.id]}, None)
+            col = header.index('Placement Take-up (CAD)')
+            return sum((r[col] or 0) for r in rows)
+
+        self.assertEqual(take_up(), Decimal('1500000.00'))   # the exemption filing alone
+        Financing.objects.create(company=self.co, financing_type='private_placement',
+                                 announced_date=today_et() - timedelta(days=30),
+                                 closing_date=today_et() - timedelta(days=21),
+                                 price_per_share=Decimal('4.00'),
+                                 amount_raised_usd=Decimal('5000000'))
+        self.assertEqual(take_up(), Decimal('3100000.00'))   # plus the $4.00 private trade

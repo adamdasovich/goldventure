@@ -576,6 +576,23 @@ INSIDER_MONTHLY_HEADER = [
 ]
 
 
+def _private_take_up(qs):
+    """Ids of the private trades between holders in `qs` that match one of
+    their company's rounds (insider_signals.private_trades_matching_rounds),
+    over each company's own span of such trades in the export window."""
+    from django.db.models import Max, Min
+
+    from core.insider_signals import private_trades_matching_rounds
+    from core.models.insiders import PRIVATE_TRADE
+
+    spans = (qs.filter(PRIVATE_TRADE, category='private', amount__gt=0).order_by()
+             .values('company_id').annotate(lo=Min('transaction_date'), hi=Max('transaction_date')))
+    out = set()
+    for row in spans:
+        out |= private_trades_matching_rounds(row['company_id'], row['lo'], row['hi'])
+    return out
+
+
 def build_insiders(values, user):
     """Never names, insider numbers or post-trade holdings (decision 3)."""
     from core.models.insiders import PRIVATE_TRADE
@@ -585,6 +602,14 @@ def build_insiders(values, user):
     qs = _date_window(InsiderFiling.objects.filter(company_id__in=scope.ids), 'transaction_date', values)
 
     if values.get('view') == 'monthly':
+        # A private trade between holders is not a placement (PRIVATE_TRADE),
+        # unless it falls in one of the company's rounds at the round's price:
+        # the company summary and the Insider Placement Tracker count that one
+        # as the insider's take-up, and so does this column (2026-11-29).
+        placement = ~PRIVATE_TRADE
+        take_up = _private_take_up(qs)
+        if take_up:
+            placement = placement | Q(id__in=take_up)
         monthly = (qs.common_shares().by_people().plausible()
                    .annotate(month=TruncMonth('transaction_date')).order_by()
                    .values('company_id', 'month')
@@ -593,9 +618,8 @@ def build_insiders(values, user):
                        sells=Count('id', filter=Q(category='open_market', amount__lt=0)),
                        buy_value=Sum('market_value', filter=Q(category='open_market', amount__gt=0) & CAD),
                        sell_value=Sum('market_value', filter=Q(category='open_market', amount__lt=0) & CAD),
-                       # A private trade between holders is not a placement (PRIVATE_TRADE).
                        placement_value=Sum('market_value', filter=Q(category='private', amount__gt=0)
-                                           & ~PRIVATE_TRADE & CAD),
+                                           & placement & CAD),
                        insiders=Count('insider_number', distinct=True,
                                       filter=Q(category__in=['open_market', 'private'])))
                    .order_by('company__name', 'month'))
