@@ -13,7 +13,7 @@ import json
 import logging
 import socket
 from collections import Counter, deque, namedtuple
-from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlparse, urlunparse
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlparse, urlunparse
 from typing import List, Dict, Set, Optional, Tuple
 import re
 import sys
@@ -2955,6 +2955,68 @@ async def _duda_collection_items(http_session, page_html, page_url: str, cutoff_
     return items
 
 
+# A Strapi news API (Q-Gold, 2026-11-29) answers 25 items unless asked for
+# more, in no date order: a page of 100 is asked for, and further pages to the
+# API's own count.
+STRAPI_PAGE_SIZE = 100
+STRAPI_MAX_PAGES = 5
+_STRAPI_UID_KEYS = ('slug', 'Slug', 'unique')
+
+
+def _strapi_page_url(api_url: str, page_number: int) -> str:
+    return f"{api_url}?pagination[pageSize]={STRAPI_PAGE_SIZE}&pagination[page]={int(page_number)}"
+
+
+def _strapi_page_count(data) -> int:
+    """The number of pages a Strapi answer says the list has (1 when unsaid)."""
+    meta = data.get('meta') if isinstance(data, dict) else None
+    pagination = meta.get('pagination') if isinstance(meta, dict) else None
+    try:
+        return max(1, int((pagination or {}).get('pageCount') or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _strapi_news_items(data, base_url: str) -> List[Dict]:
+    """News items from one Strapi answer ({"data": [...]}; v4 nests the fields
+    under `attributes`), each at <site>/news/<its UID>. The UID field is
+    `slug`, `Slug` or, on Q-Gold's site, `unique`: until 2026-11-29 only the
+    first two were read, so every Q-Gold item was skipped and the crawl saw the
+    dozen its page draws. An item with no UID is left out rather than given an
+    address made from its title (2026-10-24: news_bodies chased a 404 for each;
+    17 Q-Gold rows of February 2026 still carry such an address)."""
+    items = data.get('data', []) if isinstance(data, dict) else data
+    if not isinstance(items, list) or not items or not isinstance(items[0], dict):
+        return []
+    first = items[0].get('attributes') or items[0]
+    if 'Title' not in first or 'Date' not in first:
+        return []
+    out = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        fields = item.get('attributes') or item
+        title = str(fields.get('Title') or '').strip()
+        if len(title) < 15:
+            continue
+        date_raw = str(fields.get('Date') or '')
+        date_str = date_raw[:10] if len(date_raw) >= 10 else None
+        slug = next((str(fields[k]).strip().strip('/') for k in _STRAPI_UID_KEYS
+                     if fields.get(k) and str(fields[k]).strip().strip('/')), '')
+        if not slug:
+            logger.debug("[STRAPI] No slug on item %r; not storing a guessed URL", title[:60])
+            continue
+        news_url = f"{base_url}/news/{quote(slug, safe='/-._~')}"
+        out.append({
+            'title': clean_news_title(title, news_url),
+            'url': news_url,
+            'date': date_str,
+            'document_type': 'news_release',
+            'year': date_str[:4] if date_str else None,
+        })
+    return out
+
+
 async def _asx_feed_releases(feed_url: str, months: int, proxy_url: str = '') -> List[Dict]:
     """Releases from ASX's announcements feed (asx_announcements.py), inside
     the crawl's window, through the same quality gate as every strategy."""
@@ -5769,66 +5831,27 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
             strapi_api_url = f"{base_url}/api/news"
             logger.info(f"[STRAPI] Checking Strapi CMS API: {strapi_api_url}")
 
-            async with http_session.get(
-                strapi_api_url,
-                headers={
-                    "Accept": "application/json",
-                    "User-Agent": "Mozilla/5.0 (compatible; NewsBot/1.0)"
-                },
-            ) as response:
-                if response.status == 200:
-                    content_type = response.headers.get('Content-Type', '')
-                    if 'application/json' in content_type:
-                        data = await _read_json_capped(response)
-                        # Strapi v4 returns { data: [...] }
-                        items = data.get('data', []) if isinstance(data, dict) else data
-                        if isinstance(items, list) and len(items) > 0:
-                            # Check if this looks like a valid Strapi response
-                            first_item = items[0]
-                            if 'Title' in first_item and 'Date' in first_item:
-                                items_found = 0
-                                for item in items:
-                                    try:
-                                        title = item.get('Title', '')
-                                        if not title or len(title) < 15:
-                                            continue
-
-                                        # Parse date (YYYY-MM-DD format)
-                                        date_raw = item.get('Date', '')
-                                        date_str = None
-                                        if date_raw and len(date_raw) >= 10:
-                                            date_str = date_raw[:10]
-
-                                        # Build URL from the item's own slug (Strapi's UID
-                                        # field; v4 nests it under attributes). A slug made
-                                        # from the title was a guess at the route, and
-                                        # news_bodies then chased a 404 for every item. An
-                                        # item with no slug has no URL we can stand behind,
-                                        # so it is skipped rather than fabricated. (2026-10-24)
-                                        attributes = item.get('attributes') or {}
-                                        slug = (item.get('slug') or item.get('Slug')
-                                                or attributes.get('slug') or attributes.get('Slug') or '')
-                                        slug = str(slug).strip().strip('/')
-                                        if not slug:
-                                            logger.debug("[STRAPI] No slug on item %r; not storing a guessed URL",
-                                                         title[:60])
-                                            continue
-                                        news_url = f"{base_url}/news/{slug}"
-
-                                        news = {
-                                            'title': clean_news_title(title, news_url),
-                                            'url': news_url,
-                                            'date': date_str,
-                                            'document_type': 'news_release',
-                                            'year': date_str[:4] if date_str else None
-                                        }
-                                        _add_news_item(news_by_url, news, cutoff_date, "STRAPI-API")
-                                        items_found += 1
-                                    except Exception as e:
-                                        logger.debug(f"Skipping malformed Strapi item: {e}")
-                                        continue
-
-                                logger.info(f"[STRAPI] Found {items_found} news items from Strapi API")
+            items_found, answered = 0, False
+            for page_number in range(1, STRAPI_MAX_PAGES + 1):
+                async with http_session.get(
+                    _strapi_page_url(strapi_api_url, page_number),
+                    headers={
+                        "Accept": "application/json",
+                        "User-Agent": "Mozilla/5.0 (compatible; NewsBot/1.0)"
+                    },
+                ) as response:
+                    if response.status != 200 or 'application/json' not in response.headers.get('Content-Type', ''):
+                        break
+                    data = await _read_json_capped(response)
+                answered = True
+                rows = _strapi_news_items(data, base_url)
+                for news in rows:
+                    _add_news_item(news_by_url, news, cutoff_date, "STRAPI-API")
+                items_found += len(rows)
+                if not rows or page_number >= _strapi_page_count(data):
+                    break
+            if answered:
+                logger.info(f"[STRAPI] Found {items_found} news items from Strapi API")
         except Exception as e:
             logger.debug(f"Strapi CMS API extraction failed: {e}")
 
