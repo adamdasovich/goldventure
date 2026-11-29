@@ -154,6 +154,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 - [ ] scraping -- ASX documents that are not releases came in with Southern Cross Gold's list: 'SX2 - Updated Distribution Schedule' (31004), 'Updated Articles of Incorporation - SX2' (30964), and its AGM and corporate presentations. Decide whether `asx_announcements.is_form` takes distribution schedules and constitutions, and whether presentations are stored <!-- 2026-11-29 -->
 - [ ] scraping -- the news-crawl health check reads Targa's year-less listing as this year (46 of 70 items dated 2026 against stored 2022-2025 dates, which are right): its "newest on the site" for Targa (2026-11-25) is the Nov 25, 2024 release; nothing is missing <!-- 2026-11-29 -->
 - [ ] scraping -- Nuvau's NR 18210 ("Nuvau Minerals Completes Acquisition of Matagami P...") is under an /in-the-news/ path and carries a flag, so the 2026-11-29 deletion of 21 Nuvau media pieces left it: decide whether it is a release <!-- 2026-11-29 -->
+- [ ] reports -- information circulars: turn on the queue days after a week of catalogue-only runs (on since 2026-11-29, first run 2026-11-30): read `manage.py circular_pipeline_status`, then set `CIRCULAR_QUEUE_WEEKDAYS=0,2,4` in the server `.env`, restart celery-scrape, and watch the first queue day's batch (up to 60 circulars on that morning's droplet) <!-- 2026-11-29 -->
 
 ## Someday
 
