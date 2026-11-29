@@ -47,6 +47,12 @@ class JudgeTests(SimpleTestCase):
         out = health.judge([item(A, date(2026, 9, 22), url="https://x.com/news-media/new-address")], rows, TODAY)
         self.assertEqual(out["verdict"], "ok")
 
+    def test_a_release_on_file_is_dated_by_its_row(self):
+        # Targa's listing prints no year: the crawl read its Nov 25, 2024 release as 2026-11-25.
+        rows = [row(A, date(2024, 11, 25)), row(B, date(2026, 8, 7))]
+        out = health.judge([item(A, date(2026, 11, 25), url=rows[0]["url"]), item(B, date(2026, 8, 7))], rows, TODAY)
+        self.assertEqual((out["verdict"], out["newest_on_site"]), ("ok", date(2026, 8, 7)))
+
     def test_releases_read_without_a_date(self):
         rows = [row(A, date(2026, 6, 4))]
         out = health.judge([item(B), item(C)], rows, TODAY)

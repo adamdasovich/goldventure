@@ -84,9 +84,23 @@ def judge(items: List[dict], rows: List[dict], today: date) -> dict:
         ident = news_url_identity(item.get('url') or '')
         return bool((key and key in keys) or url in urls or (ident and ident in idents))
 
+    # An item at an address on file is dated by its row: a listing that
+    # prints no year has the crawl give the most recent such day, so Targa's
+    # Nov 25, 2024 release read as 2026-11-25, "newest on the site" (2026-11-29).
+    stored_at = {}
+    for r in rows:
+        if r['release_date']:
+            for k in ((r['url'] or '').rstrip('/').lower(), news_url_identity(r['url'] or '')):
+                if k:
+                    stored_at[k] = r['release_date']
+
+    def site_date(item) -> Optional[date]:
+        url = (item.get('url') or '').rstrip('/').lower()
+        return stored_at.get(url) or stored_at.get(news_url_identity(item.get('url') or '')) or _item_date(item)
+
     dated = [it for it in items if _item_date(it)]
     missing = sorted((it for it in dated if not on_file(it)), key=_item_date, reverse=True)
-    newest_on_site = max((_item_date(it) for it in dated), default=None)
+    newest_on_site = max((site_date(it) for it in dated), default=None)
     year_ago = today - timedelta(days=365)
     if missing:
         verdict = 'missing'
