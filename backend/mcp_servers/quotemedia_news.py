@@ -45,6 +45,11 @@ _WIDGET_RE = re.compile(r"<div\b[^>]*\bdata-qmod-tool\s*=\s*[\"'](fullnews|fulln
                         re.IGNORECASE | re.DOTALL)
 _PARAMS_RE = re.compile(r"data-qmod-params\s*=\s*(?:'([^']*)'|\"([^\"]*)\")", re.DOTALL)
 _DAY_RE = re.compile(r"^(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])")
+# The regulator's own notices, which a feed tagged with the symbol carries
+# ("IIROC Trading Halt - BIG", "Canadian Investment Regulatory Organization
+# Trading Halt - BIG": five in Hercules' feed, 2026-11-29). Not the company's.
+HALT_RE = re.compile(r"^(?:IIROC|CIRO|Canadian Investment Regulatory Organization)\b.*\btrading\s+"
+                     r"(?:halt|resum)", re.IGNORECASE)
 
 
 def _csv(value) -> List[str]:
@@ -113,7 +118,7 @@ def items(payload, spec: Dict) -> List[Dict]:
             newsid = item.get("newsid")
             title = html_lib.unescape(str(item.get("headline") or "")).strip()
             day = _DAY_RE.match(str(item.get("datetime") or ""))
-            if not newsid or not title or not day:
+            if not newsid or not title or not day or HALT_RE.search(title):
                 continue
             out.append({"title": title, "href": f"{spec['story_base']}{newsid}", "date": day.group(0),
                         "newsid": str(newsid)})

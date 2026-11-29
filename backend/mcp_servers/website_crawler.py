@@ -27,7 +27,7 @@ from core.security_utils import check_url_safety as is_safe_url
 # extract_url_slug so the slug and the URL normaliser agree on them.
 from core.api_utils import extract_url_slug, is_script_slug, ID_PARAM_WORDS
 from mcp_servers.egress_proxy import aiohttp_proxy, crawl4ai_proxy_config
-from mcp_servers import duda_collection, next_flight, quotemedia_news
+from mcp_servers import asx_announcements, duda_collection, next_flight, quotemedia_news
 
 try:
     # RSS comes from third-party servers; the stdlib parser expands entities
@@ -1329,7 +1329,10 @@ MEDIA_COVERAGE_SITES = [
 # /brw-in-the-news/ (8 stored by 2026-09-25), and Ore Group publishes each
 # investee's "Live Webinar + Q&A" as a page of its own (5 in July 2026).
 NON_RELEASE_PATH_PATTERNS = (
-    re.compile(r'/brw-in-the-news/', re.I),
+    # Media coverage a company keeps on its own site: /brw-in-the-news/,
+    # /fc-graphite-in-the-news/ (First Canadian Graphite, 7 interviews),
+    # /in-the-news/ (Nuvau, 22 articles); generalised 2026-11-29.
+    re.compile(r'/(?:[a-z0-9-]+-)?in-the-news/', re.I),
     re.compile(r'-(?:live-)?webinar-(?:live-)?q-?a/?$', re.I),
 )
 
@@ -2373,6 +2376,12 @@ async def crawl_news_releases(url: str, months: int = 6, max_depth: int = 2, cus
     Returns:
         Tuple of (List of news releases, successful_url or None)
     """
+    # A company whose news_url is ASX's announcements feed is read from the
+    # feed alone (asx_announcements.py): its own site is one the crawler
+    # cannot read (Jindalee's sits behind a bot challenge, 2026-11-29).
+    if asx_announcements.feed_code(custom_news_url):
+        return await _asx_feed_releases(custom_news_url, months, proxy_url), custom_news_url
+
     # Use optimized HTML-only extraction (much faster than recursive PDF crawl)
     # The date parsers tally the site's unambiguous numeric dates while it
     # runs; ambiguous ones are then read the same way (one reading per site).
@@ -2944,6 +2953,32 @@ async def _duda_collection_items(http_session, page_html, page_url: str, cutoff_
         if spec['sort_field'] and rows[-1]['date'] < oldest_wanted:
             break
     return items
+
+
+async def _asx_feed_releases(feed_url: str, months: int, proxy_url: str = '') -> List[Dict]:
+    """Releases from ASX's announcements feed (asx_announcements.py), inside
+    the crawl's window, through the same quality gate as every strategy."""
+    if not is_safe_url(feed_url):
+        return []
+    cutoff_date = datetime.now() - timedelta(days=months * 30)
+    proxy, proxy_auth = aiohttp_proxy(proxy_url)
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept": "application/json"}
+    _seen_slugs.set({})
+    _non_release_urls.set(set())
+    news_by_url: Dict[str, Dict] = {}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
+        async with session.get(feed_url, headers=headers, proxy=proxy, proxy_auth=proxy_auth) as response:
+            if response.status != 200 or 'json' not in response.headers.get('Content-Type', ''):
+                logger.info(f"[ASX-FEED] {feed_url}: HTTP {response.status}, not read")
+                return []
+            payload = await _read_json_capped(response)
+    rows = asx_announcements.items(payload)
+    for row in rows:
+        _add_news_item(news_by_url, {'title': row['title'], 'url': row['href'], 'date': row['date'],
+                                     'document_type': 'news_release', 'year': row['date'][:4]},
+                       cutoff_date, "ASX-FEED")
+    logger.info(f"[ASX-FEED] {len(rows)} announcements in the feed, {len(news_by_url)} kept: {feed_url}")
+    return sorted(news_by_url.values(), key=lambda n: n.get('date') or '', reverse=True)
 
 
 # The QuoteMedia feeds this crawl has read (webmaster id, symbol): once a crawl.
