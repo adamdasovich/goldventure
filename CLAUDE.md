@@ -437,7 +437,9 @@ goldventure-platform/
   (`PROXIED_SOURCE_HOSTS`, Chrome user agent; a bare one is refused there
   too). Resource World and North of 60 Mining News were added by feed url
   that day. Feed items are stored on their Toronto day at midnight, like
-  the card scraper's, or one source fills the homepage's 5 slots. A
+  the card scraper's, or one source fills the homepage's 5 slots; the
+  list endpoint (`news_articles_list`) then gives each source a turn
+  within a day, since a day's rows all tie on the date. A
   headline already visible within 4 days (any source; mining.com, TNM and
   Canadian Mining Journal share stories) is stored hidden
   (`headline_key`). A new source's host also goes in
