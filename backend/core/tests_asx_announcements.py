@@ -36,7 +36,7 @@ class AsxFeedTests(SimpleTestCase):
 class QuoteMediaHaltNoticeTests(SimpleTestCase):
     def test_the_regulators_halt_notices_are_not_the_companys(self):
         for title in ("IIROC Trading Halt - BIG", "Canadian Investment Regulatory Organization Trading Halt - BIG",
-                      "CIRO Trading Resumption - BIG"):
+                      "CIRO Trading Resumption - BIG", "Canadian Investment Regulatory Organization Trade Resumption"):
             self.assertTrue(qm.HALT_RE.search(title), title)
         self.assertFalse(qm.HALT_RE.search("Hercules Metals Announces Trading Halt Pending News"))
 

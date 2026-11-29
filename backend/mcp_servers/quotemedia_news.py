@@ -48,7 +48,7 @@ _DAY_RE = re.compile(r"^(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])")
 # The regulator's own notices, which a feed tagged with the symbol carries
 # ("IIROC Trading Halt - BIG", "Canadian Investment Regulatory Organization
 # Trading Halt - BIG": five in Hercules' feed, 2026-11-29). Not the company's.
-HALT_RE = re.compile(r"^(?:IIROC|CIRO|Canadian Investment Regulatory Organization)\b.*\btrading\s+"
+HALT_RE = re.compile(r"^(?:IIROC|CIRO|Canadian Investment Regulatory Organization)\b.*\btrad(?:e|ing)\s+"
                      r"(?:halt|resum)", re.IGNORECASE)
 
 
