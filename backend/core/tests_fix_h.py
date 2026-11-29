@@ -391,10 +391,12 @@ class RefusedSourceTests(TestCase):
 
         with mock.patch.object(news_scraper, 'AsyncWebCrawler', FakeCrawler), \
                 mock.patch.object(news_scraper, 'is_safe_url', return_value=(True, '')):
+            # A source read in the browser: Mining.com, the source this was
+            # written for, has been read from its feed since 2026-11-29.
             out = async_to_sync(news_scraper.scrape_all_sources)(
-                [{'name': 'Mining.com', 'url': 'https://mining.com/', 'is_active': True}])
+                [{'name': 'Some Miner', 'url': 'https://news.example.com/', 'is_active': True}])
         self.assertEqual(out['articles'], [])
-        self.assertTrue(out['errors'][0].startswith('Failed to scrape Mining.com: HTTP 403'))
+        self.assertTrue(out['errors'][0].startswith('Failed to scrape Some Miner: HTTP 403'))
 
 
 # ---------------------------------------------------------------------------

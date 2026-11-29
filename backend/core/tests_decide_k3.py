@@ -495,18 +495,23 @@ class EmbedTimeBudgetTests(TestCase):
 # b86: Mining.com switched off
 # ---------------------------------------------------------------------------
 
+# Since 2026-11-29 Mining.com is read from its feed through the egress proxy
+# and DISABLED_SOURCE_HOSTS is empty; these tests keep the switch itself.
 class SourceSwitchTests(SimpleTestCase):
     def test_hostnames(self):
+        from mcp_servers import news_scraper
         from mcp_servers.news_scraper import source_switched_off
-        self.assertTrue(source_switched_off('https://mining.com/'))
-        self.assertTrue(source_switched_off('https://www.mining.com/web/story'))
-        for url in ('https://www.northernminer.com/', 'https://www.troilusmining.com/news/',
-                    'https://goldmining.com/', 'https://mining.com.evil.example/', ''):
-            self.assertFalse(source_switched_off(url), url)
+        self.assertFalse(source_switched_off('https://mining.com/'))
+        with mock.patch.object(news_scraper, 'DISABLED_SOURCE_HOSTS', frozenset({'mining.com'})):
+            self.assertTrue(source_switched_off('https://mining.com/'))
+            self.assertTrue(source_switched_off('https://www.mining.com/web/story'))
+            for url in ('https://www.northernminer.com/', 'https://www.troilusmining.com/news/',
+                        'https://goldmining.com/', 'https://mining.com.evil.example/', ''):
+                self.assertFalse(source_switched_off(url), url)
 
 
 class SwitchedOffSourceJobTests(TestCase):
-    def test_job_skips_mining_com_and_leaves_its_row(self):
+    def test_job_skips_a_switched_off_source_and_leaves_its_row(self):
         from mcp_servers import news_scraper
         tnm = NewsSource.objects.create(name='The Northern Miner', url='https://www.northernminer.com/')
         mcom = NewsSource.objects.create(name='Mining.com', url='https://mining.com/',
@@ -516,6 +521,7 @@ class SwitchedOffSourceJobTests(TestCase):
         results = {'articles': [], 'sources_processed': 1, 'articles_found': 0, 'errors': []}
         scrape = mock.AsyncMock(return_value=results)
         with mock.patch.object(news_scraper, 'scrape_all_sources', scrape), \
+                mock.patch.object(news_scraper, 'DISABLED_SOURCE_HOSTS', frozenset({'mining.com'})), \
                 mock.patch('django.db.close_old_connections'):
             async_to_sync(news_scraper.run_scrape_job)(job_id=job.id)
         self.assertEqual([s['name'] for s in scrape.call_args[0][0]], ['The Northern Miner'])

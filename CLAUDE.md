@@ -428,6 +428,21 @@ goldventure-platform/
 - Onboarding uses the LIMITED scraper — manually trigger `/api/companies/{id}/scrape-news/` if news is missing
 - Company news = press releases ONLY. Media coverage (Mining.com, Northern Miner, etc.) belongs in `NewsArticle` table (homepage). Blocked by `is_news_article_url()` in website_crawler.py
 - Homepage news = `scrape_mining_news_task` (separate system)
+- Homepage sources (2026-11-29, `mcp_servers/news_scraper.py`): The
+  Northern Miner is read in the browser; a `NewsSource` whose url is a
+  feed (`/feed/`, `/rss...`, `.rss`, `.xml`), or whose host is in
+  `SOURCE_FEEDS`, is read from the feed. Mining.com's CloudFront answers
+  the droplet 403 on every address, feed included (nothing stored from
+  2026-03-21 to 2026-11-29): its feed goes through the egress proxy
+  (`PROXIED_SOURCE_HOSTS`, Chrome user agent; a bare one is refused there
+  too). Resource World and North of 60 Mining News were added by feed url
+  that day. Feed items are stored on their Toronto day at midnight, like
+  the card scraper's, or one source fills the homepage's 5 slots. A
+  headline already visible within 4 days (any source; mining.com, TNM and
+  Canadian Mining Journal share stories) is stored hidden
+  (`headline_key`). A new source's host also goes in
+  `MEDIA_COVERAGE_SITES` (`website_crawler.py`). Tests:
+  `core/tests_news_feed.py`
 
 **News-crawl health (2026-11-22, `core/news_crawl_health.py`, migration 0142).**
 The daily crawl looks back three months, so a company whose news page moved

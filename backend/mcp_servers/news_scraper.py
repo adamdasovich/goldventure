@@ -119,20 +119,313 @@ def _fit_url(url):
 
 
 # Industry-news sources the scheduled job skips, by hostname (the host or any
-# subdomain of it), whatever their NewsSource row says. Mining.com's
-# CloudFront answers the production server's IP with HTTP 403 "Request
-# blocked" (checked 2026-09-28): its last stored article is from 2026-03-21,
-# and every run since spent a browser on five refused pages. Switched off
-# rather than proxied (b86). Its NewsSource row stays as it is, so its 483
-# stored articles keep their source; delete an entry here to switch it back
-# on. Every other source is unaffected.
-DISABLED_SOURCE_HOSTS = frozenset({'mining.com'})
+# subdomain of it), whatever their NewsSource row says. Add a host here to
+# switch a source off without touching its NewsSource row or its stored
+# articles. Mining.com was here from 2026-09-28 (b86) to 2026-11-29; it is
+# now read from its feed through the egress proxy (PROXIED_SOURCE_HOSTS).
+DISABLED_SOURCE_HOSTS = frozenset()
+
+# Sources read from their RSS / Atom feed instead of their front page, by
+# hostname. A NewsSource whose own url is a feed (/feed/, /rss/..., .rss,
+# .xml) is read the same way with no entry here (feed_url_for).
+SOURCE_FEEDS = {
+    'mining.com': 'https://www.mining.com/feed/',
+}
+
+# Sources whose host refuses the droplet's address, fetched through the
+# residential egress proxy the company crawlers use
+# (settings.SCRAPER_EGRESS_PROXY_URL; nothing is proxied when it is empty).
+# Mining.com's CloudFront answers the droplet HTTP 403 "Request blocked" on
+# every address, its feed included (2026-09-28, again 2026-11-29: nothing
+# stored after 2026-03-21). Through the proxy its feed answers 200 to a
+# browser's user agent and 403 to a bare "Mozilla/5.0". About 75 KB
+# compressed a fetch, three fetches a day.
+PROXIED_SOURCE_HOSTS = frozenset({'mining.com'})
+
+# A feed's user agent: CloudFront refuses mining.com's feed to anything that
+# does not name a browser, through any address.
+FEED_USER_AGENT = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+                   '(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36')
+FEED_TIMEOUT = 45
+FEED_MAX_BYTES = 5_000_000   # Stockhead's feed is 1.3 MB with its bodies
+FEED_MAX_REDIRECTS = 3
+
+
+def _matching_host(url, hosts):
+    """The entry of `hosts` that is `url`'s hostname or a parent of it, or None."""
+    host = (urlparse(url or '').hostname or '').lower().rstrip('.')
+    return next((h for h in hosts if host == h or host.endswith('.' + h)), None)
 
 
 def source_switched_off(url):
     """Whether the scheduled job skips this source (DISABLED_SOURCE_HOSTS)."""
-    host = (urlparse(url or '').hostname or '').lower()
-    return any(host == h or host.endswith('.' + h) for h in DISABLED_SOURCE_HOSTS)
+    return _matching_host(url, DISABLED_SOURCE_HOSTS) is not None
+
+
+_FEED_PATH = re.compile(r'(?:^|/)(?:feed|feeds|rss|atom)(?:/|$)|\.(?:rss|xml)$', re.I)
+
+
+def feed_url_for(source_url):
+    """The feed a source is read from, or '' to read its pages in the browser:
+    SOURCE_FEEDS by hostname, else the source's own url when it is a feed."""
+    key = _matching_host(source_url, SOURCE_FEEDS)
+    if key:
+        return SOURCE_FEEDS[key]
+    path = urlparse(source_url or '').path or ''
+    return source_url if _FEED_PATH.search(path) else ''
+
+
+def source_proxy_url(url):
+    """The egress proxy URL for a host in PROXIED_SOURCE_HOSTS, or '' for the
+    direct route. One port a source and Toronto day (spread_port), as for
+    a proxied company; logs the proxy's host, never its credentials."""
+    key = _matching_host(url, PROXIED_SOURCE_HOSTS)
+    if not key:
+        return ''
+    from django.conf import settings
+    proxy = (getattr(settings, 'SCRAPER_EGRESS_PROXY_URL', '') or '').strip()
+    if not proxy:
+        return ''
+    from mcp_servers.egress_proxy import proxy_host, spread_port
+    proxy = spread_port(proxy, f'news-source:{key}',
+                        int(getattr(settings, 'SCRAPER_EGRESS_PROXY_PORT_SPREAD', 0) or 0))
+    logger.info(f"[EGRESS] news source {key}: feed through the egress proxy {proxy_host(proxy)}")
+    return proxy
+
+
+def fetch_feed(feed_url, proxy_url=''):
+    """The feed's bytes, SSRF-checked at every redirect hop and capped at
+    FEED_MAX_BYTES. Raises RuntimeError for a refused URL, a refusing site
+    (401 / 403 / 429) or any other non-200."""
+    import requests
+    from mcp_servers.egress_proxy import requests_proxies
+    from core.security_utils import validate_redirect_url
+
+    ok, reason = is_safe_url(feed_url, resolve_dns=True)
+    if not ok:
+        raise RuntimeError(f"Refusing to fetch {feed_url}: {reason}")
+    headers = {
+        'User-Agent': FEED_USER_AGENT,
+        'Accept': 'application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.5',
+    }
+    proxies = requests_proxies(proxy_url)
+    current, resp = feed_url, None
+    try:
+        resp = requests.get(current, headers=headers, timeout=FEED_TIMEOUT,
+                            allow_redirects=False, stream=True, proxies=proxies)
+        hops = 0
+        while resp.is_redirect and hops < FEED_MAX_REDIRECTS:
+            location = urljoin(current, resp.headers.get('Location') or '')
+            ok, reason = validate_redirect_url(current, location)
+            if not ok:
+                raise RuntimeError(f"Refusing redirect to {location}: {reason}")
+            resp.close()
+            current = location
+            resp = requests.get(current, headers=headers, timeout=FEED_TIMEOUT,
+                                allow_redirects=False, stream=True, proxies=proxies)
+            hops += 1
+        if resp.status_code in (401, 403, 429):
+            raise RuntimeError(
+                f"HTTP {resp.status_code} from {current}: the site is refusing this server")
+        if resp.status_code != 200:
+            raise RuntimeError(f"HTTP {resp.status_code} from {current}")
+        chunks, size = [], 0
+        for chunk in resp.iter_content(65536):
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > FEED_MAX_BYTES:
+                raise RuntimeError(f"{current} is over {FEED_MAX_BYTES} bytes")
+        return b''.join(chunks)
+    finally:
+        if resp is not None:
+            resp.close()
+
+
+def _local(tag):
+    """'{http://purl.org/dc/elements/1.1/}creator' -> 'creator'."""
+    return tag.rsplit('}', 1)[-1] if isinstance(tag, str) else ''
+
+
+def _children(el, name):
+    return [c for c in el if _local(c.tag) == name]
+
+
+def _child_text(el, *names):
+    for name in names:
+        for c in _children(el, name):
+            text = ''.join(c.itertext()).strip()
+            if text:
+                return text
+    return ''
+
+
+def _plain(text):
+    """Feed text as one plain line: tags out, entities decoded (an HTML
+    excerpt's '&#8217;' survives the XML parse as text), whitespace
+    collapsed."""
+    import html
+    if '<' in (text or ''):
+        text = BeautifulSoup(text, 'html.parser').get_text(' ')
+    return ' '.join(html.unescape(text or '').split())
+
+
+# WordPress closes every feed excerpt with "The post <title> appeared first
+# on <site>."; it is furniture, not summary.
+_APPEARED_FIRST = re.compile(r'\s*The post .{1,400}? appeared first on .{1,100}?\.?\s*$', re.S)
+
+
+def _feed_when(text):
+    """An RSS (RFC 822) or Atom (ISO 8601) date as an ISO datetime string
+    with its offset, or None."""
+    import email.utils
+    text = (text or '').strip()
+    if not text:
+        return None
+    try:
+        when = email.utils.parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        when = None
+    if when is None:
+        try:
+            when = datetime.fromisoformat(text.replace('Z', '+00:00'))
+        except ValueError:
+            return None
+    if when.tzinfo is None:
+        from datetime import timezone as dt_timezone
+        when = when.replace(tzinfo=dt_timezone.utc)
+    return when.isoformat()
+
+
+def parse_feed(body, source_name, base_url=''):
+    """Article dicts (the card scraper's keys plus `tags`) from an RSS 2.0,
+    RSS 1.0 or Atom document, in the feed's order. Raises ValueError for a
+    body that is not a feed."""
+    import xml.etree.ElementTree as ET
+
+    head = body[:2048].lstrip()
+    if b'<!ENTITY' in body[:65536]:
+        # No feed declares entities; refuse rather than expand them.
+        raise ValueError('feed declares XML entities')
+    if not re.search(rb'<(?:\w+:)?(?:rss|feed|RDF)\b', head):
+        raise ValueError(f'not an RSS or Atom document: {head[:80]!r}')
+    root = ET.fromstring(body)
+
+    articles = []
+    for el in root.iter():
+        kind = _local(el.tag)
+        if kind not in ('item', 'entry'):
+            continue
+        title = _plain(_child_text(el, 'title'))
+        if kind == 'item':
+            link = _child_text(el, 'link')
+            if not link:
+                guid = next(iter(_children(el, 'guid')), None)
+                if guid is not None and (guid.get('isPermaLink') or 'true') == 'true':
+                    link = (guid.text or '').strip()
+            when = _child_text(el, 'pubDate', 'date')
+            summary = _child_text(el, 'description', 'summary')
+            tags = [_plain(''.join(c.itertext())) for c in _children(el, 'category')]
+        else:
+            link = ''
+            for ln in _children(el, 'link'):
+                if (ln.get('rel') or 'alternate') == 'alternate' and ln.get('href'):
+                    link = ln.get('href')
+                    break
+            when = _child_text(el, 'published', 'updated')
+            summary = _child_text(el, 'summary', 'content')
+            tags = [_plain(c.get('term') or c.get('label') or '') for c in _children(el, 'category')]
+        if not title or not link:
+            continue
+        image = ''
+        for name in ('content', 'thumbnail', 'enclosure'):
+            for c in _children(el, name):
+                kind_attr = (c.get('type') or c.get('medium') or 'image').lower()
+                if c.get('url') and kind_attr.startswith('image'):
+                    image = c.get('url')
+                    break
+            if image:
+                break
+        summary = _APPEARED_FIRST.sub('', _plain(summary)).strip()
+        if summary == title:
+            summary = ''
+        articles.append({
+            'source_name': source_name,
+            'title': title,
+            'url': urljoin(base_url, link.strip()),
+            'published_at': _feed_when(when),
+            'summary': summary[:500],
+            'image_url': urljoin(base_url, image) if image else '',
+            'tags': [t for t in tags if t],
+        })
+    return articles
+
+
+# Headline openings the card scraper drops (_extract_article); a feed item is
+# held to the same list.
+UNWANTED_TITLE_PREFIXES = (
+    'the northern miner',
+    'opinion:',
+    'site visit:',
+    'watch latest videos on mining.com',
+    'jv video:',
+    'jv article:',
+)
+
+
+def _published_at(value):
+    """The stored published_at for a scraped date: midnight (Toronto) of its
+    day. A card's 'YYYY-MM-DD' is that already; a feed's ISO datetime is
+    put on its Toronto day and its time dropped.
+
+    The day alone on purpose: the card scraper has only the day, and the
+    homepage lists the newest 5 of all sources. With its times kept, every
+    feed item of a day sorted above that day's Northern Miner items (all at
+    midnight), and the top 5 were one source's."""
+    from django.utils import timezone
+    if not value:
+        return None
+    try:
+        if len(value) == 10:
+            day = datetime.strptime(value, '%Y-%m-%d')
+        else:
+            when = datetime.fromisoformat(value)
+            if when.tzinfo is None:
+                when = timezone.make_aware(when)
+            day = datetime.combine(timezone.localtime(when).date(), datetime.min.time())
+    except (ValueError, TypeError):
+        return None
+    return timezone.make_aware(day)
+
+
+# The same story under two sources. Mining.com, The Northern Miner and
+# Canadian Mining Journal share a newsroom: 14 of the 36 items in mining.com's
+# feed on 2026-11-29 were already on file from The Northern Miner that week
+# (49 of its 483 rows before March). A second copy of a headline within
+# DUPLICATE_WINDOW of a visible one is stored hidden, so the homepage shows
+# the story once; the first copy stored keeps it.
+DUPLICATE_WINDOW = timedelta(days=4)
+# How far back the visible headlines are read: a feed lists items up to a
+# few weeks old (North of 60's weekly issues), each judged on its own day.
+DUPLICATE_LOOKBACK = timedelta(days=45)
+_APOSTROPHES = re.compile(r"['‘’ʼ`]")
+
+
+def headline_key(title):
+    """A headline reduced for comparison: apostrophes out ("won't" and
+    "won’t" alike), accents folded ("Entrée"), lower case, punctuation as
+    spaces. '' for a headline under three words, which is never matched."""
+    import unicodedata
+    text = _APOSTROPHES.sub('', title or '')
+    text = unicodedata.normalize('NFKD', text).encode('ascii', 'ignore').decode().lower()
+    words = re.findall(r'[a-z0-9]+', text)
+    return ' '.join(words) if len(words) >= 3 else ''
+
+
+def is_duplicate_headline(seen, key, when):
+    """Whether `seen` (headline_key -> dates of visible articles) holds `key`
+    within DUPLICATE_WINDOW of `when`."""
+    return bool(key) and any(abs(when - other) <= DUPLICATE_WINDOW for other in seen.get(key, ()))
 
 
 # Fix Windows console encoding for Unicode characters
@@ -210,6 +503,13 @@ class MiningNewsScraper:
             return []
 
         self.articles = []
+
+        feed_url = feed_url_for(source_url)
+        if feed_url:
+            self.articles = await asyncio.to_thread(
+                self._scrape_feed, feed_url, source_name, max_articles)
+            return self.articles
+
         config = self._get_site_config(source_url)
 
         browser_config = BrowserConfig(
@@ -302,6 +602,29 @@ class MiningNewsScraper:
                         logger.warning(f"  [WARN] Could not fetch date for {article['url']}: {str(e)}")
 
         return self.articles
+
+    def _scrape_feed(self, feed_url: str, source_name: str, max_articles: int) -> List[Dict]:
+        """The newest `max_articles` items of a source's feed. A feed that
+        fails, refuses or lists nothing raises, so the source is stamped
+        'failed' rather than 'success, 0 articles'."""
+        body = fetch_feed(feed_url, proxy_url=source_proxy_url(feed_url))
+        try:
+            items = parse_feed(body, source_name, base_url=feed_url)
+        except (ValueError, SyntaxError) as e:   # ET.ParseError is a SyntaxError
+            raise RuntimeError(f"{feed_url} is not a readable feed: {e}") from e
+        if not items:
+            raise RuntimeError(f"{feed_url} lists no items")
+        articles = []
+        for item in items:
+            if item['title'].lower().startswith(UNWANTED_TITLE_PREFIXES):
+                continue
+            if any(a['url'] == item['url'] for a in articles):
+                continue
+            articles.append(item)
+            if len(articles) >= max_articles:
+                break
+        logger.info(f"[{source_name}] {len(articles)} articles from the feed {feed_url}")
+        return articles
 
     async def _fetch_article_date(self, article_url: str, config: Dict) -> Optional[str]:
         """Fetch the publication date from an article's detail page"""
@@ -400,16 +723,7 @@ class MiningNewsScraper:
             return None
 
         # Filter out unwanted article types
-        title_lower = article['title'].lower()
-        unwanted_prefixes = [
-            'the northern miner',
-            'opinion:',
-            'site visit:',
-            'watch latest videos on mining.com',
-            'jv video:',
-            'jv article:',
-        ]
-        if any(title_lower.startswith(prefix) for prefix in unwanted_prefixes):
+        if article['title'].lower().startswith(UNWANTED_TITLE_PREFIXES):
             return None
 
         # Extract publication date
@@ -690,17 +1004,35 @@ async def run_scrape_job(job_id: int = None):
         return NewsArticle.objects.filter(url=url).exists()
 
     @sync_to_async
-    def create_article(title, url, source, published_at, summary, image_url):
+    def visible_headlines():
+        """headline_key -> dates of the visible articles of the last
+        DUPLICATE_LOOKBACK (published_at, else the day it was scraped)."""
+        from django.db.models.functions import Coalesce
+        seen = {}
+        rows = (NewsArticle.objects.filter(is_visible=True)
+                .annotate(day=Coalesce('published_at', 'scraped_at'))
+                .filter(day__gte=timezone.now() - DUPLICATE_LOOKBACK)
+                .values_list('title', 'day'))
+        for title, day in rows:
+            seen.setdefault(headline_key(title), []).append(day)
+        return seen
+
+    @sync_to_async
+    def create_article(title, url, source, published_at, summary, image_url, tags=None,
+                       duplicate=False):
+        """Stores the article; returns whether it is visible."""
         # A category list scraped into the summary slot goes to `tags`,
         # where the model has a field for exactly that; summary stays empty
         # rather than holding "Analysis,Financing,News" as if it were prose.
-        tags = []
+        # A feed hands its categories over as `tags` itself.
+        tags = list(tags or [])
         if summary and _looks_like_tag_list(summary):
-            tags = _tags_from_list(summary)
+            tags += _tags_from_list(summary)
             summary = ''
         # image_url was cut at 500 against a 200-character column. A picture
         # is optional, so one that does not fit is dropped, never truncated.
         image_url = _fit_url(image_url) or ''
+        visible = not duplicate and not is_promotional(title, url, tags)
         NewsArticle.objects.create(
             title=title[:500],
             url=url,
@@ -709,8 +1041,9 @@ async def run_scrape_job(job_id: int = None):
             summary=summary[:1000] if summary else '',
             image_url=image_url,
             tags=tags,
-            is_visible=not is_promotional(title, url, tags),
+            is_visible=visible,
         )
+        return visible
 
     @sync_to_async
     def update_source_stats(source_name, articles_count, status='success'):
@@ -765,6 +1098,8 @@ async def run_scrape_job(job_id: int = None):
 
         # Save articles to database
         articles_new = 0
+        duplicates_hidden = 0
+        seen = await visible_headlines()
         for article_data in results['articles']:
             # Find the source
             source = await get_source_by_name(article_data['source_name'])
@@ -781,26 +1116,27 @@ async def run_scrape_job(job_id: int = None):
             if await article_exists(url):
                 continue
 
-            # Parse the published_at date
-            published_at = None
-            if article_data.get('published_at'):
-                try:
-                    published_at = datetime.strptime(article_data['published_at'], '%Y-%m-%d')
-                    published_at = timezone.make_aware(published_at)
-                except (ValueError, TypeError):
-                    pass
+            published_at = _published_at(article_data.get('published_at'))
+            key = headline_key(article_data['title'])
+            day = published_at or timezone.now()
+            duplicate = is_duplicate_headline(seen, key, day)
+            if duplicate:
+                logger.info(f"[{source.name}] headline already shown within "
+                            f"{DUPLICATE_WINDOW.days} days, stored hidden: {article_data['title'][:80]}")
 
             # Create the article. One bad row is logged and skipped: raising
             # here failed the job, and the retry scraped every source again
             # only to stop at the same article.
             try:
-                await create_article(
+                visible = await create_article(
                     title=article_data['title'],
                     url=url,
                     source=source,
                     published_at=published_at,
                     summary=article_data.get('summary', ''),
                     image_url=article_data.get('image_url', ''),
+                    tags=article_data.get('tags'),
+                    duplicate=duplicate,
                 )
             except Exception as e:
                 msg = f"Could not store article {url[:120]}: {type(e).__name__}: {str(e)[:200]}"
@@ -808,6 +1144,9 @@ async def run_scrape_job(job_id: int = None):
                 results['errors'].append(msg)
                 continue
             articles_new += 1
+            duplicates_hidden += duplicate
+            if visible and key:
+                seen.setdefault(key, []).append(day)
 
         # Update source statistics. Sources whose scrape threw are stamped
         # 'failed' — the unconditional 'success' used to show admins
@@ -835,6 +1174,7 @@ async def run_scrape_job(job_id: int = None):
             'sources_processed': results['sources_processed'],
             'articles_found': results['articles_found'],
             'articles_new': articles_new,
+            'duplicates_hidden': duplicates_hidden,
             'errors': results['errors']
         }
 
