@@ -146,7 +146,7 @@ def company_insider_activity(request, company_id):
         qs = qs.common_shares()
     limit = int_param(request.query_params, 'limit', 100, 1, FILINGS_PAGE_MAX)
     summary_only = request.query_params.get('summary') == '1'
-    filings = [] if summary_only else list(qs.order_by('-transaction_date', '-tmx_transaction_id')[:limit])
+    filings = [] if summary_only else list(qs.with_price_ok().order_by('-transaction_date', '-tmx_transaction_id')[:limit])
     total = base.count()
 
     series = None

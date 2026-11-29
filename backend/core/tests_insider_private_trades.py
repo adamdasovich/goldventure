@@ -84,3 +84,29 @@ class PrivateTradeTests(TestCase):
         self.assertEqual(by_id[self.buy.id]['value'], Decimal('40500.00'))
         self.assertTrue(by_id[self.private.id]['private_trade'])
         self.assertFalse(by_id[self.placement.id]['private_trade'])
+
+    def test_filing_lists_show_no_value_for_a_typo(self):
+        # 2026-11-29: the lists that show filings one by one (the profile's
+        # Insiders tab, a person's page, insiders_company_summary's latest
+        # filings) keep the row as filed and give no value.
+        from unittest import mock
+
+        from core.serializers.insiders import InsiderFilingSerializer
+        from mcp_servers.insiders_tools import InsidersToolsServer
+        rows = {r['id']: r for r in InsiderFilingSerializer(
+            InsiderFiling.objects.filter(company=self.co).with_price_ok(), many=True).data}
+        self.assertIsNone(rows[self.typo_buy.id]['market_value'])
+        self.assertTrue(rows[self.typo_buy.id]['price_implausible'])
+        self.assertEqual(Decimal(rows[self.typo_buy.id]['unit_price']), Decimal('90000'))  # as filed
+        self.assertIsNotNone(rows[self.buy.id]['market_value'])
+        self.assertFalse(rows[self.buy.id]['price_implausible'])
+        # unmarked rows keep the filed value
+        plain = InsiderFilingSerializer(InsiderFiling.objects.get(pk=self.typo_buy.pk)).data
+        self.assertIsNotNone(plain['market_value'])
+
+        server = InsidersToolsServer()
+        with mock.patch.object(InsidersToolsServer, 'entitled', new_callable=mock.PropertyMock, return_value=True):
+            out = server._company_summary('Found Gold Test Corp', limit=10)
+        by_units = {(f['units'], f['unit_price']): f for f in out['latest_filings']}
+        self.assertIsNone(by_units[(10000.0, 90000.0)]['value'])
+        self.assertEqual(by_units[(10000.0, 4.05)]['value'], 40500.0)

@@ -192,7 +192,7 @@ def insider_person(request, insider_number):
         first_date=Min('transaction_date'), last_date=Max('transaction_date'),
     )
     bv, sv = to_float(totals['buy_value'] or 0), to_float(totals['sell_value'] or 0)
-    filings = list(base.order_by('-transaction_date', '-tmx_transaction_id')[:limit])
+    filings = list(base.with_price_ok().order_by('-transaction_date', '-tmx_transaction_id')[:limit])
     rows = InsiderFilingSerializer(filings, many=True).data
     for row, f in zip(rows, filings):
         row['company_name'] = f.company.name

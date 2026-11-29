@@ -15,7 +15,7 @@ Fetcher: mcp_servers/tmx_insider_client.py. Task: core/tasks_insiders.py.
 """
 
 from django.db import models
-from django.db.models import F, Q
+from django.db.models import BooleanField, ExpressionWrapper, F, Q
 
 from mcp_servers.tmx_insider_client import CATEGORY_CHOICES
 
@@ -84,6 +84,12 @@ class InsiderFilingQuerySet(models.QuerySet):
     def plausible(self):
         """Filings whose unit price is not a typo (PLAUSIBLE_PRICE)."""
         return self.filter(PLAUSIBLE_PRICE)
+
+    def with_price_ok(self):
+        """Every filing, each marked `price_ok` (PLAUSIBLE_PRICE): a list that
+        shows filings gives no value for one whose price is a typo, as the
+        sums leave it out (2026-11-29)."""
+        return self.annotate(price_ok=ExpressionWrapper(PLAUSIBLE_PRICE, output_field=BooleanField()))
 
     def signal(self):
         """Open-market trades of equity shares: the buys and sells we sum."""

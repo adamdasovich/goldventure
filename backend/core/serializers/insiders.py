@@ -20,6 +20,17 @@ class InsiderFilingSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # A filed unit price over 1,000x the company's price is a typo (the
+        # share count typed as the price: 2,000,000 @ C$2,000,000): the row
+        # stays as filed, its value is not shown (2026-11-29). Marked by
+        # InsiderFiling.objects.with_price_ok(); unmarked rows keep it.
+        data['price_implausible'] = getattr(instance, 'price_ok', True) is False
+        if data['price_implausible']:
+            data['market_value'] = None
+        return data
+
 
 class InsiderCoverageStateSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)

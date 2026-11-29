@@ -180,7 +180,10 @@ class InsidersToolsServer(BaseMCPServer):
             'transaction': f.transaction_type, 'category': f.category,
             'security': f.security_designation, 'units': _f(f.amount),
             'unit_price': _f(f.unit_price), 'currency': f.price_currency or 'CAD',
-            'value': _f(f.market_value), 'is_buy': f.amount > 0,
+            # None for a filed price that is a typo (with_price_ok), which
+            # every sum leaves out too (2026-11-29).
+            'value': _f(f.market_value) if getattr(f, 'price_ok', True) is not False else None,
+            'is_buy': f.amount > 0,
             'balance_after': _f(f.balance_after),
         }
 
@@ -206,7 +209,7 @@ class InsidersToolsServer(BaseMCPServer):
         limit = max(1, min(int(limit or 10), 50))
         summary = company_insider_summary(c.id)
         coverage = InsiderCoverageState.objects.filter(company=c).first()
-        latest = list(InsiderFiling.objects.filter(company=c)
+        latest = list(InsiderFiling.objects.filter(company=c).with_price_ok()
                       .order_by('-transaction_date', '-tmx_transaction_id')[:limit])
         out = {
             'found': True,
@@ -351,7 +354,7 @@ class InsidersToolsServer(BaseMCPServer):
                          'news releases naming them and their financings before saying the '
                          'platform has no record of this person.',
             }
-        filings = list(qs.order_by('-transaction_date', '-tmx_transaction_id')[:limit])
+        filings = list(qs.with_price_ok().order_by('-transaction_date', '-tmx_transaction_id')[:limit])
         by_company = (qs.order_by().values('company_id', 'company__name', 'company__ticker_symbol', 'company__slug')
                       .annotate(filings=Count('id'),
                                 buys=Count('id', filter=Q(category='open_market', amount__gt=0)),
