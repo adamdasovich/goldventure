@@ -553,6 +553,24 @@ def _field(obj: Any, key: str, default=None):
     return getattr(obj, key, default)
 
 
+def _url_key(url: str) -> str:
+    return (url or "").split("#")[0].rstrip("/")
+
+
+def cited_urls(response: Any) -> set:
+    """The URLs the text blocks of one API response cite: the web search's
+    citations, which the API attaches wherever the answer draws on a result."""
+    out = set()
+    for block in _field(response, "content") or []:
+        if _field(block, "type") != "text":
+            continue
+        for citation in _field(block, "citations") or []:
+            url = _field(citation, "url")
+            if url:
+                out.add(_url_key(url))
+    return out
+
+
 def web_result_sources(tool_name: str, tool_input: Optional[Dict], block: Any,
                        label: str) -> Tuple[Dict, List[Dict], bool, Optional[str]]:
     """(trail, sources, found, error) for one web_search / web_fetch result
@@ -576,6 +594,9 @@ def web_result_sources(tool_name: str, tool_input: Optional[Dict], block: Any,
             row = _source("web", _field(r, "title") or url, url, None,
                           " · ".join(x for x in (host(url), _field(r, "page_age")) if x))
             if row:
+                # A search result is evidence only if the answer cites it
+                # (merge_sources' `cited`); a fetched page was read on purpose.
+                row["from_search"] = True
                 sources.append(row)
         found = bool(sources)
         outcome = f"{len(content)} result{'s' if len(content) != 1 else ''}" if content else "nothing found"
@@ -707,6 +728,23 @@ def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
             out.append(row)
         for r in (result.get("latest_releases") or [])[:5]:
             row = _source("release", r.get("title"), r.get("url"), r.get("date"), result.get("company") or "")
+            if row:
+                out.append(row)
+        return out
+
+    # The watchlist briefing: each company (most active first, as the tool
+    # sorts them), then the releases it names. Until 2026-11-29 the panel
+    # had only the 'checked' row under a twelve-company answer.
+    if tool_name == "insights_daily_briefing" and isinstance(result, dict) and result.get("found"):
+        companies = result.get("companies") or []
+        for c in companies[:12]:
+            row = _source("company", c.get("company"), c.get("url"), None, c.get("ticker") or "")
+            if row:
+                out.append(row)
+        releases = [(n, c) for c in companies for n in (c.get("news_releases") or [])]
+        releases.sort(key=lambda nc: str(nc[0].get("date") or ""), reverse=True)
+        for n, c in releases[:8]:
+            row = _source("release", n.get("title"), n.get("url"), n.get("date"), c.get("company") or "")
             if row:
                 out.append(row)
         return out
@@ -998,13 +1036,20 @@ def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
     return out
 
 
-def merge_sources(groups: Iterable[Iterable[Dict]], limit: int = 24) -> List[Dict]:
+def merge_sources(groups: Iterable[Iterable[Dict]], limit: int = 24, cited: Optional[set] = None) -> List[Dict]:
     """Flatten and de-duplicate (by url, else title) keeping first-seen order.
     Investor-tool links (kind 'tool', from tool_links) go after everything
     else, so under the cap they only fill places the evidence left: a
     six-company question used to spend most of the 24 on Dilution Tracker
-    and Warrant Radar links and drop later releases and filings."""
-    flat = [s for g in groups for s in (g or [])]
+    and Warrant Radar links and drop later releases and filings.
+
+    `cited` (the answer's cited URLs, cited_urls): a web search result the
+    answer does not cite is dropped (2026-11-29). Asked about a junior the
+    site does not cover, one search's eight gold-market pieces were all
+    listed under an answer that found nothing. None keeps every row (the
+    partial answer of a reader who left mid-stream)."""
+    flat = [s for g in groups for s in (g or [])
+            if cited is None or not s.get("from_search") or _url_key(s.get("url") or "") in cited]
     ordered = ([s for s in flat if s.get("kind") != "tool"]
                + [s for s in flat if s.get("kind") == "tool"])
     seen = set()

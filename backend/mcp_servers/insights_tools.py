@@ -1131,6 +1131,8 @@ class InsightsToolsServer(BaseMCPServer):
             briefing.append({
                 "company": company.name,
                 "ticker": self._ticker_display(company),
+                # The profile, for the answer's Evidence row (socrates._extract).
+                "url": f"/companies/{company.id}-{company.slug}" if company.slug else f"/companies/{company.id}",
                 "price": price,
                 "news_releases": [
                     {

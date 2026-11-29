@@ -346,6 +346,10 @@ class OptimizedClaudeClient:
             self.web_policy = web_policy(user, self.user_tier)
         self.web_tools = bool(self.web_policy and self.web_policy.enabled)
         self._server_inputs: Dict[str, Any] = {}
+        # The URLs the answer's text cites (socrates.cited_urls), gathered
+        # from every round's response: only cited web search results stay
+        # in the final source list (merge_sources' `cited`).
+        self._cited_urls: set = set()
 
         # Lazy-loaded server instances
         self._servers = {}
@@ -471,7 +475,8 @@ class OptimizedClaudeClient:
         source rows per result, streamed as a 'sources' event like a client
         tool's, and an entry in tool_calls so the per-turn tool_log, and the
         Monday quality mail's per-tool table, count them. Generator."""
-        from claude_integration.socrates import web_result_sources
+        from claude_integration.socrates import cited_urls, web_result_sources
+        self._cited_urls = getattr(self, '_cited_urls', set()) | cited_urls(response)
         for block in getattr(response, "content", None) or []:
             kind = getattr(block, "type", "")
             if kind == "server_tool_use":
@@ -816,7 +821,8 @@ class OptimizedClaudeClient:
             'message': final_message,
             'follow_up': follow_up,
             'partial': cut_off,
-            'sources': merge_sources(tc.get('sources') or [] for tc in all_tool_calls),
+            'sources': merge_sources((tc.get('sources') or [] for tc in all_tool_calls),
+                                     cited=getattr(self, '_cited_urls', None)),
             'tool_calls': all_tool_calls,
             'rounds': rounds,
             'tool_log': [{'tool': tc.get('tool'), 'seconds': tc.get('seconds'), 'found': tc.get('found'),
@@ -1191,7 +1197,8 @@ class OptimizedClaudeClient:
                           'error': tc.get('error')} for tc in all_tool_calls],
             "tools_loaded_dynamically": tools_loaded_dynamically,
             "follow_up": follow_up,
-            "sources": merge_sources(tc.get('sources') or [] for tc in all_tool_calls),
+            "sources": merge_sources((tc.get('sources') or [] for tc in all_tool_calls),
+                                     cited=getattr(self, '_cited_urls', None)),
         }
 
     def _get_optimized_system_prompt(self) -> str:

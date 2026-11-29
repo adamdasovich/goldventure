@@ -68,6 +68,27 @@ class _Base(TestCase):
         return SocratesToolsServer().execute_tool(name, params)
 
 
+class BriefingEvidenceTests(TestCase):
+    def test_each_company_and_the_newest_releases_are_listed(self):
+        # Until 2026-11-29 a twelve-company briefing gave the Evidence panel its 'checked' row only.
+        from claude_integration.socrates import extract_sources
+        result = {"found": True, "companies": [
+            {"company": "Hercules Metals Corp.", "ticker": "BIG.TSXV", "url": "/companies/431-hercules-metals",
+             "news_releases": []},
+            {"company": "Generation Mining Limited", "ticker": "GENM.TSX", "url": "/companies/110-generation-mining",
+             "news_releases": [
+                 {"title": "Generation Mining Completes $100 million Convertible Note Offering", "date": "2026-11-27",
+                  "url": "https://genmining.com/news/1"},
+                 {"title": "Generation Mining Secures Long-Lead Equipment", "date": "2026-11-24",
+                  "url": "https://genmining.com/news/2"}]},
+        ]}
+        rows = extract_sources("insights_daily_briefing", {}, result)
+        self.assertEqual([(r["kind"], r["title"][:18]) for r in rows if r["kind"] != "checked"],
+                         [("company", "Hercules Metals Co"), ("company", "Generation Mining "),
+                          ("release", "Generation Mining "), ("release", "Generation Mining ")])
+        self.assertEqual([r["date"] for r in rows if r["kind"] == "release"], ["2026-11-27", "2026-11-24"])
+
+
 class DossierTests(_Base):
     def test_the_reader_reaches_the_sub_servers(self):
         # SocratesToolsServer set its user and then called BaseMCPServer.__init__ bare, which reset both to

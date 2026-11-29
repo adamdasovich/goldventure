@@ -153,6 +153,30 @@ class WebToolSwitchTests(TestCase):
         self.assertEqual((rows, found, error), ([], False, 'max_uses_exceeded'))
 
 
+class CitedWebRowsTests(TestCase):
+    """A web search result is evidence only if the answer cites it (2026-11-29): asked about a junior the site
+    does not cover, one search's eight gold-market pieces were all listed under an answer that found nothing."""
+
+    def test_only_cited_search_results_stay(self):
+        from claude_integration.socrates import cited_urls, merge_sources, web_result_sources
+        _, searched, _, _ = web_result_sources('web_search', {'query': 'Gold Corp'}, _search_result(
+            's1', ('https://www.newsfilecorp.com/release/1', 'Gold Corp closes placement'),
+            ('https://www.kitco.com/news/gold-jumps', 'Gold prices jump 3%')), 'Searching')
+        fetch = SimpleNamespace(type='web_fetch_tool_result', tool_use_id='f1', content=SimpleNamespace(
+            type='web_fetch_result', url='https://www.tmx.com/notice', content=SimpleNamespace(title='Halt notice')))
+        _, fetched, _, _ = web_result_sources('web_fetch', {'url': 'https://www.tmx.com/notice'}, fetch, 'Reading')
+        answer = SimpleNamespace(content=[
+            SimpleNamespace(type='text', text='Gold Corp closed its placement.', citations=[SimpleNamespace(
+                type='web_search_result_location', url='https://www.newsfilecorp.com/release/1/', title='x')]),
+            SimpleNamespace(type='text', text=' Nothing else.', citations=None)])
+        cited = cited_urls(answer)
+        self.assertEqual(cited, {'https://www.newsfilecorp.com/release/1'})
+        titles = [s['title'] for s in merge_sources([searched, fetched], cited=cited)]
+        self.assertEqual(titles, ['Gold Corp closes placement', 'Halt notice'])   # the uncited Kitco row goes
+        self.assertEqual(len(merge_sources([searched, fetched], cited=set())), 1)  # nothing cited: the fetch stays
+        self.assertEqual(len(merge_sources([searched, fetched])), 3)               # no `cited`: everything, as before
+
+
 class WebTurnLoopTests(TestCase):
     """The loop resumes a paused turn with the paused content, carries a web
     call made next to a client tool into the next request, and records every
@@ -169,7 +193,9 @@ class WebTurnLoopTests(TestCase):
         c = self.make_client()
         paused = _resp('pause_turn', _server_use('s1', 'web_search', query='Gold Corp halt'),
                        _search_result('s1', ('https://www.tmx.com/halt', 'Trading halt')))
-        done = _resp('end_turn', _text('Trading was halted.'))
+        # The answer cites the result it used: an uncited search result is not a source (2026-11-29).
+        done = _resp('end_turn', SimpleNamespace(type='text', text='Trading was halted.', citations=[
+            SimpleNamespace(type='web_search_result_location', url='https://www.tmx.com/halt')]))
         c.client.messages.create.side_effect = [paused, done]
         out = c.chat('Why was Gold Corp halted?', system_prompt='S', turn_context='')
         self.assertEqual(c.client.messages.create.call_count, 2)
