@@ -43,7 +43,11 @@ misfiling and its correction, and is left alone). In a group:
   latest filed stands (then the highest transaction id). Alkane's Ian
   Gandel sold 6,000,000 shares on 2025-10-01 and TMX lists it four times,
   each with the balance 7,311,747: C$18.5M of sells counted three times
-  over.
+  over. Unless the balance before the day, P, shows them to be trades: a
+  filer who puts the day's closing balance on each of n identical lots
+  gives P + n x amount = K, and those n stand (P + m x amount = K for
+  some m below n: the latest m stand). With no P, or no such m (other
+  trades that day), the equal balances alone decide, as before.
 - a filing with no balance beside filings that all show one balance K is
   an earlier or partial copy only when the arithmetic proves one trade on
   both sides of the day, in that security and ownership:
@@ -116,11 +120,24 @@ def _latest(r):
     return (_opt(r, 'filing_date') or date.min, _get(r, 'tmx_transaction_id'))
 
 
+def _trades_behind(prior, amount, shown, n: int) -> int:
+    """How many of n filings showing the same balance are trades: the m in
+    1..n with prior + m x amount = shown, else 1 (one report listed n
+    times; also when there is no prior balance to test)."""
+    if prior is not None:
+        for m in range(1, n + 1):
+            if abs(prior + m * amount - shown) <= BALANCE_TOLERANCE:
+                return m
+    return 1
+
+
 def repeat_ids(rows: Iterable, already: Set[int] = frozenset()) -> Set[int]:
     """The ids among `rows` that repeat one insider's own report of a trade
     (module docstring, second pass). Filings in `already` are left out
-    entirely: neither marked nor read as a balance."""
-    rows = [r for r in rows if _get(r, 'id') not in already]
+    entirely: neither marked nor read as a balance. So is a filing with no
+    insider number: the field may be blank, and blank filings of different
+    people would read as one insider's balances."""
+    rows = [r for r in rows if _get(r, 'id') not in already and (_get(r, 'insider_number') or '').strip()]
     history = defaultdict(list)
     for r in rows:
         balance = _opt(r, 'balance_after')
@@ -159,17 +176,21 @@ def repeat_ids(rows: Iterable, already: Set[int] = frozenset()) -> Set[int]:
                 blank.append(r)
             else:
                 by_balance[balance].append(r)
-        for same in by_balance.values():
+        prior, amount = balance_before(group[0]), _get(group[0], 'amount')
+        for shown, same in by_balance.items():
             if len(same) > 1:
-                keep = max(same, key=_latest)
-                out.update(_get(r, 'id') for r in same if r is not keep)
+                # One report listed again, unless the balance before the day
+                # shows the equal balances to be that many trades (docstring).
+                trades = _trades_behind(prior, amount, shown, len(same))
+                kept = {_get(r, 'id') for r in sorted(same, key=_latest, reverse=True)[:trades]}
+                out.update(_get(r, 'id') for r in same if _get(r, 'id') not in kept)
         if blank and len(by_balance) == 1:
             # One trade only when the balance before the day leads to the
             # balance shown and the next filing starts from it (docstring).
             shown = next(iter(by_balance))
-            prior, after = balance_before(group[0]), start_of_next(group[0])
+            after = start_of_next(group[0])
             if (prior is not None and after is not None
-                    and abs(prior + _get(group[0], 'amount') - shown) <= BALANCE_TOLERANCE
+                    and abs(prior + amount - shown) <= BALANCE_TOLERANCE
                     and abs(after - shown) <= BALANCE_TOLERANCE):
                 out.update(_get(r, 'id') for r in blank)
     return out

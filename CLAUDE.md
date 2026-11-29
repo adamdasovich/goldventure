@@ -2213,7 +2213,8 @@ presets` and `check_socrates_presets --new --ask` like any chip. Under
       the metal-price assumption stay per ounce in US$. Since 2026-11-29
       `extract_resources` asks for the currency the report writes beside the
       figures and records CAD or USD (`Command._currency`); a study whose
-      report does not say stays blank.
+      report does not say stays blank, and one in another currency (A$)
+      keeps no NPV or capex (`Command._other_currency`): blank reads as US$.
     - `indexes_levels` hands `day_change_pct`, `change_7d_pct`,
       `month_change_pct` and `since_base_pct`, percentages as
       `core/index_briefing.py` gives them. As ratios under names with no
@@ -2421,14 +2422,16 @@ has been in the server `.env` since. A second pass of the same module
 (`repeat_ids`, 2026-11-29) marks one insider's own report listed more than
 once: same company, day, amount, price, ownership, security and TMX type
 code, with the same balance after (Gandel's -6,000,000 Alkane shares listed
-four times), or with no balance beside one balance K that the arithmetic
+four times) unless the previous balance shows them to be that many trades
+(previous + n x amount = K: the day's closing balance put on each of n
+lots, which then all stand), or with no balance beside one balance K that the arithmetic
 proves on both sides of the day: the insider's previous balance plus the
 amount is K, and the next filing after the day starts from K (its balance
 less its own amount). The first version tested the previous balance alone,
 which a second trade made after the one showing K also passes (it marked 88
 blank copies that way). Balances that differ, two type codes in one group,
-no earlier or no later balance to test, and groups with every copy blank are
-left alone.
+no earlier or no later balance to test, groups with every copy blank, and
+filings with no insider number are left alone.
 
 ---
 

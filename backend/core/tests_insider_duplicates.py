@@ -82,6 +82,27 @@ class RepeatTests(SimpleTestCase):
         # Gandel at Alkane: -6,000,000 four times, each with the balance 7,311,747
         rows = [rep(i, '7311747', amount=-6000000, price='1.03', ownership='Indirect') for i in range(1, 5)]
         self.assertEqual(duplicate_ids(rows), {1, 2, 3})   # the highest transaction id stands
+        # the balance before the day agrees: 13,311,747 less one sale of 6,000,000
+        before = rep(9, '13311747', day=BEFORE, amount=-1000, price='1.00', ownership='Indirect')
+        self.assertEqual(duplicate_ids(rows + [before]), {1, 2, 3})
+
+    def test_the_closing_balance_on_each_of_n_trades_stays(self):
+        # 20,000 before; two 10,000 buys, each filed with the day's closing balance 40,000: two trades
+        rows = [rep(1, '20000', day=BEFORE), rep(2, '40000'), rep(3, '40000')]
+        self.assertEqual(duplicate_ids(rows), set())
+
+    def test_some_of_the_same_balance_are_trades(self):
+        # 20,000 before and 40,000 shown three times: two trades and one copy; the oldest filed is the copy
+        rows = [rep(1, '20000', day=BEFORE), rep(2, '40000', filed=DAY), rep(3, '40000', filed=DAY + timedelta(days=1)),
+                rep(4, '40000', filed=DAY + timedelta(days=2))]
+        self.assertEqual(duplicate_ids(rows), {2})
+
+    def test_no_insider_number_is_not_judged(self):
+        # blank numbers may be different people: their balances are not one history
+        rows = [rep(1, '10000', day=BEFORE, insider=''), rep(2, None, insider=''), rep(3, '20000', insider=''),
+                rep(4, '25000', day=AFTER, amount=5000, insider=''), rep(5, '7700', insider=''),
+                rep(6, '7700', insider='')]
+        self.assertEqual(duplicate_ids(rows), set())
 
     def test_a_blank_copy_the_balance_proves(self):
         # Kuzmich at Athena: 10,000 before, one 10,000 buy filed twice, the second time with the balance;

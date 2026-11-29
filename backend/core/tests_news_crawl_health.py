@@ -53,6 +53,15 @@ class JudgeTests(SimpleTestCase):
         out = health.judge([item(A, date(2026, 11, 25), url=rows[0]["url"]), item(B, date(2026, 8, 7))], rows, TODAY)
         self.assertEqual((out["verdict"], out["newest_on_site"]), ("ok", date(2026, 8, 7)))
 
+    def test_a_slug_two_releases_share_dates_nothing(self):
+        # the same slug under two dated directories, newest first as the table orders them; the item's
+        # address is a www twin of the newer one
+        rows = [row(B, date(2026, 9, 25), url="https://x.com/news/2026-09-25/q2-results"),
+                row(A, date(2024, 9, 2), url="https://x.com/news/2024-09-02/q2-results")]
+        out = health.judge([item(B, date(2026, 9, 25), url="https://www.x.com/news/2026-09-25/q2-results")],
+                           rows, TODAY)
+        self.assertEqual((out["verdict"], out["newest_on_site"]), ("ok", date(2026, 9, 25)))
+
     def test_releases_read_without_a_date(self):
         rows = [row(A, date(2026, 6, 4))]
         out = health.judge([item(B), item(C)], rows, TODAY)

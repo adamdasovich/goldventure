@@ -94,7 +94,7 @@ Return ONLY a JSON object, no prose and no markdown fence, in exactly this shape
   "economic_study": {
     "study_type": "<pea|pfs|fs, or null if this is not an economic study>",
     "release_date": "<YYYY-MM-DD or null>",
-    "currency": "<CAD|USD: the currency the report writes beside the NPV and initial capex, or null>",
+    "currency": "<ISO code of the currency the report writes beside the NPV and initial capex (CAD, USD, AUD ...), or null>",
     "npv_5_usd_millions": <number or null>,
     "irr_percent": <number or null>,
     "payback_years": <number or null>,
@@ -123,7 +123,8 @@ Rules:
   currency the report states them in, despite their names: never convert
   between currencies. economic_study.currency is "CAD" when the report
   writes them in Canadian dollars (C$, CAD, Cdn$), "USD" for US dollars
-  (US$, USD), null when the text does not say.
+  (US$, USD), the ISO code of any other currency it writes them in ("AUD"
+  for A$), null when the text does not say.
 - Never repeat a Measured & Indicated total as separate Measured and Indicated rows.
 - If the message lists the company's projects already on file and the report
   covers one of them, return that project_name exactly as listed."""
@@ -453,11 +454,20 @@ class Command(BaseCommand):
         """'CAD' or 'USD' from the model's answer, else '' (not recorded,
         read as US$ as before). The answer may come as a code or a sign."""
         text = str(value or '').strip().upper().replace(' ', '')
-        if text in ('CAD', 'C$', 'CA$', 'CDN', 'CDN$', 'CANADIANDOLLARS'):
+        if text in ('CAD', 'C$', 'CA$', 'CAD$', 'CDN', 'CDN$', 'CANADIANDOLLARS'):
             return 'CAD'
-        if text in ('USD', 'US$', 'U.S.$', 'US', 'USDOLLARS'):
+        if text in ('USD', 'US$', 'USD$', 'U.S.$', 'US', 'USDOLLARS'):
             return 'USD'
         return ''
+
+    @classmethod
+    def _other_currency(cls, value) -> bool:
+        """True when the answer names a currency the study cannot record
+        ('AUD', 'A$', 'MXN'): its NPV and capex would be read as US$."""
+        text = str(value or '').strip().upper().replace(' ', '')
+        if not text or text in ('NULL', 'NONE', 'N/A') or cls._currency(value):
+            return False
+        return bool(re.fullmatch(r'[A-Z]{3}|[A-Z]{1,3}\$', text))
 
     def _save_study(self, document, project, study):
         study_type = (study.get('study_type') or '').lower().strip()
@@ -468,6 +478,13 @@ class Command(BaseCommand):
         # Same reasoning as _save_resources: key on the document, not on
         # (project, study_type, release_date), which is not unique either.
         marker = f"doc:{document.id}"
+        # A currency the study cannot record (A$, MX$): a blank currency reads
+        # as US$, so its NPV and capex are left out rather than stored as
+        # US dollars; the rest of the study is currency-free or per ounce.
+        foreign = self._other_currency(study.get('currency'))
+        if foreign:
+            self.stdout.write(f"  study figures in {study.get('currency')}: NPV and capex not stored "
+                              f"(document {document.id})")
         EconomicStudy.objects.filter(project=project, report_url=marker).delete()
         EconomicStudy.objects.create(
             project=project,
@@ -475,7 +492,7 @@ class Command(BaseCommand):
             release_date=release,
             currency=self._currency(study.get('currency')),
             **{
-                'npv_5_usd': self._decimal(study.get('npv_5_usd_millions'), '0.01'),
+                'npv_5_usd': None if foreign else self._decimal(study.get('npv_5_usd_millions'), '0.01'),
                 'irr_percent': self._decimal(study.get('irr_percent'), '0.01'),
                 'payback_years': self._decimal(study.get('payback_years'), '0.1'),
                 'mine_life_years': self._decimal(study.get('mine_life_years'), '0.1'),
@@ -484,7 +501,7 @@ class Command(BaseCommand):
                     if study.get('annual_production_oz') else None
                 ),
                 'aisc_per_oz': self._decimal(study.get('aisc_per_oz'), '0.01'),
-                'initial_capex_usd': self._decimal(
+                'initial_capex_usd': None if foreign else self._decimal(
                     study.get('initial_capex_usd_millions'), '0.01'
                 ),
                 'gold_price_assumption': self._decimal(

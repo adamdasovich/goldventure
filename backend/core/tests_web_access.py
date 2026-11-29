@@ -176,6 +176,19 @@ class CitedWebRowsTests(TestCase):
         self.assertEqual(len(merge_sources([searched, fetched], cited=set())), 1)  # nothing cited: the fetch stays
         self.assertEqual(len(merge_sources([searched, fetched])), 3)               # no `cited`: everything, as before
 
+    def test_a_result_the_answer_links_counts_as_cited(self):
+        # a markdown link to a search result carries no citation of its own
+        from claude_integration.socrates import cited_urls, merge_sources, web_result_sources
+        _, searched, _, _ = web_result_sources('web_search', {'query': 'Gold Corp'}, _search_result(
+            's1', ('https://www.newsfilecorp.com/release/1', 'Gold Corp closes placement'),
+            ('https://www.kitco.com/news/gold-jumps', 'Gold prices jump 3%')), 'Searching')
+        answer = SimpleNamespace(content=[SimpleNamespace(
+            type='text', citations=None,
+            text='Gold rose ([Kitco](https://www.kitco.com/news/gold-jumps/)), see https://example.com/x.')])
+        cited = cited_urls(answer)
+        self.assertEqual(cited, {'https://www.kitco.com/news/gold-jumps', 'https://example.com/x'})
+        self.assertEqual([s['title'] for s in merge_sources([searched], cited=cited)], ['Gold prices jump 3%'])
+
 
 class WebTurnLoopTests(TestCase):
     """The loop resumes a paused turn with the paused content, carries a web

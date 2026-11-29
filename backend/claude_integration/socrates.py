@@ -28,6 +28,7 @@ Three things live here:
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import quote
@@ -557,9 +558,14 @@ def _url_key(url: str) -> str:
     return (url or "").split("#")[0].rstrip("/")
 
 
+_TEXT_URL_RE = re.compile(r"https?://[^\s<>\"'()\[\]]+")
+
+
 def cited_urls(response: Any) -> set:
     """The URLs the text blocks of one API response cite: the web search's
-    citations, which the API attaches wherever the answer draws on a result."""
+    citations, which the API attaches wherever the answer draws on a result,
+    and the addresses the text itself links (a markdown link to a result
+    carries no citation of its own)."""
     out = set()
     for block in _field(response, "content") or []:
         if _field(block, "type") != "text":
@@ -568,6 +574,8 @@ def cited_urls(response: Any) -> set:
             url = _field(citation, "url")
             if url:
                 out.add(_url_key(url))
+        for url in _TEXT_URL_RE.findall(_field(block, "text") or ""):
+            out.add(_url_key(url.rstrip(".,;:!?*_")))
     return out
 
 

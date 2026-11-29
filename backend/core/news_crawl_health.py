@@ -87,12 +87,15 @@ def judge(items: List[dict], rows: List[dict], today: date) -> dict:
     # An item at an address on file is dated by its row: a listing that
     # prints no year has the crawl give the most recent such day, so Targa's
     # Nov 25, 2024 release read as 2026-11-25, "newest on the site" (2026-11-29).
-    stored_at = {}
+    # A key two rows of different dates share (a slug a company reuses under
+    # a dated directory, Rocky Shore's /news/<day>/<slug>) says nothing.
+    dates_at = {}
     for r in rows:
         if r['release_date']:
             for k in ((r['url'] or '').rstrip('/').lower(), news_url_identity(r['url'] or '')):
                 if k:
-                    stored_at[k] = r['release_date']
+                    dates_at.setdefault(k, set()).add(r['release_date'])
+    stored_at = {k: next(iter(d)) for k, d in dates_at.items() if len(d) == 1}
 
     def site_date(item) -> Optional[date]:
         url = (item.get('url') or '').rstrip('/').lower()

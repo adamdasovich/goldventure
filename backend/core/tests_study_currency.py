@@ -46,9 +46,27 @@ class ExtractionCurrencyTests(TestCase):
 
     def test_the_answer_is_normalised(self):
         from core.management.commands.extract_resources import Command
-        for answer, code in (('CAD', 'CAD'), ('C$', 'CAD'), ('cdn$', 'CAD'), ('USD', 'USD'), ('US$', 'USD'),
-                             (None, ''), ('', ''), ('AUD', ''), ('null', '')):
+        for answer, code in (('CAD', 'CAD'), ('C$', 'CAD'), ('cdn$', 'CAD'), ('CAD$', 'CAD'), ('USD', 'USD'),
+                             ('US$', 'USD'), ('USD$', 'USD'), (None, ''), ('', ''), ('AUD', ''), ('null', '')):
             self.assertEqual(Command._currency(answer), code, answer)
+        for answer, other in (('AUD', True), ('A$', True), ('mxn', True), ('CAD', False), ('CAD$', False),
+                              ('US', False), (None, False), ('null', False), ('not stated', False)):
+            self.assertEqual(Command._other_currency(answer), other, answer)
+
+    def test_a_study_in_another_currency_keeps_no_npv_or_capex(self):
+        # An A$ study: a blank currency reads as US$, so its NPV and capex are not stored as US dollars
+        from types import SimpleNamespace
+
+        from core.management.commands.extract_resources import Command
+        co = Company.objects.create(name='Aussie Test Ltd', is_active=True)
+        proj = Project.objects.create(company=co, name='Outback', project_stage='pfs',
+                                      primary_commodity='gold', country='Australia')
+        doc = SimpleNamespace(id=987655, document_date=date(2025, 7, 1))
+        Command()._save_study(doc, proj, {'study_type': 'pfs', 'currency': 'AUD', 'npv_5_usd_millions': 900,
+                                          'initial_capex_usd_millions': 400, 'irr_percent': 31.5})
+        study = EconomicStudy.objects.get(project=proj)
+        self.assertEqual((study.currency, study.npv_5_usd, study.initial_capex_usd, study.irr_percent),
+                         ('', None, None, Decimal('31.50')))
 
     def test_the_study_is_saved_with_it(self):
         from types import SimpleNamespace
