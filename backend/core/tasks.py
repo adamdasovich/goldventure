@@ -361,6 +361,10 @@ def _maybe_flag_financing(news_release_obj, company, title, url, release_date, i
                 f"{', found late' if found_late else ''}): {title[:60]}...")
     if detected_keywords:
         logger.info(f"     Keywords: {', '.join(detected_keywords)}")
+    # A flag found late sends no email (the owner's choice, 2026-11-29): a
+    # history scrape can bring dozens at once, and the queue shows them.
+    if found_late:
+        return flag
     try:
         from core.notifications import send_financing_flag_notification
         send_financing_flag_notification(flag, company, news_release_obj)

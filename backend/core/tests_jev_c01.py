@@ -272,6 +272,22 @@ class FlagWithSharedAssessmentTests(Base):
         self.assertEqual(ask.call_count, 1)
         self.assertEqual(flag.detection_source, 'both')
 
+    def test_a_flag_found_late_sends_no_email(self):
+        from core.financing_decisions import FinancingAssessment
+        from core.tasks import _maybe_flag_financing
+        fa = FinancingAssessment(probability=0.99, financing_type='private_placement', type_confidence=0.9,
+                                 model='m', input_tokens=1)
+        recent, late = self.release('Discovery Closes Bought Deal', days_ago=5), \
+            self.release('Discovery Closes Private Placement', days_ago=200)
+        with patch('core.notifications.send_financing_flag_notification') as mail:
+            _maybe_flag_financing(recent, self.company, recent.title, recent.url, recent.release_date, False,
+                                  assessment=fa)
+            flag = _maybe_flag_financing(late, self.company, late.title, late.url, late.release_date, False,
+                                         assessment=fa)
+        self.assertTrue(flag.review_notes.startswith('Found late:'))
+        self.assertEqual(mail.call_count, 1)
+        self.assertEqual(mail.call_args.args[2], recent)
+
     def test_window_and_dismissal_gate_still_apply(self):
         from core.financing_decisions import FinancingAssessment
         from core.models import DismissedNewsURL
