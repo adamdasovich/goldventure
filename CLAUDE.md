@@ -2263,6 +2263,24 @@ company's `current_price` is a typo kept out of every sum (`signal()`,
 `placements()` and the direct sums): 40 rows that day, most the share count
 typed as the price (2,000,000 @ C$2,000,000), which had made the 12-month
 placement total C$313.3 billion (C$459M without them and the private trades).
+Filing lists (the Insiders tab, a person's page, the tools' filings) show
+such a row as filed with no value (`with_price_ok()`, 2026-11-29).
+
+One trade is often filed by several insiders: a 10% holder (Direct) and
+whoever controls it (Indirect / Combo: 2176423 Ontario Ltd. and Eric Sprott
+on 77 rounds), or the holder and each of its directors and officers
+(Pan American Silver's C$7.0M of Galleon Gold, filed twelve times, read as
+C$84.1M and "100% of the round"). `core/insider_duplicates.py` (2026-11-29,
+migration 0149) marks the extra filings `duplicate_report`, and
+`signal()`, `placements()` and `private_purchases()` leave them out through
+`distinct_trades()`, so every sum across insiders counts the trade once; a
+person's own page and the filing lists show every filing. The rule and
+what it leaves alone are in the module docstring. `manage.py
+mark_duplicate_insider_reports [--company ID] [--apply]` is the backfill and
+the replay after a rule change (dry run by default); the nightly fetch
+marks each company it visits once `INSIDER_MARK_DUPLICATES=1` is in `.env`.
+Dry run of 2026-11-29: 598 of 43,388 filings, the 365-day placement
+take-up C$454.8M to C$288.7M.
 
 ---
 

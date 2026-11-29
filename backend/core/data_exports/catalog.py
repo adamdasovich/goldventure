@@ -610,7 +610,7 @@ def build_insiders(values, user):
         take_up = _private_take_up(qs)
         if take_up:
             placement = placement | Q(id__in=take_up)
-        monthly = (qs.common_shares().by_people().plausible()
+        monthly = (qs.common_shares().by_people().plausible().distinct_trades()
                    .annotate(month=TruncMonth('transaction_date')).order_by()
                    .values('company_id', 'month')
                    .annotate(

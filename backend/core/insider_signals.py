@@ -212,8 +212,9 @@ def filings_in_window(company_ids: Iterable[int], start: date, end: date,
 
 def _window_qs(ids, start, end, categories, equity_only):
     cats = list(categories)
+    # One row per trade: the briefing lists and sums these (insider_duplicates).
     qs = InsiderFiling.objects.filter(company_id__in=ids, transaction_date__gte=start,
-                                      transaction_date__lte=end, category__in=cats)
+                                      transaction_date__lte=end, category__in=cats).distinct_trades()
     if 'private' in cats:
         # A "placement" is an insider ACQUIRING under a prospectus, an
         # exemption or privately; a private disposition is a sale.

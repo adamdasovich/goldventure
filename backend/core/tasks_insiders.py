@@ -21,6 +21,7 @@ names are core.tasks_insiders.*.
 """
 
 import logging
+import os
 import time
 from datetime import timedelta
 from decimal import Decimal
@@ -333,6 +334,18 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
     state.status = 'covered'
     state.consecutive_empty = 0
     if not dry_run:
+        # A trade several insiders reported counts once (insider_duplicates).
+        # Never fails the fetch: the filings are written either way. Off
+        # until the backfill (mark_duplicate_insider_reports --apply) has
+        # run: INSIDER_MARK_DUPLICATES=1 in .env.
+        if os.environ.get('INSIDER_MARK_DUPLICATES', '0') == '1':
+            try:
+                from .insider_duplicates import mark
+                marked = mark([company.id], apply=True)
+                if marked['to_mark'] or marked['to_clear']:
+                    stats['duplicates_marked'] = stats.get('duplicates_marked', 0) + marked['to_mark']
+            except Exception:  # noqa: BLE001
+                logger.exception('[INSIDERS] %s: duplicate reports not marked', company.name)
         state.filings_count = InsiderFiling.objects.filter(company=company).count()
         agg = InsiderFiling.objects.filter(company=company).aggregate(
             tx=Max('transaction_date'), fd=Max('filing_date'))

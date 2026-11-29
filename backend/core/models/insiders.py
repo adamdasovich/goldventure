@@ -91,9 +91,15 @@ class InsiderFilingQuerySet(models.QuerySet):
         sums leave it out (2026-11-29)."""
         return self.annotate(price_ok=ExpressionWrapper(PLAUSIBLE_PRICE, output_field=BooleanField()))
 
+    def distinct_trades(self):
+        """One filing per trade: a trade several insiders reported (a 10%
+        holder and whoever controls it or sits on its board) counts once
+        (core/insider_duplicates.py, 2026-11-29)."""
+        return self.filter(duplicate_report=False)
+
     def signal(self):
         """Open-market trades of equity shares: the buys and sells we sum."""
-        return self.filter(category='open_market').common_shares().by_people().plausible()
+        return self.filter(category='open_market').common_shares().by_people().plausible().distinct_trades()
 
     def placements(self, private_trades: bool = False):
         """Insiders — including 10% holders — taking up a financing (under a
@@ -103,13 +109,13 @@ class InsiderFilingQuerySet(models.QuerySet):
         qs = self.filter(category='private', amount__gt=0)
         if not private_trades:
             qs = qs.exclude(PRIVATE_TRADE)
-        return qs.common_shares().by_people().plausible()
+        return qs.common_shares().by_people().plausible().distinct_trades()
 
     def private_purchases(self):
         """Equity shares an insider bought privately from another holder
         (PRIVATE_TRADE), not from the issuer."""
         return (self.filter(category='private', amount__gt=0).filter(PRIVATE_TRADE)
-                .common_shares().by_people().plausible())
+                .common_shares().by_people().plausible().distinct_trades())
 
 
 class InsiderFiling(models.Model):
@@ -151,6 +157,14 @@ class InsiderFiling(models.Model):
     market_value = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
     balance_after = models.DecimalField(max_digits=20, decimal_places=4, null=True, blank=True)
     is_amendment = models.BooleanField(default=False)
+    # Reports a trade another filing already stands for: the same company,
+    # day, amount and price filed by a 10% holder and whoever controls it or
+    # sits on its board (core/insider_duplicates.py, set after every fetch).
+    # Left out of every sum across insiders (distinct_trades()).
+    duplicate_report = models.BooleanField(
+        default=False, db_default=False,
+        help_text='Reports a trade another filing already stands for (core/insider_duplicates.py); '
+                  'left out of every sum across insiders.')
 
     raw = models.JSONField(default=dict, blank=True)
     first_seen_at = models.DateTimeField(auto_now_add=True)
