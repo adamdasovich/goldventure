@@ -109,6 +109,24 @@ export const STRUCTURE_KINDS = [
     units: true,
     flowThrough: true,
   },
+  {
+    value: "ft_shares_s3",
+    label: "Flow-Through Shares - Series III",
+    short: "FT Shares III",
+    description:
+      "Third flow-through series at its own price (a second charity flow-through class)",
+    units: false,
+    flowThrough: true,
+  },
+  {
+    value: "ft_units_s3",
+    label: "Flow-Through Units - Series III",
+    short: "FT Units III",
+    description:
+      "Third flow-through unit series at its own price (a second charity flow-through class)",
+    units: true,
+    flowThrough: true,
+  },
 ] as const;
 
 export type StructureKind = (typeof STRUCTURE_KINDS)[number]["value"];

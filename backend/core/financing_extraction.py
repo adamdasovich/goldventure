@@ -101,7 +101,9 @@ EXTRACTION_TOOL = {
                     'One entry per class of security sold, each with its own price. '
                     'wc_* = hard-dollar (non-flow-through, "working capital") securities; ft_* = flow-through; '
                     '*_units = a share plus warrant(s); *_s2 = a second flow-through series at a different price '
-                    '(e.g. "charity flow-through" or "premium flow-through" next to ordinary flow-through). '
+                    '(e.g. "charity flow-through" or "premium flow-through" next to ordinary flow-through); '
+                    '*_s3 = a third flow-through series at yet another price (two charity flow-through classes, '
+                    'e.g. a provincial and a national one, next to ordinary flow-through). '
                     'Amounts are gross proceeds of that class in the same currency.'
                 ),
                 'items': {

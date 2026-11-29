@@ -569,6 +569,9 @@ class FinancingStructure(models.Model):
     units next to flow-through shares or units at different prices, and a
     second flow-through series at a third price is not unusual. Each is one
     row here; Financing.amount_raised_usd is the sum of their amounts.
+    A third series (2026-11-29): Cosa's bought deal of June 2026 sold hard-
+    dollar and flow-through shares beside two charity flow-through classes,
+    Saskatchewan at C$0.99 and national at C$0.87.
     """
     KINDS = [
         ('wc_shares', 'Working Capital Shares'),
@@ -577,9 +580,12 @@ class FinancingStructure(models.Model):
         ('ft_units', 'Flow-Through Units'),
         ('ft_shares_s2', 'Flow-Through Shares - Series II'),
         ('ft_units_s2', 'Flow-Through Units - Series II'),
+        ('ft_shares_s3', 'Flow-Through Shares - Series III'),
+        ('ft_units_s3', 'Flow-Through Units - Series III'),
     ]
-    UNIT_KINDS = frozenset({'wc_units', 'ft_units', 'ft_units_s2'})
-    FLOW_THROUGH_KINDS = frozenset({'ft_shares', 'ft_units', 'ft_shares_s2', 'ft_units_s2'})
+    UNIT_KINDS = frozenset({'wc_units', 'ft_units', 'ft_units_s2', 'ft_units_s3'})
+    FLOW_THROUGH_KINDS = frozenset({'ft_shares', 'ft_units', 'ft_shares_s2', 'ft_units_s2',
+                                    'ft_shares_s3', 'ft_units_s3'})
 
     financing = models.ForeignKey(Financing, on_delete=models.CASCADE, related_name='structures')
     kind = models.CharField(max_length=20, choices=KINDS)

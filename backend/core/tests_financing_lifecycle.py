@@ -280,6 +280,28 @@ class EndpointTests(LifecycleBase):
         flag.refresh_from_db()
         self.assertEqual(flag.created_financing_id, r.data['id'])
 
+    def test_create_with_four_classes(self):
+        """A third flow-through series (2026-11-29): Cosa's June bought deal sold hard-dollar and flow-through
+        shares beside two charity flow-through classes at C$0.99 and C$0.87."""
+        r = self.client.post('/api/financings/', {
+            'company': self.company.id, 'financing_type': 'bought_deal',
+            'announced_date': '2026-06-02', 'amount_raised_usd': '10000000',
+            'structures': [
+                {'kind': 'wc_shares', 'amount': '4000000', 'price': '0.60'},
+                {'kind': 'ft_shares', 'amount': '2000000', 'price': '0.70'},
+                {'kind': 'ft_shares_s2', 'amount': '2000000', 'price': '0.99'},
+                {'kind': 'ft_shares_s3', 'amount': '2000000', 'price': '0.87'},
+            ],
+        }, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        kinds = {s['kind']: s['price'] for s in r.data['structures']}
+        self.assertEqual(len(kinds), 4)
+        self.assertEqual(Decimal(kinds['ft_shares_s3']), Decimal('0.87'))
+        s3 = FinancingStructure.objects.get(financing_id=r.data['id'], kind='ft_shares_s3')
+        self.assertTrue(s3.is_flow_through)
+        self.assertFalse(s3.is_units)
+        self.assertTrue(FinancingStructure(kind='ft_units_s3').is_units)
+
     def test_create_validation_is_a_400(self):
         r = self.client.post('/api/financings/', {
             'company': self.company.id, 'financing_type': 'private_placement',
