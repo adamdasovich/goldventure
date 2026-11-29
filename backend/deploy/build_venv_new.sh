@@ -20,7 +20,18 @@ rm -rf "$TARGET"
 /usr/bin/python3 -m venv "$TARGET" || { echo "venv create failed"; exit 1; }
 "$TARGET/bin/pip" install --upgrade pip wheel setuptools >/dev/null 2>&1 || { echo "pip upgrade failed"; exit 1; }
 echo "[$(date -Is)] pip $("$TARGET/bin/pip" --version)"
-"$TARGET/bin/pip" install -r requirements.txt 2>&1 | grep -vE "^\s*$" | grep -viE "already satisfied" | tail -40
+# requirements-lock.txt (since 2026-11-29) pins every package requirements.txt
+# does not name at the live venv's version, so a build changes only what the
+# commit changed. A caller's own PIP_CONSTRAINT replaces it.
+CONSTRAINT_ARGS=()
+if [ -z "${PIP_CONSTRAINT:-}" ]; then
+  [ -f requirements-lock.txt ] || { echo "requirements-lock.txt missing"; exit 1; }
+  CONSTRAINT_ARGS=(-c requirements-lock.txt)
+  echo "[$(date -Is)] constraints: requirements-lock.txt"
+else
+  echo "[$(date -Is)] constraints: PIP_CONSTRAINT=$PIP_CONSTRAINT"
+fi
+"$TARGET/bin/pip" install -r requirements.txt "${CONSTRAINT_ARGS[@]}" 2>&1 | grep -vE "^\s*$" | grep -viE "already satisfied" | tail -40
 rc=${PIPESTATUS[0]}
 echo "[$(date -Is)] pip install rc=$rc"
 [ "$rc" -eq 0 ] || exit $rc

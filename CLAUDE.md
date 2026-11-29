@@ -107,17 +107,21 @@ systemctl reload gunicorn
 > from PyTorch's CPU index (the `--extra-index-url` line); the droplet has no GPU,
 > and the CPU wheels took the venv from 8.4 GB to 2.9 GB.
 >
-> **Not every package is pinned** (found 2026-11-28): about 50 transitive
-> packages are not in the file (kombu, billiard, amqp, openai, onnxruntime,
-> langchain-core, uritools ...), so a fresh build takes their newest release,
-> and a `--dry-run` against the live venv does not show it (it keeps what is
-> installed). To change only what you meant to, build with the live venv's
-> versions as constraints:
+> **Every other package is pinned in `backend/requirements-lock.txt`**
+> (2026-11-29). requirements.txt names the 83 packages the code imports; the
+> other ~176 of the live venv (kombu, billiard, amqp, openai, onnxruntime,
+> langchain-core, uritools ...) a fresh build took at their newest release
+> (2026-11-28), and a `--dry-run` against the live venv does not show that (it
+> keeps what is installed). The lock is the live venv's `pip freeze --all`
+> less pip, setuptools and wheel, and `build_venv_new.sh` passes it as `-c`
+> (a caller's own `PIP_CONSTRAINT` replaces it). A bump changes the version in
+> both files, or only in the lock for a package requirements.txt does not
+> name; a pin there that disagrees with requirements.txt fails the build.
+> After a swap, regenerate it from the venv that went live (keep the header):
 >
 > ```bash
-> venv/bin/pip freeze | sed 's/^Twisted==26.4.0$/Twisted==26.10.0/' > /root/constraints.txt   # one sed per bump
-> PIP_CONSTRAINT=/root/constraints.txt nohup bash deploy/build_venv_new.sh > /root/build_venv_new.log 2>&1 &
-> diff <(venv/bin/pip freeze | sort) <(venv-new/bin/pip freeze | sort)   # only the bumps
+> venv/bin/pip freeze --all | grep -v -E '^(pip|setuptools|wheel)==' > /tmp/freeze.txt   # then replace the lock's body
+> diff <(venv/bin/pip freeze --all | grep -v -E '^(pip|setuptools|wheel)==' | sort) <(grep -v '^#' requirements-lock.txt | sort)   # empty when in step
 > ```
 >
 > `chromadb.service` (`venv/bin/chroma run`) is not in `swap_venv.sh`'s restart
