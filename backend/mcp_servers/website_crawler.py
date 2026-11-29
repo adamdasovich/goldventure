@@ -447,6 +447,22 @@ def _parse_date_comprehensive_raw(text: str) -> Tuple[Optional[str], str]:
         text = match.group(4).strip() if match.group(4) else ''
         return date_str, text
 
+    # Pattern 2b: Month or Mon. DD / YYYY at start, the year after a slash
+    # (C3 Metals' links: "Nov. 09/ 2026 C3 Metals Geophysical Surveys ...").
+    # Read undated until 2026-11-28, so no C3 release after January was stored.
+    match = re.match(
+        r'^(January|February|March|April|May|June|July|August|September|October|November|December|'
+        r'Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\.?\s+(\d{1,2})\s*/\s*(20\d{2})\b\s*[-–|:]?\s*(.*)$',
+        text, re.IGNORECASE
+    )
+    if match:
+        month = MONTH_MAP.get(match.group(1).lower()[:3], '01')
+        day = match.group(2).zfill(2)
+        year = match.group(3)
+        date_str = f"{year}-{month}-{day}"
+        text = match.group(4).strip() if match.group(4) else ''
+        return date_str, text
+
     # Pattern 3: DDMonTitle - embedded date in title (Kuya Silver: "22DecKuya Silver...")
     match = re.match(r'^(\d{1,2})(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)([A-Z].*)', text)
     if match:
@@ -689,9 +705,11 @@ def _parse_date_standalone_raw(text: str) -> Optional[str]:
         year = match.group(3)
         return f"{year}-{month}-{day}"
 
-    # Month DD / YYYY (GoldMining: January 22 / 2026)
+    # Month DD / YYYY (GoldMining: January 22 / 2026), also abbreviated with
+    # a period (C3 Metals: Nov. 09/ 2026; 2026-11-28)
     match = re.match(
-        r'^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})\s*/\s*(20\d{2})$',
+        r'^(January|February|March|April|May|June|July|August|September|October|November|December|'
+        r'Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\s+(\d{1,2})\s*/\s*(20\d{2})$',
         text, re.IGNORECASE
     )
     if match:
