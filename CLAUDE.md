@@ -609,6 +609,96 @@ path. Full doc: `docs/FINANCIAL_DOCUMENTS_PIPELINE.md`.
 
 ---
 
+## Information Circulars Pipeline (management information circulars)
+
+The financial pipeline's shape on the meeting's calendar (2026-11-29,
+96402138 and 6efc5899, migration 0151): a circular (NI 51-102 Form 51-102F5)
+is posted on the company's site three to six weeks before its meeting
+(notice-and-access under NI 54-101 requires a site other than SEDAR+), one
+annual meeting a year plus the odd special meeting. Same GPU / Chroma path.
+
+- **State:** on since 2026-11-29 in **catalogue-only** mode:
+  `CIRCULAR_PIPELINE_ENABLED=true` and `CIRCULAR_QUEUE_WEEKDAYS=` (empty: no
+  GPU jobs) in the server `.env`. The BACKLOG line sets `0,2,4` after a week
+  of catalogue has been read (then restart celery-scrape and watch the first
+  queue day). Settings block `CIRCULAR_PIPELINE`; the resource floors are
+  `FINANCIAL_PIPELINE`'s.
+- **Models** `core/models/circulars.py`: `InformationCircular` (the
+  catalogue, unique `canonical_url`, 1:1 `Document`; `circular_kind` annual /
+  annual_special / special / unknown, `meeting_year`, `meeting_date` and
+  `meeting_date_from_text`, `record_date`, `circular_date`,
+  `special_business`), `CircularHuntState` (`circulars_url`, the learned
+  `meeting_month` / `meeting_day` and their `meeting_source`,
+  `expected_meeting_date`, `misses`, `trigger_release_date`),
+  `CircularSection` (chunk ranges), `CircularPipelineRun`. Job type and
+  `Document.document_type` are `info_circular`.
+- **Hunter** `mcp_servers/circular_hunter.py`: pages are the known circulars
+  page, the financial hunt's `financials_url`, the homepage's AGM /
+  shareholder-meeting / meeting-materials links, then conventional paths (8
+  at most, 1 s apart); links come from
+  `financial_hunter.extract_financial_candidates`. The classifier reads the
+  link text and the file name, and a link that says nothing ("Download",
+  "PDF", "VIEW") by its row, not its heading: a "Download" in a "Form of
+  Proxy" row under an "Information Circular and Proxy Materials" heading is
+  the proxy. Refused beside the circular: the form of proxy, the VIF, any
+  "notice (and) access" paper, the notice of meeting alone, voting results,
+  request cards, a release about a circular. French twins of an English
+  circular of the same year are dropped. A row dated only by its year is
+  judged at a June 15 meeting.
+- **Calendar:** the expected meeting E is the latest meeting known for sure
+  (a circular's text, or a meeting-results release, `AGM_RESULTS`), else a
+  meeting date read off a link, else the fiscal year-end plus six months,
+  else June 15. Visits at E-45, E-28, E-14 and E+7; nothing by E+21 is a
+  miss and the schedule rolls to next year; at least every 180 days (a
+  found circular in spring therefore means a November visit). A release of
+  the last 3 days that names a special meeting, an arrangement or a circular
+  (`MEETING_TRIGGER`) makes the company due that night, then 14 and 28 days
+  after the release. A special meeting's circular never counts as the annual
+  cycle's.
+- **Tasks** `core/tasks_circulars.py`: the hunt at 04:10 ET (`scrape`, 20
+  companies, resource guard) catalogues every night and creates GPU jobs
+  only on `CIRCULAR_QUEUE_WEEKDAYS` (keep equal to the orchestrator's
+  `GPU_BATCH_DAYS`: a backlog queued on another day passes
+  `GPU_BATCH_MIN_PENDING` and starts a droplet of its own), at most 60 a day
+  and 4 a company, newest meeting first, 2-year backfill (two circulars
+  cover three to four years of pay). Finalize at :15 and :45 (off the
+  financial finalize's :00 / :30; both import the embedding stack): a text
+  that does not call itself a circular is **held** (rejected, Document and
+  job kept), the meeting, record and circular dates and the meeting type
+  are read from the opening pages, sections classified by heading (a
+  sub-heading stays in its section), special business read from the
+  **notice of meeting only** (every circular describes its option plan),
+  Document retitled and redated, Chroma metadata `doc_kind='info_circular'`,
+  `circular_kind`, `meeting_year`, `meeting_date`, `section_type`;
+  `processed` only after the upsert. A second address of a circular already
+  on file (the worker's duplicate check, circulars against circulars only)
+  is archived; so is a job whose Document belongs to a financial filing.
+- **Separation:** the financial and technical hunters still refuse circular
+  links. `rag_utils.search_documents` leaves `info_circular` out of both
+  legs by default (`DEFAULT_EXCLUDED_DOCUMENT_TYPES`), so no existing search
+  (Socrates' technical arm, the document server, due diligence) returns a
+  circular passage; a circular search must pass `exclude_document_types=()`
+  and its own filter. Socrates has no circular tool: the owner chose
+  "later". No Django admin page, API or frontend either.
+- **Commands:** `hunt_information_circulars` (a dry run by default;
+  `--apply`, `--queue-now`, `--no-queue`, `--company-id` / `--company-name`;
+  an explicit run ignores `ENABLED`), `circular_pipeline_status
+[--company-id N] [--requeue ID | --reject ID --reason ...]`.
+- **First dry run** (2026-11-29, 15 companies: 11 with a meeting-results
+  release in 18 months, 4 others): 24 circulars on 12 sites, 2 sites
+  SEDAR-only, 1 with none in 8 pages. Two misreadings, fixed: Velocity's
+  `notice_access.pdf` read as a circular, and year-only 2024 rows kept
+  inside a window that began in November 2024. The script
+  (`c:/tmp/decisions/circular_dry_run_2026_11_29.py`, company ids as argv,
+  run as the service user from a `/tmp` copy) prints every meeting-related
+  link with its verdict.
+- After changing `HEAVY_JOB_TYPES`, restart `gpu-orchestrator`; the worker
+  ships with the pull (the orchestrator `scp`s it to each droplet).
+- Tests: `core/tests_circulars.py` (44, passing on the server 2026-11-29;
+  run with a private TEST NAME while another session may be testing).
+
+---
+
 ## The Core Shack (paid featured company)
 
 The homepage's paid placement, named for the PDAC room where juniors lay out
@@ -2442,6 +2532,8 @@ Googlebot from the sitemap, which then held it for months. Check with
 | `hunt_technical_reports_task`                           | 4 AM ET (chains discovery)              |
 | `tasks_financials.hunt_financial_documents_task`        | 4:05 AM ET (shares the GPU droplet)     |
 | `tasks_financials.finalize_financial_documents_task`    | Every 30 min                            |
+| `tasks_circulars.hunt_information_circulars_task`       | 4:10 AM ET (`scrape` queue)             |
+| `tasks_circulars.finalize_information_circulars_task`   | :15 and :45 (`scrape` queue)            |
 | `tasks_insiders.fetch_insider_filings_task`             | 9:30 PM ET (`default` queue)            |
 | `tasks_share_counts.refresh_share_counts_task`          | Saturday 7 AM ET (`default` queue)      |
 | `tasks_management.refresh_management_task`              | 1:30 AM ET (`scrape` queue)             |
