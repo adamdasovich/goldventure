@@ -64,6 +64,7 @@ from mcp_servers.website_crawler import (
 from core.news_classification import classify_release_type, is_material_release_type
 
 from ._release_backup import write_backup
+from core.frontend_cache import revalidate_companies, summary
 from .resync_company_releases import PROVENANCE_BLANK, PROVENANCE_FIELDS, KEEP_UNDER_NEW_HEADLINE
 
 
@@ -179,6 +180,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f"Updated {len(changes)} releases ({len(title_changes)} headlines, {len(date_changes)} dates)."
         ))
+        self.stdout.write(summary(revalidate_companies({nr.company_id for nr, _, _ in changes.values()})))
         if reask:
             ids = ','.join(str(i) for i in sorted(reask))
             self.stdout.write(

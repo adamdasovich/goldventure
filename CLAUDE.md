@@ -187,10 +187,18 @@ which also resolves to `::1`). Keep the two in step.
 > and `/news` to `frontend/app/internal/revalidate/route.ts` at
 > 127.0.0.1:3000, a new connection each time until both instances have
 > confirmed (`core/frontend_cache.py`). The route needs `REVALIDATE_SECRET`
-> (the same value in `backend/.env` and `frontend/.env.production.local`)
+> (the same value in `backend/.env` and `frontend/.env.production.local`,
+> the latter mode 600 since 2026-11-29: pm2 runs as root)
 > and refuses anything carrying `X-Real-IP`, which nginx sets; not
 > `X-Forwarded-For`, which Next adds to every request itself. Run it after
-> deleting or re-dating a company's releases.
+> deleting or re-dating a company's releases. Since 2026-11-29 these do it
+> themselves through `frontend_cache.revalidate_companies(ids)`: the release
+> admin (a hand edit of date, headline, address or company, and every
+> delete, after the commit), the held-item Allow action, and the --apply of
+> `audit_junk_releases`, `merge_duplicate_releases`,
+> `repair_release_titles_dates` and `resync_company_releases`, each printing
+> one line from `summary()`. A one-off repair script calls it after its
+> --apply (`_release_backup.py`'s docstring has the two lines).
 >
 > **Editing that file is not picked up by a deploy.** `deploy.sh` runs
 > `pm2 reload goldventure-frontend`, which reloads the _running_ process using

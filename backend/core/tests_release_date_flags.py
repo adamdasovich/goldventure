@@ -76,3 +76,41 @@ class FlagTests(TestCase):
     def test_a_check_that_fails_does_not_raise(self):
         with mock.patch('core.release_date_flags.dates_of', side_effect=RuntimeError('boom')):
             self.assertIsNone(check_release(self.rel))
+
+
+class ReleaseAdminCacheTests(TestCase):
+    """The release admin drops the company's cached pages after a hand edit
+    of the date, headline or address, and after a delete (2026-11-29)."""
+
+    def setUp(self):
+        from core.admin import NewsReleaseAdmin
+        self.co = Company.objects.create(name='Targa Exploration Corp.', ticker_symbol='TEX', exchange='cse')
+        self.rel = NewsRelease.objects.create(company=self.co, title='Targa Drills Coyote',
+                                              url='https://targaexploration.com/news/coyote',
+                                              release_date=date(2026, 10, 26))
+        self.admin = NewsReleaseAdmin(NewsRelease, AdminSite())
+        self.request = RequestFactory().post('/')
+        self.request.user = get_user_model().objects.create_superuser('ed', 'ed@example.com', 'x' * 14)
+
+    def _save(self, **changes):
+        obj = NewsRelease.objects.get(pk=self.rel.pk)
+        for k, v in changes.items():
+            setattr(obj, k, v)
+        with mock.patch('core.frontend_cache.revalidate_companies', return_value={'ok': True}) as rv, \
+                self.captureOnCommitCallbacks(execute=True):
+            self.admin.save_model(self.request, obj, None, True)
+        return rv
+
+    def test_a_new_date_drops_the_pages(self):
+        rv = self._save(release_date=date(2023, 10, 26))
+        rv.assert_called_once_with({self.co.id})
+
+    def test_a_type_edit_alone_does_not(self):
+        self._save(is_material=not self.rel.is_material).assert_not_called()
+
+    def test_delete_selected(self):
+        with mock.patch('core.frontend_cache.revalidate_companies', return_value={'ok': True}) as rv, \
+                self.captureOnCommitCallbacks(execute=True):
+            self.admin.delete_queryset(self.request, NewsRelease.objects.filter(pk=self.rel.pk))
+        self.assertFalse(NewsRelease.objects.filter(pk=self.rel.pk).exists())
+        rv.assert_called_once_with({self.co.id})

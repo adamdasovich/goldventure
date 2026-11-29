@@ -59,6 +59,7 @@ from core.models.news import news_title_key, news_url_identity
 from core.news_classification import classify_release_type, is_material_release_type
 
 from ._release_backup import rows_as_dicts, write_backup
+from core.frontend_cache import revalidate_companies, summary
 
 
 def crawl(company, months):
@@ -217,6 +218,7 @@ class Command(BaseCommand):
                 if nr.release_type_source and fields.get('release_type_source') == '':
                     blanked.append((nr.id, title, new_type))
         self.stdout.write(self.style.SUCCESS(f"Corrected {len(changes)} releases."))
+        self.stdout.write(summary(revalidate_companies({company.id})))
         if blanked:
             self._reclassify(company, blanked)
 
@@ -387,3 +389,4 @@ class Command(BaseCommand):
             for nr, new_url, _ in moves:
                 set_release_url(nr, new_url)  # a verdict on the old URL's page goes with it
         w(self.style.SUCCESS(f"Moved {len(moves)} flagged releases to their own document."))
+        w(summary(revalidate_companies({company.id})))

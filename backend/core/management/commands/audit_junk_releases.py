@@ -52,6 +52,7 @@ from mcp_servers.website_crawler import (
 )
 
 from ._release_backup import rows_as_dicts, write_backup
+from core.frontend_cache import revalidate_companies, summary
 
 CATEGORIES = ('spam', 'media_host', 'interview', 'bad_title')
 
@@ -147,3 +148,4 @@ class Command(BaseCommand):
         with transaction.atomic():
             deleted, _ = NewsRelease.objects.filter(id__in=[nr.id for nr in doomed]).delete()
         self.stdout.write(self.style.SUCCESS(f"Deleted {len(doomed)} releases ({deleted} rows incl. chunks)."))
+        self.stdout.write(summary(revalidate_companies({nr.company_id for nr in doomed})))

@@ -39,6 +39,7 @@ from core.models import NewsRelease, NewsReleaseFlag, NewsReportFlag
 from core.models.news import news_title_key
 
 from ._release_backup import rows_as_dicts, write_backup
+from core.frontend_cache import revalidate_companies, summary
 
 
 def title_key(release):
@@ -175,3 +176,4 @@ class Command(BaseCommand):
                 NewsRelease.objects.filter(id__in=[nr.id for nr in drop]).delete()
         self.stdout.write(self.style.SUCCESS(
             f"Merged {len(plans)} groups: {len(drop_rows)} copies deleted, {len(moved_flags)} flags moved."))
+        self.stdout.write(summary(revalidate_companies({keep.company_id for keep, _ in plans})))

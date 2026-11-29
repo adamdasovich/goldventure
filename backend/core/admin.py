@@ -153,15 +153,46 @@ class NewsReleaseAdmin(admin.ModelAdmin):
         # whose source was still '' (code review 3, B8). Compared against
         # the stored row, not the form's initial data, so it also holds
         # when the form is stale; a new row is saved as entered.
+        stored = None
         if change and obj.pk:
             try:
-                stored = NewsRelease.objects.only('release_type', 'is_material').get(pk=obj.pk)
+                stored = NewsRelease.objects.only(
+                    'release_type', 'is_material', 'release_date', 'title', 'url', 'company_id').get(pk=obj.pk)
             except NewsRelease.DoesNotExist:
                 stored = None
             if stored is not None and (stored.release_type != obj.release_type
                                        or stored.is_material != obj.is_material):
                 obj.release_type_source = 'manual'
         super().save_model(request, obj, form, change)
+        # A date, headline, address or company changed by hand shows on the
+        # company's cached pages at once, not after their hour (2026-11-29).
+        if stored is not None and (stored.release_date, stored.title, stored.url, stored.company_id) != (
+                obj.release_date, obj.title, obj.url, obj.company_id):
+            self._drop_cached_pages(request, {stored.company_id, obj.company_id})
+
+    def delete_model(self, request, obj):
+        company_id = obj.company_id
+        super().delete_model(request, obj)
+        self._drop_cached_pages(request, {company_id})
+
+    def delete_queryset(self, request, queryset):
+        company_ids = set(queryset.values_list('company_id', flat=True))
+        super().delete_queryset(request, queryset)
+        self._drop_cached_pages(request, company_ids)
+
+    def _drop_cached_pages(self, request, company_ids):
+        from django.contrib import messages
+        from django.db import transaction
+
+        from core.frontend_cache import revalidate_companies, summary
+
+        def drop():
+            result = revalidate_companies(company_ids)
+            if not result['ok']:
+                self.message_user(request, summary(result), level=messages.WARNING)
+        # After the admin's transaction commits, or a page could be rebuilt
+        # from the row as it was.
+        transaction.on_commit(drop)
 
 
 @admin.register(Document)
@@ -1714,9 +1745,14 @@ class HeldNewsItemAdmin(admin.ModelAdmin):
         HeldNewsItem.objects.filter(pk__in=ids).update(
             status="allowed", reviewed_by=request.user, reviewed_at=timezone.now())
         done = store_allowed(HeldNewsItem.objects.filter(pk__in=ids).select_related("company"))
+        cache = ""
+        if done["created"]:
+            from core.frontend_cache import revalidate_companies, summary
+            cache = " " + summary(revalidate_companies(
+                set(HeldNewsItem.objects.filter(pk__in=ids).values_list("company_id", flat=True))))
         self.message_user(
             request, f"{len(ids)} item(s) allowed: {done['created']} stored as releases now, "
-                     f"{done['on_file']} already on file.")
+                     f"{done['on_file']} already on file.{cache}")
         for error in done["errors"][:5]:
             self.message_user(request, error, level=messages.WARNING)
 

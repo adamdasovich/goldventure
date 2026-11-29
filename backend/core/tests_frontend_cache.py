@@ -41,3 +41,34 @@ class FrontendCacheTests(SimpleTestCase):
         paths = frontend_cache.company_paths(SimpleNamespace(id=267, slug='bulgold-inc'))
         self.assertEqual(paths[:2], ['/companies/267-bulgold-inc', '/companies/267-bulgold-inc/news'])
         self.assertIn('/news/[commodity]', paths)
+
+
+class RevalidateCompaniesTests(SimpleTestCase):
+    """One call for every company a repair touched (2026-11-29)."""
+
+    def test_rows_in_one_call_and_never_raises(self):
+        with mock.patch.object(frontend_cache, 'revalidate', return_value={'ok': True, 'instances': ['0', '1'],
+                                                                           'calls': 2, 'error': ''}) as rv:
+            out = frontend_cache.revalidate_companies([SimpleNamespace(pk=1, id=1, slug='a'),
+                                                       SimpleNamespace(pk=2, id=2, slug='b'), None])
+        rv.assert_called_once()
+        paths = rv.call_args[0][0]
+        self.assertEqual(paths.count('/news'), 1)
+        self.assertIn('/companies/1-a', paths)
+        self.assertIn('/companies/2-b/news', paths)
+        self.assertEqual((out['ok'], out['companies']), (True, 2))
+        self.assertIn('2 company', frontend_cache.summary(out))
+
+    def test_nothing_to_drop(self):
+        with mock.patch.object(frontend_cache, 'revalidate') as rv:
+            out = frontend_cache.revalidate_companies(set())
+        rv.assert_not_called()
+        self.assertTrue(out['ok'])
+
+    def test_a_lookup_that_fails_is_reported_not_raised(self):
+        with mock.patch('core.models.Company.objects') as objects:
+            objects.filter.side_effect = RuntimeError('db down')
+            out = frontend_cache.revalidate_companies([7])
+        self.assertFalse(out['ok'])
+        self.assertIn('db down', out['error'])
+        self.assertIn('revalidate_pages', frontend_cache.summary(out))

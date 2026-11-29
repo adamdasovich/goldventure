@@ -4,6 +4,16 @@ JSON backups for the news-release repair commands.
 Every command that changes stored releases writes the rows it is about to
 touch here first, so an --apply can be undone by hand. Not a command itself:
 Django skips modules in commands/ whose names start with an underscore.
+
+The other half of a repair (2026-11-29): once an --apply that deletes,
+re-dates or retitles releases has committed, drop the companies' cached
+pages, or the old rows stay on them for up to an hour:
+
+    from core.frontend_cache import revalidate_companies, summary
+    print(summary(revalidate_companies(company_ids)))
+
+The release repair commands here do it; a one-off script in
+c:/tmp/decisions should too.
 """
 
 import json
