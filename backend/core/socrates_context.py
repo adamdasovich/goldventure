@@ -139,7 +139,64 @@ def find_companies(message: str) -> List[int]:
     return out[:MAX_COMPANIES]
 
 
+# Words a project name often starts with that are also ordinary words, or
+# that start the names of many projects: never matched as a project's
+# leading word on their own (2026-11-28).
+_HEAD_STOPWORDS = frozenset({
+    'golden', 'eagle', 'black', 'red', 'blue', 'big', 'little', 'long', 'white', 'green', 'grey', 'gray',
+    'silver', 'gold', 'copper', 'iron', 'nickel', 'lithium', 'uranium', 'zinc', 'cobalt', 'tin', 'lead',
+    'north', 'south', 'east', 'west', 'northern', 'southern', 'eastern', 'western', 'central', 'upper',
+    'lower', 'lake', 'lakes', 'mountain', 'mount', 'hill', 'hills', 'ridge', 'creek', 'river', 'rock',
+    'rocks', 'star', 'king', 'kings', 'queen', 'royal', 'grand', 'great', 'new', 'old', 'high', 'hidden',
+    'lucky', 'last', 'lost', 'mother', 'twin', 'cross', 'victory', 'liberty', 'union', 'crown', 'diamond',
+    'bear', 'wolf', 'fox', 'elk', 'moose', 'deer', 'lion', 'tiger', 'thunder', 'sun', 'moon', 'summit',
+    'peak', 'pass', 'valley', 'canyon', 'mesa', 'ranch', 'island', 'bay', 'point', 'harbour', 'harbor',
+    'falls', 'springs', 'fork', 'pine', 'cedar', 'spruce', 'maple', 'birch', 'willow', 'rainbow', 'sunset',
+    'sunrise', 'project', 'property', 'properties', 'projects', 'mine', 'mines', 'deposit', 'zone',
+    'district', 'camp', 'belt', 'trend', 'claims', 'block', 'main', 'south-east', 'the', 'what', 'which',
+    'when', 'where', 'how', 'does', 'tell', 'show', 'give', 'list', 'compare', 'latest', 'recent', 'about',
+    'american', 'canadian', 'pacific', 'atlantic', 'first', 'phoenix', 'bonanza', 'mammoth', 'discovery',
+    'santa', 'san', 'los', 'las', 'del', 'cerro', 'rio', 'monte', 'mina', 'nueva', 'nuevo',
+    # majors, camps and regions a question names for themselves (the replay
+    # of 2026-11-28 took Newmont for Enduro's Newmont Lake, Timmins for Onyx's
+    # Timmins South), and report words (Solstice's "Technical Summary ...")
+    'newmont', 'barrick', 'agnico', 'kinross', 'teck', 'glencore', 'freeport', 'anglo', 'vale', 'fortuna',
+    'timmins', 'kirkland', 'sudbury', 'abitibi', 'yukon', 'nevada', 'ontario', 'quebec', 'labrador',
+    'nunavut', 'toronto', 'vancouver', 'cariboo', 'klondike', 'athabasca', 'chibougamau', 'matagami',
+    'technical', 'critical', 'strategic', 'summary', 'update', 'report', 'results', 'exploration',
+})
+
+
+def _head_word(name: str) -> str:
+    """The leading word of a project name of two or more words, folded."""
+    words = re.findall(r"[A-Za-zÀ-ÿ'-]+", name or '')
+    if len(words) < 2:
+        return ''
+    return words[0].lower().rstrip("'")
+
+
+def _unique_heads() -> dict:
+    """{leading word: (project id, company id)} for words that start the
+    name of exactly one active project and are not stop words."""
+    heads = cache.get('socrates-ctx-project-heads')
+    if heads is not None:
+        return heads
+    seen: dict = {}
+    for pid, cid, name in _project_table():
+        head = _head_word(name)
+        if len(head) < 4 or head in _HEAD_STOPWORDS or head in _GENERIC_WORDS:
+            continue
+        seen.setdefault(head, []).append((pid, cid))
+    heads = {h: rows[0] for h, rows in seen.items() if len(rows) == 1}
+    cache.set('socrates-ctx-project-heads', heads, NAME_TABLE_TTL)
+    return heads
+
+
 def find_projects(message: str, exclude_company_ids: List[int]) -> List[Tuple[int, int]]:
+    """Projects the message names: by the whole name, or (2026-11-28) by its
+    leading word written capitalised ("Storm's mineral reserve" for Aston
+    Bay's Storm Copper) when that word starts exactly one active project's
+    name and is not an ordinary word (_HEAD_STOPWORDS)."""
     lower = (message or '').lower()
     out = []
     for pid, cid, name in _project_table():
@@ -150,7 +207,34 @@ def find_projects(message: str, exclude_company_ids: List[int]) -> List[Tuple[in
             continue
         if _present(core, lower):
             out.append((pid, cid))
+    if len(out) < MAX_PROJECTS:
+        heads = _unique_heads()
+        text = message or ''
+        for m in re.finditer(r"(?<![A-Za-z0-9])([A-Z][a-zà-ÿ-]{3,})(?:['’]s)?(?![A-Za-z0-9])", text):
+            row = heads.get(m.group(1).lower())
+            if not row or row in out:
+                continue
+            # Part of another proper name: "Meta Critical Minerals", "Freegold
+            # Ventures", "Silver Storm". A possessive before it is fine
+            # ("Fortuna's Diamba Sud"); a capitalised word after it must be
+            # the project's own second word ("Storm Copper") or an abbreviation.
+            before = re.search(r"([A-Z][A-Za-z-]*)(['’]s)?\s+$", text[:m.start()])
+            if before and not before.group(2):
+                continue
+            # An abbreviation after it is a report's ("Rogue PEA", "Storm PFS").
+            after = re.match(r"\s+([A-Z][A-Za-z-]*)", text[m.end():])
+            if after and not after.group(1).isupper() and after.group(1).lower() != _second_word(row[0]):
+                continue
+            out.append(row)
     return out[:MAX_PROJECTS]
+
+
+def _second_word(project_id: int) -> str:
+    for pid, _cid, name in _project_table():
+        if pid == project_id:
+            words = re.findall(r"[A-Za-zÀ-ÿ-]+", name)
+            return words[1].lower() if len(words) > 1 else ''
+    return ''
 
 
 def _known_name_tokens() -> frozenset:

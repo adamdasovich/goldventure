@@ -1184,6 +1184,13 @@ in `claude_integration/client_optimized.py` streams it.
 - **Question context:** `core/socrates_context.py` resolves the companies
   (name or ticker), projects, people and metals a question names and puts a
   verified card per company into the system prompt before the model runs.
+  A project is also found by its leading word written capitalised ("Storm's
+  mineral reserve", 2026-11-28) when that word starts exactly one active
+  project's name and is not in `_HEAD_STOPWORDS`, is not preceded by another
+  capitalised word (a possessive is fine) and is followed by nothing
+  capitalised but the project's second word or an abbreviation. Replayed over
+  the 239 questions on file: 5 added, all right; the first, looser rule had
+  also taken Freegold Ventures, Meta Critical Minerals, Newmont and Timmins.
 - **Release bodies:** the scrapers store title/date/URL; `core/news_bodies.py`
   fetches the body the moment a row is created (`tasks_news_bodies`, scrape
   queue, two browser slots) and records the outcome on the row
