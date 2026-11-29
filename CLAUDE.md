@@ -108,9 +108,9 @@ systemctl reload gunicorn
 > and the CPU wheels took the venv from 8.4 GB to 2.9 GB.
 >
 > **Every other package is pinned in `backend/requirements-lock.txt`**
-> (2026-11-29). requirements.txt names the 83 packages the code imports; the
-> other ~176 of the live venv (kombu, billiard, amqp, openai, onnxruntime,
-> langchain-core, uritools ...) a fresh build took at their newest release
+> (2026-11-29). requirements.txt names the 84 packages the code imports; the
+> other ~167 of the live venv (kombu, billiard, amqp, openai, onnxruntime,
+> langchain-core ...) a fresh build took at their newest release
 > (2026-11-28), and a `--dry-run` against the live venv does not show that (it
 > keeps what is installed). The lock is the live venv's `pip freeze --all`
 > less pip, setuptools and wheel, and `build_venv_new.sh` passes it as `-c`
