@@ -1233,7 +1233,11 @@ in `claude_integration/client_optimized.py` streams it.
   `mcp_servers/tool_gates.py` in `OptimizedClaudeClient._route_tool_call`,
   which applies the matching page's `tier_gated` teaser below Prospector.
   A new tool with a gated page needs a rule in `RULES`. Inert while the beta
-  override makes every signed-in reader Prospector.
+  override makes every signed-in reader Prospector. A tool server must pass
+  `company_id` and `user` to `BaseMCPServer.__init__`, which assigns both:
+  until 2026-11-29 `SocratesToolsServer` set them and then called it bare,
+  so the dossier's sub-servers had no reader and its insider block was
+  gated for everyone, beta or not (2fcfdf7f).
 - **Result size and hints (2026-11-24):** past about 3,000 estimated tokens
   `_route_tool_call` cuts every string in a tool result to 400 characters
   and every list to 30 rows (`mcp_servers/data_filter.py`). Keys in
