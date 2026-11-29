@@ -82,6 +82,18 @@ class DossierTests(_Base):
         self.assertIn("insiders", r)
         self.assertIn("documents", r)
 
+    def test_the_latest_study_and_its_npv_in_millions(self):
+        # 2026-11-28: the dossier gave a project's oldest study, and its NPV
+        # (stored in millions) divided by a million again: "NPV $0M".
+        from core.models import EconomicStudy, Project
+        proj = Project.objects.get(company=self.gt, name="Con Mine Property")
+        EconomicStudy.objects.create(project=proj, study_type="pea", release_date=date(2023, 5, 1),
+                                     npv_5_usd=Decimal("120.00"))
+        EconomicStudy.objects.create(project=proj, study_type="pfs", release_date=date(2025, 9, 1),
+                                     npv_5_usd=Decimal("3367.00"), irr_percent=Decimal("38"))
+        study = self.tool("company_dossier", company="Gold Terra")["projects"][0]["latest_study"]
+        self.assertEqual(study, "Pre-Feasibility Study, NPV 3,367M in the study's currency, IRR 38%")
+
     def test_unknown_company_is_an_answer(self):
         r = self.tool("company_dossier", company="Franco-Nevada")
         self.assertFalse(r["found"])

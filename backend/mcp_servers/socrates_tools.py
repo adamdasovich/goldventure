@@ -347,14 +347,21 @@ class SocratesToolsServer(BaseMCPServer):
         }
 
         projects = list(Project.objects.filter(company=c, is_active=True).order_by('-is_flagship', 'name')[:12])
-        studies = {s.project_id: s for s in EconomicStudy.objects.filter(project__in=projects).order_by('project_id', '-id')}
+        # The newest study per project (2026-11-28: a dict built over a
+        # newest-first list kept the last row, the oldest, at 9 projects).
+        studies = {}
+        for s in EconomicStudy.objects.filter(project__in=projects).order_by('project_id', '-release_date', '-id'):
+            studies.setdefault(s.project_id, s)
         out['projects'] = [{
             'project_id': p.id, 'name': p.name, 'flagship': p.is_flagship,
             'stage': p.get_project_stage_display(), 'commodity': p.get_primary_commodity_display(),
             'location': ', '.join(x for x in (p.province_state, p.country) if x),
             'ownership_pct': _f(p.ownership_percentage),
             'latest_study': (f'{studies[p.id].get_study_type_display()}'
-                             + (f', NPV ${float(studies[p.id].npv_5_usd) / 1e6:,.0f}M' if studies[p.id].npv_5_usd else '')
+                             # npv_5_usd is in millions (it read "$0M" divided by 1e6 again
+                             # until 2026-11-28), in the study's own currency (C$ in four).
+                             + (f", NPV {float(studies[p.id].npv_5_usd):,.0f}M in the study's currency"
+                                if studies[p.id].npv_5_usd else '')
                              + (f', IRR {float(studies[p.id].irr_percent):.0f}%' if studies[p.id].irr_percent else ''))
             if p.id in studies else None,
         } for p in projects]
