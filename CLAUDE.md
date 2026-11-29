@@ -439,10 +439,15 @@ goldventure-platform/
   that day. Feed items are stored on their Toronto day at midnight, like
   the card scraper's, or one source fills the homepage's 5 slots; the
   list endpoint (`news_articles_list`) then gives each source a turn
-  within a day, since a day's rows all tie on the date. A
-  headline already visible within 4 days (any source; mining.com, TNM and
-  Canadian Mining Journal share stories) is stored hidden
-  (`headline_key`). A new source's host also goes in
+  within a day, since a day's rows all tie on the date. A second copy
+  of a story visible within 4 days is stored hidden (`HeadlineIndex`;
+  mining.com, TNM and Canadian Mining Journal share stories): the same
+  headline from any source, or from another source a rare-word-weighted
+  overlap of 0.6 or more, or from 0.4 to 0.6 when Claude Haiku says the
+  two report one event (at most 20 calls a run; no answer means shown).
+  Replayed over every pair on file on 2026-11-29: from 0.6 one story in
+  all but one of 91, and Haiku called none of 28 middle pairs the same
+  wrongly. A new source's host also goes in
   `MEDIA_COVERAGE_SITES` (`website_crawler.py`). Tests:
   `core/tests_news_feed.py`
 

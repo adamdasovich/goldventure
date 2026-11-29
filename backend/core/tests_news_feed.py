@@ -227,13 +227,109 @@ class HeadlineKeyTests(SimpleTestCase):
                             ns.headline_key('Ero Copper suspends Brazilian mine after heavy rainfall'))
         self.assertEqual(ns.headline_key('Gold rallies'), '')
 
-    def test_window(self):
-        when = datetime(2026, 11, 27, tzinfo=TORONTO)
-        seen = {ns.headline_key('Barrick gives mine managers more say on targets'): [when]}
-        key = ns.headline_key('Barrick gives mine managers more say on targets')
-        self.assertTrue(ns.is_duplicate_headline(seen, key, datetime(2026, 11, 23, tzinfo=TORONTO)))
-        self.assertFalse(ns.is_duplicate_headline(seen, key, datetime(2026, 11, 22, tzinfo=TORONTO)))
-        self.assertFalse(ns.is_duplicate_headline(seen, '', when))
+    def test_words(self):
+        self.assertEqual(ns.headline_words('Turkey’s Çöpler gold mine restarts after 2024 fatal landslide'),
+                         {'turkey', 'copler', 'gold', 'mine', 'restart', '2024', 'fatal', 'landslide'})
+        self.assertIn('brazil', ns.headline_words('Ero Copper suspends Brazilian mine'))
+        self.assertIn('11b', ns.headline_words('SolGold weighs higher $1.1B Jiangxi bid'))
+
+
+DAY = datetime(2026, 11, 27, tzinfo=TORONTO)
+# Headlines for the word weights: the common words of the trade press.
+CORPUS = [f'{w} price {v} as {x} miners {y}' for w in ('Gold', 'Copper', 'Silver', 'Lithium')
+          for v in ('rises', 'falls', 'jumps') for x in ('Chile', 'Canada', 'China')
+          for y in ('gain', 'slip')] + [
+    'Chile clears Marimaca to start copper works',
+    'Codelco commercial chief said to join Trafigura',
+]
+
+
+class HeadlineIndexTests(SimpleTestCase):
+    def index(self, *entries):
+        index = ns.HeadlineIndex(CORPUS)
+        for title, day, source_id in entries:
+            index.add(title, day, source_id, source_name=f'source {source_id}')
+        return index
+
+    def test_exact_any_source_within_the_window(self):
+        index = self.index(('Barrick gives mine managers more say on targets', DAY, 1))
+        title = 'Barrick Gives Mine Managers More Say On Targets'
+        self.assertEqual(index.find(title, DAY - timedelta(days=4), 1, judge=False)[0], 'exact')
+        self.assertEqual(index.find(title, DAY - timedelta(days=5), 2, judge=False), (None, None))
+
+    def test_reworded_by_weight(self):
+        index = self.index(('Chile clears Marimaca to start copper works', DAY, 1))
+        how, entry = index.find('Chile clears Marimaca to start early copper mine works', DAY, 2, judge=False)
+        self.assertEqual((how, entry['source']), ('reworded', 'source 1'))
+        # The same words from the same source are not a reworded copy.
+        self.assertEqual(index.find('Chile clears Marimaca to start early copper mine works', DAY, 1,
+                                    judge=False), (None, None))
+        self.assertEqual(index.find('Gold price rises as Canada miners gain', DAY, 2, judge=False),
+                         (None, None))
+
+    def test_tiers(self):
+        index = self.index(('Codelco commercial chief said to join Trafigura', DAY, 1))
+        new = 'Trafigura poaches Codelco commercial executive in fresh shakeup'
+        judge = mock.Mock(return_value=True)
+        for score, expected, asked in [((0.7, 20.0), 'reworded', False), ((0.5, 20.0), 'judged', True),
+                                       ((0.5, 5.0), None, False), ((0.3, 20.0), None, False)]:
+            judge.reset_mock()
+            with mock.patch.object(index, 'score', return_value=score):
+                self.assertEqual(index.find(new, DAY, 2, judge=judge)[0], expected, score)
+            self.assertEqual(judge.called, asked, score)
+        judge.return_value = None   # no answer is not the same story
+        with mock.patch.object(index, 'score', return_value=(0.5, 20.0)):
+            self.assertEqual(index.find(new, DAY, 2, judge=judge), (None, None))
+            first, second = judge.call_args[0]
+            self.assertEqual((first['title'], first['day'], second['title'], second['day']),
+                             ('Codelco commercial chief said to join Trafigura', '2026-11-27', new, '2026-11-27'))
+
+    def test_the_calls_a_run_may_make(self):
+        index = self.index(('Codelco commercial chief said to join Trafigura', DAY, 1))
+        judge = mock.Mock(return_value=False)
+        with mock.patch.object(index, 'score', return_value=(0.5, 20.0)), \
+                mock.patch.object(ns, 'MAX_JUDGE_CALLS', 3):
+            for _ in range(5):
+                index.find('Trafigura poaches Codelco executive', DAY, 2, judge=judge)
+        self.assertEqual(judge.call_count, 3)
+
+
+class JudgeTests(SimpleTestCase):
+    def client(self, stop_reason='end_turn', text='{"same_event": true}', error=None):
+        client = mock.Mock()
+        if error:
+            client.messages.create.side_effect = error
+        else:
+            client.messages.create.return_value = mock.Mock(
+                stop_reason=stop_reason,
+                content=[mock.Mock(type='thinking'), mock.Mock(type='text', text=text)])
+        return client
+
+    def items(self):
+        return ({'title': 'Saudi Arabia mining forum faces delay amid attacks', 'source': 'The Northern Miner',
+                 'day': '2026-11-27'},
+                {'title': 'Saudi Arabia’s flagship mining forum at risk as regional conflict rages',
+                 'summary': 'Financial Times reported that the Future Minerals Forum may delay.',
+                 'source': 'Mining.com', 'day': '2026-11-27'})
+
+    def test_answers(self):
+        client = self.client()
+        self.assertIs(ns.judge_same_event(*self.items(), client=client), True)
+        kwargs = client.messages.create.call_args[1]
+        self.assertEqual(kwargs['model'], 'claude-haiku-5-5')
+        self.assertEqual(kwargs['extra_body']['output_config']['format']['schema'], ns.JUDGE_SCHEMA)
+        self.assertIn('Summary: Financial Times', kwargs['messages'][0]['content'])
+        self.assertIs(ns.judge_same_event(*self.items(), client=self.client(text='{"same_event": false}')),
+                      False)
+
+    def test_no_clear_answer_is_none(self):
+        import anthropic
+        import httpx
+        self.assertIsNone(ns.judge_same_event(*self.items(), client=self.client(stop_reason='refusal')))
+        self.assertIsNone(ns.judge_same_event(*self.items(), client=self.client(text='yes')))
+        error = anthropic.APIConnectionError(request=httpx.Request('POST', 'https://api.anthropic.com'))
+        with self.assertLogs('mcp_servers.news_scraper', 'WARNING'):
+            self.assertIsNone(ns.judge_same_event(*self.items(), client=self.client(error=error)))
 
 
 class FeedJobTests(TestCase):
@@ -241,8 +337,27 @@ class FeedJobTests(TestCase):
         job = NewsScrapeJob.objects.create(status='pending', is_scheduled=True)
         results = {'articles': items, 'sources_processed': 1, 'articles_found': len(items), 'errors': []}
         with mock.patch.object(ns, 'scrape_all_sources', mock.AsyncMock(return_value=results)), \
+                mock.patch.object(ns, 'judge_same_event', self.judge), \
                 mock.patch('django.db.close_old_connections'):
             return async_to_sync(ns.run_scrape_job)(job_id=job.id)
+
+    def setUp(self):
+        self.judge = mock.Mock(return_value=False)
+
+    def test_a_reworded_copy_from_another_source_is_stored_hidden(self):
+        tnm = NewsSource.objects.create(name='The Northern Miner', url='https://www.northernminer.com/')
+        NewsSource.objects.create(name='Mining.com', url='https://mining.com/')
+        for i, title in enumerate(CORPUS):
+            NewsArticle.objects.create(title=title, url=f'https://www.northernminer.com/c/{i}', source=tnm,
+                                       published_at=datetime(2026, 11, 26, tzinfo=TORONTO))
+        item = {'source_name': 'Mining.com', 'title': 'Chile clears Marimaca to start early copper mine works',
+                'url': 'https://www.mining.com/marimaca/', 'published_at': '2026-11-26T17:30:40+00:00',
+                'summary': '', 'image_url': '', 'tags': []}
+        with mock.patch.object(ns, 'DUPLICATE_LOOKBACK', timedelta(days=36500)), \
+                mock.patch.object(ns, 'WEIGHT_CORPUS', timedelta(days=36500)):
+            out = self.store([item])
+        self.assertEqual(out['duplicates_hidden'], 1)
+        self.assertFalse(NewsArticle.objects.get(url='https://www.mining.com/marimaca/').is_visible)
 
     def test_a_headline_already_shown_is_stored_hidden(self):
         tnm = NewsSource.objects.create(name='The Northern Miner', url='https://www.northernminer.com/')

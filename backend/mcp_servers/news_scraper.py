@@ -401,31 +401,241 @@ def _published_at(value):
 # The same story under two sources. Mining.com, The Northern Miner and
 # Canadian Mining Journal share a newsroom: 14 of the 36 items in mining.com's
 # feed on 2026-11-29 were already on file from The Northern Miner that week
-# (49 of its 483 rows before March). A second copy of a headline within
-# DUPLICATE_WINDOW of a visible one is stored hidden, so the homepage shows
-# the story once; the first copy stored keeps it.
+# (49 of its 483 rows before March), and as many again carry the same story
+# under other words ("Codelco commercial chief said to join Trafigura" /
+# "Trafigura poaches Codelco commercial executive in fresh shakeup"). A
+# second copy within DUPLICATE_WINDOW of a visible one is stored hidden, so
+# the homepage shows the story once; the first copy stored keeps it
+# (HeadlineIndex).
 DUPLICATE_WINDOW = timedelta(days=4)
 # How far back the visible headlines are read: a feed lists items up to a
 # few weeks old (North of 60's weekly issues), each judged on its own day.
 DUPLICATE_LOOKBACK = timedelta(days=45)
+# The headlines the word weights are counted over (HeadlineIndex.weight).
+WEIGHT_CORPUS = timedelta(days=730)
 _APOSTROPHES = re.compile(r"['‘’ʼ`]")
+_POSSESSIVE = re.compile(r"['’]s\b")
+
+
+def _fold(title):
+    """Lower case, accents folded ("Entrée"), possessives and apostrophes
+    out ("Turkey's" -> "turkey", "won’t" -> "wont")."""
+    import unicodedata
+    text = _APOSTROPHES.sub('', _POSSESSIVE.sub('', title or ''))
+    return unicodedata.normalize('NFKD', text).encode('ascii', 'ignore').decode().lower()
 
 
 def headline_key(title):
-    """A headline reduced for comparison: apostrophes out ("won't" and
-    "won’t" alike), accents folded ("Entrée"), lower case, punctuation as
+    """A headline reduced for an exact comparison: folded, punctuation as
     spaces. '' for a headline under three words, which is never matched."""
-    import unicodedata
-    text = _APOSTROPHES.sub('', title or '')
-    text = unicodedata.normalize('NFKD', text).encode('ascii', 'ignore').decode().lower()
-    words = re.findall(r'[a-z0-9]+', text)
+    words = re.findall(r'[a-z0-9]+', _fold(title))
     return ' '.join(words) if len(words) >= 3 else ''
 
 
-def is_duplicate_headline(seen, key, when):
-    """Whether `seen` (headline_key -> dates of visible articles) holds `key`
-    within DUPLICATE_WINDOW of `when`."""
-    return bool(key) and any(abs(when - other) <= DUPLICATE_WINDOW for other in seen.get(key, ()))
+# Words that say nothing about which story a headline tells.
+_STOPWORDS = frozenset("""
+a an the and or of in on at to for from by with as is are was were be been being it its this that
+these those after before over under into amid about up down out off than then so but not no new says
+say said could would will may might can should near more most less vs via per
+""".split())
+# "Brazilian mine" and "Brazil mine" are one place.
+_DEMONYMS = {
+    'brazilian': 'brazil', 'chilean': 'chile', 'peruvian': 'peru', 'canadian': 'canada',
+    'mexican': 'mexico', 'australian': 'australia', 'chinese': 'china', 'african': 'africa',
+    'indonesian': 'indonesia', 'argentine': 'argentina', 'argentinian': 'argentina',
+    'colombian': 'colombia', 'ecuadorian': 'ecuador', 'congolese': 'congo', 'zambian': 'zambia',
+    'ghanaian': 'ghana', 'malian': 'mali', 'turkish': 'turkey', 'japanese': 'japan',
+    'indian': 'india', 'russian': 'russia', 'ukrainian': 'ukraine', 'swedish': 'sweden',
+    'finnish': 'finland', 'norwegian': 'norway', 'german': 'germany', 'french': 'france',
+    'british': 'uk', 'mongolian': 'mongolia', 'guinean': 'guinea', 'bolivian': 'bolivia',
+    'kazakh': 'kazakhstan', 'serbian': 'serbia', 'philippine': 'philippines',
+    'filipino': 'philippines',
+}
+
+
+def _stem(word):
+    if word in _DEMONYMS:
+        return _DEMONYMS[word]
+    if len(word) > 5 and word.endswith('ing'):
+        return word[:-3]
+    if len(word) > 4 and word.endswith('ed'):
+        return word[:-2]
+    if len(word) > 4 and word.endswith('ies'):
+        return word[:-3] + 'y'
+    if len(word) > 3 and word.endswith('s') and not word.endswith('ss'):
+        return word[:-1]
+    return word
+
+
+def headline_words(title):
+    """The set of a headline's telling words, roughly stemmed ("halts" and
+    "halt" alike), with figures kept whole ("$1.1B" -> "11b")."""
+    text = _fold(title).replace('$', ' ')
+    text = re.sub(r'(?<=\d)[.,](?=\d)', '', text)
+    return {_stem(w) for w in re.findall(r'[a-z0-9]+', text) if w not in _STOPWORDS and len(w) > 1}
+
+
+# Two headlines from different sources within DUPLICATE_WINDOW: the share of
+# the shorter one's word weight that they share (weights favour rare words:
+# "Codelco", "Marimaca", "$327M"). Read over every pair on file on
+# 2026-11-29 (2,633 articles, December 2025 to November 2026): from 0.6 all
+# 91 reworded pairs were one story, but for two Rio-Glencore pieces four
+# days apart; from 0.4 to 0.6 (32 pairs) half were one story (Saudi
+# Arabia's mining forum, Ero Copper's flooded mine) and half another about
+# the same company or place (Fortuna and Montage in Cote d'Ivoire, two
+# Vizsla stories), which Claude Haiku is asked to tell apart. Below 0.4 they
+# are left alone.
+REWORDED_SCORE = 0.6
+ASK_SCORE = 0.4
+# Shared weight below which a pair is too thin to judge: two-word overlaps
+# such as "Infographic: Global gold demand" / "Infographic: Gold value of
+# World Cup trophy jumps" (7.0; one-story pairs from 0.4 were 11.9 and up).
+MIN_SHARED_WEIGHT = 12.0
+# Haiku calls one scrape run may make, whatever the feeds hold.
+MAX_JUDGE_CALLS = 20
+JUDGE_MODEL = 'claude-haiku-5-5'
+JUDGE_SYSTEM = (
+    "You decide whether two mining-industry news items from different outlets report the same "
+    "news event: the same announcement, deal, result, incident, forecast, data release or "
+    "decision, reported in other words. Items about the same company, project, country or "
+    "commodity that report different events are not the same event, nor are different stages "
+    "of one story (a strike starting and a strike ending, a bid and its approval). Answer with "
+    "the JSON object only."
+)
+JUDGE_SCHEMA = {
+    'type': 'object',
+    'properties': {'same_event': {'type': 'boolean'}},
+    'required': ['same_event'],
+    'additionalProperties': False,
+}
+
+
+def judge_same_event(first, second, client=None):
+    """True or False from Claude Haiku on whether two items (dicts with
+    title, summary, source and day) report one event; None when it could
+    not be asked or gave no clear answer, which the caller reads as not."""
+    import json
+    import anthropic
+    from django.conf import settings
+
+    if client is None:
+        api_key = getattr(settings, 'ANTHROPIC_API_KEY', '')
+        if not api_key:
+            return None
+        client = anthropic.Anthropic(api_key=api_key, max_retries=1, timeout=30.0)
+
+    def item(n, it):
+        line = f"Item {n} ({it.get('source', '')}, {it.get('day', '')}): {it['title']}"
+        summary = (it.get('summary') or '').strip()
+        return line + (f"\nSummary: {summary[:300]}" if summary else '')
+
+    try:
+        # The pinned SDK predates output_config, so it goes through
+        # extra_body (as in core/management_extraction.py).
+        response = client.messages.create(
+            model=JUDGE_MODEL,
+            max_tokens=1024,
+            system=JUDGE_SYSTEM,
+            messages=[{'role': 'user', 'content': item(1, first) + '\n\n' + item(2, second)}],
+            extra_body={'output_config': {
+                'effort': 'low',
+                'format': {'type': 'json_schema', 'schema': JUDGE_SCHEMA},
+            }},
+        )
+    except anthropic.APIError as exc:
+        from claude_integration import billing
+        if not billing.notice('news_duplicate_judge', exc):
+            logger.warning(f"[NEWS DUP] Haiku could not be asked: {type(exc).__name__}: {str(exc)[:200]}")
+        return None
+    if response.stop_reason != 'end_turn':
+        logger.info(f"[NEWS DUP] Haiku stopped with {response.stop_reason}; treated as not the same")
+        return None
+    text = next((b.text for b in response.content if getattr(b, 'type', '') == 'text'), '')
+    try:
+        return bool(json.loads(text)['same_event'])
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+class HeadlineIndex:
+    """The visible articles of the last DUPLICATE_LOOKBACK, against which a
+    new article is judged a second copy (`find`), and to which each visible
+    article stored is added (`add`)."""
+
+    def __init__(self, corpus_titles=()):
+        from collections import Counter
+        self.df = Counter()
+        self.n = 0
+        for title in corpus_titles:
+            self.df.update(headline_words(title))
+            self.n += 1
+        self.entries = []
+        self.by_key = {}
+        self.judge_calls = 0
+
+    def weight(self, word):
+        """log(N / df), a new headline counted in: rare words weigh most."""
+        import math
+        return math.log((self.n + 1) / (self.df.get(word, 0) + 1))
+
+    def add(self, title, day, source_id, summary='', source_name=''):
+        entry = {'title': title, 'summary': summary or '', 'day': day, 'source_id': source_id,
+                 'source': source_name, 'key': headline_key(title), 'words': headline_words(title)}
+        self.entries.append(entry)
+        if entry['key']:
+            self.by_key.setdefault(entry['key'], []).append(entry)
+        return entry
+
+    def score(self, words, other_words):
+        """(share of the shorter headline's weight shared, shared weight)."""
+        shared = words & other_words
+        if not shared:
+            return 0.0, 0.0
+        shared_w = sum(self.weight(w) for w in shared)
+        least = min(sum(self.weight(w) for w in words), sum(self.weight(w) for w in other_words))
+        return (shared_w / least if least else 0.0), shared_w
+
+    def find(self, title, day, source_id, summary='', source_name='', judge=None):
+        """(how, entry) for the visible article a new one repeats: 'exact'
+        (same headline, any source), 'reworded' (another source, score from
+        REWORDED_SCORE) or 'judged' (another source, from ASK_SCORE, and
+        Haiku says one event); (None, None) when it repeats none. `judge`
+        is judge_same_event when None; False asks nobody."""
+        if judge is None:
+            judge = judge_same_event
+        key = headline_key(title)
+        for entry in self.by_key.get(key, ()) if key else ():
+            if abs(day - entry['day']) <= DUPLICATE_WINDOW:
+                return 'exact', entry
+        words = headline_words(title)
+        ranked = []
+        for entry in self.entries:
+            if entry['source_id'] == source_id or abs(day - entry['day']) > DUPLICATE_WINDOW:
+                continue
+            sim, shared_w = self.score(words, entry['words'])
+            if sim >= ASK_SCORE and shared_w >= MIN_SHARED_WEIGHT:
+                ranked.append((sim, entry))
+        ranked.sort(key=lambda r: -r[0])
+        if ranked and ranked[0][0] >= REWORDED_SCORE:
+            return 'reworded', ranked[0][1]
+        new = {'title': title, 'summary': summary, 'source': source_name,
+               'day': timezone_day(day)}
+        for sim, entry in ranked[:2]:
+            if judge is False or self.judge_calls >= MAX_JUDGE_CALLS:
+                break
+            self.judge_calls += 1
+            verdict = judge(dict(entry, day=timezone_day(entry['day'])), new)
+            logger.info(f"[NEWS DUP] Haiku {'same' if verdict else 'different' if verdict is False else 'no answer'}"
+                        f" ({sim:.2f}): {title[:60]} / {entry['title'][:60]}")
+            if verdict:
+                return 'judged', entry
+        return None, None
+
+
+def timezone_day(when):
+    """An aware datetime as its Toronto date, ISO."""
+    from django.utils import timezone
+    return timezone.localtime(when).date().isoformat() if when else ''
 
 
 # Fix Windows console encoding for Unicode characters
@@ -1004,18 +1214,22 @@ async def run_scrape_job(job_id: int = None):
         return NewsArticle.objects.filter(url=url).exists()
 
     @sync_to_async
-    def visible_headlines():
-        """headline_key -> dates of the visible articles of the last
-        DUPLICATE_LOOKBACK (published_at, else the day it was scraped)."""
+    def headline_index():
+        """A HeadlineIndex of the visible articles of the last
+        DUPLICATE_LOOKBACK (published_at, else the day it was scraped),
+        its word weights counted over WEIGHT_CORPUS of headlines."""
         from django.db.models.functions import Coalesce
-        seen = {}
+        now = timezone.now()
+        corpus = (NewsArticle.objects.annotate(day=Coalesce('published_at', 'scraped_at'))
+                  .filter(day__gte=now - WEIGHT_CORPUS).values_list('title', flat=True))
+        index = HeadlineIndex(corpus)
         rows = (NewsArticle.objects.filter(is_visible=True)
                 .annotate(day=Coalesce('published_at', 'scraped_at'))
-                .filter(day__gte=timezone.now() - DUPLICATE_LOOKBACK)
-                .values_list('title', 'day'))
-        for title, day in rows:
-            seen.setdefault(headline_key(title), []).append(day)
-        return seen
+                .filter(day__gte=now - DUPLICATE_LOOKBACK)
+                .values_list('title', 'summary', 'day', 'source_id', 'source__name'))
+        for title, summary, day, source_id, source_name in rows:
+            index.add(title, day, source_id, summary, source_name)
+        return index
 
     @sync_to_async
     def create_article(title, url, source, published_at, summary, image_url, tags=None,
@@ -1099,7 +1313,7 @@ async def run_scrape_job(job_id: int = None):
         # Save articles to database
         articles_new = 0
         duplicates_hidden = 0
-        seen = await visible_headlines()
+        index = await headline_index()
         for article_data in results['articles']:
             # Find the source
             source = await get_source_by_name(article_data['source_name'])
@@ -1117,12 +1331,14 @@ async def run_scrape_job(job_id: int = None):
                 continue
 
             published_at = _published_at(article_data.get('published_at'))
-            key = headline_key(article_data['title'])
             day = published_at or timezone.now()
-            duplicate = is_duplicate_headline(seen, key, day)
+            summary = article_data.get('summary', '')
+            how, twin = await asyncio.to_thread(
+                index.find, article_data['title'], day, source.id, summary, source.name)
+            duplicate = how is not None
             if duplicate:
-                logger.info(f"[{source.name}] headline already shown within "
-                            f"{DUPLICATE_WINDOW.days} days, stored hidden: {article_data['title'][:80]}")
+                logger.info(f"[{source.name}] same story as {twin['source'] or 'another source'}'s "
+                            f"\"{twin['title'][:60]}\" ({how}), stored hidden: {article_data['title'][:80]}")
 
             # Create the article. One bad row is logged and skipped: raising
             # here failed the job, and the retry scraped every source again
@@ -1145,8 +1361,8 @@ async def run_scrape_job(job_id: int = None):
                 continue
             articles_new += 1
             duplicates_hidden += duplicate
-            if visible and key:
-                seen.setdefault(key, []).append(day)
+            if visible:
+                index.add(article_data['title'], day, source.id, summary, source.name)
 
         # Update source statistics. Sources whose scrape threw are stamped
         # 'failed' — the unconditional 'success' used to show admins
