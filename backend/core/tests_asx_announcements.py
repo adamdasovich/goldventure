@@ -31,6 +31,41 @@ class AsxFeedTests(SimpleTestCase):
         self.assertTrue(rows[0]["href"].startswith(
             "https://cdn-api.markitdigital.com/apiman-gateway/ASX/asx-research/1.0/file/2924-03163231-6A1355609?"))
         self.assertTrue(is_valid_news_url(rows[0]["href"]))
+        self.assertEqual([r["is_form"] for r in rows], [False, False])
+
+
+class AsxFormTests(SimpleTestCase):
+    """ASX's own forms are announcements, not news releases (2026-11-29: Southern Cross Gold's five newest were all
+    'Change in substantial holding')."""
+
+    def test_the_forms(self):
+        for title in ("Change in substantial holding", "Becoming a substantial holder", "Ceasing to be a substantial holder",
+                      "Change of Director's Interest Notice", "Change of Director’s Interest Notices x5",
+                      "Initial Director's Interest Notice", "Final Director's Interest Notice",
+                      "Notification regarding unquoted securities - SX2", "Notification of cessation of securities - ZEU",
+                      "Application for quotation of securities - NME", "Proposed issue of securities - JLL",
+                      "Cleansing Notice", "Appendix 3Y - J Smith", "Appendix 4G", "Statement of CDIs on issue - SX2"):
+            self.assertTrue(asx.is_form(title), title)
+
+    def test_not_forms(self):
+        for title in ("Results of Meeting", "Maiden Drilling at Diaguili High Grade Copper Gold Project",
+                      "Successful $5m Placement to Fund Drilling", "Completion of Placement",
+                      "Quarterly Activities Report - September 2026", "Appendix 4C - Quarterly Cashflow Report",
+                      "Notice of Annual General Meeting", "Annual Report to Shareholders",
+                      "Southern Cross Gold Welcomes the Launch of 'From Mine to Prime', Case Study"):
+            self.assertFalse(asx.is_form(title), title)
+
+    def test_the_feeds_holder_and_director_type_is_a_form_whatever_its_headline(self):
+        self.assertTrue(asx.is_form("Notice to holders", "SECURITY HOLDER DETAILS"))
+        self.assertFalse(asx.is_form("Completion of Placement", "ISSUED CAPITAL"))
+
+    def test_items_mark_the_forms(self):
+        answer = {"data": {"items": [
+            {"date": "2026-11-27T03:05:32.000Z", "headline": "Change of Director's Interest Notice",
+             "documentKey": "2924-03168089-6A1357696", "announcementType": "SECURITY HOLDER DETAILS"},
+            {"date": "2026-11-17T03:05:32.000Z", "headline": "Maiden Drilling at Diaguili High Grade Copper Gold Project",
+             "documentKey": "2924-03162871-6A1355493", "announcementType": "PROGRESS REPORT"}]}}
+        self.assertEqual([r["is_form"] for r in asx.items(answer)], [True, False])
 
 
 class QuoteMediaHaltNoticeTests(SimpleTestCase):

@@ -137,3 +137,48 @@ class ReleaseBodyFromThePayloadTests(SimpleTestCase):
         article = html_to_text(next_flight.article_html(html))
         self.assertIn('Qualified Person', article)
         self.assertNotIn('<p>', article)
+
+
+def announcement(day, title, path, category='ASX announcement'):
+    """A row of Nex Metals' AnnouncementTable (2026-11-29): no slug, the address under `url`."""
+    return {'id': f'{day}-01', 'date': day, 'title': title, 'category': category, 'url': path}
+
+
+DRILLING = announcement('2026-09-02', 'NME-WTAC JV Expands East Scotia Gold Project',
+                        '/documents/asx/2026-09-02-nme-wtac-jv-expands-east-scotia-gold-project.pdf')
+GOVERNANCE = announcement('2026-09-30', 'Appendix 4G', '/documents/asx/2026-09-30-appendix-4g.pdf')
+ANNUAL = announcement('2026-09-30', 'Annual Report to Shareholders', '/documents/asx/2026-09-30-annual-report.pdf')
+TABLE_ROW = '14:["$","$Lf",null,{"announcements":' + compact([GOVERNANCE, ANNUAL, DRILLING]) + '}]'
+
+
+class AnnouncementTableTests(SimpleTestCase):
+    def test_url_keyed_records_are_read_and_asx_forms_named(self):
+        records = next_flight.news_records(page(TABLE_ROW))
+        self.assertEqual([(r['href'], r['date'], r['is_release']) for r in records], [
+            ('/documents/asx/2026-09-30-appendix-4g.pdf', '2026-09-30', False),
+            ('/documents/asx/2026-09-30-annual-report.pdf', '2026-09-30', True),
+            ('/documents/asx/2026-09-02-nme-wtac-jv-expands-east-scotia-gold-project.pdf', '2026-09-02', True)])
+        self.assertEqual(records[0]['type'], 'asx announcement')
+
+    def test_a_form_outside_an_asx_list_is_not_judged(self):
+        row = '14:' + compact({'announcements': [dict(GOVERNANCE, category='Corporate')]})
+        self.assertEqual([r['is_release'] for r in next_flight.news_records(page(row))], [True])
+
+    def test_an_image_a_menu_link_or_a_slug_record_is_not_a_url_record(self):
+        image = dict(DRILLING, url='/images/east-scotia.jpg')
+        menu = {'title': 'Investors', 'url': '/investors'}                       # no date
+        relative = dict(DRILLING, url='documents/asx/x.pdf')                      # not an address
+        row = '14:' + compact({'announcements': [image, menu, relative]})
+        self.assertEqual(next_flight.news_records(page(row)), [])
+        # A Nicola record that also carries a `url` is read once, at its href.
+        both = dict(RELEASE, url='https://cdn.test/share/junior-drills')
+        records = next_flight.news_records(page('1a:' + compact({'items': [both]})))
+        self.assertEqual([r['href'] for r in records], ['/news/junior-drills-12-g-t-gold-over-6-metres'])
+
+    def test_the_crawler_names_the_form_and_keeps_the_rest(self):
+        wc._non_release_urls.set(set())
+        items = wc._next_flight_items(page(TABLE_ROW), 'https://www.nexmetals.com/news')
+        self.assertEqual([i['url'] for i in items], [
+            'https://www.nexmetals.com/documents/asx/2026-09-30-annual-report.pdf',
+            'https://www.nexmetals.com/documents/asx/2026-09-02-nme-wtac-jv-expands-east-scotia-gold-project.pdf'])
+        self.assertTrue(wc._is_named_non_release('https://www.nexmetals.com/documents/asx/2026-09-30-appendix-4g.pdf'))

@@ -14,6 +14,8 @@ import json
 import re
 from typing import Dict, List
 
+from mcp_servers import asx_announcements
+
 _PUSH_RE = re.compile(r'self\.__next_f\.push\(\[1,\s*"((?:[^"\\]|\\.)*)"\]\)')
 # A flight row that is a block of text: `3f:T1a2b,` then that many bytes.
 _TEXT_ROW_RE = re.compile(r'(?:^|\n)[0-9a-f]+:T([0-9a-f]+),')
@@ -24,6 +26,9 @@ NON_RELEASE_TYPES = frozenset({
     'video', 'videos', 'article', 'articles', 'blog', 'interview', 'interviews', 'event', 'events',
     'presentation', 'presentations', 'media', 'podcast', 'webinar', 'in-the-news',
 })
+# A record's `url` that is an address of a page or a document, not an image.
+_ADDRESS_RE = re.compile(r'^(?:/[^/]|https?://)', re.IGNORECASE)
+_IMAGE_RE = re.compile(r'\.(?:jpe?g|png|gif|webp|svg|avif|ico)(?:[?#]|$)', re.IGNORECASE)
 MAX_RECORD_CHARS = 4000
 MIN_ARTICLE_PARAGRAPHS = 3
 
@@ -65,32 +70,44 @@ def news_records(html) -> List[Dict]:
     that has a headline, an address and a date ({'title', 'href', 'date',
     'type', 'is_release'}), in the payload's order, each address once.
     `is_release` is False for a record whose type names something else (a
-    video, an article, an interview)."""
+    video, an article, an interview), and for one of ASX's forms in a list
+    of ASX announcements.
+
+    Two shapes: Nicola's records name a `slug` and give their address as
+    `href`; Nex Metals' (2026-11-29, an "AnnouncementTable" of 80 ASX
+    announcements, each a PDF) give it as `url` and have no slug, their type
+    as `category`."""
     text = flight_text(html)
-    if not text or '"slug"' not in text:
+    if not text:
         return []
     decoder = json.JSONDecoder()
     found, seen = [], set()
-    for match in re.finditer(r'"slug"\s*:\s*"', text):
-        record = _record_around(text, match.start(), decoder)
-        if not record:
+    for anchor, address_key in (('slug', 'href'), ('url', 'url')):
+        if f'"{anchor}"' not in text:
             continue
-        title, href = record.get('title'), record.get('href')
-        if not (isinstance(title, str) and title.strip() and isinstance(href, str) and href.strip()):
-            continue
-        day = ''
-        for key in _DATE_KEYS:
-            value = record.get(key)
-            if isinstance(value, str) and _DATE_RE.match(value):
-                day = value[:10]
-                break
-        if not day or href in seen:
-            continue
-        seen.add(href)
-        kind = record.get('type')
-        kind = kind.strip().lower() if isinstance(kind, str) else ''
-        found.append({'title': title.strip(), 'href': href.strip(), 'date': day, 'type': kind,
-                      'is_release': kind not in NON_RELEASE_TYPES})
+        for match in re.finditer(r'"%s"\s*:\s*"' % anchor, text):
+            record = _record_around(text, match.start(), decoder)
+            if not record or (address_key == 'url' and 'slug' in record):
+                continue
+            title, href = record.get('title'), record.get(address_key)
+            if not (isinstance(title, str) and title.strip() and isinstance(href, str) and href.strip()):
+                continue
+            if address_key == 'url' and (not _ADDRESS_RE.match(href) or _IMAGE_RE.search(href)):
+                continue
+            day = ''
+            for key in _DATE_KEYS:
+                value = record.get(key)
+                if isinstance(value, str) and _DATE_RE.match(value):
+                    day = value[:10]
+                    break
+            if not day or href in seen:
+                continue
+            seen.add(href)
+            kind = record.get('type') if 'type' in record else record.get('category')
+            kind = kind.strip().lower() if isinstance(kind, str) else ''
+            form = 'asx' in kind and asx_announcements.is_form(title)
+            found.append({'title': title.strip(), 'href': href.strip(), 'date': day, 'type': kind,
+                          'is_release': kind not in NON_RELEASE_TYPES and not form})
     return found
 
 

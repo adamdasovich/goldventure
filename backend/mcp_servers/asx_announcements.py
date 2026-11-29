@@ -34,6 +34,31 @@ FILE_URL = ("https://cdn-api.markitdigital.com/apiman-gateway/ASX/asx-research/1
 _KEY_RE = re.compile(r"^[0-9A-Za-z-]{8,40}$")
 SYDNEY = ZoneInfo("Australia/Sydney")
 
+# ASX's own forms, lodged as announcements and not news releases (2026-11-29):
+# a substantial holder's notice, a director's interest notice (Appendix 3Y),
+# the issued-capital notices (quotation, cessation, unquoted securities, a
+# proposed issue: Appendix 2A, 3B, 3G, 3H; the monthly statement of CDIs on
+# issue a TSX issuer quoted on ASX lodges), a buy-back notice, a cleansing
+# notice and the corporate governance key (Appendix 4G). The feed gives the newest five only, and on 2026-11-29 Southern
+# Cross Gold's five were all "Change in substantial holding"; its full list
+# (irm_newsroom.py) carried a dozen such forms in a week. The announcement of
+# a placement, its closing and a meeting's results are not forms and stay.
+FORM_TITLE_RE = re.compile(
+    r"^\s*(?:change in substantial holding|becoming a substantial holder|ceasing to be a substantial holder"
+    r"|(?:change of |initial |final )?directors?(?:['’]s|['’])? interest notices?"
+    r"|notification (?:regarding unquoted securities|of cessation of securities|of buy-back)"
+    r"|application for quotation of securities|proposed issue of securities|statement of cdis on issue"
+    r"|cleansing (?:notice|statement)|appendix (?:2a|3b|3c|3g|3h|3x|3y|3z|4g)\b)",
+    re.IGNORECASE)
+# The feed's type for the holder and director notices; every one is a form.
+FORM_TYPES = frozenset({"SECURITY HOLDER DETAILS"})
+
+
+def is_form(title, kind: str = "") -> bool:
+    """True for one of ASX's forms (FORM_TITLE_RE), or any announcement the
+    feed types as a holder's or director's notice."""
+    return str(kind or "").strip().upper() in FORM_TYPES or bool(FORM_TITLE_RE.match(str(title or "")))
+
 
 def feed_code(url) -> Optional[str]:
     """The ASX code when `url` is a company's announcements feed, else None."""
@@ -42,7 +67,9 @@ def feed_code(url) -> Optional[str]:
 
 
 def items(payload) -> List[Dict]:
-    """[{'title', 'href', 'date', 'type'}] from one answer, newest first."""
+    """[{'title', 'href', 'date', 'type', 'is_form'}] from one answer, newest
+    first. `is_form`: one of ASX's forms (`is_form`), which the crawler does
+    not store."""
     data = (payload or {}).get("data") if isinstance(payload, dict) else None
     out = []
     for item in (data or {}).get("items") or []:
@@ -55,7 +82,8 @@ def items(payload) -> List[Dict]:
             moment = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
         except ValueError:
             continue
+        kind = str(item.get("announcementType") or "")
         out.append({"title": title, "href": FILE_URL.format(key=key),
                     "date": moment.astimezone(SYDNEY).strftime("%Y-%m-%d"),
-                    "type": str(item.get("announcementType") or "")})
+                    "type": kind, "is_form": is_form(title, kind)})
     return out

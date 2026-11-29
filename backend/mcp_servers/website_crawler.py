@@ -27,7 +27,7 @@ from core.security_utils import check_url_safety as is_safe_url
 # extract_url_slug so the slug and the URL normaliser agree on them.
 from core.api_utils import extract_url_slug, is_script_slug, ID_PARAM_WORDS
 from mcp_servers.egress_proxy import aiohttp_proxy, crawl4ai_proxy_config
-from mcp_servers import asx_announcements, duda_collection, next_flight, quotemedia_news
+from mcp_servers import asx_announcements, duda_collection, irm_newsroom, next_flight, quotemedia_news, webapi_news
 
 try:
     # RSS comes from third-party servers; the stdlib parser expands entities
@@ -2973,11 +2973,16 @@ async def _asx_feed_releases(feed_url: str, months: int, proxy_url: str = '') ->
                 return []
             payload = await _read_json_capped(response)
     rows = asx_announcements.items(payload)
+    forms = 0
     for row in rows:
+        if row['is_form']:
+            forms += 1
+            continue
         _add_news_item(news_by_url, {'title': row['title'], 'url': row['href'], 'date': row['date'],
                                      'document_type': 'news_release', 'year': row['date'][:4]},
                        cutoff_date, "ASX-FEED")
-    logger.info(f"[ASX-FEED] {len(rows)} announcements in the feed, {len(news_by_url)} kept: {feed_url}")
+    logger.info(f"[ASX-FEED] {len(rows)} announcements in the feed, {forms} of them ASX forms, "
+                f"{len(news_by_url)} kept: {feed_url}")
     return sorted(news_by_url.values(), key=lambda n: n.get('date') or '', reverse=True)
 
 
@@ -3039,6 +3044,120 @@ async def _quotemedia_items(http_session, page_html, page_url: str, cutoff_date:
             })
         if not rows or number >= quotemedia_news.total_pages(payload) or rows[-1]['date'] < oldest_wanted:
             break
+    return items
+
+
+# The IRM lists and the web API lists this crawl has read: once a crawl each.
+_irm_read: contextvars.ContextVar = contextvars.ContextVar('_irm_read', default=None)
+# IRM pages asked for in this crawl, whatever list and page named them:
+# Southern Cross Gold's home page names two more lists (one of them its
+# announcements again, three a page).
+_irm_requests: contextvars.ContextVar = contextvars.ContextVar('_irm_requests', default=None)
+_webapi_read: contextvars.ContextVar = contextvars.ContextVar('_webapi_read', default=None)
+_BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+               "Chrome/131.0.0.0 Safari/537.36")
+
+
+async def _irm_items(http_session, page_html, page_url: str, cutoff_date: datetime) -> List[Dict]:
+    """Announcements from the IRM list a page names (irm_newsroom.py), read
+    plainly on IRM's host: each year from the current one back to the
+    window's first, a page at a time while the page before ended inside the
+    window. ASX's forms are not returned; their addresses are named as not
+    releases, so no strategy stores them from the rendered page either."""
+    bases = irm_newsroom.list_urls(page_html)
+    if not bases:
+        return []
+    asked = _irm_read.get()
+    if asked is not None:
+        bases = [b for b in bases if b not in asked]
+        asked.update(bases)
+    named = _non_release_urls.get()
+    if named is None:
+        named = set()
+        _non_release_urls.set(named)
+    oldest_wanted = cutoff_date.strftime('%Y-%m-%d')
+    headers = {"User-Agent": _BROWSER_UA, "Referer": page_url, "Accept": "text/html,*/*"}
+    budget = _irm_requests.get()
+    if budget is None:
+        budget = [0]
+        _irm_requests.set(budget)
+    items, seen, requests, forms = [], set(), 0, 0
+    for base in bases:
+        refused = False
+        for year in range(datetime.now().year, cutoff_date.year - 1, -1):
+            ended_before = False
+            for number in range(1, irm_newsroom.MAX_PAGES_A_YEAR + 1):
+                address = irm_newsroom.page_url(base, year, number)
+                if budget[0] >= irm_newsroom.MAX_REQUESTS or not is_safe_url(address):
+                    break
+                budget[0] += 1
+                requests += 1
+                async with http_session.get(address, headers=headers) as response:
+                    if response.status != 200:
+                        logger.info(f"[IRM-LIST] {address}: HTTP {response.status}, not read")
+                        refused = True
+                        break
+                    html = await _read_text_capped(response)
+                rows = irm_newsroom.items(html)
+                for row in rows:
+                    if row['href'] in seen:
+                        continue
+                    seen.add(row['href'])
+                    if row['is_form']:
+                        forms += 1
+                        named.add(row['href'].split('#', 1)[0].rstrip('/'))
+                        continue
+                    items.append({
+                        'title': clean_news_title(row['title'], row['href']),
+                        'url': row['href'],
+                        'date': row['date'],
+                        'document_type': 'news_release',
+                        'year': row['date'][:4],
+                    })
+                if rows and rows[-1]['date'] < oldest_wanted:
+                    ended_before = True
+                if not rows or ended_before or not irm_newsroom.has_page(html, number + 1):
+                    break
+            if ended_before or refused:
+                break
+    if requests:
+        logger.info(f"[IRM-LIST] {requests} pages read, {len(items)} announcements, {forms} ASX forms left out "
+                    f"({page_url})")
+    return items
+
+
+async def _webapi_news_items(http_session, page_html, page_url: str) -> List[Dict]:
+    """Releases from the web API a page's `<news-list>` component reads
+    (webapi_news.py): one plain request on the page's own host, every
+    release the site has."""
+    address = webapi_news.list_url(page_html, page_url)
+    if not address or not is_safe_url(address):
+        return []
+    asked = _webapi_read.get()
+    if asked is not None:
+        if address in asked:
+            return []
+        asked.add(address)
+    headers = {"User-Agent": _BROWSER_UA, "Referer": page_url, "Accept": "application/json",
+               "X-Requested-With": "XMLHttpRequest"}
+    async with http_session.get(address, headers=headers) as response:
+        if response.status != 200 or 'json' not in response.headers.get('Content-Type', ''):
+            logger.info(f"[WEBAPI-NEWS] {address}: HTTP {response.status}, not read")
+            return []
+        payload = await _read_json_capped(response)
+    items, seen = [], set()
+    for row in webapi_news.items(payload):
+        full = _safe_urljoin(page_url, row['href'])
+        if not full or full in seen:
+            continue
+        seen.add(full)
+        items.append({
+            'title': clean_news_title(row['title'], full),
+            'url': full,
+            'date': row['date'],
+            'document_type': 'news_release',
+            'year': row['date'][:4],
+        })
     return items
 
 
@@ -5230,6 +5349,9 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
     _non_release_urls.set(set())
     _duda_read.set(set())
     _qmod_read.set(set())
+    _irm_read.set(set())
+    _irm_requests.set([0])
+    _webapi_read.set(set())
     _dated_seen.set([0, 0])
     _dated_read.set([0])
 
@@ -6462,6 +6584,36 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                     f"{added} inside the window: {news_url}")
                 except Exception as e:
                     logger.debug(f"QuoteMedia feed read failed ({news_url}): {e}")
+
+                # ============================================================
+                # SPECIAL CASE: a page whose announcements IRM's newsroom
+                # script draws from a list on IRM's host (Southern Cross
+                # Gold, 2026-11-29): the list is read itself, year by year.
+                # ============================================================
+                try:
+                    irm_items = await _irm_items(http_session, result.html, news_url, cutoff_date)
+                    if irm_items:
+                        added = sum(1 for item in irm_items
+                                    if _add_news_item(news_by_url, item, cutoff_date, "IRM-LIST"))
+                        logger.info(f"[IRM-LIST] {len(irm_items)} announcements in the page's IRM list, "
+                                    f"{added} inside the window: {news_url}")
+                except Exception as e:
+                    logger.debug(f"IRM list read failed ({news_url}): {e}")
+
+                # ============================================================
+                # SPECIAL CASE: a page whose `<news-list>` component draws
+                # every release from the site's web API (Altiplano Metals,
+                # 2026-11-29): its older pages all show the newest ten.
+                # ============================================================
+                try:
+                    webapi_items = await _webapi_news_items(http_session, result.html, news_url)
+                    if webapi_items:
+                        added = sum(1 for item in webapi_items
+                                    if _add_news_item(news_by_url, item, cutoff_date, "WEBAPI-NEWS"))
+                        logger.info(f"[WEBAPI-NEWS] {len(webapi_items)} releases in the site's web API, "
+                                    f"{added} inside the window: {news_url}")
+                except Exception as e:
+                    logger.debug(f"Web API news read failed ({news_url}): {e}")
 
                 # ============================================================
                 # SPECIAL CASE: Investi Widget (Australian ASX announcements)
