@@ -61,6 +61,14 @@ It runs as a stand-in member: `/auth/me/` is answered in the spec, public
 GETs go out with no Authorization header, anything else is aborted, and the
 button is never tapped.
 
+`dashboard.spec.ts` (2026-11-28) loads /dashboard signed in, the same way,
+with the daily briefing answered from a fixed payload (the site's longest
+company name, a card with no close for the session, five JMI indexes, movers
+both ways): nothing escapes the viewport, every index chip stays inside its
+strip (at 320px two had run 8px past it before they wrapped, 2026-11-24), and
+the "No close" card says so. Until then the suite saw /dashboard signed out
+only.
+
 **Overlap.** `touch-targets.spec.ts` also fails when two of the targets it
 measures (`button`, `a[href]`, not inline) overlap by more than 1px in both
 directions. On 2026-11-03 the homepage hero's "Ask Socrates →" label ran 6px
