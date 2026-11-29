@@ -3830,6 +3830,22 @@ ELEMENTOR_ROW_CLIMB = 8
 ELEMENTOR_ROW_MAX_CHARS = 700
 
 
+def _elementor_widget_date(loop_item) -> Optional[str]:
+    """The date an Elementor loop item's text widget holds by itself, or None:
+    a text-editor widget whose whole text (at most 30 characters) is one date.
+    Two such widgets with different dates say nothing (2026-11-29, Blue
+    Lagoon's rows: a date widget, a headline widget, a PDF button)."""
+    found = set()
+    for widget in loop_item.select('.elementor-widget-text-editor'):
+        text = ' '.join(widget.get_text(' ').split())
+        if not text or len(text) > 30:
+            continue
+        day = parse_date_standalone(text)
+        if day:
+            found.add(day)
+    return found.pop() if len(found) == 1 else None
+
+
 def _elementor_button_row_items(soup, news_url: str) -> List[Dict]:
     """News items from rows an Elementor page builds by hand: a text widget
     with the headline, a text widget that is only the date, and a button
@@ -9101,6 +9117,14 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                         date_str = f"{date_match.group(1)}-{date_match.group(2)}-{date_match.group(3)}"
                                 if not date_str:
                                     date_str = parse_date_standalone(time_elem.get_text(strip=True))
+
+                        # A text widget holding the date alone (Blue Lagoon,
+                        # 2026-11-29: "Sep 8, 2026", the headline widget, a PDF
+                        # button). Read undated, its PDF was later taken by a
+                        # link that dated it from other words, and that link's
+                        # text replaced the stored headline.
+                        if not date_str:
+                            date_str = _elementor_widget_date(loop_item)
 
                         # Extract URL if not from wrapper link
                         if not href:
