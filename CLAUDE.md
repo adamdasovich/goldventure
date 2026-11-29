@@ -2387,7 +2387,14 @@ the replay after a rule change (dry run by default); the nightly fetch
 marks each company it visits once `INSIDER_MARK_DUPLICATES=1` is in `.env`.
 Applied 2026-11-29 on the owner's word: 598 of 43,388 filings marked, the
 365-day placement take-up C$454.8M to C$288.7M; `INSIDER_MARK_DUPLICATES=1`
-has been in the server `.env` since.
+has been in the server `.env` since. A second pass of the same module
+(`repeat_ids`, 2026-11-29) marks one insider's own report listed more than
+once: same company, day, amount, price, ownership, security and TMX type
+code, with the same balance after (Gandel's -6,000,000 Alkane shares listed
+four times), or with no balance beside one balance that the insider's
+previous balance plus the amount proves (one trade, not two). Balances that
+differ, two type codes in one group, no earlier balance to test, and groups
+with every copy blank are left alone.
 
 ---
 

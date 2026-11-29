@@ -63,6 +63,65 @@ class RuleTests(SimpleTestCase):
         self.assertEqual(duplicate_ids(rows), set())
 
 
+def rep(i, balance, day=DAY, amount=10000, price='0.45', code=1, filed=None, insider='KUZ',
+        ownership='Direct', security='Common Shares', relationship='Director of Issuer'):
+    """One insider's own filing, with the fields the second pass reads."""
+    return {**row(i, insider, relationship, ownership, amount=amount, price=price, day=day),
+            'balance_after': Decimal(balance) if balance is not None else None,
+            'security_designation': security, 'tmx_type_code': code, 'filing_date': filed or day}
+
+
+BEFORE = DAY - timedelta(days=30)
+
+
+class RepeatTests(SimpleTestCase):
+    """One insider's own report listed more than once (the second pass)."""
+
+    def test_the_same_balance_twice_is_one_report(self):
+        # Gandel at Alkane: -6,000,000 four times, each with the balance 7,311,747
+        rows = [rep(i, '7311747', amount=-6000000, price='1.03', ownership='Indirect') for i in range(1, 5)]
+        self.assertEqual(duplicate_ids(rows), {1, 2, 3})   # the highest transaction id stands
+
+    def test_a_blank_copy_the_balance_proves(self):
+        # Kuzmich at Athena: 10,000 before, one 10,000 buy filed twice, the second time with the balance
+        rows = [rep(1, '10000', day=BEFORE), rep(2, None), rep(3, '20000', filed=DAY + timedelta(days=1))]
+        self.assertEqual(duplicate_ids(rows), {2})
+
+    def test_two_trades_by_the_balance_stay(self):
+        # 20,000 before and 40,000 after two 10,000 buys: two trades, one reported without its balance
+        rows = [rep(1, '20000', day=BEFORE), rep(2, None), rep(3, '40000')]
+        self.assertEqual(duplicate_ids(rows), set())
+
+    def test_no_earlier_balance_no_proof(self):
+        self.assertEqual(duplicate_ids([rep(2, None), rep(3, '20000')]), set())
+
+    def test_balances_that_differ_are_separate_trades(self):
+        # Robillard: two 2,000-share buys the same day, the balance moving by 2,000
+        rows = [rep(1, '1257498', amount=2000), rep(2, '1259498', amount=2000)]
+        self.assertEqual(duplicate_ids(rows), set())
+
+    def test_every_copy_blank_stays(self):
+        self.assertEqual(duplicate_ids([rep(1, '10000', day=BEFORE), rep(2, None), rep(3, None)]), set())
+
+    def test_two_type_codes_are_not_one_report(self):
+        # an option exercise beside an open-market buy of the same size: a misfiling, perhaps, not a repeat
+        rows = [rep(1, '10000', day=BEFORE), rep(2, None, code=1), rep(3, '20000', code=22)]
+        self.assertEqual(duplicate_ids(rows), set())
+
+    def test_another_security_or_holding_is_another_trade(self):
+        rows = [rep(1, '7700000', security='Warrants'), rep(2, '7700000'),
+                rep(3, '50000', ownership='Indirect'), rep(4, '50000', ownership='Direct')]
+        self.assertEqual(duplicate_ids(rows), set())
+
+    def test_the_first_rules_keeper_is_never_marked(self):
+        # No Direct holder filing: the first rule keeps the holder's Indirect filing 2 and marks 1 and 5;
+        # the holder's second Indirect copy (5) is already marked, so 2 stands alone and stays.
+        rows = [rep(1, '0', insider='D1', ownership='Combo', relationship=DSO),
+                rep(2, '900000', insider='SVM', ownership='Indirect', relationship=HOLDER),
+                rep(5, '900000', insider='SVM', ownership='Indirect', relationship=HOLDER)]
+        self.assertEqual(duplicate_ids(rows), {1, 5})
+
+
 class MarkTests(TestCase):
     def setUp(self):
         self.co = Company.objects.create(name='Galleon Gold Test Corp', ticker_symbol='GGT', exchange='tsxv',
@@ -98,6 +157,24 @@ class MarkTests(TestCase):
         self.assertEqual(after['value'], Decimal('7050400.00'))
         self.assertEqual(after['insiders'], 2)
         self.assertEqual(mark([self.co.id])['to_mark'], 0)   # idempotent
+
+    def test_a_repeated_open_market_buy_is_summed_once(self):
+        when = today_et() - timedelta(days=10)
+
+        def buy(tid, balance, day=when):
+            return InsiderFiling.objects.create(
+                company=self.co, tmx_transaction_id=tid, tmx_type_code=1, category='open_market',
+                insider_number='KUZ', insider_name='Kuzmich', relationship='Director of Issuer',
+                ownership_type='Direct', transaction_date=day, filing_date=day,
+                security_designation='Common Shares', amount=Decimal('10000'), unit_price=Decimal('0.45'),
+                price_currency='CAD', market_value=Decimal('4500'),
+                balance_after=Decimal(balance) if balance is not None else None)
+
+        buy(101, '10000', day=when - timedelta(days=40))
+        copy, kept = buy(102, None), buy(103, '20000')
+        out = mark([self.co.id], apply=True)
+        self.assertIn(copy.id, out['marked_ids'])
+        self.assertEqual(set(InsiderFiling.objects.signal().filter(transaction_date=when)), {kept})
 
     def test_a_flag_the_rule_no_longer_supports_is_cleared(self):
         mark([self.co.id], apply=True)
