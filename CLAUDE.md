@@ -2279,8 +2279,9 @@ what it leaves alone are in the module docstring. `manage.py
 mark_duplicate_insider_reports [--company ID] [--apply]` is the backfill and
 the replay after a rule change (dry run by default); the nightly fetch
 marks each company it visits once `INSIDER_MARK_DUPLICATES=1` is in `.env`.
-Dry run of 2026-11-29: 598 of 43,388 filings, the 365-day placement
-take-up C$454.8M to C$288.7M.
+Applied 2026-11-29 on the owner's word: 598 of 43,388 filings marked, the
+365-day placement take-up C$454.8M to C$288.7M; `INSIDER_MARK_DUPLICATES=1`
+has been in the server `.env` since.
 
 ---
 
