@@ -78,10 +78,13 @@ pdfplumber==0.11.10
 pypdf==6.21.4
 
 # PDF rendering (weekly industry report)
-# 0.2.15 has two advisories with no fixed release as of 2026-10-23; the
-# 0.2.27 line changes rendering, so the bump waits for a report check.
-xhtml2pdf==0.2.15
-reportlab==4.0.9           # xhtml2pdf 0.2.15 wants <4.1
+# 2026-11-29: 0.2.29 with svglib 2.5.0 (svglib 1.5.1's advisories are fixed
+# from 2.3.1, which needs reportlab >= 4.4.3; xhtml2pdf 0.2.15 forbade it).
+# The newest report rendered with no errors, both columns on page 1 instead
+# of page 2, headings upper-cased as the CSS asks; pyHanko became an extra.
+xhtml2pdf==0.2.29
+reportlab==4.4.10          # xhtml2pdf 0.2.29 wants >=4.4.9,<6
+svglib==2.5.0
 
 # GA4 Data API client (weekly industry report engagement signal).
 # Optional — only activates when GA4_PROPERTY_ID + GA4_CREDENTIALS_PATH are set.
