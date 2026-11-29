@@ -467,6 +467,9 @@ class Document(models.Model):
         ('financial_stmt', 'Financial Statements'),
         ('mda', 'MD&A'),
         ('annual_report', 'Annual Report'),
+        # Information-circular pipeline (core/tasks_circulars.py). Excluded
+        # from the default document search (rag_utils.search_documents).
+        ('info_circular', 'Information Circular'),
         ('factsheet', 'Fact Sheet'),
         ('map', 'Project Map'),
         ('other', 'Other'),
@@ -663,6 +666,9 @@ class DocumentProcessingJob(models.Model):
         # 'annual_report'; 'financial_statement' maps to 'financial_stmt'.
         ('mda', 'MD&A'),
         ('annual_report', 'Annual Report'),
+        # Information-circular pipeline (core/tasks_circulars.py); the GPU
+        # worker stores it as Document.document_type 'info_circular'.
+        ('info_circular', 'Information Circular'),
         ('presentation', 'Presentation'),
         ('fact_sheet', 'Fact Sheet'),
         ('other', 'Other'),

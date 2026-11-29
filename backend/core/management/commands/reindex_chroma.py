@@ -230,16 +230,24 @@ class Command(BaseCommand):
             # Metadata shape lives in core.chroma_payload so the financial
             # finalize task, which re-upserts with section metadata, writes
             # exactly what this indexer writes.
-            from core.chroma_payload import build_document_payload, load_financial_context
+            from core.chroma_payload import (
+                build_document_payload, load_circular_context, load_financial_context,
+            )
             rows = list(
                 DocumentChunk.objects
                 .filter(chroma_id__in=chroma_ids)
                 .select_related('document', 'document__company')
             )
-            fin_by_document, sections_by_document = load_financial_context(
-                {chunk.document_id for chunk in rows}
-            )
-            return build_document_payload(rows, fin_by_document, sections_by_document)
+            document_ids = {chunk.document_id for chunk in rows}
+            fin_by_document, sections_by_document = load_financial_context(document_ids)
+            # Information circulars (core/tasks_circulars.py): their section
+            # metadata is rebuilt from CircularSection the same way. A
+            # Document is a financial filing or a circular, never both.
+            circ_by_document, circ_sections = load_circular_context(document_ids)
+            for document_id, sections in circ_sections.items():
+                sections_by_document.setdefault(document_id, sections)
+            return build_document_payload(rows, fin_by_document, sections_by_document,
+                                          circ_by_document)
         else:
             rows = (
                 NewsChunk.objects

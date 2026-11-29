@@ -137,6 +137,7 @@ def document_processing_summary(request):
             'financial_stmt': 'Financial Statements',
             'mda': 'MD&A',
             'annual_report': 'Annual Reports',
+            'info_circular': 'Information Circulars',
             'map': 'Project Maps',
             'other': 'Other Documents',
         }

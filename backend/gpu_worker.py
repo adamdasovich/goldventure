@@ -860,15 +860,20 @@ class GPUWorker:
     # ON CONFLICT targets with no matching unique constraints. A stray legacy
     # job would burn a full billed crawl and fail 100% of the time.
     SUPPORTED_JOB_TYPES = ['ni43101', 'pea', 'presentation', 'fact_sheet', 'news_release',
-                           'financial_statement', 'mda', 'annual_report']
+                           'financial_statement', 'mda', 'annual_report', 'info_circular']
 
     # Financial filings (core/tasks_financials.py) get the structure-aware
     # chunker and a Document row typed and dated from the catalogue.
     FINANCIAL_JOB_TYPES = ['financial_statement', 'mda', 'annual_report']
+    # Information circulars (core/tasks_circulars.py) also keep their
+    # headings and tables (the summary compensation table stays whole), and
+    # their Document is dated and titled from the catalogue.
+    CIRCULAR_JOB_TYPES = ['info_circular']
     JOB_TO_DOCUMENT_TYPE = {
         'financial_statement': 'financial_stmt',
         'mda': 'mda',
         'annual_report': 'annual_report',
+        'info_circular': 'info_circular',
     }
 
     # A technical report reached under a second address (a SEDAR+ link, an
@@ -882,6 +887,10 @@ class GPUWorker:
     # twin for review. Technical types only: a deck or a filing updated with
     # new figures can keep its cover and length.
     TECHNICAL_DOCUMENT_TYPES = ('ni43101', 'pea', 'technical_report')
+    # A circular linked from the AGM page and again from the filings page is
+    # one circular. Compared only with the company's other circulars: each
+    # year's opens on its own meeting date, so two years never match.
+    CIRCULAR_DOCUMENT_TYPES = ('info_circular',)
     DUPLICATE_MIN_TEXT_CHARS = 200          # tasks._AUDIT_MIN_TEXT_CHARS
     IMAGE_MARKER = re.compile(r'<!--\s*image\s*-->')
 
@@ -1085,11 +1094,21 @@ class GPUWorker:
     def _opening(cls, text: str) -> str:
         return ' '.join((text or '').split())
 
+    def _duplicate_group(self, document_type: str):
+        """The document types a new document of this type is compared with,
+        or None for a type that is never checked."""
+        for group in (self.TECHNICAL_DOCUMENT_TYPES, self.CIRCULAR_DOCUMENT_TYPES):
+            if document_type in group:
+                return group
+        return None
+
     def find_duplicate_document(self, cur, company_id: int, document_type: str,
                                 chunks: List[Dict]) -> Optional[int]:
-        """The company's technical document with this many chunks and this
-        opening chunk (whitespace aside), oldest first; else None."""
-        if document_type not in self.TECHNICAL_DOCUMENT_TYPES or not chunks:
+        """The company's document of the same group (technical, or circular)
+        with this many chunks and this opening chunk (whitespace aside),
+        oldest first; else None."""
+        group = self._duplicate_group(document_type)
+        if group is None or not chunks:
             return None
         opening = self._opening(chunks[0]['text'])
         if len(self.IMAGE_MARKER.sub('', opening).strip()) < self.DUPLICATE_MIN_TEXT_CHARS:
@@ -1102,7 +1121,7 @@ class GPUWorker:
               AND d.document_type = ANY(%s)
               AND (SELECT count(*) FROM document_chunks x WHERE x.document_id = d.id) = %s
             ORDER BY d.id
-        """, (company_id, list(self.TECHNICAL_DOCUMENT_TYPES), len(chunks)))
+        """, (company_id, list(group), len(chunks)))
         for row in cur.fetchall():
             if self._opening(row['text']) == opening:
                 return row['id']
@@ -1116,7 +1135,7 @@ class GPUWorker:
         if job.document_id:
             return None     # reprocessing a document on file
         document_type = self.JOB_TO_DOCUMENT_TYPE.get(job.document_type, job.document_type)
-        if document_type not in self.TECHNICAL_DOCUMENT_TYPES:
+        if self._duplicate_group(document_type) is None:
             return None
         with self.db.cursor() as cur:
             company_id = self._resolve_company_id(cur, job)
@@ -1171,6 +1190,21 @@ class GPUWorker:
                     if fin['fiscal_year']:
                         q = fin['fiscal_quarter']
                         label += f" - FY{fin['fiscal_year']}" if (q == 4 or not q) else f" - Q{q} {fin['fiscal_year']}"
+                    title = label
+            elif job.document_type in self.CIRCULAR_JOB_TYPES:
+                cur.execute("""
+                    SELECT circular_kind, meeting_year, meeting_date, link_text
+                    FROM information_circulars
+                    WHERE processing_job_id = %s
+                    LIMIT 1
+                """, (job.id,))
+                circ = cur.fetchone()
+                if circ:
+                    document_date = circ['meeting_date']
+                    label = (circ['link_text'] or '').strip() or 'Information Circular'
+                    year = circ['meeting_date'].year if circ['meeting_date'] else circ['meeting_year']
+                    if year and str(year) not in label:
+                        label += f' - {year}'
                     title = label
 
             # Create document record
@@ -1431,8 +1465,9 @@ class GPUWorker:
                     pages_processed=pages
                 )
 
-            # Chunk text. Financial filings keep their headings and tables.
-            if job.document_type in self.FINANCIAL_JOB_TYPES:
+            # Chunk text. Financial filings and circulars keep their headings
+            # and tables.
+            if job.document_type in self.FINANCIAL_JOB_TYPES or job.document_type in self.CIRCULAR_JOB_TYPES:
                 chunks = self.processor.chunk_markdown_structured(text)
             else:
                 chunks = self.processor.chunk_text(text)

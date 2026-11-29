@@ -4914,6 +4914,8 @@ def flush_expired_tokens_task(self):
 # here is what registers them with Celery: autodiscovery only imports
 # core.tasks, and the task names are core.tasks_financials.*.
 from . import tasks_financials  # noqa: E402,F401
+# Information circulars (core/tasks_circulars.py), same arrangement.
+from . import tasks_circulars  # noqa: E402,F401
 # Insider-activity pipeline (core/tasks_insiders.py), same arrangement.
 from . import tasks_insiders  # noqa: E402,F401
 # Management tab (core/tasks_management.py), same arrangement.

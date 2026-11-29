@@ -421,8 +421,19 @@ class RAGManager:
             return company.id, company.name
         return None, filter_company.strip()
 
+    # Document types the default document search leaves out. Information
+    # circulars (core/tasks_circulars.py) share the document_chunks
+    # collection with the technical reports and financial filings; without
+    # this, every caller of search_documents -- Socrates' technical search,
+    # the document search server, the due-diligence tool -- would have
+    # returned compensation tables and proxy instructions as report
+    # passages. A circular search passes exclude_document_types=() and its
+    # own filter.
+    DEFAULT_EXCLUDED_DOCUMENT_TYPES = ('info_circular',)
+
     def search_documents(self, query: str, n_results: int = 5, filter_company: str = None,
-                         threshold: bool = True) -> List[Dict]:
+                         threshold: bool = True,
+                         exclude_document_types=DEFAULT_EXCLUDED_DOCUMENT_TYPES) -> List[Dict]:
         """
         Hybrid search across document chunks: vector (ChromaDB) + BM25 (PostgreSQL),
         merged via Reciprocal Rank Fusion, then re-ranked with a cross-encoder.
@@ -436,6 +447,8 @@ class RAGManager:
             threshold: Apply the relevance threshold. A caller that needs the
                 pre-threshold count (reports_vector_search's widen test)
                 passes False and applies it itself.
+            exclude_document_types: document_type values left out of both
+                legs (DEFAULT_EXCLUDED_DOCUMENT_TYPES: the circulars).
 
         Returns:
             List of relevant chunks with metadata and scores
@@ -443,11 +456,21 @@ class RAGManager:
         # Filter on company_id, resolved from whatever name the caller typed.
         # See _resolve_company_filter for why exact-name matching failed.
         company_id, canonical_name = self._resolve_company_filter(filter_company)
-        where_filter = None
+        conditions = []
         if company_id:
-            where_filter = {"company_id": company_id}
+            conditions.append({"company_id": company_id})
         elif canonical_name:
-            where_filter = {"company": canonical_name}
+            conditions.append({"company": canonical_name})
+        excluded = list(exclude_document_types or ())
+        if len(excluded) == 1:
+            conditions.append({"document_type": {"$ne": excluded[0]}})
+        elif excluded:
+            conditions.append({"document_type": {"$nin": excluded}})
+        where_filter = None
+        if len(conditions) == 1:
+            where_filter = conditions[0]
+        elif conditions:
+            where_filter = {"$and": conditions}
 
         # Over-fetch 4x candidates from each source for merging + re-ranking
         fetch_count = n_results * 4
@@ -474,6 +497,7 @@ class RAGManager:
         bm25_results = bm25_search_postgres(
             query, DocumentChunk, top_k=fetch_count,
             filter_company=canonical_name, filter_company_id=company_id,
+            exclude_document_types=excluded,
         )
         # Normalize BM25 results to match vector result format.
         #

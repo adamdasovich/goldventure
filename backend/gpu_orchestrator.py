@@ -265,7 +265,10 @@ class GPUOrchestrator:
                        # individually, but Docling with OCR still belongs on
                        # the GPU, and they are queued at 04:05 so they share
                        # the technical chain's droplet rather than spin one.
-                       'financial_statement', 'mda', 'annual_report']
+                       'financial_statement', 'mda', 'annual_report',
+                       # Information circulars (core/tasks_circulars.py),
+                       # queued only on batch days at 04:10 for the same reason.
+                       'info_circular']
 
     def __init__(self):
         self.api_token = os.environ.get('DO_API_TOKEN')

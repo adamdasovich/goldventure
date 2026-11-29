@@ -63,6 +63,14 @@ from .financials import (  # noqa: F401
     FinancialDocumentSection,
     FinancialPipelineRun,
 )
+from .circulars import (  # noqa: F401
+    CIRCULAR_JOB_TYPE,
+    CIRCULAR_DOCUMENT_TYPE,
+    InformationCircular,
+    CircularHuntState,
+    CircularSection,
+    CircularPipelineRun,
+)
 from .insiders import (  # noqa: F401
     InsiderFiling,
     InsiderCoverageState,

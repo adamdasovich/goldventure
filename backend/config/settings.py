@@ -671,6 +671,10 @@ CELERY_TASK_ROUTES = {
     # the 850M default worker.
     'core.tasks_financials.hunt_financial_documents_task':     {'queue': 'scrape'},
     'core.tasks_financials.finalize_financial_documents_task': {'queue': 'scrape'},
+    # Information circulars (core/tasks_circulars.py): the same browser
+    # crawl and the same RAGManager import at finalize as the financial pair.
+    'core.tasks_circulars.hunt_information_circulars_task':     {'queue': 'scrape'},
+    'core.tasks_circulars.finalize_information_circulars_task': {'queue': 'scrape'},
     # Insider-activity fetch (core/tasks_insiders.py): ~200 small JSON
     # requests to TMX Money, no browser, so the default worker carries it.
     'core.tasks_insiders.fetch_insider_filings_task':          {'queue': 'default'},
@@ -953,6 +957,28 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': crontab(minute='*/30'),
     },
 
+    # Management information circulars (mcp_servers/circular_hunter.py).
+    # Each company is visited ahead of its annual meeting, learned from the
+    # circulars and the meeting-results releases on file, and the night after
+    # a release names a special meeting or a circular. 04:10, after the two
+    # hunts above, on the same scrape queue and under the same resource
+    # guard. It catalogues every night but creates GPU jobs only on the GPU
+    # batch days (CIRCULAR_PIPELINE['QUEUE_WEEKDAYS'], kept equal to the
+    # orchestrator's GPU_BATCH_DAYS): a backlog queued on another night
+    # would pass GPU_BATCH_MIN_PENDING and start a droplet of its own.
+    # Off until CIRCULAR_PIPELINE_ENABLED=true (an explicit run still works).
+    'hunt-information-circulars-daily': {
+        'task': 'core.tasks_circulars.hunt_information_circulars_task',
+        'schedule': crontab(hour=4, minute=10),  # 4:10 AM ET
+    },
+    # What the GPU finished: content audit, meeting facts, sections, ChromaDB.
+    # At :15 and :45, off the financial finalize's :00 and :30: both import
+    # the embedding stack on the scrape worker.
+    'finalize-information-circulars': {
+        'task': 'core.tasks_circulars.finalize_information_circulars_task',
+        'schedule': crontab(minute='15,45'),
+    },
+
     # SEDI insider filings via TMX Money, one request per listed company.
     # 9:30 PM ET: the day's filings (SEDI's deadline is 5 days after the
     # trade, most land the same afternoon) are on TMX by the evening.
@@ -1195,6 +1221,34 @@ FINANCIAL_PIPELINE = {
     'MAX_MEMORY_PSI_SOME_AVG60': 20.0,
     'RESOURCE_WAIT_MAX_S': 180,
     'RESOURCE_WAIT_POLL_S': 15,
+}
+
+# ----------------------------------------------------------------------------
+# Information-circular pipeline (core/tasks_circulars.py)
+#
+# The resource floors are FINANCIAL_PIPELINE's (core/resource_guard.py reads
+# them for both hunts). Off by default: switched on once the first dry run has
+# been read (CIRCULAR_PIPELINE_ENABLED=true in .env).
+# ----------------------------------------------------------------------------
+CIRCULAR_PIPELINE = {
+    'ENABLED': os.environ.get('CIRCULAR_PIPELINE_ENABLED', 'false').lower() == 'true',
+    # About 20 companies a night: the first sweep of ~420 takes three weeks,
+    # and a steady-state night is a handful (four or five visits a company a
+    # year, most of them in the spring).
+    'MAX_COMPANIES_PER_RUN': int(os.environ.get('CIRCULAR_MAX_COMPANIES_PER_RUN', '20')),
+    # GPU jobs created per queue day, and per company.
+    'MAX_QUEUE_PER_RUN': int(os.environ.get('CIRCULAR_MAX_QUEUE_PER_RUN', '60')),
+    'MAX_QUEUE_PER_COMPANY': 4,
+    # Circulars whose meeting fell within this many years are queued; the
+    # older ones are catalogued as archived (circular_hunter.BACKFILL_YEARS).
+    'BACKFILL_YEARS': 2,
+    # Toronto weekdays (Monday 0) on which the hunt creates GPU jobs. Keep
+    # equal to the orchestrator's GPU_BATCH_DAYS (gpu_orchestrator.env).
+    'QUEUE_WEEKDAYS': [int(d) for d in os.environ.get('CIRCULAR_QUEUE_WEEKDAYS', '0,2,4').split(',')
+                       if d.strip().isdigit()],
+    # How far back the hunt reads releases for a special meeting or a circular.
+    'TRIGGER_LOOKBACK_DAYS': 3,
+    'CHROMA_BATCH': 100,
 }
 
 # ----------------------------------------------------------------------------

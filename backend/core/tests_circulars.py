@@ -1,0 +1,602 @@
+"""
+Tests for the information-circular pipeline (2026-11-29).
+
+Pure functions (SimpleTestCase): the link classifier and the meeting
+calendar (mcp_servers/circular_hunter.py), the section classifier, content
+audit and meeting-fact reader (core/circular_sections.py), the Chroma
+payload (core/chroma_payload.py), the GPU worker's duplicate groups, and the
+default document search leaving circulars out (mcp_servers/rag_utils.py).
+
+Database (TestCase): one company's visit with the crawl stubbed, the queue
+day's backlog, the news trigger, the meeting-day learner, and finalize.
+
+    python manage.py test core.tests_circulars
+"""
+
+from datetime import date, timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
+
+from core.chroma_payload import build_document_payload
+from core.circular_sections import (
+    audit_circular,
+    classify_circular_chunks,
+    read_meeting_facts,
+    special_business_tags,
+)
+from mcp_servers import circular_hunter
+from mcp_servers.circular_hunter import (
+    CATALOGUE_THRESHOLD,
+    QUEUE_THRESHOLD,
+    classify_circular_candidate,
+    expected_meeting,
+    found_for_cycle,
+    is_agm_results,
+    is_meeting_trigger,
+    learn_meeting_day,
+    meeting_month_from_year_end,
+    rank_circular_candidates,
+    schedule_next_visit,
+)
+
+TODAY = date(2026, 11, 29)
+
+# 20 x 82 characters: every test text clears the audit's 1,500-character floor.
+FILLER = ('The Company is a mineral exploration company with properties in British Columbia. ' * 20)
+
+NOTICE = (
+    'NOTICE IS HEREBY GIVEN that the annual general and special meeting (the "Meeting") of the '
+    'shareholders of Circ Gold Corp. (the "Company") will be held at Suite 1500, 625 Howe Street, '
+    'Vancouver, British Columbia on Thursday, June 18, 2026 at 10:00 a.m. (Vancouver time) for the '
+    'following purposes: (a) to receive the audited financial statements; (b) to elect directors; '
+    '(c) to appoint the auditor; (d) to approve a share consolidation on the basis of one new share '
+    'for ten old shares; (e) to approve the change of the Company\'s name to New Circ Gold Corp. '
+    'The record date for the Meeting is May 8, 2026. This Management Information Circular is dated '
+    'May 12, 2026. ' + FILLER
+)
+
+CHUNKS = [
+    (0, 'NOTICE OF ANNUAL GENERAL AND SPECIAL MEETING OF SHAREHOLDERS', NOTICE),
+    (1, 'GENERAL PROXY INFORMATION', 'Solicitation of proxies by management. ' + FILLER),
+    (2, 'Solicitation of Proxies', 'This solicitation is made by management. ' + FILLER),
+    (3, 'ELECTION OF DIRECTORS', 'The number of directors is set at five. ' + FILLER),
+    (4, 'STATEMENT OF EXECUTIVE COMPENSATION', 'Named executive officers. ' + FILLER),
+    (5, 'Base Salary', 'The CEO received a base salary. ' + FILLER),
+    (6, 'SECURITIES AUTHORIZED FOR ISSUANCE UNDER EQUITY COMPENSATION PLANS',
+     'The stock option plan is a rolling 10% plan. ' + FILLER),
+    (7, 'AUDIT COMMITTEE', 'The audit committee has three members. ' + FILLER),
+    (8, 'APPROVAL OF SHARE CONSOLIDATION', 'Shareholders will be asked to approve. ' + FILLER),
+]
+
+
+# ---------------------------------------------------------------------------
+# Link classifier
+# ---------------------------------------------------------------------------
+
+class ClassifierTests(SimpleTestCase):
+
+    def classify(self, text, url, context=''):
+        return classify_circular_candidate(text, url, context, today=TODAY)
+
+    def test_named_circular_with_year_in_the_file(self):
+        v = self.classify('Management Information Circular',
+                          'https://x.com/wp-content/uploads/2026/05/2026-AGM-Circular.pdf',
+                          '2026 Annual General Meeting | Management Information Circular')
+        self.assertTrue(v['is_circular'])
+        self.assertGreaterEqual(v['score'], QUEUE_THRESHOLD)
+        self.assertEqual(v['meeting_year'], 2026)
+        self.assertEqual(v['kind'], 'annual')
+
+    def test_meeting_date_from_the_link(self):
+        v = self.classify('Notice of Meeting and Information Circular - Annual General Meeting held June 18, 2025',
+                          'https://x.com/files/circular.pdf')
+        self.assertTrue(v['is_circular'])
+        self.assertEqual(v['meeting_date'], date(2025, 6, 18))
+        self.assertEqual(v['meeting_year'], 2025)
+
+    def test_circular_date_gives_the_year_only(self):
+        v = self.classify('Information Circular dated May 12, 2025', 'https://x.com/files/ic.pdf')
+        self.assertEqual(v['meeting_year'], 2025)
+        self.assertIsNone(v['meeting_date'])
+
+    def test_annual_and_special(self):
+        v = self.classify('Information Circular - Annual General and Special Meeting 2026',
+                          'https://x.com/a.pdf')
+        self.assertEqual(v['kind'], 'annual_special')
+
+    def test_special_meeting(self):
+        v = self.classify('Management Information Circular - Special Meeting', 'https://x.com/sm.pdf')
+        self.assertEqual(v['kind'], 'special')
+
+    def test_the_papers_beside_the_circular_are_refused(self):
+        for text, url in (('Form of Proxy', 'https://x.com/2026-proxy.pdf'),
+                          ('Proxy', 'https://x.com/p.pdf'),
+                          ('VIF', 'https://x.com/vif.pdf'),
+                          ('Voting Instruction Form', 'https://x.com/v.pdf'),
+                          ('Notice and Access Notification', 'https://x.com/naa.pdf'),
+                          ('Report of Voting Results', 'https://x.com/results.pdf'),
+                          ('Financial Statements Request Form', 'https://x.com/req.pdf')):
+            v = self.classify(text, url, '2026 AGM | ' + text)
+            self.assertFalse(v['is_circular'], text)
+            self.assertTrue(v['is_negative'], text)
+
+    def test_notice_of_meeting_alone_is_not_the_circular(self):
+        v = self.classify('Notice of Meeting', 'https://x.com/notice-of-meeting-2026.pdf')
+        self.assertFalse(v['is_circular'])
+
+    def test_a_release_about_a_circular_is_refused(self):
+        v = self.classify('News Release - Company Files Management Information Circular',
+                          'https://x.com/nr.pdf')
+        self.assertFalse(v['is_circular'])
+        self.assertTrue(v['is_negative'])
+
+    def test_generic_link_takes_its_row(self):
+        v = self.classify('Download', 'https://x.com/files/12345.pdf',
+                          '2025 AGM | Management Information Circular Download')
+        self.assertTrue(v['is_circular'])
+        self.assertEqual(v['meeting_year'], 2025)
+        self.assertGreaterEqual(v['score'], QUEUE_THRESHOLD)
+
+    def test_generic_link_in_a_proxy_row_is_the_proxy(self):
+        # The heading names the circular; the row is the form of proxy.
+        v = self.classify('Download', 'https://x.com/files/777.pdf',
+                          'Information Circular and Proxy Materials | Form of Proxy Download')
+        self.assertFalse(v['is_circular'])
+        self.assertTrue(v['is_negative'])
+
+    def test_abbreviated_file_name(self):
+        v = self.classify('VIEW', 'https://x.com/docs/2025-MIC.pdf')
+        self.assertTrue(v['is_circular'])
+        self.assertGreaterEqual(v['score'], CATALOGUE_THRESHOLD)
+        self.assertEqual(v['meeting_year'], 2025)
+
+    def test_unrelated_pdf(self):
+        v = self.classify('Corporate Presentation', 'https://x.com/deck.pdf')
+        self.assertFalse(v['is_circular'])
+
+    def test_french_twin_dropped_french_only_kept(self):
+        raw = [
+            {'url': 'https://x.com/docs/circular-2026.pdf', 'text': 'Management Information Circular 2026',
+             'context': ''},
+            {'url': 'https://x.com/fr/circulaire-2026.pdf',
+             'text': "Circulaire d'information de la direction 2026", 'context': ''},
+            {'url': 'https://x.com/fr/circulaire-2024.pdf',
+             'text': "Circulaire d'information de la direction 2024", 'context': ''},
+        ]
+        with patch.object(circular_hunter, 'is_safe_candidate_url', return_value=True):
+            ranked = rank_circular_candidates(raw, today=TODAY)
+        urls = [c['url'] for c in ranked]
+        self.assertIn('https://x.com/docs/circular-2026.pdf', urls)
+        self.assertNotIn('https://x.com/fr/circulaire-2026.pdf', urls)
+        self.assertIn('https://x.com/fr/circulaire-2024.pdf', urls)
+
+    def test_same_pdf_twice_keeps_the_better_reading(self):
+        raw = [
+            {'url': 'https://x.com/f/1.pdf', 'text': 'Download', 'context': 'AGM 2026 | Circular Download'},
+            {'url': 'https://x.com/f/1.pdf?v=3', 'text': 'Management Information Circular 2026', 'context': ''},
+        ]
+        with patch.object(circular_hunter, 'is_safe_candidate_url', return_value=True):
+            ranked = rank_circular_candidates(raw, today=TODAY)
+        self.assertEqual(len(ranked), 1)
+        self.assertEqual(ranked[0]['text'], 'Management Information Circular 2026')
+
+
+# ---------------------------------------------------------------------------
+# Calendar
+# ---------------------------------------------------------------------------
+
+class CalendarTests(SimpleTestCase):
+
+    def test_expected_meeting_rolls_after_the_give_up_window(self):
+        self.assertEqual(expected_meeting(date(2026, 6, 30), 6, 18), date(2026, 6, 18))
+        self.assertEqual(expected_meeting(date(2026, 7, 10), 6, 18), date(2027, 6, 18))
+        self.assertEqual(expected_meeting(TODAY, 6, 18), date(2027, 6, 18))
+
+    def test_expected_meeting_clamps_the_day(self):
+        self.assertEqual(expected_meeting(date(2026, 1, 10), 2, 30), date(2026, 2, 28))
+
+    def test_visits_around_the_meeting(self):
+        e = date(2026, 6, 18)
+        self.assertEqual(schedule_next_visit(date(2026, 4, 1), e, False), date(2026, 5, 4))
+        self.assertEqual(schedule_next_visit(date(2026, 5, 4), e, False), date(2026, 5, 21))
+        self.assertEqual(schedule_next_visit(date(2026, 5, 21), e, False), date(2026, 6, 4))
+        self.assertEqual(schedule_next_visit(date(2026, 6, 4), e, False), date(2026, 6, 25))
+
+    def test_spent_cycle_waits_for_the_routine_visit(self):
+        # Past E+7 with nothing: next year's cycle, capped at 180 days.
+        self.assertEqual(schedule_next_visit(date(2026, 6, 26), date(2026, 6, 18), False),
+                         date(2026, 6, 26) + timedelta(days=180))
+
+    def test_found_opens_the_next_cycle(self):
+        self.assertEqual(schedule_next_visit(date(2026, 11, 20), date(2026, 6, 18), True),
+                         date(2027, 6, 18) - timedelta(days=45))
+        # ...capped at the routine visit.
+        self.assertEqual(schedule_next_visit(date(2026, 5, 21), date(2026, 6, 18), True),
+                         date(2026, 5, 21) + timedelta(days=180))
+
+    def test_a_trigger_brings_the_visit_forward(self):
+        self.assertEqual(schedule_next_visit(date(2026, 8, 2), date(2027, 6, 18), False,
+                                             trigger_release_date=date(2026, 8, 1)),
+                         date(2026, 8, 15))
+        # Past the window it no longer counts.
+        self.assertEqual(schedule_next_visit(date(2026, 9, 10), date(2027, 6, 18), False,
+                                             trigger_release_date=date(2026, 8, 1)),
+                         date(2026, 9, 10) + timedelta(days=180))
+
+    def test_trigger_follow_up_is_after_today(self):
+        self.assertEqual(schedule_next_visit(date(2026, 8, 1), date(2027, 6, 18), False,
+                                             trigger_release_date=date(2026, 7, 31)),
+                         date(2026, 8, 14))
+
+    def test_meeting_month_from_year_end(self):
+        self.assertEqual(meeting_month_from_year_end(12), 6)
+        self.assertEqual(meeting_month_from_year_end(3), 9)
+        self.assertEqual(meeting_month_from_year_end(9), 3)
+
+    def test_learn_meeting_day_takes_the_most_recent(self):
+        self.assertEqual(learn_meeting_day([date(2024, 6, 20), date(2025, 9, 10)], TODAY), (9, 10))
+        self.assertEqual(learn_meeting_day([date(2020, 6, 20)], TODAY), (None, None))
+
+    def test_found_for_cycle(self):
+        e = date(2026, 6, 18)
+        self.assertTrue(found_for_cycle(e, [date(2026, 6, 25)]))
+        self.assertFalse(found_for_cycle(e, [date(2025, 6, 20)]))
+        self.assertTrue(found_for_cycle(e, [], [2026]))
+
+
+class NewsPatternTests(SimpleTestCase):
+
+    def test_agm_results(self):
+        for title in ('Circ Gold Announces Results of Annual General Meeting',
+                      'Announces Voting Results from 2025 Annual General and Special Meeting',
+                      'AGM Results', 'Annual General Meeting Results'):
+            self.assertTrue(is_agm_results(title), title)
+        for title in ('Announces Drill Results', 'Notice of Annual General Meeting'):
+            self.assertFalse(is_agm_results(title), title)
+
+    def test_triggers(self):
+        for title in ('Announces Special Meeting of Shareholders to Approve Arrangement',
+                      'Enters into Arrangement Agreement with Big Miner',
+                      'Files Management Information Circular',
+                      'Mails Meeting Materials for Annual General Meeting'):
+            self.assertTrue(is_meeting_trigger(title), title)
+        for title in ('Reports Q3 Results', 'Announces Results of Annual General Meeting'):
+            self.assertFalse(is_meeting_trigger(title), title)
+
+
+# ---------------------------------------------------------------------------
+# Sections, audit, facts
+# ---------------------------------------------------------------------------
+
+class SectionTests(SimpleTestCase):
+
+    def test_ranges(self):
+        ranges = classify_circular_chunks(CHUNKS)
+        self.assertEqual([(r['section_type'], r['first_chunk_index'], r['last_chunk_index']) for r in ranges], [
+            ('front_matter', 0, 0), ('voting', 1, 2), ('director_nominees', 3, 3), ('exec_comp', 4, 5),
+            ('equity_plans', 6, 6), ('audit_committee', 7, 7), ('special_business', 8, 8),
+        ])
+
+    def test_special_business_from_the_notice_only(self):
+        ranges = classify_circular_chunks(CHUNKS)
+        # The option plan is described in chunk 6, not put to the vote.
+        self.assertEqual(special_business_tags(CHUNKS, ranges), ['consolidation', 'name_change'])
+
+    def test_meeting_facts(self):
+        facts = read_meeting_facts([c[2] for c in CHUNKS])
+        self.assertEqual(facts['meeting_date'], date(2026, 6, 18))
+        self.assertEqual(facts['record_date'], date(2026, 5, 8))
+        self.assertEqual(facts['circular_date'], date(2026, 5, 12))
+        self.assertEqual(facts['kind'], 'annual_special')
+
+    def test_audit(self):
+        self.assertEqual(audit_circular([c[2] for c in CHUNKS]), (True, ''))
+        ok, reason = audit_circular(['FORM OF PROXY for the annual general meeting. ' + FILLER])
+        self.assertFalse(ok)
+        self.assertIn('does not call itself', reason)
+        ok, _ = audit_circular(['short'])
+        self.assertFalse(ok)
+        ok, reason = audit_circular(['NEWS RELEASE Circ Gold files its management information circular '
+                                     'for the annual general meeting. ' + FILLER])
+        self.assertFalse(ok)
+        self.assertIn('news release', reason)
+
+
+class PayloadTests(SimpleTestCase):
+
+    def _chunk(self, doc, index=0):
+        return SimpleNamespace(chunk_index=index, page_number=None, section_title='', text='text',
+                               chroma_id=f'c{index}', document=doc)
+
+    def test_circular_metadata(self):
+        doc = SimpleNamespace(id=7, company=SimpleNamespace(name='Circ Gold'), company_id=3,
+                              document_type='info_circular', document_date=date(2026, 6, 18),
+                              title='Management Information Circular', project_id=None)
+        circ = SimpleNamespace(circular_kind='annual', meeting_date=date(2026, 6, 18), meeting_year=2026)
+        payload = build_document_payload([self._chunk(doc, 4)], None, {7: {4: 'exec_comp'}}, {7: circ})
+        meta = payload['metadatas'][0]
+        self.assertEqual(meta['doc_kind'], 'info_circular')
+        self.assertEqual(meta['circular_kind'], 'annual')
+        self.assertEqual(meta['meeting_year'], 2026)
+        self.assertEqual(meta['meeting_date'], '2026-06-18')
+        self.assertEqual(meta['section_type'], 'exec_comp')
+
+    def test_plain_document_unchanged(self):
+        doc = SimpleNamespace(id=8, company=SimpleNamespace(name='X'), company_id=1, document_type='ni43101',
+                              document_date=None, title='Report', project_id=None)
+        meta = build_document_payload([self._chunk(doc)])['metadatas'][0]
+        self.assertNotIn('doc_kind', meta)
+
+
+class WorkerDuplicateGroupTests(SimpleTestCase):
+
+    OPENING = ('## NOTICE OF ANNUAL GENERAL MEETING OF SHAREHOLDERS ## Circ Gold Corp. NOTICE IS HEREBY '
+               'GIVEN that the annual general meeting of the shareholders will be held on Thursday, June 18, '
+               '2026 at 10:00 a.m. at Suite 1500, 625 Howe Street, Vancouver, British Columbia ...')
+
+    def test_a_circular_is_compared_with_circulars_only(self):
+        from core.tests_gpu_worker_duplicates import FakeCursor, chunks, worker
+        cur = FakeCursor(rows=[{'id': 77, 'text': self.OPENING}])
+        self.assertEqual(worker(cur).find_duplicate_document(cur, 10, 'info_circular',
+                                                             chunks(n=40, opening=self.OPENING)), 77)
+        self.assertEqual(cur.executed[-1][1][1], ['info_circular'])
+
+    def test_a_technical_report_is_not_compared_with_circulars(self):
+        from core.tests_gpu_worker_duplicates import FakeCursor, chunks, worker
+        cur = FakeCursor(rows=[])
+        worker(cur).find_duplicate_document(cur, 10, 'ni43101', chunks())
+        self.assertNotIn('info_circular', cur.executed[-1][1][1])
+
+
+class SearchExclusionTests(SimpleTestCase):
+
+    def _manager(self, company=(42, 'Circ Gold Corp.')):
+        from mcp_servers.rag_utils import RAGManager
+        mgr = object.__new__(RAGManager)
+        mgr.collection = MagicMock()
+        mgr.collection.query.return_value = {'documents': [[]], 'metadatas': [[]], 'distances': [[]]}
+        mgr._resolve_company_filter = MagicMock(return_value=company)
+        mgr._hydrate_bm25_metadata = MagicMock()
+        return mgr
+
+    def test_circulars_left_out_of_both_legs_by_default(self):
+        mgr = self._manager()
+        with patch('mcp_servers.rag_utils.bm25_search_postgres', return_value=[]) as bm25, \
+                patch('mcp_servers.rag_utils.rerank_results', return_value=[]):
+            mgr.search_documents('base salary of the CEO', filter_company='Circ Gold')
+        where = mgr.collection.query.call_args.kwargs['where']
+        self.assertEqual(where, {'$and': [{'company_id': 42}, {'document_type': {'$ne': 'info_circular'}}]})
+        self.assertEqual(bm25.call_args.kwargs['exclude_document_types'], ['info_circular'])
+
+    def test_no_company_and_no_exclusion(self):
+        mgr = self._manager(company=(None, None))
+        with patch('mcp_servers.rag_utils.bm25_search_postgres', return_value=[]), \
+                patch('mcp_servers.rag_utils.rerank_results', return_value=[]):
+            mgr.search_documents('q')
+            self.assertEqual(mgr.collection.query.call_args.kwargs['where'],
+                             {'document_type': {'$ne': 'info_circular'}})
+            mgr.search_documents('q', exclude_document_types=())
+            self.assertIsNone(mgr.collection.query.call_args.kwargs['where'])
+
+
+class ArchiveReasonTests(SimpleTestCase):
+
+    def test_reasons(self):
+        from core.models import InformationCircular
+        from core.tasks_circulars import archive_reason, backfill_cutoff_for, pipeline_config
+        cfg = dict(pipeline_config(), BACKFILL_YEARS=2)
+        cutoff = backfill_cutoff_for(TODAY, cfg)
+        self.assertEqual(cutoff, date(2024, 11, 1))
+
+        def circ(**kw):
+            base = dict(source_url='https://circgold.com/c.pdf', classification_score=80)
+            base.update(kw)
+            return InformationCircular(**base)
+
+        self.assertIsNone(archive_reason(circ(meeting_date=date(2025, 6, 18), meeting_year=2025), cfg, cutoff))
+        self.assertIn('backfill window', archive_reason(circ(meeting_date=date(2024, 6, 18)), cfg, cutoff))
+        self.assertIn('backfill window', archive_reason(circ(meeting_year=2023), cfg, cutoff))
+        self.assertIn('not readable', archive_reason(circ(), cfg, cutoff))
+        self.assertIn('score', archive_reason(circ(meeting_year=2026, classification_score=50), cfg, cutoff))
+        self.assertIn('edge', archive_reason(
+            circ(meeting_year=2026, source_url='https://www.grsilvermining.com/c.pdf'), cfg, cutoff))
+
+
+# ---------------------------------------------------------------------------
+# Database
+# ---------------------------------------------------------------------------
+
+def _company(name='Circ Gold Corp.', website='https://circgold.com'):
+    from core.models import Company
+    return Company.objects.create(name=name, is_active=True, website=website)
+
+
+def _stats():
+    return {k: 0 for k in ('crawled', 'candidates', 'new', 'archived', 'queued', 'adopted_jobs', 'gated',
+                           'no_page', 'sedar_only', 'missed_cycles', 'unreachable', 'errors')}
+
+
+class HuntVisitTests(TestCase):
+
+    def test_catalogue_and_schedule(self):
+        from core.models import CircularHuntState, CircularPipelineRun, InformationCircular
+        from core.tasks_circulars import _hunt_company, backfill_cutoff_for, pipeline_config
+
+        company = _company()
+        cands = [
+            {'url': 'https://circgold.com/wp-content/uploads/2026/05/circular-2026.pdf',
+             'text': 'Notice of Meeting and Information Circular - Annual General Meeting held June 18, 2026',
+             'context': 'AGM Materials | Notice of Meeting and Information Circular', 'source_page':
+             'https://circgold.com/investors/agm/'},
+            {'url': 'https://circgold.com/docs/circular-2023.pdf', 'text': '2023 Management Information Circular',
+             'context': '', 'source_page': 'https://circgold.com/investors/agm/'},
+            {'url': 'https://circgold.com/docs/proxy-2026.pdf', 'text': 'Form of Proxy', 'context': '',
+             'source_page': 'https://circgold.com/investors/agm/'},
+        ]
+
+        async def fake_gather(website, known_url='', extra_urls=()):
+            return circular_hunter.CrawlResult(candidates=cands, pages_fetched=2,
+                                               circulars_url='https://circgold.com/investors/agm/',
+                                               reached_site=True)
+
+        cfg = pipeline_config()
+        run = CircularPipelineRun.objects.create()
+        now = timezone.now()
+        with patch.object(circular_hunter, 'gather_circular_candidates', fake_gather), \
+                patch.object(circular_hunter, 'is_safe_candidate_url', return_value=True):
+            _hunt_company(company, run, cfg, _stats(), now, TODAY, backfill_cutoff_for(TODAY, cfg))
+
+        rows = {c.meeting_year: c for c in InformationCircular.objects.filter(company=company)}
+        self.assertEqual(sorted(rows), [2023, 2026])
+        self.assertEqual(rows[2026].status, 'discovered')
+        self.assertEqual(rows[2026].meeting_date, date(2026, 6, 18))
+        self.assertEqual(rows[2023].status, 'archived')
+        state = CircularHuntState.objects.get(company=company)
+        self.assertEqual(state.hunt_status, 'active')
+        self.assertEqual(state.circulars_url, 'https://circgold.com/investors/agm/')
+        self.assertEqual((state.meeting_month, state.meeting_day, state.meeting_source), (6, 18, 'circular'))
+        self.assertEqual(state.expected_meeting_date, date(2027, 6, 18))
+        self.assertEqual(timezone.localtime(state.next_crawl_at).date(), date(2027, 5, 4))
+
+
+class QueueBacklogTests(TestCase):
+
+    def test_newest_first_and_per_company_cap(self):
+        from core.models import CircularPipelineRun, DocumentProcessingJob, InformationCircular
+        from core.tasks_circulars import pipeline_config, queue_backlog
+
+        company = _company()
+        for year in (2021, 2022, 2023, 2024, 2025, 2026):
+            InformationCircular.objects.create(
+                company=company, meeting_year=year, source_url=f'https://circgold.com/c{year}.pdf',
+                canonical_url=f'https://circgold.com/c{year}.pdf', classification_score=80)
+        cfg = dict(pipeline_config(), MAX_QUEUE_PER_COMPANY=4, MAX_QUEUE_PER_RUN=60)
+        run = CircularPipelineRun.objects.create(queue_day=True)
+        with patch.object(circular_hunter, 'check_circular_candidate', return_value=(True, 1.2, 'ok')):
+            created = queue_backlog(run, cfg, _stats())
+        self.assertEqual(created, 4)
+        queued = sorted(InformationCircular.objects.filter(status='queued').values_list('meeting_year', flat=True))
+        self.assertEqual(queued, [2023, 2024, 2025, 2026])
+        self.assertEqual(set(DocumentProcessingJob.objects.values_list('document_type', flat=True)),
+                         {'info_circular'})
+
+
+class NewsTriggerAndLearnTests(TestCase):
+
+    def test_trigger_once(self):
+        from core.models import CircularHuntState, NewsRelease
+        from core.tasks_circulars import apply_news_triggers, pipeline_config
+
+        company = _company()
+        NewsRelease.objects.create(company=company, title='Circ Gold Announces Special Meeting of Shareholders',
+                                   release_type='corporate', release_date=TODAY - timedelta(days=1),
+                                   url='https://circgold.com/news/1')
+        now = timezone.now()
+        self.assertEqual(apply_news_triggers(now, TODAY, pipeline_config()), 1)
+        state = CircularHuntState.objects.get(company=company)
+        self.assertEqual(state.trigger_release_date, TODAY - timedelta(days=1))
+        self.assertEqual(apply_news_triggers(now, TODAY, pipeline_config()), 0)
+
+    def test_learn_from_news_then_year_end(self):
+        from core.models import FinancialHuntState, NewsRelease
+        from core.tasks_circulars import learn_meeting
+
+        company = _company()
+        FinancialHuntState.objects.create(company=company, fiscal_year_end_month=3, fiscal_year_end_day=31)
+        self.assertEqual(learn_meeting(company, TODAY), (9, 15, 'year_end', None))
+        NewsRelease.objects.create(company=company, title='Circ Gold Announces Results of Annual General Meeting',
+                                   release_type='corporate', release_date=date(2026, 6, 19),
+                                   url='https://circgold.com/news/2')
+        self.assertEqual(learn_meeting(company, TODAY), (6, 19, 'news', date(2026, 6, 19)))
+
+
+class FakeCollection:
+    def __init__(self):
+        self.upserts = []
+
+    def get(self, ids, include=None):
+        return {'ids': []}
+
+    def update(self, ids, metadatas):
+        raise AssertionError('nothing is in the collection yet')
+
+    def upsert(self, ids, documents, metadatas):
+        self.upserts.append((ids, metadatas))
+
+
+class FinalizeTests(TestCase):
+
+    def _circular(self, company, doc=None, **kw):
+        from core.models import InformationCircular
+        base = dict(company=company, document=doc, source_url='https://circgold.com/c.pdf',
+                    canonical_url='https://circgold.com/c.pdf', status='queued', classification_score=80,
+                    meeting_year=2026)
+        base.update(kw)
+        return InformationCircular.objects.create(**base)
+
+    def _document(self, company, chunks=CHUNKS):
+        from core.models import Document, DocumentChunk
+        doc = Document.objects.create(company=company, title='circular-2026', document_type='info_circular',
+                                      file_url='https://circgold.com/c.pdf')
+        for index, title, text in chunks:
+            DocumentChunk.objects.create(document=doc, chunk_index=index, section_title=title, text=text,
+                                         token_count=len(text.split()), chroma_id=f'circ-{doc.id}-{index}')
+        return doc
+
+    def test_finalize(self):
+        from core.models import CircularHuntState
+        from core.tasks_circulars import finalize_one, pipeline_config
+
+        company = _company()
+        CircularHuntState.objects.create(company=company)
+        doc = self._document(company)
+        circ = self._circular(company, doc)
+        collection = FakeCollection()
+        self.assertEqual(finalize_one(circ, collection, pipeline_config()), 'finalized')
+
+        circ.refresh_from_db()
+        self.assertEqual(circ.status, 'processed')
+        self.assertEqual(circ.meeting_date, date(2026, 6, 18))
+        self.assertTrue(circ.meeting_date_from_text)
+        self.assertEqual(circ.circular_kind, 'annual_special')
+        self.assertEqual(circ.record_date, date(2026, 5, 8))
+        self.assertEqual(circ.special_business, ['consolidation', 'name_change'])
+        self.assertEqual(circ.sections.count(), 7)
+        doc.refresh_from_db()
+        self.assertTrue(doc.title.startswith('Management Information Circular - 2026 annual and special meeting'))
+        self.assertEqual(doc.document_date, date(2026, 6, 18))
+        metas = [m for _, ms in collection.upserts for m in ms]
+        self.assertEqual(len(metas), len(CHUNKS))
+        self.assertEqual({m['doc_kind'] for m in metas}, {'info_circular'})
+        self.assertEqual(metas[4]['section_type'], 'exec_comp')
+        state = CircularHuntState.objects.get(company=company)
+        self.assertEqual((state.meeting_month, state.meeting_day), (6, 18))
+
+    def test_not_a_circular_is_held_not_deleted(self):
+        from core.tasks_circulars import HELD_MESSAGE_PREFIX, finalize_one, pipeline_config
+
+        company = _company()
+        doc = self._document(company, chunks=[(0, 'FORM OF PROXY', 'Form of proxy for the annual general '
+                                                                  'meeting. ' + FILLER)])
+        circ = self._circular(company, doc)
+        self.assertEqual(finalize_one(circ, None, pipeline_config()), 'held')
+        circ.refresh_from_db()
+        self.assertEqual(circ.status, 'rejected')
+        self.assertTrue(circ.error_message.startswith(HELD_MESSAGE_PREFIX))
+        self.assertEqual(circ.document_id, doc.id)
+
+    def test_second_address_of_the_same_document_is_archived(self):
+        from core.tasks_circulars import SAME_DOCUMENT_PREFIX, _link_document
+
+        company = _company()
+        doc = self._document(company)
+        first = self._circular(company, doc)
+        second = self._circular(company, None, source_url='https://www.circgold.com/c.pdf',
+                                canonical_url='https://www.circgold.com/c.pdf')
+        self.assertFalse(_link_document(second, doc.id))
+        second.refresh_from_db()
+        self.assertEqual(second.status, 'archived')
+        self.assertEqual(second.error_message, f'{SAME_DOCUMENT_PREFIX}{first.id} at another address')
