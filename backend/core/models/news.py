@@ -1960,3 +1960,39 @@ class HeldNewsItem(models.Model):
 
     def __str__(self):
         return f'{self.company.name}: {self.title[:60]} ({self.status})'
+
+
+class ReleaseDateFlag(models.Model):
+    """A release whose stored date and the dateline of its own text fall on
+    the same day of the year in different years (core/release_date_flags.py,
+    2026-11-28). A listing that prints no year gets the most recent such day
+    (infer_year_for_month_day), so a history crawl stores a release of 2023
+    under this year; and a dateline has typos of its own (Nuvau's January
+    2026 release reads "2025"). Flagged for a person to read, never changed
+    by itself: Django admin, "Release date flags", with an action that sets
+    the date to the dateline and one that dismisses the flag."""
+
+    STATUSES = [
+        ('open', 'Open'),
+        ('applied', 'Set to the dateline'),
+        ('dismissed', 'Dismissed: the stored date stands'),
+    ]
+
+    release = models.OneToOneField(NewsRelease, on_delete=models.CASCADE, related_name='date_flag')
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='release_date_flags')
+    stored_date = models.DateField(help_text='The release date on file when it was flagged')
+    dateline_date = models.DateField(help_text="The first full date past the headline in the release's text")
+    address_date = models.DateField(null=True, blank=True, help_text="A date the release's address states, if any")
+    status = models.CharField(max_length=10, choices=STATUSES, default='open', db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    reviewed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'release_date_flags'
+        ordering = ['status', '-created_at']
+        verbose_name = 'Release date flag'
+        verbose_name_plural = 'Release date flags'
+
+    def __str__(self):
+        return f'{self.company.name}: release {self.release_id} {self.stored_date} vs {self.dateline_date}'

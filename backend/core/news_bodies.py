@@ -1262,6 +1262,10 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
             f'{len(text)} chars via {note}' + ('' if strong else ', weak')
             + ('' if stored_by_processor else ', not embedded'),
             count_attempt, source=source, counted=counted)
+    # A stored year that its dateline puts in another year is flagged for a
+    # person (core/release_date_flags.py); never raises.
+    from core.release_date_flags import check_release
+    check_release(release, text)
     return 'stored'
 
 

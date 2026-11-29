@@ -1727,3 +1727,56 @@ class HeldNewsItemAdmin(admin.ModelAdmin):
     @admin.action(description="Hold again")
     def hold_again(self, request, queryset):
         self._rule(request, queryset, "held", "put back to held")
+
+
+from .models import ReleaseDateFlag  # noqa: E402
+
+
+@admin.register(ReleaseDateFlag)
+class ReleaseDateFlagAdmin(admin.ModelAdmin):
+    """Releases whose stored date and the dateline of their own text fall on
+    the same day of the year in different years (core/release_date_flags.py):
+    often a year a listing never printed, sometimes the dateline's own typo.
+    Read the release, then set its date to the dateline or dismiss the flag;
+    nothing changes a date by itself."""
+    list_display = ["company", "release_link", "stored_date", "dateline_date", "address_date", "status",
+                    "created_at"]
+    list_filter = ["status"]
+    search_fields = ["company__name", "release__title"]
+    list_select_related = ["company", "release"]
+    readonly_fields = ["release", "company", "stored_date", "dateline_date", "address_date", "created_at",
+                       "reviewed_by", "reviewed_at"]
+    actions = ["set_to_dateline", "dismiss"]
+
+    def has_add_permission(self, request):
+        return False
+
+    @admin.display(description="Release")
+    def release_link(self, obj):
+        return format_html('<a href="{}" target="_blank" rel="noopener noreferrer">{}</a>',
+                           obj.release.url, obj.release.title[:80])
+
+    @admin.action(description="Set the release's date to its dateline")
+    def set_to_dateline(self, request, queryset):
+        from django.utils import timezone
+
+        from core.frontend_cache import company_paths, revalidate
+        from core.models import NewsRelease
+        done, companies = 0, {}
+        for flag in queryset.filter(status="open").select_related("company"):
+            NewsRelease.objects.filter(id=flag.release_id).update(release_date=flag.dateline_date)
+            flag.status, flag.reviewed_by, flag.reviewed_at = "applied", request.user, timezone.now()
+            flag.save(update_fields=["status", "reviewed_by", "reviewed_at"])
+            companies[flag.company_id] = flag.company
+            done += 1
+        paths = [p for c in companies.values() for p in company_paths(c)]
+        cache = revalidate(list(dict.fromkeys(paths))) if paths else {"ok": True}
+        self.message_user(request, f"{done} release date(s) set to the dateline"
+                                   + ("" if cache["ok"] else "; the cached pages may show the old date for up to an hour"))
+
+    @admin.action(description="Dismiss: the stored date stands")
+    def dismiss(self, request, queryset):
+        from django.utils import timezone
+        n = queryset.filter(status="open").update(status="dismissed", reviewed_by=request.user,
+                                                  reviewed_at=timezone.now())
+        self.message_user(request, f"{n} flag(s) dismissed.")

@@ -53,6 +53,7 @@ from .news import (  # noqa: F401
     FailedTaskLog,
     NewsCrawlCheck,
     HeldNewsItem,
+    ReleaseDateFlag,
 )
 from .financials import (  # noqa: F401
     FINANCIAL_JOB_TYPES,
