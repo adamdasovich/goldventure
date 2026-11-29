@@ -295,7 +295,7 @@ class HeadlineIndexTests(SimpleTestCase):
 
 
 class JudgeTests(SimpleTestCase):
-    def client(self, stop_reason='end_turn', text='{"same_event": true}', error=None):
+    def fake_client(self, stop_reason='end_turn', text='{"same_event": true}', error=None):
         client = mock.Mock()
         if error:
             client.messages.create.side_effect = error
@@ -313,23 +313,23 @@ class JudgeTests(SimpleTestCase):
                  'source': 'Mining.com', 'day': '2026-11-27'})
 
     def test_answers(self):
-        client = self.client()
+        client = self.fake_client()
         self.assertIs(ns.judge_same_event(*self.items(), client=client), True)
         kwargs = client.messages.create.call_args[1]
         self.assertEqual(kwargs['model'], 'claude-haiku-5-5')
         self.assertEqual(kwargs['extra_body']['output_config']['format']['schema'], ns.JUDGE_SCHEMA)
         self.assertIn('Summary: Financial Times', kwargs['messages'][0]['content'])
-        self.assertIs(ns.judge_same_event(*self.items(), client=self.client(text='{"same_event": false}')),
+        self.assertIs(ns.judge_same_event(*self.items(), client=self.fake_client(text='{"same_event": false}')),
                       False)
 
     def test_no_clear_answer_is_none(self):
         import anthropic
         import httpx
-        self.assertIsNone(ns.judge_same_event(*self.items(), client=self.client(stop_reason='refusal')))
-        self.assertIsNone(ns.judge_same_event(*self.items(), client=self.client(text='yes')))
+        self.assertIsNone(ns.judge_same_event(*self.items(), client=self.fake_client(stop_reason='refusal')))
+        self.assertIsNone(ns.judge_same_event(*self.items(), client=self.fake_client(text='yes')))
         error = anthropic.APIConnectionError(request=httpx.Request('POST', 'https://api.anthropic.com'))
         with self.assertLogs('mcp_servers.news_scraper', 'WARNING'):
-            self.assertIsNone(ns.judge_same_event(*self.items(), client=self.client(error=error)))
+            self.assertIsNone(ns.judge_same_event(*self.items(), client=self.fake_client(error=error)))
 
 
 class FeedJobTests(TestCase):
