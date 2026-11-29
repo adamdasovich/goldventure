@@ -81,6 +81,8 @@ def stripe_invoice_subscription_id(inv):
 ID_PARAM_WORDS = {
     'id', 'article', 'news', 'post', 'content', 'release',
     'articleid', 'newsid', 'postid', 'contentid', 'releaseid',
+    # QuoteMedia's story pages: /news-release?qmodStoryID=<newsid> (2026-11-29)
+    'qmodstoryid', 'storyid',
 }
 
 # A last path segment that is a server script, not an article name:

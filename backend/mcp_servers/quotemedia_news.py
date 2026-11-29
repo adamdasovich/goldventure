@@ -1,0 +1,128 @@
+"""A news page whose list QuoteMedia's widget draws (QMod "FullNews" or "FullNewsSummary").
+
+Hercules Metals' /news/ and First Canadian Graphite's /investor-info/news/
+(2026-11-29) send no release in their markup: QuoteMedia's loader script
+reads the widget's settings from the page and draws the list from
+app.quotemedia.com once the page has loaded. The crawler read nothing there;
+Hercules had nothing on file after August 2024 (140 releases in QuoteMedia,
+the newest of them its C$50M bought deal and Barrick's top-up of November
+2026) and First Canadian Graphite nothing after February 2026.
+
+The list is two plain requests away:
+
+    POST https://app.quotemedia.com/auth/g/authenticate/dataTool/v0/<wmid>/<sha256 of the tool's name>
+        -> {"token": "..."}
+    GET  https://app.quotemedia.com/datatool/getHeadlines.json?topic=<symbol>&newslang=<lang>
+             &page=N&resultsPerPage=50&src=...&webmasterId=<wmid>&token=<token>
+        -> {"results": {"pagecount": 7, "news": [{"newsitem": [{"newsid", "datetime", "headline", ...}]}]}}
+
+The webmaster id is the loader script's data-qmod-wmid; the tool, the
+symbol, the language, the newswires and the address of each story's page
+on the company's own site (storyURL + newsid) are the widget's
+data-qmod-params. The tool's name in the token's address is the widget's
+own, "FullNews" for data-qmod-tool="fullnews": SHA-256 of it reproduces the
+address the widget uses. Only the page's own language is asked for, so a
+bilingual feed does not give each release twice. A widget that names no
+storyURL gives no address of the company's own and is not read.
+
+No Django, no network: a page in, the requests' addresses and the items out.
+"""
+import hashlib
+import html as html_lib
+import json
+import re
+from typing import Dict, List, Optional
+from urllib.parse import urlencode, urljoin
+
+APP = "https://app.quotemedia.com/"
+PAGE_SIZE = 50
+MAX_PAGES = 10
+TOOLS = {"fullnews": "FullNews", "fullnewssummary": "FullNewsSummary"}
+
+_LOADER_RE = re.compile(r"<script\b[^>]*\bid\s*=\s*[\"']qmod[\"'][^>]*>", re.IGNORECASE | re.DOTALL)
+_WMID_RE = re.compile(r"data-qmod-wmid\s*=\s*[\"'](\d{3,9})[\"']", re.IGNORECASE)
+_WIDGET_RE = re.compile(r"<div\b[^>]*\bdata-qmod-tool\s*=\s*[\"'](fullnews|fullnewssummary)[\"'][^>]*>",
+                        re.IGNORECASE | re.DOTALL)
+_PARAMS_RE = re.compile(r"data-qmod-params\s*=\s*(?:'([^']*)'|\"([^\"]*)\")", re.DOTALL)
+_DAY_RE = re.compile(r"^(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])")
+
+
+def _csv(value) -> List[str]:
+    if isinstance(value, list):
+        return [str(v).strip() for v in value if str(v).strip()]
+    return [v.strip() for v in str(value or "").split(",") if v.strip()]
+
+
+def page_spec(html, page_url: str) -> Optional[Dict]:
+    """The widget's settings: {'wmid', 'tool', 'symbol', 'lang', 'src', 'no_src', 'story_base'},
+    or None when the page carries no QuoteMedia news widget or leaves one of them unsaid."""
+    if isinstance(html, bytes):
+        html = html.decode("utf-8", "replace")
+    if not html or "data-qmod-tool" not in html:
+        return None
+    loader = _LOADER_RE.search(html)
+    wmid = _WMID_RE.search(loader.group(0)) if loader else None
+    widget = _WIDGET_RE.search(html)
+    if not wmid or not widget:
+        return None
+    raw = _PARAMS_RE.search(widget.group(0))
+    if not raw:
+        return None
+    try:
+        params = json.loads(html_lib.unescape(raw.group(1) or raw.group(2) or ""))
+    except (ValueError, TypeError):
+        return None
+    symbol = str(params.get("symbol") or "").strip()
+    story = str(params.get("storyURL") or "").strip()
+    if not symbol or not story:
+        return None
+    lang = str(params.get("lang") or "en").strip().split(",")[0] or "en"
+    return {
+        "wmid": wmid.group(1),
+        "tool": TOOLS[widget.group(1).lower()],
+        "symbol": symbol,
+        "lang": lang,
+        "src": _csv(params.get("src")),
+        "no_src": _csv(params.get("noSrc")),
+        "story_base": urljoin(page_url, story),
+    }
+
+
+def auth_url(spec: Dict) -> str:
+    return f"{APP}auth/g/authenticate/dataTool/v0/{spec['wmid']}/{hashlib.sha256(spec['tool'].encode()).hexdigest()}"
+
+
+def headlines_url(spec: Dict, token: str, page: int) -> str:
+    query = [("topic", spec["symbol"]), ("newslang", spec["lang"]), ("page", page), ("resultsPerPage", PAGE_SIZE),
+             ("summary", "false"), ("videoonly", "false"), ("skipCount", "false")]
+    query += [("src", s) for s in spec["src"]] + [("noSrc", s) for s in spec["no_src"]]
+    query += [("webmasterId", spec["wmid"]), ("qmodTool", spec["tool"]), ("token", token)]
+    return f"{APP}datatool/getHeadlines.json?{urlencode(query)}"
+
+
+def token(payload) -> str:
+    return str((payload or {}).get("token") or "") if isinstance(payload, dict) else ""
+
+
+def items(payload, spec: Dict) -> List[Dict]:
+    """[{'title', 'href', 'date', 'newsid'}] from one answer, in its order (newest first)."""
+    results = (payload or {}).get("results") if isinstance(payload, dict) else None
+    out = []
+    for group in (results or {}).get("news") or []:
+        for item in (group or {}).get("newsitem") or []:
+            newsid = item.get("newsid")
+            title = html_lib.unescape(str(item.get("headline") or "")).strip()
+            day = _DAY_RE.match(str(item.get("datetime") or ""))
+            if not newsid or not title or not day:
+                continue
+            out.append({"title": title, "href": f"{spec['story_base']}{newsid}", "date": day.group(0),
+                        "newsid": str(newsid)})
+    return out
+
+
+def total_pages(payload) -> int:
+    results = (payload or {}).get("results") if isinstance(payload, dict) else None
+    try:
+        return int((results or {}).get("pagecount") or 0)
+    except (TypeError, ValueError):
+        return 0

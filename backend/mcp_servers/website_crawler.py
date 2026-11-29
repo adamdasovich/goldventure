@@ -27,7 +27,7 @@ from core.security_utils import check_url_safety as is_safe_url
 # extract_url_slug so the slug and the URL normaliser agree on them.
 from core.api_utils import extract_url_slug, is_script_slug, ID_PARAM_WORDS
 from mcp_servers.egress_proxy import aiohttp_proxy, crawl4ai_proxy_config
-from mcp_servers import duda_collection, next_flight
+from mcp_servers import duda_collection, next_flight, quotemedia_news
 
 try:
     # RSS comes from third-party servers; the stdlib parser expands entities
@@ -1258,8 +1258,10 @@ def is_valid_news_url(url):
     if parsed.netloc.endswith('newsfilecorp.com') and path.startswith('/company/'):
         return False
 
+    # qmodstoryid: a QuoteMedia story page on the company's site
+    # (Hercules: /news-release?qmodStoryID=<newsid>, 2026-11-29)
     has_id_param = bool(
-        re.search(r'\b(id|content_id|news_id|article|post|release)=', parsed.query or '')
+        re.search(r'\b(id|content_id|news_id|article|post|release|qmodstoryid|storyid)=', parsed.query or '')
     )
 
     segments = [s for s in path.split('/') if s]
@@ -2940,6 +2942,67 @@ async def _duda_collection_items(http_session, page_html, page_url: str, cutoff_
         if not rows or number + 1 >= duda_collection.total_pages(payload):
             break
         if spec['sort_field'] and rows[-1]['date'] < oldest_wanted:
+            break
+    return items
+
+
+# The QuoteMedia feeds this crawl has read (webmaster id, symbol): once a crawl.
+_qmod_read: contextvars.ContextVar = contextvars.ContextVar('_qmod_read', default=None)
+
+
+async def _quotemedia_items(http_session, page_html, page_url: str, cutoff_date: datetime) -> List[Dict]:
+    """News items from the QuoteMedia feed a page's widget draws its list from
+    (quotemedia_news.py): a token, then the headlines newest first, an older
+    page asked for only while the one before ended inside the window. Nothing
+    for a page without such a widget. Each item's address is its story page
+    on the company's own site."""
+    spec = quotemedia_news.page_spec(page_html, page_url)
+    if not spec:
+        return []
+    asked = _qmod_read.get()
+    if asked is not None:
+        if (spec['wmid'], spec['symbol']) in asked:
+            return []
+        asked.add((spec['wmid'], spec['symbol']))
+    parsed = urlparse(page_url)
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                             "Chrome/131.0.0.0 Safari/537.36",
+               "Origin": f"{parsed.scheme}://{parsed.netloc}", "Referer": page_url, "Accept": "application/json"}
+    address = quotemedia_news.auth_url(spec)
+    if not is_safe_url(address):
+        return []
+    async with http_session.post(address, data=b'', headers=headers) as response:
+        if response.status != 200:
+            logger.info(f"[QMOD-NEWS] token: HTTP {response.status}, not read ({page_url})")
+            return []
+        token = quotemedia_news.token(await _read_json_capped(response))
+    if not token:
+        logger.info(f"[QMOD-NEWS] no token given, not read ({page_url})")
+        return []
+    oldest_wanted = cutoff_date.strftime('%Y-%m-%d')
+    items, seen = [], set()
+    for number in range(1, quotemedia_news.MAX_PAGES + 1):
+        address = quotemedia_news.headlines_url(spec, token, number)
+        if not is_safe_url(address):
+            break
+        async with http_session.get(address, headers=headers) as response:
+            if response.status != 200 or 'json' not in response.headers.get('Content-Type', ''):
+                logger.info(f"[QMOD-NEWS] headlines page {number}: HTTP {response.status}, not read")
+                break
+            payload = await _read_json_capped(response)
+        rows = quotemedia_news.items(payload, spec)
+        for row in rows:
+            if row['href'] in seen:
+                continue
+            seen.add(row['href'])
+            items.append({
+                'title': clean_news_title(row['title'], row['href']),
+                'url': row['href'],
+                'date': row['date'],
+                'document_type': 'news_release',
+                'year': row['date'][:4],
+            })
+        if not rows or number >= quotemedia_news.total_pages(payload) or rows[-1]['date'] < oldest_wanted:
             break
     return items
 
@@ -5131,6 +5194,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
     _seen_slugs.set({})  # Fresh slug tracker for this crawl (this task's context only)
     _non_release_urls.set(set())
     _duda_read.set(set())
+    _qmod_read.set(set())
     _dated_seen.set([0, 0])
     _dated_read.set([0])
 
@@ -6348,6 +6412,21 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                     f"{added} inside the window: {news_url}")
                 except Exception as e:
                     logger.debug(f"Duda collection read failed ({news_url}): {e}")
+
+                # ============================================================
+                # SPECIAL CASE: a page whose list QuoteMedia's widget draws
+                # once the page has loaded (Hercules, First Canadian Graphite,
+                # 2026-11-29): the feed is asked for itself, plainly.
+                # ============================================================
+                try:
+                    qmod_items = await _quotemedia_items(http_session, result.html, news_url, cutoff_date)
+                    if qmod_items:
+                        added = sum(1 for item in qmod_items
+                                    if _add_news_item(news_by_url, item, cutoff_date, "QMOD-NEWS"))
+                        logger.info(f"[QMOD-NEWS] {len(qmod_items)} releases in the page's QuoteMedia feed, "
+                                    f"{added} inside the window: {news_url}")
+                except Exception as e:
+                    logger.debug(f"QuoteMedia feed read failed ({news_url}): {e}")
 
                 # ============================================================
                 # SPECIAL CASE: Investi Widget (Australian ASX announcements)
