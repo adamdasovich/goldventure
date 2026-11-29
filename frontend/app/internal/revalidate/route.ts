@@ -15,9 +15,11 @@ import { revalidatePath } from "next/cache";
  * turn). Each call names the instance that served it.
  *
  * Refused unless the request carries REVALIDATE_SECRET and came from the box
- * itself: nginx sets X-Forwarded-For and X-Real-IP on everything it passes
- * here, a loopback call has neither. A refusal is a 404, as for any unknown
- * address.
+ * itself: nginx sets X-Real-IP on everything it passes here
+ * (nginx/juniorminingintelligence.conf, `location /`), a loopback call does
+ * not. Not X-Forwarded-For: Next's own server adds that to every request it
+ * hands a route handler, so the first build refused every call. A refusal is
+ * a 404, as for any unknown address.
  */
 
 export const dynamic = "force-dynamic";
@@ -37,9 +39,7 @@ function secretMatches(given: string | null): boolean {
 }
 
 export async function POST(req: Request) {
-  if (req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip")) {
-    return notFound();
-  }
+  if (req.headers.get("x-real-ip")) return notFound();
   if (!secretMatches(req.headers.get("x-revalidate-secret"))) return notFound();
   let body: unknown = null;
   try {
