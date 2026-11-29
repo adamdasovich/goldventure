@@ -69,6 +69,21 @@ class _Base(TestCase):
 
 
 class DossierTests(_Base):
+    def test_the_reader_reaches_the_sub_servers(self):
+        # SocratesToolsServer set its user and then called BaseMCPServer.__init__ bare, which reset both to
+        # None: the insiders block of every dossier was gated as for a signed-out caller, beta or not.
+        from core.models import User
+        reader = User.objects.create_user(username="reader-dossier", email="r@example.com", password="x" * 12)
+        srv = SocratesToolsServer(self.gt.id, reader)
+        self.assertEqual((srv.user, srv.company_id), (reader, self.gt.id))
+        self.assertIs(srv._server("insiders").user, reader)
+        with mock.patch("core.entitlements.resolve_effective_tier", return_value="prospector"):
+            ins = srv.execute_tool("company_dossier", {"company": "Gold Terra"})["insiders"]
+        self.assertFalse(ins.get("is_locked"), ins)
+        with mock.patch("core.entitlements.resolve_effective_tier", return_value="explorer"):
+            ins = SocratesToolsServer(None, reader).execute_tool("company_dossier", {"company": "Gold Terra"})["insiders"]
+        self.assertTrue(ins.get("is_locked"))
+
     def test_one_call_carries_the_company(self):
         r = self.tool("company_dossier", company="Gold Terra")
         self.assertTrue(r["found"], r)

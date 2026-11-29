@@ -67,9 +67,7 @@ class PeopleToolsServer(BaseMCPServer):
     """People search across management, insiders, releases and the news RAG."""
 
     def __init__(self, company_id: int = None, user=None):
-        self.company_id = company_id
-        self.user = user
-        super().__init__()
+        super().__init__(company_id, user)
 
     def _register_tools(self):
         self.register_tool(

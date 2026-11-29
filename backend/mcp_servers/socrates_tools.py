@@ -106,10 +106,12 @@ def url_matches(candidate: str, stored: str) -> bool:
 class SocratesToolsServer(BaseMCPServer):
 
     def __init__(self, company_id: int = None, user=None):
-        self.company_id = company_id
-        self.user = user
         self._servers: Dict[str, Any] = {}
-        super().__init__()
+        # Passed on, not set before: BaseMCPServer.__init__ assigns both, and
+        # called bare it set them to None, so every sub-server the dossier
+        # built had no reader and the insiders block was gated as for a
+        # signed-out caller, beta or not (2026-11-29).
+        super().__init__(company_id, user)
 
     # ------------------------------------------------------------ servers
     def _server(self, name: str):
