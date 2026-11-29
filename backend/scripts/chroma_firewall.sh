@@ -1,12 +1,13 @@
 #!/bin/sh
 # Restrict ChromaDB to localhost plus explicitly allowed GPU droplets.
 #
-# Chroma runs as `chroma run --host 0.0.0.0 --port 8002` with no authentication
-# of any kind, so until this existed anyone who found the port could read every
-# embedded document, insert poisoned vectors, or delete a collection outright.
-# Binding to localhost is not an option: the on-demand GPU worker writes chunks
-# to Chroma across the public internet from a droplet whose IP changes on every
-# run.
+# Chroma has no authentication of any kind, so until this existed anyone who
+# found the port could read every embedded document, insert poisoned vectors,
+# or delete a collection outright. It was bound to 0.0.0.0 because the GPU
+# worker once wrote chunks to it from a droplet whose IP changes on every run.
+# Since 2026-10-24 the worker writes to Postgres only and the orchestrator
+# grants nothing, and since 2026-11-29 deploy/chromadb.service binds Chroma to
+# 127.0.0.1. This chain stays as a second lock; the allow list is empty.
 #
 # The rules live in their own chain, matched only on the Chroma port, so a
 # mistake here cannot lock anyone out of SSH. The chain is rebuilt from the

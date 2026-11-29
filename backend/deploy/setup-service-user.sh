@@ -41,8 +41,8 @@ done
 chown -R "$SVC_USER:$SVC_USER" "$SVC_HOME"
 
 echo "==> paths the app writes"
-install -d -o "$SVC_USER" -g "$SVC_USER" "$BACKEND/media" "$BACKEND/data_backups"
-chown -R "$SVC_USER:$SVC_USER" "$BACKEND/media" "$BACKEND/data_backups"
+install -d -o "$SVC_USER" -g "$SVC_USER" "$BACKEND/media" "$BACKEND/data_backups" "$BACKEND/chroma_db"
+chown -R "$SVC_USER:$SVC_USER" "$BACKEND/media" "$BACKEND/data_backups" "$BACKEND/chroma_db"
 # beat's PersistentScheduler shelve: under the service home, where beat can
 # delete and recreate it (a corrupt shelve, a CELERY_TIMEZONE change); the
 # code tree stays root-owned. Moved once from its old place in backend/.
@@ -67,14 +67,21 @@ for u in $UNITS; do
 done
 cp "$DEPLOY/gunicorn.service" /etc/systemd/system/gunicorn.service
 cp "$DEPLOY/daphne.service" /etc/systemd/system/daphne.service
+# chromadb since 2026-11-29 (service user, 127.0.0.1). Its open-files drop-in
+# (chromadb.service.d/nofile.conf) is left where it is.
+[ -f /etc/systemd/system/chromadb.service ] && cp -n /etc/systemd/system/chromadb.service /root/units-before-svc-user/chromadb.service
+cp "$DEPLOY/chromadb.service" /etc/systemd/system/chromadb.service
 systemctl daemon-reload
 
 echo "==> celery units via setup-celery-queues.sh (restarts the four)"
 bash "$DEPLOY/setup-celery-queues.sh"
 
-echo "==> restart gunicorn and daphne"
+echo "==> restart chromadb, gunicorn and daphne"
+systemctl restart chromadb
 systemctl restart gunicorn daphne
 sleep 8
+printf '  chromadb %s uid=%s\n' "$(systemctl is-active chromadb)" "$(ps -o user= -p "$(systemctl show -p MainPID --value chromadb)" 2>/dev/null || echo '-')"
+curl -s -o /dev/null -w '  chroma heartbeat %{http_code}\n' http://127.0.0.1:8002/api/v2/heartbeat || true
 
 echo "==> who runs what"
 for u in $UNITS; do

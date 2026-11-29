@@ -325,7 +325,12 @@ gunicorn as above.
 > bytecode cache); `deploy/setup-service-user.sh` creates it, copies the caches
 > from root's, and chowns `media/`, `data_backups/`, beat's schedule file
 > (moved to `/var/lib/goldventure/celerybeat-schedule`),
-> `.env` (640, group goldventure) and the `/var/log` files. The GPU
+> `.env` (640, group goldventure) and the `/var/log` files. Since 2026-11-29
+> `chromadb.service` runs as the same user too, on 127.0.0.1:8002 only (it was
+> root on 0.0.0.0; chromadb 1.3.7 has unfixed pre-auth advisories and every
+> client is on the box): canonical unit `backend/deploy/chromadb.service`, the
+> script chowns `chroma_db/`; its LimitNOFILE drop-in stays in
+> `/etc/systemd/system/chromadb.service.d/`. The GPU
 > orchestrator and pm2 stay root. A `manage.py` run as root that writes under
 > `media/` or `data_backups/` leaves root-owned files the services cannot
 > touch: run such commands as `runuser -u goldventure -- venv/bin/python

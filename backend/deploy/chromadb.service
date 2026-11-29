@@ -1,0 +1,35 @@
+[Unit]
+OnFailure=service-failure-alert@%n.service
+Description=ChromaDB Vector Database Service
+After=network.target
+
+[Service]
+Type=simple
+# 2026-11-29: the service user and loopback only. chromadb 1.3.7 has four
+# advisories with no fixed release (pre-auth code injection through
+# `trust_remote_code` on the collections endpoint, tenant checks; pip-audit of
+# 2026-11-28), and the server has no authentication. Every client is on this
+# box (gunicorn, Celery, manage.py, all over 127.0.0.1); the GPU worker writes
+# chunks to Postgres and has not talked to Chroma since 2026-10-24, so the
+# chroma-firewall allow list stays empty. Until this date it ran as root on
+# 0.0.0.0, reachable from outside only through that allow list.
+User=goldventure
+Group=goldventure
+WorkingDirectory=/var/www/goldventure/backend
+Environment=PATH=/var/www/goldventure/backend/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=HOME=/var/lib/goldventure
+ExecStart=/var/www/goldventure/backend/venv/bin/chroma run --host 127.0.0.1 --port 8002 --path ./chroma_db
+Restart=always
+RestartSec=5
+
+# This file is the canonical unit. `chroma_db/` must belong to the service
+# user (deploy/setup-service-user.sh chowns it). Install with:
+#   cp backend/deploy/chromadb.service /etc/systemd/system/chromadb.service
+#   systemctl daemon-reload && systemctl restart chromadb
+# The open-files limit lives in the drop-in
+# /etc/systemd/system/chromadb.service.d/nofile.conf (LimitNOFILE=65536:524288:
+# a soft limit of 1024 failed 1,356 documents with SQLite code 14 under a bulk
+# write burst).
+
+[Install]
+WantedBy=multi-user.target

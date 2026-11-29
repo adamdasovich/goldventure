@@ -8,7 +8,8 @@ Rules (decided 2026-10-23):
   inbound  icmp                 from anywhere (ping, path MTU)
   outbound tcp/udp/icmp         to anywhere
 Everything else inbound is dropped at DigitalOcean's edge: 3000 (Next), 8000
-(gunicorn), 8001 (daphne), 8002 (Chroma), 6379 (Redis is loopback anyway).
+(gunicorn), 8001 (daphne), 8002 (Chroma), 6379 (Redis is loopback anyway;
+Chroma too since 2026-11-29).
 
 The token must carry firewall read/write scope; the orchestrator's token is
 droplet-only and gets 403. Put it in /root/.do_firewall_token (mode 600) and run:
