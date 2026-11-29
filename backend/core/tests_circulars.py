@@ -117,6 +117,7 @@ class ClassifierTests(SimpleTestCase):
                           ('VIF', 'https://x.com/vif.pdf'),
                           ('Voting Instruction Form', 'https://x.com/v.pdf'),
                           ('Notice and Access Notification', 'https://x.com/naa.pdf'),
+                          ('', 'https://x.com/files/vlc-2026-agm-notice_access.pdf'),
                           ('Report of Voting Results', 'https://x.com/results.pdf'),
                           ('Financial Statements Request Form', 'https://x.com/req.pdf')):
             v = self.classify(text, url, '2026 AGM | ' + text)
@@ -399,6 +400,10 @@ class ArchiveReasonTests(SimpleTestCase):
         self.assertIsNone(archive_reason(circ(meeting_date=date(2025, 6, 18), meeting_year=2025), cfg, cutoff))
         self.assertIn('backfill window', archive_reason(circ(meeting_date=date(2024, 6, 18)), cfg, cutoff))
         self.assertIn('backfill window', archive_reason(circ(meeting_year=2023), cfg, cutoff))
+        # A year alone is read as a mid-year meeting: 2024 is before a
+        # November 2024 cutoff, 2025 inside it.
+        self.assertIn('backfill window', archive_reason(circ(meeting_year=2024), cfg, cutoff))
+        self.assertIsNone(archive_reason(circ(meeting_year=2025), cfg, cutoff))
         self.assertIn('not readable', archive_reason(circ(), cfg, cutoff))
         self.assertIn('score', archive_reason(circ(meeting_year=2026, classification_score=50), cfg, cutoff))
         self.assertIn('edge', archive_reason(

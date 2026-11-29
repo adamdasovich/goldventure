@@ -259,12 +259,17 @@ def backfill_cutoff_for(today: date, cfg) -> date:
 
 def archive_reason(circ, cfg, backfill_cutoff: date) -> Optional[str]:
     """Why a catalogued circular is not queued automatically, or None."""
-    from mcp_servers.circular_hunter import QUEUE_THRESHOLD
+    from mcp_servers.circular_hunter import DEFAULT_MEETING_DAY, DEFAULT_MEETING_MONTH, QUEUE_THRESHOLD
 
     if is_edge_blocked(circ.source_url, cfg):
         return EDGE_BLOCKED_REASON
-    if (circ.meeting_date and circ.meeting_date < backfill_cutoff) or (
-            not circ.meeting_date and circ.meeting_year and circ.meeting_year < backfill_cutoff.year):
+    # A row known only by its year is judged at a mid-year meeting day: by
+    # the year alone, a 2024 circular stayed inside a window that began in
+    # November 2024 while a dated one from the same meeting was archived
+    # (NexGold, Renegade, 2026-11-29 dry run).
+    meeting_day = circ.meeting_date or (
+        date(circ.meeting_year, DEFAULT_MEETING_MONTH, DEFAULT_MEETING_DAY) if circ.meeting_year else None)
+    if meeting_day and meeting_day < backfill_cutoff:
         return f'meeting before the {cfg["BACKFILL_YEARS"]}-year backfill window'
     if not circ.meeting_date and not circ.meeting_year:
         return 'meeting year not readable from the link, file name or row'

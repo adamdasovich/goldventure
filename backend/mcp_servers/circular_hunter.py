@@ -254,7 +254,11 @@ _NEGATIVE = re.compile(
     r'form\s+of\s+proxy|proxy\s+(?:form|card)s?|(?<![a-z])proxy(?=\s*$)|'
     r'voting\s+instruction|(?<![a-z])vifs?(?![a-z])|'
     r'(?:request|return|reply)\s*(?:form|card)s?|supplemental\s+mail(?:ing)?|'
-    r'notice[\s-]*(?:and|&)[\s-]*access\s+(?:notice|notification|letter|document)|'
+    # The notice-and-access notice, however it is named: Velocity's
+    # 'vlc-2026-agm-notice_access.pdf' was read as the circular in the
+    # 2026-11-29 dry run. A paper that names the circular as well never
+    # reaches this pattern.
+    r'notice[\s-]*(?:(?:and|&)[\s-]*)?access(?![a-z])|'
     r'(?:report\s+(?:of|on)\s+)?voting\s+results|scrutineer|minutes|'
     r'presentation|webcast|transcript|'
     r'financial\s+statements?|md\s*&\s*a|(?<![a-z])mda(?![a-z])|annual\s+report|'
