@@ -180,6 +180,18 @@ wrapper, npm being a shell script that owns no listening socket. Its `args` is
 until 2026-10-23. nginx proxies to `127.0.0.1:3000` to match (not `localhost`,
 which also resolves to `::1`). Keep the two in step.
 
+> **A cached page after a data fix (2026-11-28).** Each instance keeps its
+> own ISR copy and `revalidatePath` reaches only the instance that ran it.
+> `manage.py revalidate_pages --company ID [--path P]` (as the service user)
+> posts the company's profile and news-archive addresses, `/news/[commodity]`
+> and `/news` to `frontend/app/internal/revalidate/route.ts` at
+> 127.0.0.1:3000, a new connection each time until both instances have
+> confirmed (`core/frontend_cache.py`). The route needs `REVALIDATE_SECRET`
+> (the same value in `backend/.env` and `frontend/.env.production.local`)
+> and refuses anything carrying `X-Real-IP`, which nginx sets; not
+> `X-Forwarded-For`, which Next adds to every request itself. Run it after
+> deleting or re-dating a company's releases.
+>
 > **Editing that file is not picked up by a deploy.** `deploy.sh` runs
 > `pm2 reload goldventure-frontend`, which reloads the _running_ process using
 > the config pm2 already has in memory. After changing `ecosystem.config.js`,
