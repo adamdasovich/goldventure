@@ -2082,6 +2082,16 @@ presets` and `check_socrates_presets --new --ask` like any chip. Under
       the Canadian listings, so the rate the column was written at). With
       no rate to read, the screener says its bounds were compared in US
       dollars.
+    - So does a study's NPV and capex (2026-11-29, migration 0150).
+      `EconomicStudy.npv_5_usd` / `initial_capex_usd` hold the figures as
+      the report states them, and `currency` says in what: `CAD`, `USD`, or
+      blank when not recorded (read as US$, as before). The Peer Comparison
+      tool converts a C$ NPV with `usd_per_cad()` before its P/NAV
+      (`usd_millions()`); the project page, the weekly report, the
+      Bullboard post and Socrates' dossier, project and rerate tools name
+      the currency; the data export has a Study Currency column. AISC and
+      the metal-price assumption stay per ounce in US$. The extraction that
+      creates studies does not read the currency yet: a new study is blank.
     - `indexes_levels` hands `day_change_pct`, `change_7d_pct`,
       `month_change_pct` and `since_base_pct`, percentages as
       `core/index_briefing.py` gives them. As ratios under names with no

@@ -360,7 +360,9 @@ class SocratesToolsServer(BaseMCPServer):
             'latest_study': (f'{studies[p.id].get_study_type_display()}'
                              # npv_5_usd is in millions (it read "$0M" divided by 1e6 again
                              # until 2026-11-28), in the study's own currency (C$ in four).
-                             + (f", NPV {float(studies[p.id].npv_5_usd):,.0f}M in the study's currency"
+                             + ((f", NPV {studies[p.id].money_prefix}{float(studies[p.id].npv_5_usd):,.0f}M"
+                                 if studies[p.id].currency else
+                                 f", NPV {float(studies[p.id].npv_5_usd):,.0f}M in the study's currency")
                                 if studies[p.id].npv_5_usd else '')
                              + (f', IRR {float(studies[p.id].irr_percent):.0f}%' if studies[p.id].irr_percent else ''))
             if p.id in studies else None,

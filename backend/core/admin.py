@@ -89,7 +89,7 @@ class ResourceEstimateAdmin(admin.ModelAdmin):
 
 @admin.register(EconomicStudy)
 class EconomicStudyAdmin(admin.ModelAdmin):
-    list_display = ['project', 'study_type', 'npv_5_usd', 'irr_percent', 'release_date']
+    list_display = ['project', 'study_type', 'currency', 'npv_5_usd', 'irr_percent', 'release_date']
     list_select_related = ['project']
     list_filter = ['study_type']
     search_fields = ['project__name']

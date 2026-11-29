@@ -513,6 +513,9 @@ def get_new_technical_reports(week_ending: date) -> list[dict[str, Any]]:
             if study:
                 economics = {
                     'study_type': study.study_type,
+                    # The currency of the NPV and capex below ('' when not
+                    # recorded, read as US$); since 2026-11-29.
+                    'currency': study.currency,
                     'npv_5_usd_millions': _d(study.npv_5_usd),
                     'irr_percent': _d(study.irr_percent),
                     'aisc_per_oz': _d(study.aisc_per_oz),

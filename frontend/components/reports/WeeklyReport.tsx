@@ -2127,7 +2127,22 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                           .filter((k) => r.economics![k])
                           .map(
                             (k) =>
-                              `${({ npv_5_usd_millions: "NPV5 $", irr_percent: "IRR ", aisc_per_oz: "AISC $", mine_life_years: "LOM " } as Record<string, string>)[k]}${r.economics![k]}${({ npv_5_usd_millions: "M", irr_percent: "%", aisc_per_oz: "/oz", mine_life_years: "y" } as Record<string, string>)[k]}`,
+                              `${
+                                k === "npv_5_usd_millions"
+                                  ? // the study's currency (since 2026-11-29; older reports carry none)
+                                    r.economics!.currency === "CAD"
+                                    ? "NPV5 C$"
+                                    : r.economics!.currency === undefined
+                                      ? "NPV5 $"
+                                      : "NPV5 US$"
+                                  : (
+                                      {
+                                        irr_percent: "IRR ",
+                                        aisc_per_oz: "AISC $",
+                                        mine_life_years: "LOM ",
+                                      } as Record<string, string>
+                                    )[k]
+                              }${r.economics![k]}${({ npv_5_usd_millions: "M", irr_percent: "%", aisc_per_oz: "/oz", mine_life_years: "y" } as Record<string, string>)[k]}`,
                           )
                           .join(" · ")}
                       </div>

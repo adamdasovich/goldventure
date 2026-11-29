@@ -144,7 +144,8 @@ def build_bullboard_snippets(report, limit: int = 15, site: str = "stockhouse") 
             if e.get("mine_life_years") is not None:
                 bits.append(f"{e['mine_life_years']}-year mine life")
             if e.get("initial_capex_usd_millions") is not None:
-                bits.append(f"initial capex US${e['initial_capex_usd_millions']}M")
+                cur = "C$" if e.get("currency") == "CAD" else "US$"
+                bits.append(f"initial capex {cur}{e['initial_capex_usd_millions']}M")
             if bits:
                 piece += f"; the {st} shows {', '.join(bits)}"
         add(t.get("company_id"), piece)

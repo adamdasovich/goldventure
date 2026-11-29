@@ -104,7 +104,9 @@ def _render_technical_reports_html(reports: list[dict]) -> str:
         meta_parts = []
         econ = r.get('economics') or {}
         if econ.get('npv_5_usd_millions'):
-            meta_parts.append(f'NPV5 ${econ["npv_5_usd_millions"]}M')
+            # The study's currency; a report stored before 2026-11-29 has none.
+            cur = {'CAD': 'C$', 'USD': 'US$', '': 'US$'}.get(econ.get('currency'), '$')
+            meta_parts.append(f'NPV5 {cur}{econ["npv_5_usd_millions"]}M')
         if econ.get('irr_percent'):
             meta_parts.append(f'IRR {econ["irr_percent"]}%')
         if econ.get('aisc_per_oz'):

@@ -477,6 +477,10 @@ class MiningDataServer(BaseMCPServer):
             result['latest_study'] = {
                 'type': latest_study.get_study_type_display(),
                 'release_date': self._format_date(latest_study.release_date),
+                # NPV and capex are in this currency whatever their keys say
+                # (2026-11-29); AISC and the gold price are US$.
+                'npv_capex_currency': {'CAD': 'C$', 'USD': 'US$'}.get(
+                    latest_study.currency, 'not recorded (usually US$; some Canadian studies state C$)'),
                 'economics': {
                     'npv_5_usd_millions': self._format_decimal(latest_study.npv_5_usd),
                     'irr_percent': self._format_decimal(latest_study.irr_percent),

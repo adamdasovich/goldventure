@@ -232,6 +232,9 @@ def grade_ranker(request):
         project_id__in=project_ids
     ).order_by('project_id', '-release_date'):
         econ_by_project.setdefault(econ.project_id, econ)
+    # A study recorded in C$ is converted for the US$ column (2026-11-29).
+    from core.money import usd_per_cad
+    cad_rate = usd_per_cad() if any(e.currency == 'CAD' for e in econ_by_project.values()) else None
     price_by_company = {}
     for price in StockPrice.objects.filter(
         company_id__in=company_ids
@@ -289,7 +292,7 @@ def grade_ranker(request):
             'reserves_oz': round(summary['reserve_oz'], 0),
             'resource_categories': summary['categories'],
             'report_date': summary['report_date'].isoformat() if summary['report_date'] else None,
-            'npv_usd_m': float(econ.npv_5_usd) if econ and econ.npv_5_usd else None,
+            'npv_usd_m': econ.usd_millions(econ.npv_5_usd, cad_rate) if econ and econ.npv_5_usd else None,
             'irr_pct': float(econ.irr_percent) if econ and econ.irr_percent else None,
             'aisc': float(econ.aisc_per_oz) if econ and econ.aisc_per_oz else None,
             'stock_price': float(latest_price.close_price) if latest_price else None,
@@ -403,6 +406,10 @@ def peer_comparison(request):
         econ = EconomicStudy.objects.filter(
             project__company=company
         ).order_by('-release_date').first()
+        # US$ millions: a study recorded in C$ is converted at the rate the
+        # price fetch wrote market_cap_usd with, so P/NAV compares like with
+        # like (2026-11-29; Snowline's C$3,367M had been divided as US$).
+        npv_usd_m = econ.usd_millions(econ.npv_5_usd) if econ and econ.npv_5_usd else None
 
         # Latest market data
         latest_price = StockPrice.objects.filter(company=company).order_by('-date').first()
@@ -432,8 +439,8 @@ def peer_comparison(request):
             'avg_grade_gpt': round(float(resources['avg_grade'] or 0), 3),
             'total_tonnes': float(resources['total_tonnes'] or 0),
             'ev_per_oz': round(market_cap / gold_oz, 2) if market_cap and gold_oz > 0 else None,
-            'npv_usd_m': float(econ.npv_5_usd) if econ and econ.npv_5_usd else None,
-            'p_nav': round(market_cap / (float(econ.npv_5_usd) * 1_000_000), 2) if market_cap and econ and econ.npv_5_usd and float(econ.npv_5_usd) > 0 else None,
+            'npv_usd_m': npv_usd_m,
+            'p_nav': round(market_cap / (npv_usd_m * 1_000_000), 2) if market_cap and npv_usd_m and npv_usd_m > 0 else None,
             'irr_pct': float(econ.irr_percent) if econ and econ.irr_percent else None,
             'aisc': float(econ.aisc_per_oz) if econ and econ.aisc_per_oz else None,
             'total_financing_usd': float(financing_total),

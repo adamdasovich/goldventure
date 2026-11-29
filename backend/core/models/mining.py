@@ -272,9 +272,20 @@ class EconomicStudy(models.Model):
     study_type = models.CharField(max_length=20, choices=STUDY_TYPES)
     release_date = models.DateField()
 
+    # The currency the study states its NPV and initial capex in (2026-11-29).
+    # Despite their names, npv_5_usd and initial_capex_usd hold the figures as
+    # the report states them, and some Canadian studies state C$ (Snowline's
+    # Rogue C$3,367M was handed on as "US$3.37 billion"). Blank: not recorded,
+    # read as US$ as before. AISC and the metal-price assumption stay per
+    # ounce in US$ as stored.
+    CURRENCIES = [('', 'Not recorded (read as US$)'), ('USD', 'US dollars'), ('CAD', 'Canadian dollars')]
+    currency = models.CharField(
+        max_length=3, choices=CURRENCIES, blank=True, default='', db_default='',
+        help_text="Currency of the NPV and initial capex as the report states them; blank: not recorded")
+
     # Economics
     npv_5_usd = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True,
-                                     help_text="NPV at 5% discount rate (USD millions)")
+                                     help_text="NPV at 5% discount rate (millions, in the study's currency)")
     irr_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     payback_years = models.DecimalField(max_digits=4, decimal_places=1, null=True, blank=True)
 
@@ -286,7 +297,7 @@ class EconomicStudy(models.Model):
     aisc_per_oz = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True,
                                        help_text="All-in Sustaining Cost (USD/oz)")
     initial_capex_usd = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True,
-                                            help_text="Initial CAPEX (USD millions)")
+                                            help_text="Initial CAPEX (millions, in the study's currency)")
 
     # Assumptions
     gold_price_assumption = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
@@ -303,6 +314,25 @@ class EconomicStudy(models.Model):
     class Meta:
         db_table = 'economic_studies'
         ordering = ['-release_date']
+
+    @property
+    def money_prefix(self) -> str:
+        """'C$' for a study recorded in Canadian dollars, else 'US$'."""
+        return 'C$' if self.currency == 'CAD' else 'US$'
+
+    def usd_millions(self, value, rate=None):
+        """`value` (npv_5_usd or initial_capex_usd: millions in the study's
+        currency) in US$ millions. A C$ figure is converted at `rate`
+        (core.money.usd_per_cad(); fetched when not given); None when there
+        is no value or no rate."""
+        if value is None:
+            return None
+        if self.currency != 'CAD':
+            return float(value)
+        if rate is None:
+            from core.money import usd_per_cad
+            rate = usd_per_cad()
+        return float(value) * rate if rate else None
 
 
 # ============================================================================

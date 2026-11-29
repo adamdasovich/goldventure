@@ -393,20 +393,25 @@ function ResourceTable({ rows }: { rows: ResourceRow[] }) {
   );
 }
 
-/** Study figures as stored: NPV and capex in US$ millions, AISC in US$/oz. */
+/** Study figures as stored: NPV and capex in millions of the study's own
+ * currency (C$ for a study recorded in Canadian dollars, else US$), AISC in
+ * US$/oz. */
 function StudyCard({ s }: { s: EconomicStudyRow }) {
-  const usdM = (v?: string | number | null) => {
+  const prefix = s.currency === "CAD" ? "C$" : "US$";
+  const moneyM = (v?: string | number | null) => {
     const n = num(v);
-    return n === null ? null : `US$${n >= 100 ? n.toFixed(0) : n.toFixed(1)}M`;
+    return n === null
+      ? null
+      : `${prefix}${n >= 100 ? n.toFixed(0) : n.toFixed(1)}M`;
   };
   const figures: [string, string | null][] = [
-    ["NPV (5%)", usdM(s.npv_5_usd)],
+    ["NPV (5%)", moneyM(s.npv_5_usd)],
     ["IRR", num(s.irr_percent) !== null ? `${num(s.irr_percent)}%` : null],
     [
       "Payback",
       num(s.payback_years) !== null ? `${num(s.payback_years)} years` : null,
     ],
-    ["Initial capex", usdM(s.initial_capex_usd)],
+    ["Initial capex", moneyM(s.initial_capex_usd)],
     [
       "AISC",
       num(s.aisc_per_oz) !== null

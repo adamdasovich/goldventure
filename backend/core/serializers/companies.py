@@ -199,7 +199,7 @@ class EconomicStudySerializer(serializers.ModelSerializer):
         model = EconomicStudy
         fields = [
             'id', 'project', 'project_name',
-            'study_type', 'release_date',
+            'study_type', 'release_date', 'currency',
             'npv_5_usd', 'irr_percent', 'payback_years',
             'annual_production_oz', 'mine_life_years',
             'aisc_per_oz', 'initial_capex_usd',

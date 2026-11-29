@@ -406,8 +406,8 @@ PROJECT_HEADER = [
     'Ownership %', 'Last Drill Program', 'Resource Effective Date', 'Standard',
     'M&I Tonnes', 'M&I Au g/t', 'M&I Au oz', 'M&I Ag oz', 'M&I Cu %',
     'Inferred Tonnes', 'Inferred Au g/t', 'Inferred Au oz', 'Inferred Ag oz', 'Inferred Cu %',
-    'P&P Tonnes', 'P&P Au oz', 'Study', 'Study Date', 'NPV5 (USD M)', 'IRR %', 'Payback (yrs)',
-    'Initial Capex (USD M)', 'AISC (USD/oz)', 'Mine Life (yrs)', 'Annual Production (oz)',
+    'P&P Tonnes', 'P&P Au oz', 'Study', 'Study Date', 'Study Currency', 'NPV5 (M)', 'IRR %', 'Payback (yrs)',
+    'Initial Capex (M)', 'AISC (USD/oz)', 'Mine Life (yrs)', 'Annual Production (oz)',
     'Gold Price Assumption (USD/oz)', 'Profile URL',
 ]
 ESTIMATE_HEADER = [
@@ -500,7 +500,8 @@ def build_projects(values, user):
                 inf.get('tonnes'), inf.get('au_gpt'), inf.get('au_oz'), inf.get('ag_oz'), inf.get('cu_pct'),
                 pp.get('tonnes'), pp.get('au_oz'),
                 STUDY_TYPE.get(s.study_type, s.study_type) if s else None, s.release_date if s else None,
-                s.npv_5_usd if s else None, s.irr_percent if s else None, s.payback_years if s else None,
+                # NPV and capex in the study's own currency (2026-11-29)
+                (s.currency or None) if s else None, s.npv_5_usd if s else None, s.irr_percent if s else None, s.payback_years if s else None,
                 s.initial_capex_usd if s else None, s.aisc_per_oz if s else None,
                 s.mine_life_years if s else None, s.annual_production_oz if s else None,
                 s.gold_price_assumption if s else None, _profile(c.id),

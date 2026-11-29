@@ -39,6 +39,9 @@ export type EconomicStudyRow = {
   id: number;
   study_type: string;
   release_date: string | null;
+  // The currency of npv_5_usd and initial_capex_usd as the report states
+  // them: "CAD", "USD", or "" when not recorded (read as US$). 2026-11-29.
+  currency?: string | null;
   npv_5_usd?: string | number | null;
   irr_percent?: string | number | null;
   payback_years?: string | number | null;

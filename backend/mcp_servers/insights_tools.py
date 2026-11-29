@@ -893,7 +893,12 @@ class InsightsToolsServer(BaseMCPServer):
                 # state it in C$ (Snowline's Rogue C$3,367M was handed over as
                 # "US$3.37 billion", 2026-11-27). No rate is stored to convert.
                 "original_npv_5pct_m": _f(study.npv_5_usd),
-                "npv_currency": "as stated in the study (usually US$; some Canadian studies report C$)",
+                # The study's recorded currency since 2026-11-29; blank on
+                # studies not yet placed.
+                "npv_currency": {"CAD": "C$ (Canadian dollars), as the study states it",
+                                 "USD": "US$, as the study states it"}.get(
+                    getattr(study, "currency", ""),
+                    "as stated in the study (not recorded: usually US$; some Canadian studies report C$)"),
                 "original_irr_pct": _f(study.irr_percent),
                 "gold_price_assumption": _f(study.gold_price_assumption),
                 "aisc_per_oz": _f(study.aisc_per_oz),
