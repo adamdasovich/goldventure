@@ -153,3 +153,14 @@ class ProcessJobTests(SimpleTestCase):
         sql, params = cur.executed[0]
         self.assertIn('progress_message = %s', sql)
         self.assertIn('document 6393', params[3])
+
+
+class UrlAllowlistTests(SimpleTestCase):
+    """2026-11-30: Mundoro's deck on Ploy's CDN (job 9455) was refused."""
+
+    def test_ploys_cdn_is_allowed_and_a_lookalike_is_not(self):
+        deck = ('https://cdn.ploy.ai/612024aa-4b20-4c3d-8d60-f26a06724fd8/user/'
+                '54a9d7e5-mundoro-corporate-presentation-november-2026.pdf')
+        self.assertEqual(gw.is_url_allowed(deck, resolve_dns=False)[0], True)
+        self.assertEqual(gw.is_url_allowed('https://cdn.ploy.ai.evil.test/x.pdf', resolve_dns=False)[0], False)
+        self.assertEqual(gw.is_url_allowed('https://evilcdn.ploy.ai/x.pdf', resolve_dns=False)[0], False)

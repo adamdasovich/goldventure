@@ -91,6 +91,10 @@ ALLOWED_HOST_PATTERNS = [
     # Cloudflare R2 public buckets (Avino's reports, job 4611): one bucket
     # per pub-<hex id> host, served over HTTPS from Cloudflare.
     re.compile(r'^pub-[0-9a-f]+\.r2\.dev$', re.IGNORECASE),
+    # Ploy, a website builder, serves its sites' files from one CDN host;
+    # '.ai' is not among the TLDs the HTTPS-PDF fallback below allows, so
+    # Mundoro's November 2026 deck (job 9455, 2026-11-30) was refused.
+    re.compile(r'^cdn\.ploy\.ai$', re.IGNORECASE),
 ]
 
 # Security: Maximum file size to prevent disk exhaustion (500 MB)
