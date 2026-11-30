@@ -217,6 +217,26 @@ class ScrapeFeedTests(SimpleTestCase):
         self.assertIn('not a readable feed', out['errors'][0])
 
 
+    def test_a_sites_own_page_in_its_feed_is_not_a_story(self):
+        # North of 60's feed brought its Events Calendar in as a story (2026-11-25)
+        feed = b"""<?xml version="1.0"?><rss version="2.0"><channel>
+<item><title>Nisga'a, Tahltan take strong stand for KSM</title>
+<link>https://www.miningnewsnorth.com/story/2026/11/27/news/nisgaa-tahltan-take-strong-stand-for-ksm/9966.html</link>
+<pubDate>Mon, 23 Nov 2026 11:03:00 -0900</pubDate></item>
+<item><title>Events Calendar</title><link>https://www.miningnewsnorth.com/page/events-calendar/7904.html</link>
+<pubDate>Wed, 25 Nov 2026 08:00:00 -0900</pubDate></item>
+</channel></rss>"""
+        with mock.patch('requests.get', side_effect=[_Response(200, feed)]),                 mock.patch.object(ns, 'source_proxy_url', return_value=''):
+            out = async_to_sync(ns.scrape_all_sources)(
+                [{'name': 'North of 60 Mining News', 'url': 'https://www.miningnewsnorth.com/rss', 'is_active': True}])
+        self.assertEqual([a['title'] for a in out['articles']], ["Nisga'a, Tahltan take strong stand for KSM"])
+
+    def test_not_a_story(self):
+        self.assertTrue(ns.not_a_story('https://www.miningnewsnorth.com/page/events-calendar/7904.html'))
+        self.assertFalse(ns.not_a_story('https://www.miningnewsnorth.com/story/2026/11/27/news/x/9966.html'))
+        self.assertFalse(ns.not_a_story('https://www.mining.com/web/copper-price-jumps/'))   # no rule for the host
+
+
 class HeadlineKeyTests(SimpleTestCase):
     def test_spellings_of_one_headline_match(self):
         self.assertEqual(ns.headline_key('Entrée, Mongolia target March 31 for Oyu Tolgoi deal'),

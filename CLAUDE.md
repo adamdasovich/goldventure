@@ -448,7 +448,11 @@ goldventure-platform/
   2026-03-21 to 2026-11-29): its feed goes through the egress proxy
   (`PROXIED_SOURCE_HOSTS`, Chrome user agent; a bare one is refused there
   too). Resource World and North of 60 Mining News were added by feed url
-  that day. Feed items are stored on their Toronto day at midnight, like
+  that day. North of 60's feed also lists its site's own pages (its Events
+  Calendar showed on the homepage as a story): a feed item outside the
+  path `SOURCE_STORY_PATHS` gives its host (`/story/`) is left out
+  (2026-11-30). Its stories are open to a reader with no session, and an
+  address's date is the weekly issue's, the feed's the story's own. Feed items are stored on their Toronto day at midnight, like
   the card scraper's, or one source fills the homepage's 5 slots; the
   list endpoint (`news_articles_list`) then gives each source a turn
   within a day, since a day's rows all tie on the date. A second copy

@@ -144,6 +144,14 @@ SOURCE_FEEDS = {
 # compressed a fetch, three fetches a day.
 PROXIED_SOURCE_HOSTS = frozenset({'mining.com'})
 
+# Feeds that list a site's own pages beside its stories, by hostname: the
+# path every story's address starts with. North of 60's feed brought its
+# "Events Calendar" (/page/events-calendar/7904.html) in as a story on
+# 2026-11-25, shown on the homepage; its 18 stories are under /story/.
+SOURCE_STORY_PATHS = {
+    'miningnewsnorth.com': '/story/',
+}
+
 # A feed's user agent: CloudFront refuses mining.com's feed to anything that
 # does not name a browser, through any address.
 FEED_USER_AGENT = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -157,6 +165,13 @@ def _matching_host(url, hosts):
     """The entry of `hosts` that is `url`'s hostname or a parent of it, or None."""
     host = (urlparse(url or '').hostname or '').lower().rstrip('.')
     return next((h for h in hosts if host == h or host.endswith('.' + h)), None)
+
+
+def not_a_story(url):
+    """Whether a feed item's address is one of its site's own pages, outside
+    the path its source's stories live under (SOURCE_STORY_PATHS)."""
+    host = _matching_host(url, SOURCE_STORY_PATHS)
+    return host is not None and not urlparse(url or '').path.startswith(SOURCE_STORY_PATHS[host])
 
 
 def source_switched_off(url):
@@ -829,6 +844,9 @@ class MiningNewsScraper:
         articles = []
         for item in items:
             if item['title'].lower().startswith(UNWANTED_TITLE_PREFIXES):
+                continue
+            if not_a_story(item['url']):
+                logger.info(f"[{source_name}] not a story, left out: {item['title'][:60]} ({item['url']})")
                 continue
             if any(a['url'] == item['url'] for a in articles):
                 continue
