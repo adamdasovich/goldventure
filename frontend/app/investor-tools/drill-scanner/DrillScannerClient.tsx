@@ -6,12 +6,14 @@ import { Button } from "@/components/ui/Button";
 import ExportButton from "@/components/ui/ExportButton";
 import { toolsAPI } from "@/lib/api";
 import Link from "next/link";
+import { companyHref } from "@/lib/companyUrl";
 
 /* ---------- types ---------- */
 
 interface DrillResult {
   id: number;
   company_id: number;
+  company_slug?: string | null;
   company_name: string;
   ticker: string;
   title: string;
@@ -285,7 +287,10 @@ export default function DrillScannerClient() {
                       </a>
                       <div className="flex items-center gap-3 mt-2.5">
                         <Link
-                          href={`/companies/${r.company_id}`}
+                          href={companyHref({
+                            id: r.company_id,
+                            slug: r.company_slug,
+                          })}
                           className="text-xs text-slate-300 hover:text-gold-400 transition-colors"
                         >
                           {r.company_name}

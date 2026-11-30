@@ -44,6 +44,7 @@ export const notificationsAPI = {
 
 export interface SuggestedCompany {
   id: number;
+  slug?: string | null;
   name: string;
   ticker: string;
   exchange: string;

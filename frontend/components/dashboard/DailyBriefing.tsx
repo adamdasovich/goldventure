@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
+import { companyHref } from "@/lib/companyUrl";
 import { useAuth } from "@/contexts/AuthContext";
 import { watchlistAPI, companyAPI } from "@/lib/api";
 import { trackDashboard } from "@/lib/analytics";
@@ -362,7 +363,7 @@ function CompanyCard({
     <div className="rounded-lg bg-slate-800/40 border border-slate-700/40 p-4">
       <div className="flex items-start justify-between gap-3">
         <Link
-          href={`/companies/${company.company_id}`}
+          href={companyHref({ id: company.company_id, slug: company.slug })}
           className="group min-w-0"
         >
           <p className="text-sm font-semibold text-slate-100 group-hover:text-gold-400 transition-colors truncate">
@@ -453,7 +454,7 @@ function CompanyCard({
       {conviction && (
         <p className="mt-1 text-[11px] text-slate-500">
           <Link
-            href={`/companies/${company.company_id}?tab=insiders`}
+            href={`${companyHref({ id: company.company_id, slug: company.slug })}?tab=insiders`}
             className="hover:text-gold-400"
             title={`Insider conviction score over the last ${conviction.window_days} days: 0 to 100, 50 means no lean`}
           >
@@ -843,7 +844,10 @@ export default function DailyBriefing({
               <span className="text-sm text-slate-200">
                 Standout over {briefing.window_days} days —{" "}
                 <Link
-                  href={`/companies/${standout.company_id}`}
+                  href={companyHref({
+                    id: standout.company_id,
+                    slug: standout.slug,
+                  })}
                   className="font-semibold text-gold-300 hover:underline"
                 >
                   {standout.ticker}
@@ -910,7 +914,7 @@ export default function DailyBriefing({
               {quietCompanies.map((c, i) => (
                 <span key={c.company_id}>
                   <Link
-                    href={`/companies/${c.company_id}`}
+                    href={companyHref({ id: c.company_id, slug: c.slug })}
                     className="hover:text-gold-400"
                   >
                     {c.ticker || c.name}

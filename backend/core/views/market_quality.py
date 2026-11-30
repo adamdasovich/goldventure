@@ -108,6 +108,7 @@ def liquidity_data(position: float, participation: float, band_filter: str = '')
 
         results.append({
             'company_id': company.id,
+            'company_slug': company.slug,
             'company_name': company.name,
             'ticker': company.ticker_symbol,
             'exchange': company.exchange,

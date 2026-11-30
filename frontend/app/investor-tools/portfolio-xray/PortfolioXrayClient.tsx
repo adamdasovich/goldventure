@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { companyHref } from "@/lib/companyUrl";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import CompanyMultiPicker from "@/components/ui/CompanyMultiPicker";
@@ -14,6 +15,7 @@ import { useCompanyList } from "@/lib/useCompanyList";
 
 interface Holding {
   company_id: number;
+  company_slug?: string | null;
   company_name: string;
   ticker: string;
   exchange: string;
@@ -385,7 +387,10 @@ export default function PortfolioXrayClient() {
                         >
                           <td className="py-2.5 pr-3">
                             <Link
-                              href={`/companies/${h.company_id}`}
+                              href={companyHref({
+                                id: h.company_id,
+                                slug: h.company_slug,
+                              })}
                               className="text-slate-200 hover:text-gold-400 transition-colors font-medium"
                             >
                               {h.company_name}
@@ -491,7 +496,10 @@ export default function PortfolioXrayClient() {
                     >
                       <div className="flex items-center gap-3">
                         <Link
-                          href={`/companies/${h.company_id}`}
+                          href={companyHref({
+                            id: h.company_id,
+                            slug: h.company_slug,
+                          })}
                           className="text-sm font-medium text-slate-200 hover:text-gold-400 transition-colors"
                         >
                           {h.company_name}

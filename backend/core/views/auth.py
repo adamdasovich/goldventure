@@ -423,6 +423,7 @@ def get_current_user(request):
         'is_superuser': user.is_superuser,
         'company_id': user.company_id,
         'company_name': user.company.name if user.company else None,
+        'company_slug': user.company.slug if user.company else None,
         'subscription': subscription_data,
     }, status=status.HTTP_200_OK)
 

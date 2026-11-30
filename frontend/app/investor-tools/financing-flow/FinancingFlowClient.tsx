@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
+import { companyHref } from "@/lib/companyUrl";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import ExportButton from "@/components/ui/ExportButton";
@@ -30,6 +31,7 @@ interface ByCommodity {
 
 interface TopCompany {
   company_id: number;
+  company_slug?: string | null;
   company_name: string;
   ticker: string;
   count: number;
@@ -39,6 +41,7 @@ interface TopCompany {
 interface RecentDeal {
   id: number;
   company_id: number;
+  company_slug?: string | null;
   company_name: string;
   ticker: string;
   type: string;
@@ -489,7 +492,10 @@ export default function FinancingFlowClient() {
                           <td className="py-2 pr-4 text-slate-500">{i + 1}</td>
                           <td className="py-2 pr-4">
                             <Link
-                              href={`/companies/${c.company_id}`}
+                              href={companyHref({
+                                id: c.company_id,
+                                slug: c.company_slug,
+                              })}
                               className="text-slate-200 hover:text-gold-400 transition-colors"
                             >
                               {c.company_name}
@@ -527,7 +533,10 @@ export default function FinancingFlowClient() {
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="min-w-0">
                           <Link
-                            href={`/companies/${d.company_id}`}
+                            href={companyHref({
+                              id: d.company_id,
+                              slug: d.company_slug,
+                            })}
                             className="text-sm font-medium text-slate-200 hover:text-gold-400 transition-colors truncate block"
                           >
                             {d.company_name}

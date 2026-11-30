@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
+import { companyHref } from "@/lib/companyUrl";
 import { Button } from "@/components/ui/Button";
 import ExportButton from "@/components/ui/ExportButton";
 import { toolsAPI } from "@/lib/api";
@@ -30,6 +31,7 @@ interface Breadth {
 
 interface Mover {
   company_id: number;
+  company_slug?: string | null;
   company_name: string;
   ticker: string;
   price: number;
@@ -344,7 +346,10 @@ export default function SectorPulseClient() {
                 {data.gainers.map((g, i) => (
                   <li key={g.company_id}>
                     <Link
-                      href={`/companies/${g.company_id}`}
+                      href={companyHref({
+                        id: g.company_id,
+                        slug: g.company_slug,
+                      })}
                       className="flex items-center justify-between group"
                     >
                       <div className="flex items-center gap-2 min-w-0">
@@ -386,7 +391,10 @@ export default function SectorPulseClient() {
                 {data.losers.map((l, i) => (
                   <li key={l.company_id}>
                     <Link
-                      href={`/companies/${l.company_id}`}
+                      href={companyHref({
+                        id: l.company_id,
+                        slug: l.company_slug,
+                      })}
                       className="flex items-center justify-between group"
                     >
                       <div className="flex items-center gap-2 min-w-0">

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
+import { companyHref } from "@/lib/companyUrl";
 import { Badge } from "@/components/ui/Badge";
 import ExportButton from "@/components/ui/ExportButton";
 import { Button } from "@/components/ui/Button";
@@ -32,6 +33,7 @@ interface Series {
 
 interface SummaryRow {
   company_id: number;
+  company_slug?: string | null;
   company_name: string;
   ticker: string;
   currency?: string;
@@ -558,7 +560,10 @@ export default function StockComparatorClient() {
                           <td className="py-2 pr-4 text-slate-500">{i + 1}</td>
                           <td className="py-2 pr-4">
                             <Link
-                              href={`/companies/${row.company_id}`}
+                              href={companyHref({
+                                id: row.company_id,
+                                slug: row.company_slug,
+                              })}
                               className="text-slate-200 hover:text-gold-400 transition-colors"
                             >
                               {row.company_name}

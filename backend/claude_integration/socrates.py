@@ -862,7 +862,7 @@ def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
             else:
                 v = r.get("insider_value_cad")
                 note = f"insiders C${v:,.0f} of the {r.get('announced')} round" if isinstance(v, (int, float)) else ""
-            row = _source("company", r.get("company_name") or r.get("company"), f"/companies/{int(cid)}", None,
+            row = _source("company", r.get("company_name") or r.get("company"), _company_href(int(cid), r.get("company_slug")), None,
                           " · ".join(x for x in (r.get("ticker"), note) if x))
             if row and row.get("url"):
                 out.append(row)

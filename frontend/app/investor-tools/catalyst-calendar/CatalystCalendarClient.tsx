@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
+import { companyHref } from "@/lib/companyUrl";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import ExportButton from "@/components/ui/ExportButton";
@@ -29,6 +30,7 @@ interface InsiderEventLite {
 
 interface CompanyActivity {
   company_id: number;
+  company_slug?: string | null;
   company_name: string;
   ticker: string;
   releases: Release[];
@@ -429,7 +431,10 @@ export default function CatalystCalendarClient() {
                     {data.quiet_companies.map((c) => (
                       <Link
                         key={c.company_id}
-                        href={`/companies/${c.company_id}`}
+                        href={companyHref({
+                          id: c.company_id,
+                          slug: c.company_slug,
+                        })}
                         className="inline-flex items-center gap-1.5 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5 hover:bg-amber-500/20 transition-colors group"
                       >
                         <span className="text-sm text-amber-200 group-hover:text-amber-100 transition-colors">
@@ -544,7 +549,10 @@ export default function CatalystCalendarClient() {
                         {/* Company Name */}
                         <td className="py-3 px-2">
                           <Link
-                            href={`/companies/${c.company_id}`}
+                            href={companyHref({
+                              id: c.company_id,
+                              slug: c.company_slug,
+                            })}
                             className="text-slate-200 hover:text-gold-400 transition-colors font-medium"
                           >
                             {c.company_name}

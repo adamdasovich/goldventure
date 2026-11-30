@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { companyHref } from "@/lib/companyUrl";
 import WatchButton from "@/components/WatchButton";
 import EmailSwitch from "@/components/dashboard/EmailSwitch";
 import { Button } from "@/components/ui/Button";
@@ -341,7 +342,7 @@ export default function StartHere({
                             />
                           </span>
                           <Link
-                            href={`/companies/${c.id}`}
+                            href={companyHref(c)}
                             className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-sm text-slate-200 hover:text-gold-400"
                           >
                             <span className="truncate">{c.name}</span>

@@ -701,6 +701,7 @@ export default function DashboardPage() {
           <YourCompanyPanel
             companyId={user.company_id}
             companyName={user.company_name}
+            companySlug={user.company_slug}
           />
         ) : null}
 

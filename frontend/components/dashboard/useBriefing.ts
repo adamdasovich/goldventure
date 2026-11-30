@@ -109,6 +109,7 @@ export interface IndexRow {
 }
 export interface CompanyBlock {
   company_id: number;
+  slug?: string | null;
   name: string;
   ticker: string;
   price: PriceBlock | null;
@@ -123,6 +124,7 @@ export interface CompanyBlock {
 }
 export interface Mover {
   company_id: number;
+  slug?: string | null;
   ticker: string;
   name: string;
   change_pct: number;

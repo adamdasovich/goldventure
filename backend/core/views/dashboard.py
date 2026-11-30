@@ -93,6 +93,7 @@ def _company_brief(company):
     return {
         'id': company.id,
         'name': company.name,
+        'slug': company.slug,
         'ticker': _ticker_display(company),
         'exchange': company.exchange,
     }
@@ -821,6 +822,7 @@ def build_briefing(user, weekly=False):
             'company_id': b['company_id'],
             'ticker': b['ticker'],
             'name': b['name'],
+            'slug': b.get('slug'),
             'change_pct': b['price']['change_pct'],
         }
 
@@ -844,6 +846,7 @@ def build_briefing(user, weekly=False):
             'company_id': b['company_id'],
             'ticker': b['ticker'],
             'name': b['name'],
+            'slug': b.get('slug'),
             'change_pct': b['price']['day_change_pct'],
             'week_change_pct': b['price']['change_pct'],
         }

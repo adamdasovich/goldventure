@@ -47,6 +47,7 @@ interface User {
   is_superuser?: boolean;
   company_id?: number | null;
   company_name?: string | null;
+  company_slug?: string | null;
   subscription?: SubscriptionInfo;
 }
 

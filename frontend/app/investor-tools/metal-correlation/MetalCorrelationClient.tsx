@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/Badge";
 import ExportButton from "@/components/ui/ExportButton";
 import { toolsAPI } from "@/lib/api";
 import Link from "next/link";
+import { companyHref } from "@/lib/companyUrl";
 import { Button } from "@/components/ui/Button";
 
 /* ---------- types ---------- */
@@ -31,6 +32,7 @@ interface SeriesPoint {
 
 interface CompanyResult {
   company_id: number;
+  company_slug?: string | null;
   company_name: string;
   ticker: string;
   currency?: string;
@@ -807,7 +809,10 @@ export default function MetalCorrelationClient() {
                         >
                           <td className="py-2 pr-4">
                             <Link
-                              href={`/companies/${c.company_id}`}
+                              href={companyHref({
+                                id: c.company_id,
+                                slug: c.company_slug,
+                              })}
                               className="text-slate-200 hover:text-gold-400 transition-colors"
                             >
                               <span

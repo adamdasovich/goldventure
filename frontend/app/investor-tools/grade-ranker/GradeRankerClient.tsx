@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
+import { companyHref } from "@/lib/companyUrl";
 import { toolsAPI } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -9,6 +10,7 @@ import ExportButton from "@/components/ui/ExportButton";
 
 interface GradeResult {
   company_id: number;
+  company_slug?: string | null;
   company_name: string;
   ticker: string;
   exchange: string;
@@ -361,7 +363,10 @@ export default function GradeRankerClient() {
                           {/* Company */}
                           <td className="px-4 py-3">
                             <Link
-                              href={`/companies/${row.company_id}`}
+                              href={companyHref({
+                                id: row.company_id,
+                                slug: row.company_slug,
+                              })}
                               className="text-gold-400 hover:text-gold-300 font-medium transition-colors"
                             >
                               {row.company_name}

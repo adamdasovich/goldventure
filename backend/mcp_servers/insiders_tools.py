@@ -273,7 +273,7 @@ class InsidersToolsServer(BaseMCPServer):
                 continue
             rows.append({
                 'company_id': fin.company_id, 'company': fin.company.name, 'ticker': fin.company.ticker_symbol,
-                'exchange': fin.company.exchange, 'financing_id': fin.id,
+                'exchange': fin.company.exchange, 'company_slug': fin.company.slug, 'financing_id': fin.id,
                 'type': fin.get_financing_type_display(), 'announced': fin.announced_date.isoformat(),
                 'closed': fin.closing_date.isoformat() if fin.closing_date else None,
                 'round_amount': _f(fin.amount_raised_usd), 'price_per_share': _f(fin.price_per_share),

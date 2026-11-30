@@ -16,9 +16,11 @@ const PANEL_ROWS = 5;
 export function YourCompanyPanel({
   companyId,
   companyName,
+  companySlug,
 }: {
   companyId: number;
   companyName?: string | null;
+  companySlug?: string | null;
 }) {
   return (
     <section
@@ -34,7 +36,7 @@ export function YourCompanyPanel({
         </p>
       </div>
       <Link
-        href={`/companies/${companyId}`}
+        href={companyHref({ id: companyId, slug: companySlug })}
         onClick={() =>
           trackDashboard("panel_click", {
             panel: "your_company",

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { companyHref } from "@/lib/companyUrl";
 import { trackDashboard } from "@/lib/analytics";
 import type { CompanyBlock } from "@/components/dashboard/useBriefing";
 
@@ -72,7 +73,7 @@ export default function WatchlistMovers({
           return (
             <Link
               key={c.company_id}
-              href={`/companies/${c.company_id}`}
+              href={companyHref({ id: c.company_id, slug: c.slug })}
               onClick={() =>
                 trackDashboard("panel_click", {
                   panel: "movers",

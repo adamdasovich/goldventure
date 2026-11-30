@@ -274,6 +274,7 @@ def grade_ranker(request):
 
         results.append({
             'company_id': project.company.id,
+            'company_slug': project.company.slug,
             'company_name': project.company.name,
             'ticker': project.company.ticker_symbol,
             'exchange': project.company.exchange,
@@ -526,7 +527,7 @@ def financing_flow(request):
 
     # Top companies by amount raised
     top_companies = financings.values(
-        'company__id', 'company__name', 'company__ticker_symbol'
+        'company__id', 'company__name', 'company__ticker_symbol', 'company__slug'
     ).annotate(
         count=Count('id'),
         total_usd=Sum('amount_raised_usd'),
@@ -555,6 +556,7 @@ def financing_flow(request):
     recent_list = [{
         'id': f.id,
         'company_id': f.company.id,
+        'company_slug': f.company.slug,
         'company_name': f.company.name,
         'ticker': f.company.ticker_symbol,
         'type': f.financing_type,
@@ -576,7 +578,7 @@ def financing_flow(request):
         ],
         'by_commodity': by_commodity,
         'top_companies': [
-            {'company_id': c['company__id'], 'company_name': c['company__name'], 'ticker': c['company__ticker_symbol'], 'count': c['count'], 'total_usd': float(c['total_usd'] or 0)}
+            {'company_id': c['company__id'], 'company_slug': c['company__slug'], 'company_name': c['company__name'], 'ticker': c['company__ticker_symbol'], 'count': c['count'], 'total_usd': float(c['total_usd'] or 0)}
             for c in top_companies
         ],
         'recent': recent_list,
@@ -665,6 +667,7 @@ def sector_pulse(request):
         for sp in top_g:
             gainers.append({
                 'company_id': sp.company_id,
+                'company_slug': sp.company.slug,
                 'company_name': sp.company.name,
                 'ticker': sp.company.ticker_symbol,
                 'price': float(sp.close_price),
@@ -673,6 +676,7 @@ def sector_pulse(request):
         for sp in top_l:
             losers.append({
                 'company_id': sp.company_id,
+                'company_slug': sp.company.slug,
                 'company_name': sp.company.name,
                 'ticker': sp.company.ticker_symbol,
                 'price': float(sp.close_price),
@@ -762,6 +766,7 @@ def drill_scanner(request):
     results = [{
         'id': nr.id,
         'company_id': nr.company_id,
+        'company_slug': nr.company.slug,
         'company_name': nr.company.name,
         'ticker': nr.company.ticker_symbol,
         'title': nr.title,
@@ -822,6 +827,7 @@ def catalyst_calendar(request):
         if cid not in company_data:
             company_data[cid] = {
                 'company_id': cid,
+                'company_slug': nr.company.slug,
                 'company_name': nr.company.name,
                 'ticker': nr.company.ticker_symbol,
                 'releases': [],
@@ -945,6 +951,7 @@ def portfolio_xray(request):
 
         holdings.append({
             'company_id': company.id,
+            'company_slug': company.slug,
             'company_name': company.name,
             'ticker': company.ticker_symbol,
             'exchange': company.exchange,
@@ -1138,6 +1145,7 @@ def stock_comparison(request):
         if len(prices) < 2:
             summary.append({
                 'company_id': cid,
+                'company_slug': company.slug,
                 'company_name': company.name,
                 'ticker': company.ticker_symbol,
                 'error': 'Not enough price history in this window.',
@@ -1175,6 +1183,7 @@ def stock_comparison(request):
         })
         summary.append({
             'company_id': cid,
+            'company_slug': company.slug,
             'company_name': company.name,
             'ticker': company.ticker_symbol,
             'currency': last.currency,
@@ -2120,6 +2129,7 @@ def metal_correlation(request):
         if len(prices) < 5:
             companies_out.append({
                 'company_id': cid,
+                'company_slug': company.slug,
                 'company_name': company.name,
                 'ticker': company.ticker_symbol,
                 'error': 'Not enough stock price history in this window.',
@@ -2195,6 +2205,7 @@ def metal_correlation(request):
 
         companies_out.append({
             'company_id': cid,
+            'company_slug': company.slug,
             'company_name': company.name,
             'ticker': company.ticker_symbol,
             'currency': last.currency,
