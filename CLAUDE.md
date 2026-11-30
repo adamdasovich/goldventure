@@ -836,7 +836,11 @@ every deck and fact sheet it found.
   the 46 s estimated): 300 presentations, 105 fact sheets, 3,331 chunks, all
   indexed within the hour; 74 unchanged files had their hash recorded.
   Mundoro's deck failed: it is on `cdn.ploy.ai`, which the GPU worker's
-  allowlist refuses (BACKLOG). One technical report ("MRE NI43 101") went
+  allowlist refused (the HTTPS-PDF fallback does not take `.ai`); the host is
+  in `ALLOWED_HOST_PATTERNS` since a3ba916a, and a one-off systemd timer
+  (`requeue-job-9455`) sets job 9455 pending on 2026-12-01 06:00 ET so it
+  rides Wednesday's batch droplet (log `/root/requeue_9455_2026_12_01.log`).
+  One technical report ("MRE NI43 101") went
   in as a deck: `_NOT_A_DECK` now matches "NI43" and "MRE".
 - **Deck dates:** the worker stores none. `backfill_document_dates` reads a
   document's opening text before its file name, right for a release's
