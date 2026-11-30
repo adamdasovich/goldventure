@@ -814,15 +814,27 @@ every deck and fact sheet it found.
   Mundoro's deck failed: it is on `cdn.ploy.ai`, which the GPU worker's
   allowlist refuses (BACKLOG). One technical report ("MRE NI43 101") went
   in as a deck: `_NOT_A_DECK` now matches "NI43" and "MRE".
-- **Deck dates:** the worker stores none and the hourly
-  `backfill_document_dates` reads the opening text before the file name,
-  right for a release's dateline and wrong for a deck, whose opening chunk
-  is the cautionary page: of the batch's 405 it dated 271, 31 of them years
-  early (Wolfden's "Nov24 2026" deck as 2020-09-14). 39 more were dated from
-  the plans' `deck_date` by `c:/tmp/decisions/deck_dates_2026_11_30.py`
-  (empty dates only; backup `/root/deck_dates_backup_2026_11_30.json`); 87
-  have no date anywhere.
-- Tests: `core/tests_company_decks.py` (39, passing locally 2026-11-30 with
+- **Deck dates:** the worker stores none. `backfill_document_dates` reads a
+  document's opening text before its file name, right for a release's
+  dateline and wrong for a deck, whose opening chunk is the cautionary page:
+  of the batch's 405 it dated 271, 31 of them years early (Wolfden's "Nov24
+  2026" deck as 2020-09-14). Since 2026-11-30 (022737c2, 41385bde) a deck or
+  fact sheet takes the date its title or address gives
+  (`company_decks.name_date`: what `parse_date_from_text` reads, else a
+  year and month with no day, "2026_09", in the title or file name only,
+  never an upload folder's /2026/11/), and only without one is read as any
+  document. The latest date in a deck's opening was tried first and dropped
+  the same day: its milestones, ahead of it when written and past now, won
+  (Forte's 2025-11-04 deck read 2026-06-30). The deck refresh dates a file
+  the same way, its first two pages standing in for the opening text.
+- The 928 decks and fact sheets on file were re-dated by that rule where the
+  name gives a date and the stored one was empty or over 31 days from it
+  (`c:/tmp/decisions/deck_redate_2026_11_30.py`, 60 written; backups
+  `/root/deck_redate_backup_2026_11_30_first41.json` and `_next19.json`), after
+  39 undated ones of the batch were dated from the plans (backup
+  `/root/deck_dates_backup_2026_11_30.json`). 379 have no date in their
+  name and keep the opening-text reading.
+- Tests: `core/tests_company_decks.py` (43, passing locally 2026-11-30 with
   the suites around it).
 
 ---
