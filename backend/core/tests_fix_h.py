@@ -308,11 +308,16 @@ class NewsScraperRuleTests(TestCase):
                          ['Latest Videos', 'News', 'Video'])
 
     def test_fit_url(self):
-        from mcp_servers.news_scraper import _fit_url
-        base = 'https://www.northernminer.com/news/' + 'a' * 120
+        from mcp_servers.news_scraper import URL_MAX_LENGTH, _fit_url
+        self.assertEqual(URL_MAX_LENGTH, 500)  # the column's max_length (migration 0154)
+        base = 'https://www.northernminer.com/news/' + 'a' * 420
         self.assertEqual(_fit_url(base), base)
         self.assertEqual(_fit_url(base + '?utm=' + 'x' * 100), base)
         self.assertIsNone(_fit_url(base + 'b' * 100))
+        # Resource World's slugs ran past 200 and were skipped (2026-11-30).
+        rw = 'https://resourceworld.com/' + 'tudor-gold-drill-results-' * 10
+        self.assertGreater(len(rw), 200)
+        self.assertEqual(_fit_url(rw), rw)
 
 
 class NewsScrapeJobTests(TestCase):
@@ -339,11 +344,11 @@ class NewsScrapeJobTests(TestCase):
         setup.assert_not_called()
 
     def test_one_bad_article_no_longer_fails_the_job(self):
-        long_url = 'https://www.northernminer.com/news/' + 'x' * 200
+        long_url = 'https://www.northernminer.com/news/' + 'x' * 500
         arts = [
             {'source_name': self.source.name, 'title': 'Too long', 'url': long_url},
             {'source_name': self.source.name, 'title': 'Big image', 'url': 'https://www.northernminer.com/a/1/',
-             'image_url': 'https://cdn.example.com/' + 'i' * 250 + '.jpg'},
+             'image_url': 'https://cdn.example.com/' + 'i' * 500 + '.jpg'},
             {'source_name': self.source.name, 'title': 'Sponsored: Trekor ramps up',
              'url': 'https://www.northernminer.com/a/2/'},
             {'source_name': self.source.name, 'title': 'Copper hits a record',
@@ -370,6 +375,58 @@ class NewsScrapeJobTests(TestCase):
         self.assertTrue(any('bad row' in e for e in out['errors']))
         self.job.refresh_from_db()
         self.assertEqual(self.job.status, 'completed')
+
+
+class StaleNewsScrapeJobTests(TestCase):
+    """A row a stopped worker left pending or running is closed two hours
+    after it was created (NewsScrapeJob.close_stale, 2026-11-30)."""
+
+    def _job(self, status, hours_ago):
+        job = NewsScrapeJob.objects.create(status=status, is_scheduled=True)
+        NewsScrapeJob.objects.filter(id=job.id).update(
+            created_at=timezone.now() - timedelta(hours=hours_ago))
+        return job
+
+    def test_only_old_unfinished_rows_are_closed(self):
+        stale_running = self._job('running', 3)
+        stale_pending = self._job('pending', 2.5)
+        fresh = self._job('running', 0.5)
+        done = self._job('completed', 5)
+        self.assertEqual(NewsScrapeJob.close_stale(), 2)
+        for job in (stale_running, stale_pending, fresh, done):
+            job.refresh_from_db()
+        self.assertEqual(stale_running.status, 'failed')
+        self.assertIsNotNone(stale_running.completed_at)
+        self.assertIn('still running', stale_running.errors[-1])
+        self.assertEqual(stale_pending.status, 'failed')
+        self.assertEqual(fresh.status, 'running')
+        self.assertEqual(done.status, 'completed')
+        self.assertEqual(NewsScrapeJob.close_stale(), 0)
+
+    def test_the_cleanup_task_closes_them(self):
+        from core.tasks import cleanup_stuck_jobs_task
+        job = self._job('running', 3)
+        out = cleanup_stuck_jobs_task.apply().get()
+        job.refresh_from_db()
+        self.assertEqual(job.status, 'failed')
+        self.assertEqual(out['news_scrape_jobs_fixed'], 1)
+
+    def test_the_command_is_no_longer_blocked_by_a_dead_row(self):
+        dead = self._job('running', 3)
+        result = {'status': 'completed', 'sources_processed': 0, 'articles_found': 0,
+                  'articles_new': 0, 'errors': []}
+        with mock.patch('mcp_servers.news_scraper.run_scrape_job',
+                        mock.AsyncMock(return_value=result)) as run:
+            call_command('scrape_mining_news', stdout=StringIO())
+        run.assert_called_once()
+        dead.refresh_from_db()
+        self.assertEqual(dead.status, 'failed')
+
+    def test_a_live_row_still_blocks_the_command(self):
+        self._job('running', 0.2)
+        with mock.patch('mcp_servers.news_scraper.run_scrape_job', mock.AsyncMock()) as run:
+            call_command('scrape_mining_news', stdout=StringIO())
+        run.assert_not_called()
 
 
 class RefusedSourceTests(TestCase):

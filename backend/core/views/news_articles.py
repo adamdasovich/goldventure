@@ -356,12 +356,7 @@ def news_scrape_trigger(request):
     # minutes, and a job whose process died (a gunicorn worker recycle under
     # the old daemon thread) stayed `running` and blocked every manual
     # trigger for good.
-    stale_cutoff = timezone.now() - timedelta(hours=2)
-    stale_jobs = NewsScrapeJob.objects.filter(
-        status__in=('pending', 'running'), created_at__lt=stale_cutoff,
-    )
-    if stale_jobs.exists():
-        stale_jobs.update(status='failed', completed_at=timezone.now())
+    NewsScrapeJob.close_stale()
     running_job = NewsScrapeJob.objects.filter(status__in=('pending', 'running')).first()
     if running_job:
         return Response({

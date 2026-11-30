@@ -1314,8 +1314,8 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
         except Exception as exc:
             logger.warning('[NEWS BODY] embed failed for release %s: %s', release.id, exc)
     if not stored_by_processor:
-        # The text is the point; vectors can follow on the nightly embed run,
-        # which reads stored text without a fetch.
+        # The text is the point; vectors follow from the stored text, without
+        # a fetch, on the nightly embed_stored_bodies_task.
         from core.models import NewsRelease
         NewsRelease.objects.filter(id=release.id).update(full_text=processor._sanitize_text(text))
     release.full_text = text
@@ -1366,6 +1366,63 @@ def store_pasted_body(release, text: str, url: str = '') -> str:
     _record(release, 'stored', f'{len(text)} chars pasted by an admin' + ('' if stored else ', not embedded'),
             count_attempt=False, source='pasted')
     return ''
+
+
+# Texts stored with no chunks (2026-11-30). Two paths store a body and leave
+# the vectors to "the nightly embed run": the financing auto-fill
+# (financing_extraction._store_full_text) and a fetch above whose embed
+# failed. The nightly run (tasks.embed_recent_news_for_rag_task) reaches
+# only releases dated in its last 30 days, and per company its newest 20, so
+# a text that arrived later never got vectors: 81 releases that day, nearly
+# all financings, Troilus's C$172.5M bought deal of November 2025 among them.
+STORED_TEXT_EMBED_LIMIT = 200
+
+
+def unembedded_with_text():
+    """Releases with a stored body and no news chunks, newest first, less
+    those the summariser judged not a release."""
+    from django.db.models import Exists, OuterRef
+    from core.models import NewsChunk, NewsRelease
+    from core.news_summaries import BODY_REJECTED_MARKS
+    return (NewsRelease.objects.exclude(full_text='')
+            .exclude(summary_model__in=BODY_REJECTED_MARKS)
+            .annotate(_has_chunks=Exists(NewsChunk.objects.filter(news_release_id=OuterRef('pk'))))
+            .filter(_has_chunks=False)
+            .select_related('company')
+            .order_by('-release_date', '-id'))
+
+
+def embed_stored_bodies(limit: int = STORED_TEXT_EMBED_LIMIT, processor=None) -> dict:
+    """Chunk and embed, from the stored text, up to `limit` releases that
+    have a body and no chunks. Nothing is fetched. A text the processor
+    refuses (a template page, another release's body) is counted and left;
+    it costs a few queries a night. Returns {'found', 'embedded', 'chunks',
+    'refused', 'failed'}."""
+    rows = list(unembedded_with_text()[:limit])
+    out = {'found': len(rows), 'embedded': 0, 'chunks': 0, 'refused': 0, 'failed': 0}
+    if not rows:
+        return out
+    if processor is None:
+        from mcp_servers.news_content_processor import NewsContentProcessor
+        processor = NewsContentProcessor()
+    for release in rows:
+        try:
+            made = processor._process_news_item(
+                'news_release', release.id, release.company, release.title,
+                release.url, release.release_date, existing_text=release.full_text,
+            )
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            out['failed'] += 1
+            logger.warning('[NEWS BODY] embed of stored text failed for release %s: %s', release.id, exc)
+            continue
+        if made:
+            out['embedded'] += 1
+            out['chunks'] += made
+        else:
+            out['refused'] += 1
+    return out
 
 
 def on_verdict(release_id: int) -> str:

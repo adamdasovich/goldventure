@@ -799,7 +799,7 @@ class NewsSource(models.Model):
 class NewsArticle(models.Model):
     """Scraped news articles from mining news sources"""
     title = models.CharField(max_length=500)
-    url = models.URLField(unique=True, help_text="URL to the full article")
+    url = models.URLField(unique=True, max_length=500, help_text="URL to the full article")
     source = models.ForeignKey(
         NewsSource,
         on_delete=models.CASCADE,
@@ -814,7 +814,7 @@ class NewsArticle(models.Model):
     )
     author = models.CharField(max_length=200, blank=True)
     summary = models.TextField(blank=True, help_text="Article excerpt or summary if available")
-    image_url = models.URLField(blank=True, help_text="Featured image URL if available")
+    image_url = models.URLField(blank=True, max_length=500, help_text="Featured image URL if available")
 
     # Categorization (optional)
     tags = models.JSONField(default=list, blank=True, help_text="Tags or categories from source")
@@ -878,6 +878,33 @@ class NewsScrapeJob(models.Model):
 
     def __str__(self):
         return f"Scrape Job {self.id} - {self.status}"
+
+    # The scrape task's hard time limit is ten minutes, so a row still
+    # pending or running two hours after it was created belongs to a process
+    # that died. A worker restart mid-run (acks_late) leaves its row
+    # `running`; the broker hands the task out again two hours later under a
+    # new row, and the old one stayed `running` for good (3786 on
+    # 2026-11-28, 3789 on 2026-11-29), which made `manage.py
+    # scrape_mining_news` refuse to start.
+    STALE_AFTER = timedelta(hours=2)
+
+    @classmethod
+    def close_stale(cls, now=None) -> int:
+        """Mark pending or running rows older than STALE_AFTER failed.
+        Returns how many. A manual trigger's row still waiting in a busy
+        queue is reset to pending by the task when it starts."""
+        now = now or timezone.now()
+        closed = 0
+        for job in cls.objects.filter(status__in=('pending', 'running'),
+                                      created_at__lt=now - cls.STALE_AFTER):
+            job.errors = list(job.errors or []) + [
+                f'still {job.status} {cls.STALE_AFTER} after it was created: '
+                f'the process running it stopped (worker restart or crash)']
+            job.status = 'failed'
+            job.completed_at = now
+            job.save(update_fields=['status', 'completed_at', 'errors'])
+            closed += 1
+        return closed
 
 
 # ============================================================================

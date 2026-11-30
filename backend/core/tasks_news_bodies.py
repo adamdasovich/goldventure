@@ -11,6 +11,10 @@ Celery side of release bodies (core/news_bodies.py).
                                              crawl gave another headline or
                                              address, from its stored text
                                              (core/news_chunk_dates.py)
+  embed_stored_bodies_task()                 nightly (3:50 AM ET): chunks and
+                                             embeds, from the stored text,
+                                             releases with a body and no
+                                             chunks, whatever their date
 
 All run on the `scrape` queue, which has the browser slots and the memory
 for the embedding function. Browser fetches are limited to BROWSER_SLOTS at
@@ -144,6 +148,19 @@ def fetch_missing_release_bodies_task(days: int = 30, limit: int = 300, allow_br
     logger.info('[NEWS BODY] sweep: %d releases without text in %d days, %d enqueued',
                 missing_body_queryset(days=days, include_final=True).count(), days, len(ids))
     return {'days': days, 'enqueued': len(ids)}
+
+
+@shared_task(queue='scrape', soft_time_limit=1500, time_limit=1560)
+def embed_stored_bodies_task(limit: int = 200):
+    """Embed releases whose text was stored without vectors
+    (news_bodies.embed_stored_bodies); nothing is fetched."""
+    from core.news_bodies import embed_stored_bodies
+    out = embed_stored_bodies(limit=limit)
+    if out['found']:
+        logger.info('[NEWS BODY] stored texts without chunks: %d found, %d embedded (%d chunks), '
+                    '%d refused, %d failed', out['found'], out['embedded'], out['chunks'],
+                    out['refused'], out['failed'])
+    return out
 
 
 # Body fetches for one host are spread this far apart. A crawl that stores a

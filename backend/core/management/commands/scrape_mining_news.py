@@ -37,7 +37,12 @@ class Command(BaseCommand):
             self._initialize_default_sources()
             return
 
-        # Check if there's already a running job
+        # Check if there's already a running job. A row left running by a
+        # worker that stopped is closed first (NewsScrapeJob.close_stale), or
+        # it would block this command for good.
+        stale = NewsScrapeJob.close_stale()
+        if stale:
+            self.stdout.write(f'Closed {stale} scrape job(s) left unfinished by a stopped worker')
         running_job = NewsScrapeJob.objects.filter(status='running').first()
         if running_job:
             self.stdout.write(

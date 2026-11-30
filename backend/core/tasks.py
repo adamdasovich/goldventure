@@ -1839,8 +1839,9 @@ def scrape_mining_news_task(self, user_id: int = None, job_id: int = None):
         logger.error(f"Error in mining news scrape task: {str(e)}")
         # Close out this run's job row before retrying: self.retry()
         # re-executes the whole body and creates a NEW NewsScrapeJob, so
-        # without this the abandoned row sat in pending/running forever
-        # (nothing cleans up NewsScrapeJob rows).
+        # without this the abandoned row sat in pending/running until
+        # cleanup_stuck_jobs_task closed it two hours on
+        # (NewsScrapeJob.close_stale, since 2026-11-30).
         try:
             if 'job' in locals() and job.status not in ('completed', 'failed'):
                 job.status = 'failed'
@@ -2577,14 +2578,23 @@ def cleanup_stuck_jobs_task(self):
     except Exception as e:
         logger.error(f"[CLEANUP] Stale export sweep failed: {e}")
 
-    total_fixed = scraping_fixed + processing_fixed
-    logger.info(f"[CLEANUP] Fixed {total_fixed} stuck jobs (ScrapingJobs: {scraping_fixed}, DocumentProcessingJobs: {processing_fixed}), Retried: {scraping_retried}, Documents requeued: {documents_requeued}")
+    # A homepage news scrape whose worker stopped mid-run (2026-11-30).
+    news_scrape_fixed = 0
+    try:
+        from .models import NewsScrapeJob
+        news_scrape_fixed = NewsScrapeJob.close_stale(now)
+    except Exception as e:
+        logger.error(f"[CLEANUP] Stale news scrape sweep failed: {e}")
+
+    total_fixed = scraping_fixed + processing_fixed + news_scrape_fixed
+    logger.info(f"[CLEANUP] Fixed {total_fixed} stuck jobs (ScrapingJobs: {scraping_fixed}, DocumentProcessingJobs: {processing_fixed}, NewsScrapeJobs: {news_scrape_fixed}), Retried: {scraping_retried}, Documents requeued: {documents_requeued}")
 
     return {
         'status': 'success',
         'scraping_jobs_fixed': scraping_fixed,
         'scraping_jobs_retried': scraping_retried,
         'processing_jobs_fixed': processing_fixed,
+        'news_scrape_jobs_fixed': news_scrape_fixed,
         'documents_requeued': documents_requeued,
         'total_fixed': total_fixed
     }

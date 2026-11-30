@@ -100,11 +100,13 @@ def is_promotional(title, url='', tags=None):
     return False
 
 
-# NewsArticle.url and .image_url are URLFields at Django's default 200
+# NewsArticle.url and .image_url were URLFields at Django's default 200
 # characters. One longer URL raised DataError inside the save loop, which
 # failed the whole job and its three retries: 583 FailedTaskLog rows since
 # 2026-02-06, and every article after the bad one in a run was never stored.
-URL_MAX_LENGTH = 200
+# Since 2026-11-30 both columns hold 500 (migration 0154): at 200 Resource
+# World's slugs did not fit, and its Tudor Gold articles were skipped.
+URL_MAX_LENGTH = 500
 
 
 def _fit_url(url):
@@ -1243,8 +1245,8 @@ async def run_scrape_job(job_id: int = None):
         if summary and _looks_like_tag_list(summary):
             tags += _tags_from_list(summary)
             summary = ''
-        # image_url was cut at 500 against a 200-character column. A picture
-        # is optional, so one that does not fit is dropped, never truncated.
+        # A picture is optional, so one that does not fit the column is
+        # dropped, never truncated.
         image_url = _fit_url(image_url) or ''
         visible = not duplicate and not is_promotional(title, url, tags)
         NewsArticle.objects.create(

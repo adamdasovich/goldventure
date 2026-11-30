@@ -628,6 +628,7 @@ CELERY_TASK_ROUTES = {
     'core.tasks_news_bodies.fetch_release_body_task':          {'queue': 'scrape'},
     'core.tasks_news_bodies.fetch_missing_release_bodies_task': {'queue': 'scrape'},
     'core.tasks_news_bodies.refresh_chunk_sources_task':        {'queue': 'scrape'},
+    'core.tasks_news_bodies.embed_stored_bodies_task':          {'queue': 'scrape'},
     # Runs the news crawler over 12 months for a dozen companies a day.
     'core.tasks_news_health.check_news_crawl_health_task':      {'queue': 'scrape'},
     # Service and dealer directory (core/tasks_services.py). The mention
@@ -1098,6 +1099,15 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'core.tasks.embed_recent_news_for_rag_task',
         'schedule': crontab(hour=3, minute=0),  # 3 AM ET
         'kwargs': {'days': 30, 'max_companies': 400, 'limit_per_company': 20},
+    },
+    # Releases whose text was stored with no vectors, whatever their date
+    # (core/news_bodies.embed_stored_bodies, 2026-11-30): the financing
+    # auto-fill stores bodies and embeds nothing, and the run above reaches
+    # only its 30 days. From the stored text, so no fetch; after the 3 AM
+    # run, before the 4 AM hunts.
+    'embed-stored-bodies-daily': {
+        'task': 'core.tasks_news_bodies.embed_stored_bodies_task',
+        'schedule': crontab(hour=3, minute=50),  # 3:50 AM ET
     },
 
     # AI summaries for releases whose body the 3 AM task just fetched. Submit

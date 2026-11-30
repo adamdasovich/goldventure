@@ -449,7 +449,14 @@ goldventure-platform/
   all but one of 91, and Haiku called none of 28 middle pairs the same
   wrongly. A new source's host also goes in
   `MEDIA_COVERAGE_SITES` (`website_crawler.py`). Tests:
-  `core/tests_news_feed.py`
+  `core/tests_news_feed.py`. `NewsArticle.url` and `.image_url` hold 500
+  characters since 2026-11-30 (migration 0154; `URL_MAX_LENGTH`): at
+  Django's default 200, Resource World's longer addresses were skipped. A
+  NewsScrapeJob still pending or running two hours after it was created is
+  closed as failed by the 15-minute cleanup (`NewsScrapeJob.close_stale`;
+  a worker restart mid-run left rows `running`, which blocked `manage.py
+scrape_mining_news`). The list's order has tests in
+  `core/tests_news_articles_list.py`
 
 **News-crawl health (2026-11-22, `core/news_crawl_health.py`, migration 0142).**
 The daily crawl looks back three months, so a company whose news page moved
@@ -1435,6 +1442,15 @@ in `claude_integration/client_optimized.py` streams it.
   takes every release without a body), `/admin/news-bodies` (coverage by
   age, outcomes, retry with browser, run the sweep),
   `NEWS_BODY_FETCH_AUTO=0` switches the per-release enqueue off.
+  - **A stored text with no chunks (2026-11-30):** the financing auto-fill
+    (`financing_extraction._store_full_text`) stores a body and embeds
+    nothing, as does a fetch whose embed failed, and the 3 AM embed run
+    reaches only releases dated in its 30 days (each company's newest 20):
+    81 such releases that day, nearly all financings. 3:50 AM ET
+    `embed_stored_bodies_task` chunks and embeds up to 200 a night from the
+    stored text, any date, nothing fetched (`news_bodies.embed_stored_bodies`;
+    a text the processor refuses is counted and left). Tests:
+    `core/tests_news_stored_embed.py`.
   - **Sources (2026-11-22, migration 0141):** a release is read through
     `SOURCES` in order until one gives a text that reads like a release
     (`reads_like_release`: 600 characters and three of a release's marks,
@@ -2690,6 +2706,7 @@ Googlebot from the sitemap, which then held it for months. Check with
 | `tasks_services.refresh_service_releases_task`          | Sunday 6:30 AM ET (`scrape` queue)      |
 | `tasks_advertising.refresh_audience_snapshot_task`      | 1st of the month 5:20 AM ET (`default`) |
 | `tasks_news_bodies.fetch_missing_release_bodies_task`   | 2:15 AM ET (`scrape` queue)             |
+| `tasks_news_bodies.embed_stored_bodies_task`            | 3:50 AM ET (`scrape` queue)             |
 | `tasks_news_health.check_news_crawl_health_task`        | 10:30 AM ET daily (`scrape` queue)      |
 | `tasks_socrates.send_first_question_notes_task`         | 10:15 AM ET daily (`default` queue)     |
 | `tasks_socrates.send_cap_reminders_task`                | 7:30 AM ET daily (`default` queue)      |
