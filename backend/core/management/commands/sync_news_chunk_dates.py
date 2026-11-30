@@ -31,12 +31,17 @@ class Command(BaseCommand):
         parser.add_argument('--backup-dir', default=None)
 
     def handle(self, *args, **opts):
-        from core.news_chunk_dates import stale_chunks, summary, sync_chunk_dates
+        from core.news_chunk_dates import same_address, stale_chunks, summary, sync_chunk_dates
 
         w = self.stdout.write
-        rows = list(stale_chunks(opts['release']).order_by('news_release_id', 'chunk_index').values_list(
+        found = list(stale_chunks(opts['release']).order_by('news_release_id', 'chunk_index').values_list(
             'id', 'chroma_id', 'news_release_id', 'source_date', 'news_release__release_date',
-            'news_release__company__name', 'news_release__title'))
+            'news_release__company__name', 'news_release__title', 'source_url', 'news_release__url'))
+        rows = [r[:7] for r in found if same_address(r[7], r[8])]
+        other = defaultdict(list)
+        for r in found:
+            if not same_address(r[7], r[8]):
+                other[r[2]].append(r)
         by_release = defaultdict(list)
         for row in rows:
             by_release[row[2]].append(row)
@@ -49,6 +54,14 @@ class Command(BaseCommand):
               f"  {(title or '')[:60]}")
         if len(ranked) > opts['show']:
             w(f"  ... and {len(ranked) - opts['show']:,} more release(s)")
+        if other:
+            w(f"Left: {sum(len(v) for v in other.values()):,} chunk(s) of {len(other):,} release(s) made from "
+              f"another address than the release's (their text may be another release's; they want new chunks, "
+              f"not a date):")
+            for release_id, chunks in sorted(other.items()):
+                c = chunks[0]
+                w(f"  #{release_id} {(c[5] or '')[:24]:<24} {len(chunks):>3} chunk(s) {c[3]} vs {c[4]}  "
+                  f"{(c[7] or '')[:60]} -> {(c[8] or '')[:60]}")
         if not opts['apply']:
             w(self.style.WARNING('Dry run: nothing written. Re-run with --apply.'))
             return

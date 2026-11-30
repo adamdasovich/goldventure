@@ -96,6 +96,25 @@ class SyncTests(Base):
         out = sync_chunk_dates([self.rel.id], apply=False, collection=self.fake)
         self.assertEqual((out['chunks'], out['written'], self.fake.updates, self.dates()), (4, 0, [], before))
 
+    def test_a_chunk_from_another_address_is_left(self):
+        # Banyan 9173: chunks made from a /2025/ page; the release was moved and is dated 2024 now
+        moved = NewsChunk.objects.create(news_release=self.rel, company=self.co, content_type='news_release',
+                                         chunk_index=9, text='another page', token_count=2, chroma_id='nr-m',
+                                         source_title=self.rel.title, source_date=OLD,
+                                         source_url='https://intrepid.example/news/2025/update')
+        self.fake.metas['nr-m'] = {'date': str(OLD)}
+        out = sync_chunk_dates([self.rel.id], collection=self.fake)
+        self.assertEqual((out['chunks'], out['other_address'], out['other_releases'], out['written']), (4, 1, 1, 4))
+        self.assertEqual((NewsChunk.objects.get(id=moved.id).source_date, self.fake.metas['nr-m']['date']),
+                         (OLD, str(OLD)))
+        self.assertIn('1 chunk(s) of 1 release(s) were made from another address', summary(out))
+
+    def test_same_address(self):
+        from core.news_chunk_dates import same_address
+        self.assertTrue(same_address('http://www.Intrepid.example/news/update/', 'https://intrepid.example/news/update'))
+        self.assertFalse(same_address('https://intrepid.example/news/2025/update', 'https://intrepid.example/news/update'))
+        self.assertFalse(same_address('', ''))
+
     def test_nothing_to_do_never_opens_chroma(self):
         with mock.patch('core.news_chunk_dates.news_collection', side_effect=AssertionError('opened')):
             self.assertEqual(sync_chunk_dates([self.other.id])['written'], 0)
