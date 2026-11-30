@@ -98,6 +98,7 @@ class Command(BaseCommand):
             by_company[r.company].append(r)
         outcomes = Counter()
         matched_total = 0
+        moved = []
         for company, its in sorted(by_company.items(), key=lambda kv: -len(kv[1])):
             oldest = min(r.release_date for r in its)
             months = max(3, (date.today() - oldest).days // 30 + 2)
@@ -133,9 +134,14 @@ class Command(BaseCommand):
                 matched_total += 1
                 if apply:
                     set_release_url(r, hit)  # a verdict on the old URL's page goes with it
+                    moved.append(r.id)
                     outcomes[fetch_and_store_body(r, allow_browser=allow_browser, count_attempt=False)] += 1
         if apply:
             self.stdout.write('Outcomes: ' + ', '.join(f'{k}={v}' for k, v in sorted(outcomes.items())))
+            # A stored body rebuilt the chunks at the new address; a row the
+            # fetch could not read keeps chunks made at the old one.
+            from core.news_chunk_dates import refresh_chunk_sources, sources_summary
+            self.stdout.write(sources_summary(refresh_chunk_sources(moved)))
         else:
             self.stdout.write(f'Dry run: {matched_total} of {len(rows)} rows match a crawled item. '
                               'Re-run with --recrawl --apply to store.')

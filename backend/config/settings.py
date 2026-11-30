@@ -627,6 +627,7 @@ CELERY_TASK_ROUTES = {
     # embedding function both live on the scrape worker.
     'core.tasks_news_bodies.fetch_release_body_task':          {'queue': 'scrape'},
     'core.tasks_news_bodies.fetch_missing_release_bodies_task': {'queue': 'scrape'},
+    'core.tasks_news_bodies.refresh_chunk_sources_task':        {'queue': 'scrape'},
     # Runs the news crawler over 12 months for a dozen companies a day.
     'core.tasks_news_health.check_news_crawl_health_task':      {'queue': 'scrape'},
     # Service and dealer directory (core/tasks_services.py). The mention

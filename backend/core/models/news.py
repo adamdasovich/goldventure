@@ -133,6 +133,11 @@ class ScrapedNewsMixin:
     SAME_HEADLINE_DAYS = 3
 
     @classmethod
+    def scrape_moved(cls, row):
+        """upsert_from_scrape has just given a stored row another headline or
+        address. Nothing by default."""
+
+    @classmethod
     def match_same_headline(cls, company, title, published_on):
         """
         The stored row carrying this headline within SAME_HEADLINE_DAYS of
@@ -233,6 +238,7 @@ class ScrapedNewsMixin:
         existing = cls.match_scraped(company, url, published_on)
 
         if existing is not None:
+            before = (getattr(existing, cls.TITLE_FIELD), getattr(existing, cls.URL_FIELD))
             changed = []
             if update_existing and existing.pk not in keep_ids:
                 for field, value in defaults.items():
@@ -243,6 +249,8 @@ class ScrapedNewsMixin:
                 changed.append(cls.URL_FIELD)
             if changed:
                 existing.save(update_fields=changed + ['updated_at'])
+                if (getattr(existing, cls.TITLE_FIELD), getattr(existing, cls.URL_FIELD)) != before:
+                    cls.scrape_moved(existing)
             return existing, False
 
         # Not the URL moving (the row keeps the one it has): the other copy
@@ -420,6 +428,15 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
 
     # Full-text index on the body, for keyword search by name or rare term.
     FTS_INDEX_NAME = 'news_releases_search_gin'
+
+    @classmethod
+    def scrape_moved(cls, row):
+        """The crawl gave this row another headline or address: its news
+        chunks carry the old one (in the text, for a headline), so they are
+        rebuilt from the stored text once the crawl is done
+        (core/news_chunk_dates.py). Never raises."""
+        from core.news_chunk_dates import queue_refresh
+        queue_refresh(row.pk)
 
     class Meta:
         db_table = 'news_releases'

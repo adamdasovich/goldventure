@@ -38,7 +38,10 @@ held back, and listed with the reason, when no crawled item or more than one
 carries its headline on its date, or when the URL it should take is already
 another stored row's that is not itself moving (17329: the drill release it
 now describes is stored as 21449). The body, summary and vector chunks
-fetched from the old URL are left alone and listed. The URL a row gives up
+fetched from the old URL are left alone and listed; after the move the
+chunks are rebuilt from that body only where it states the row's own
+headline near its top, and otherwise listed for a fresh read
+(core/news_chunk_dates.py). The URL a row gives up
 is picked up by the next daily scrape as its own release unless its headline
 is already stored; the dry run says which.
 
@@ -219,11 +222,10 @@ class Command(BaseCommand):
                     blanked.append((nr.id, title, new_type))
         self.stdout.write(self.style.SUCCESS(f"Corrected {len(changes)} releases."))
         self.stdout.write(summary(revalidate_companies({company.id})))
-        redated = [nr.id for nr, _, new_date, _ in changes if new_date != nr.release_date]
-        if redated:
-            # The re-dated releases' news chunks carry the date too.
-            from core.news_chunk_dates import summary as chunk_summary, sync_chunk_dates
-            self.stdout.write(chunk_summary(sync_chunk_dates(redated)))
+        # The releases' news chunks carry a copy of the headline (inside the
+        # embedded text) and of the date: rebuilt or re-dated to match.
+        from core.news_chunk_dates import sync_chunks, sync_summary
+        self.stdout.write(sync_summary(sync_chunks([nr.id for nr, _, _, _ in changes])))
         if blanked:
             self._reclassify(company, blanked)
 
@@ -395,3 +397,7 @@ class Command(BaseCommand):
                 set_release_url(nr, new_url)  # a verdict on the old URL's page goes with it
         w(self.style.SUCCESS(f"Moved {len(moves)} flagged releases to their own document."))
         w(summary(revalidate_companies({company.id})))
+        # Their chunks carry the old address: rebuilt from the stored text
+        # where it states the headline, else listed for a fresh read.
+        from core.news_chunk_dates import sync_chunks, sync_summary
+        w(sync_summary(sync_chunks([nr.id for nr, _, _ in moves])))

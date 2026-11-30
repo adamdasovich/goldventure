@@ -7,8 +7,12 @@ Celery side of release bodies (core/news_bodies.py).
   fetch_missing_release_bodies_task(days)    nightly sweep (2:15 AM ET, before
                                              the 3 AM embed run) that enqueues
                                              the window's text-less releases
+  refresh_chunk_sources_task(release_ids)    rebuilds the chunks of a row the
+                                             crawl gave another headline or
+                                             address, from its stored text
+                                             (core/news_chunk_dates.py)
 
-Both run on the `scrape` queue, which has the browser slots and the memory
+All run on the `scrape` queue, which has the browser slots and the memory
 for the embedding function. Browser fetches are limited to BROWSER_SLOTS at
 a time with cache keys, so a burst of new releases cannot start a browser
 per task alongside the morning crawl.
@@ -182,3 +186,17 @@ def enqueue_body_fetch(release_id: int, countdown: int = 10, force: bool = False
                                             countdown=countdown)
     except Exception as exc:
         logger.warning('[NEWS BODY] could not enqueue release %s: %s', release_id, exc)
+
+
+@shared_task(queue='scrape', soft_time_limit=240, time_limit=300)
+def refresh_chunk_sources_task(release_ids):
+    """Rebuild, from their stored text, the chunks of releases the crawl has
+    just given another headline or address (news_chunk_dates.queue_refresh).
+    Nothing is fetched; a release whose stored text is not its own is left
+    and logged."""
+    from core.news_chunk_dates import sources_summary, sync_chunks
+    result = sync_chunks(release_ids)
+    if result['sources']['releases'] or result['sources']['error']:
+        logger.info('[CHUNK-SOURCES] %s: %s', release_ids, sources_summary(result['sources']))
+    return {'release_ids': release_ids, 'rebuilt': result['sources']['rebuilt'],
+            'left': result['sources']['fresh_read'] + result['sources']['text_changed']}

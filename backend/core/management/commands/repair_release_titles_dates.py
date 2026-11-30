@@ -181,10 +181,10 @@ class Command(BaseCommand):
             f"Updated {len(changes)} releases ({len(title_changes)} headlines, {len(date_changes)} dates)."
         ))
         self.stdout.write(summary(revalidate_companies({nr.company_id for nr, _, _ in changes.values()})))
-        if date_changes:
-            # The re-dated releases' news chunks carry the date too.
-            from core.news_chunk_dates import summary as chunk_summary, sync_chunk_dates
-            self.stdout.write(chunk_summary(sync_chunk_dates([nr.id for nr, _ in date_changes])))
+        # The releases' news chunks carry a copy of the headline (inside the
+        # embedded text) and of the date: rebuilt or re-dated to match.
+        from core.news_chunk_dates import sync_chunks, sync_summary
+        self.stdout.write(sync_summary(sync_chunks(sorted(changes))))
         if reask:
             ids = ','.join(str(i) for i in sorted(reask))
             self.stdout.write(
