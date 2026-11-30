@@ -169,6 +169,9 @@ class NewsReleaseAdmin(admin.ModelAdmin):
         if stored is not None and (stored.release_date, stored.title, stored.url, stored.company_id) != (
                 obj.release_date, obj.title, obj.url, obj.company_id):
             self._drop_cached_pages(request, {stored.company_id, obj.company_id})
+        # Its news chunks carry the date too (core/news_chunk_dates.py).
+        if stored is not None and stored.release_date != obj.release_date:
+            _sync_chunk_dates_after_commit(self, request, [obj.pk])
 
     def delete_model(self, request, obj):
         company_id = obj.company_id
@@ -193,6 +196,16 @@ class NewsReleaseAdmin(admin.ModelAdmin):
         # After the admin's transaction commits, or a page could be rebuilt
         # from the row as it was.
         transaction.on_commit(drop)
+
+
+def _sync_chunk_dates_after_commit(model_admin, request, release_ids):
+    """Re-date the releases' news chunks once the admin's write commits; the
+    admin is told when that could not finish (core/news_chunk_dates.py)."""
+    from django.contrib import messages
+
+    from core.news_chunk_dates import summary, sync_after_commit
+    sync_after_commit(release_ids, on_error=lambda result: model_admin.message_user(
+        request, summary(result), level=messages.WARNING))
 
 
 @admin.register(Document)
@@ -1798,13 +1811,16 @@ class ReleaseDateFlagAdmin(admin.ModelAdmin):
 
         from core.frontend_cache import company_paths, revalidate
         from core.models import NewsRelease
-        done, companies = 0, {}
+        done, companies, redated = 0, {}, []
         for flag in queryset.filter(status="open").select_related("company"):
             NewsRelease.objects.filter(id=flag.release_id).update(release_date=flag.dateline_date)
             flag.status, flag.reviewed_by, flag.reviewed_at = "applied", request.user, timezone.now()
             flag.save(update_fields=["status", "reviewed_by", "reviewed_at"])
             companies[flag.company_id] = flag.company
+            redated.append(flag.release_id)
             done += 1
+        # The releases' news chunks carry the date too (core/news_chunk_dates.py).
+        _sync_chunk_dates_after_commit(self, request, redated)
         paths = [p for c in companies.values() for p in company_paths(c)]
         cache = revalidate(list(dict.fromkeys(paths))) if paths else {"ok": True}
         self.message_user(request, f"{done} release date(s) set to the dateline"
