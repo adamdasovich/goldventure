@@ -4500,6 +4500,108 @@ def _apply_base_href(soup, page_url: str) -> int:
     return rewritten
 
 
+def _site(netloc: str) -> str:
+    netloc = (netloc or '').lower()
+    return netloc[4:] if netloc.startswith('www.') else netloc
+
+
+def _apply_final_address(soup, page_url: str, final_url: str) -> int:
+    """Make the page's relative links absolute against the path the page was
+    served from, where a redirect changed it; returns how many were
+    rewritten.
+
+    A browser resolves a relative link against the page it landed on, not
+    the address it asked for. Aztec's, Tectonic's, White Gold's and
+    Silverco's listings are known as /news, which redirects to /news/, and
+    link each release as "<slug>": a browser goes to /news/<slug>; every
+    strategy joined it to /news and stored /<slug>, which those sites answer
+    404 for (2026-11-30: 12 of 12 items, 11 of 11, 10 of 10, 16 of 36). The
+    daily crawl then moved each stored row onto the dead address. The
+    requested host is kept, so a redirect from www to the bare host
+    (Silverco's) changes no stored address; a redirect to another site, and
+    a page with a <base> (which a browser obeys instead, _apply_base_href),
+    are left alone. `final_url` is crawl4ai's `redirected_url`."""
+    if not final_url or soup.find('base', href=True) is not None:
+        return 0
+    try:
+        asked, landed = urlparse(page_url), urlparse(final_url)
+    except ValueError:
+        return 0
+    if _site(asked.netloc) != _site(landed.netloc) or asked.path == landed.path:
+        return 0
+    base = urlunparse((asked.scheme, asked.netloc, landed.path or '/', '', '', ''))
+    rewritten = 0
+    for a in soup.find_all('a', href=True):
+        href = a['href'].strip()
+        if not href or href.startswith(_NOT_A_RELATIVE_PATH) or re.match(r'^[a-zA-Z][a-zA-Z0-9+.-]*:', href):
+            continue
+        by_final = _safe_urljoin(base, href)
+        if by_final and by_final != _safe_urljoin(page_url, href):
+            a['href'] = by_final
+            rewritten += 1
+    return rewritten
+
+
+_YEAR_VALUE_RE = re.compile(r'^((?:19|20)\d{2})$')
+_YEAR_ID_RE = re.compile(r'^(?:tab|year|panel|pane)[-_]((?:19|20)\d{2})$', re.IGNORECASE)
+_MONTH_DAY_RE = re.compile(
+    rf'^(?:{_MONTH_NAMES}\.?\s*\d{{1,2}}(?:st|nd|rd|th)?|\d{{1,2}}(?:st|nd|rd|th)?\s*{_MONTH_NAMES}\.?)$',
+    re.IGNORECASE)
+
+
+def _tab_year(tag) -> Optional[str]:
+    """The year a container stands for, when it is a listing's year tab:
+    `data-year`, an id like tab-2026 / year-2026, or two of its id,
+    data-id, data-title and data-tab naming the same year. One bare
+    data-id="2026" is not enough: it may be a post's number."""
+    if not getattr(tag, 'attrs', None):
+        return None
+    value = str(tag.get('data-year') or '').strip()
+    if _YEAR_VALUE_RE.match(value):
+        return value
+    match = _YEAR_ID_RE.match(str(tag.get('id') or '').strip())
+    if match:
+        return match.group(1)
+    named = [str(tag.get(attr) or '').strip() for attr in ('id', 'data-id', 'data-title', 'data-tab')]
+    years = [v for v in named if _YEAR_VALUE_RE.match(v)]
+    return years[0] if len(years) >= 2 and len(set(years)) == 1 else None
+
+
+def _apply_year_tabs(soup) -> int:
+    """Give a row's month-and-day date the year of the tab it sits in;
+    returns how many dates were completed.
+
+    Skyharbour's list (/news-media/news/) puts each year in a tab,
+    <div id="tab-2026" data-id="2026" data-title="2026" class="tab-content">,
+    and dates each row by month and day only (<div class="date"><div
+    class="month">Feb</div><div class="day">13</div></div>). Every parser
+    then gives such a date the most recent year (infer_year_for_month_day),
+    so its releases of 2007 to 2025, read once its links resolved
+    (_apply_final_address, 2026-11-30), came out as 209 releases of the past
+    six months. The year is written into the date element itself, once, so
+    every strategy reads a full date. Only an element marked as a date (a
+    class holding "date", or <time>) whose whole text is a month and day
+    is completed, by its nearest year tab."""
+    completed = set()
+    for el in soup.find_all(lambda t: t.name == 'time'
+                            or any('date' in c.lower() for c in (t.get('class') or []))):
+        # The outer date element of a nested pair is completed, not its child.
+        if any(id(p) in completed for p in el.parents):
+            continue
+        text = ' '.join(el.get_text(' ').split())
+        if not text or not _MONTH_DAY_RE.match(text):
+            continue
+        year = next((y for y in (_tab_year(p) for p in el.parents) if y), None)
+        if not year:
+            continue
+        el.append(NavigableString(' '))
+        tag = soup.new_tag('span', attrs={'class': 'year'})
+        tag.string = year
+        el.append(tag)
+        completed.add(id(el))
+    return len(completed)
+
+
 _RELEASE_DIRS = frozenset(('press-releases', 'news-releases', 'press-release', 'news-release'))
 MEDIA_SIBLING_MIN_RELEASES = 3
 
@@ -6571,6 +6673,14 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 based = _apply_base_href(soup, news_url)
                 if based:
                     logger.info(f"[BASE-HREF] {based} relative links resolved against the page's <base>: {news_url}")
+                landed_at = getattr(result, 'redirected_url', None) or ''
+                landed = _apply_final_address(soup, news_url, landed_at)
+                if landed:
+                    logger.info(f"[FINAL-ADDRESS] {landed} relative links resolved against {landed_at}, "
+                                f"where {news_url} redirects")
+                yeared = _apply_year_tabs(soup)
+                if yeared:
+                    logger.info(f"[YEAR-TAB] {yeared} month-and-day dates given their tab's year: {news_url}")
                 media_named = _name_media_siblings(soup, news_url)
                 if media_named:
                     logger.info(f"[MEDIA-SIBLINGS] {media_named} links beside the page's press-releases directory "
