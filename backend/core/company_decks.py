@@ -77,11 +77,13 @@ CONVENTIONAL_PATHS = (
 )
 
 _FACT_SHEET = re.compile(r'\bfact ?sheets?\b')
-_PRESENTATION = re.compile(r'\bpresentations?\b|\bdeck\b')
+# "Corpdeck" is one word on Aston Bay's link (2026-11-30).
+_PRESENTATION = re.compile(r'\bpresentations?\b|\b(?:corp|corporate|investor|company)?decks?\b')
 # Words that make a PDF something else whatever else it says.
 _NOT_A_DECK = re.compile(
     r'\b43 ?101\b|\btechnical report\b|\bnews release\b|\bpress release\b'
-    r'|\bfinancial statements?\b|\bmd ?& ?a\b|\bcircular\b|\bproxy\b')
+    r'|\bfinancial statements?\b|\bmd ?& ?a\b|\bcircular\b|\bproxy\b'
+    r'|\bannual report\b|\bannual information form\b|\baif\b|\besg\b|\bsustainability report\b')
 _CORPORATE = re.compile(r'\b(?:corporate|corp|investor|company)\b')
 # A page worth reading for deck links: its link text or address.
 _INVESTOR_PAGE = re.compile(
@@ -226,11 +228,18 @@ def current_links(company) -> Dict[str, object]:
 # ------------------------------------------------------------- the finder
 
 def find_deck_links(company, fetch: Optional[Callable] = None, pause: float = FINDER_PAUSE_S,
-                    max_pages: int = FINDER_MAX_PAGES) -> Tuple[List[Dict], List[str]]:
+                    max_pages: int = FINDER_MAX_PAGES,
+                    start_pages: Optional[List[str]] = None) -> Tuple[List[Dict], List[str]]:
     """Deck and fact-sheet PDFs linked from the company's home page, the
     pages on its site the home page links as presentations or investor
     pages, and the usual addresses, read plainly (no browser): (candidates,
-    pages read). A candidate: url, title, type, source_page, position."""
+    pages read). A candidate: url, title, type, source_page, position.
+
+    `start_pages` are read first: a deck link on file that is a page, not a
+    PDF. A PDF on a page that is itself a deck page (its address or the
+    link that led to it says presentation or fact sheet) is taken as that
+    page's kind when its own words say nothing: Aston Bay's presentations
+    page names its deck "Aston Bay Corpdeck_Jan2026_reduced"."""
     from bs4 import BeautifulSoup
 
     from core.financing_extraction import fetch_page
@@ -251,7 +260,11 @@ def find_deck_links(company, fetch: Optional[Callable] = None, pause: float = FI
     base = f'{root.scheme or "https"}://{host}'
     proxy = proxy_url_for(company, 'deck finder')
 
-    queue = [base + '/']
+    page_kind: Dict[str, str] = {}      # identity of a page -> the deck kind its link or address says
+    starts = [p for p in (start_pages or []) if (urlsplit(p).hostname or '').lower() in hosts]
+    for p in starts:
+        page_kind[identity(p).rstrip('/')] = deck_type('', p) or 'presentation'
+    queue = starts + [base + '/']
     extra = [base + p for p in CONVENTIONAL_PATHS]
     seen_pages = set()
     read: List[str] = []
@@ -272,10 +285,22 @@ def find_deck_links(company, fetch: Optional[Callable] = None, pause: float = FI
         except Exception as exc:  # noqa: BLE001 - a dead page is not the site
             logger.debug('[DECKS] %s: %s', page, exc)
             continue
-        if (urlsplit(final_url).hostname or '').lower() not in hosts or 'html' not in (content_type or 'html'):
+        if (urlsplit(final_url).hostname or '').lower() not in hosts:
+            continue
+        if b'%PDF-' in (body or b'')[:1024] or 'pdf' in (content_type or ''):
+            # A page link that answers with the file itself.
+            kind, ident = page_kind.get(key) or deck_type('', final_url), identity(final_url)
+            if kind and ident not in seen_files:
+                seen_files.add(ident)
+                candidates.append({'url': final_url, 'title': unquote(urlsplit(final_url).path.rsplit('/', 1)[-1]),
+                                   'type': kind, 'source_page': page, 'position': len(candidates)})
+            continue
+        if 'html' not in (content_type or 'html'):
             continue
         seen_pages.add(identity(final_url).rstrip('/'))
         read.append(final_url)
+        this_kind = (page_kind.get(key) or page_kind.get(identity(final_url).rstrip('/'))
+                     or deck_type('', final_url))
         soup = BeautifulSoup(body, 'html.parser')
         deck_pages, investor_pages = [], []
         for a in soup.find_all('a', href=True):
@@ -287,6 +312,8 @@ def find_deck_links(company, fetch: Optional[Callable] = None, pause: float = FI
             kind = deck_type(text, href)
             if '.pdf' in href.lower():
                 ident = identity(href)
+                if not kind and this_kind and not _NOT_A_DECK.search(_words(text, p.path)):
+                    kind = this_kind
                 if kind and ident not in seen_files:
                     seen_files.add(ident)
                     candidates.append({'url': p._replace(fragment='').geturl(),
@@ -299,6 +326,7 @@ def find_deck_links(company, fetch: Optional[Callable] = None, pause: float = FI
             target = p._replace(fragment='').geturl()
             if kind:
                 deck_pages.append(target)
+                page_kind.setdefault(identity(target).rstrip('/'), kind)
             elif _INVESTOR_PAGE.search(_words(text, p.path)):
                 investor_pages.append(target)
         # A page the links call a presentation is read before an investor page.
@@ -453,11 +481,16 @@ def decide(company, candidates: List[Dict], fetch: Optional[Callable] = None,
 def refresh_company(company, fetch: Optional[Callable] = None, pause: float = FINDER_PAUSE_S,
                     types=DECK_TYPES) -> Dict:
     """The plain finder's candidates, the header's links where the site gave
-    none of a type, and a decision per type. Writes nothing."""
-    candidates, pages = find_deck_links(company, fetch=fetch, pause=pause)
+    none of a type, and a decision per type. Writes nothing. A header link
+    that is a page (Aston Bay's is its presentations page) is read first by
+    the finder, not fetched as a PDF."""
+    links = current_links(company)
+    page_links = [row.source_url for row in links.values()
+                  if row.source_url and '.pdf' not in row.source_url.lower()]
+    candidates, pages = find_deck_links(company, fetch=fetch, pause=pause, start_pages=page_links)
     found_types = {c['type'] for c in candidates}
-    for doc_type, row in current_links(company).items():
-        if doc_type not in found_types and row.source_url:
+    for doc_type, row in links.items():
+        if doc_type not in found_types and row.source_url and row.source_url not in page_links:
             candidates.append({'url': row.source_url, 'title': row.title, 'type': doc_type,
                                'source_page': 'the link on file', 'position': len(candidates)})
     decisions, notes = decide(company, candidates, fetch=fetch, types=types)

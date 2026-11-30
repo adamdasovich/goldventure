@@ -773,9 +773,16 @@ every deck and fact sheet it found.
   home page, the pages it links as presentations or investor pages and the
   usual addresses (8 pages, 1 s apart), falls back to the header's link,
   and prints the GPU estimate (medians 46 s a deck, 9 s a fact sheet).
+  A header link that is a page is read first; a PDF on a deck page is a
+  deck unless its words say otherwise (`_NOT_A_DECK`: reports, filings,
+  circulars, annual reports, ESG). Aston Bay's deck sits on its
+  presentations page as "Aston Bay Corpdeck_Jan2026_reduced".
+  The 7 companies on the egress proxy were left out of the backfill
+  (Solitario's host bans an address that probes many URLs); the nightly
+  discovery reaches them.
 - A deck or circular search first checks that the company has one processed
   (no index query otherwise; no circular anywhere had text on 2026-11-30).
-- Tests: `core/tests_company_decks.py` (35, passing locally 2026-11-30 with
+- Tests: `core/tests_company_decks.py` (37, passing locally 2026-11-30 with
   the 267 of the suites around it).
 
 ---

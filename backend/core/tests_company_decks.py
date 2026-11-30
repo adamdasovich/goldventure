@@ -83,6 +83,49 @@ class FinderTests(SimpleTestCase):
         self.assertIn('028-Gold-Corp', best['url'])
 
 
+ASTON_PAGE = b"""<html><body>
+<a href="https://wp-aston.s3.ca-central-1.amazonaws.com/media/2026/02/Aston-Bay-Corpdeck_Jan2026_reduced.pdf">Aston Bay Corpdeck_Jan2026_reduced</a>
+<a href="https://www.goldco.test/files/2025-10.pdf">Download</a>
+<a href="https://www.goldco.test/files/AR-2025.pdf">Annual Report 2025</a>
+</body></html>"""
+
+
+class FinderOnDeckPagesTests(SimpleTestCase):
+    """Aston Bay, 2026-11-30: its deck link on file is its presentations page,
+    and the deck there is called a 'Corpdeck'."""
+
+    def company(self):
+        company = mock.Mock(website='https://www.goldco.test', use_egress_proxy=False)
+        company.name = 'Gold Co'
+        return company
+
+    def test_a_pdf_on_a_deck_page_is_a_deck_unless_it_says_otherwise(self):
+        self.assertEqual(decks.deck_type('Aston Bay Corpdeck_Jan2026_reduced'), 'presentation')
+        pages = {'https://www.goldco.test/investors/presentations/': ASTON_PAGE}
+
+        def fetch(url, proxy_url=''):
+            if url not in pages:
+                raise OSError('404')
+            return url, 'text/html', pages[url]
+
+        cands, read = decks.find_deck_links(self.company(), fetch=fetch, pause=0,
+                                            start_pages=['https://www.goldco.test/investors/presentations/'])
+        self.assertEqual(read[0], 'https://www.goldco.test/investors/presentations/')
+        self.assertEqual([(c['type'], c['url'].rsplit('/', 1)[-1]) for c in cands],
+                         [('presentation', 'Aston-Bay-Corpdeck_Jan2026_reduced.pdf'), ('presentation', '2025-10.pdf')])
+
+    def test_a_page_link_on_file_that_answers_with_a_pdf_is_a_candidate(self):
+        def fetch(url, proxy_url=''):
+            if url == 'https://www.goldco.test/download?file=deck':
+                return url, 'application/pdf', b'%PDF-1.7 ...'
+            raise OSError('404')
+
+        cands, _read = decks.find_deck_links(self.company(), fetch=fetch, pause=0,
+                                             start_pages=['https://www.goldco.test/download?file=deck'])
+        self.assertEqual([(c['type'], c['url']) for c in cands],
+                         [('presentation', 'https://www.goldco.test/download?file=deck')])
+
+
 def _company(name='Deck Gold', website='https://www.deckgold.test'):
     from core.models import Company
     return Company.objects.create(name=name, ticker_symbol=name[:3].upper(), exchange='tsxv', is_active=True,
