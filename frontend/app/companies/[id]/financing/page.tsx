@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import { companyHref } from "@/lib/companyUrl";
 import {
   Card,
   CardHeader,
@@ -25,6 +26,7 @@ import { listingPrefix } from "@/lib/companyFormat";
 
 interface Company {
   id: number;
+  slug?: string | null;
   name: string;
   ticker_symbol: string;
   exchange: string;
@@ -493,7 +495,7 @@ export default function CompanyFinancingPage() {
                 </Badge>
               </div>
               <Link
-                href={`/companies/${companyId}`}
+                href={companyHref(company ?? { id: companyId })}
                 className="text-sm text-gold-400 hover:text-gold-300 transition-colors"
               >
                 View Company Profile
@@ -554,7 +556,9 @@ export default function CompanyFinancingPage() {
               </p>
               <Button
                 variant="secondary"
-                onClick={() => router.push(`/companies/${companyId}`)}
+                onClick={() =>
+                  router.push(companyHref(company ?? { id: companyId }))
+                }
               >
                 View Company Profile
               </Button>

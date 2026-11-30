@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
 import { authorizedFetch } from "@/lib/api";
+import { companyHref } from "@/lib/companyUrl";
 
 interface FinancialDocument {
   id: number;
@@ -415,7 +416,10 @@ export default function FinancialDocumentsPage() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-3 flex-wrap mb-1">
                     <a
-                      href={`/companies/${row.company_slug || row.company}`}
+                      href={companyHref({
+                        id: row.company,
+                        slug: row.company_slug,
+                      })}
                       className="text-lg font-semibold text-slate-100 hover:text-gold-400"
                     >
                       {row.company_name}
