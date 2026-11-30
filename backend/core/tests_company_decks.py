@@ -422,6 +422,39 @@ class DocumentToolTests(TestCase):
         self.assertFalse(deck['presentation']['found'])
 
 
+class DeckDateRuleTests(TestCase):
+    """2026-11-30: the hourly backfill dated 31 of the day's decks from the
+    first date on their cautionary page, years too early."""
+
+    def test_the_latest_date_in_the_opening_not_the_first(self):
+        texts = ['CAUTIONARY STATEMENTS. The technical report dated September 14, 2020 and the '
+                 'statements as at December 31, 2024 ...', 'CORPORATE PRESENTATION NOVEMBER 2026']
+        self.assertEqual(decks.latest_date(texts), date(2026, 11, 1))
+        self.assertIsNone(decks.latest_date(['no dates here']))
+
+    def test_the_backfill_dates_a_deck_by_the_rule_and_a_release_as_before(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        from core.models import Document, DocumentChunk
+        c = _company()
+        deck = Document.objects.create(company=c, title='WLF Nov24 2026 CanoeRockland', document_type='presentation',
+                                       file_url='https://www.deckgold.test/WLF-Nov24-2026-CanoeRockland.pdf')
+        DocumentChunk.objects.create(document=deck, chunk_index=0, token_count=9,
+                                     text='## CAUTIONARY STATEMENTS The report dated September 14, 2020 ...')
+        release = Document.objects.create(company=c, title='news', document_type='news_release',
+                                          file_url='https://www.deckgold.test/nr.pdf')
+        DocumentChunk.objects.create(document=release, chunk_index=0, token_count=9,
+                                     text='Vancouver, October 28, 2026 - Deck Gold reports ... the report dated '
+                                          'September 24, 2019')
+        call_command('backfill_document_dates', stdout=StringIO())
+        deck.refresh_from_db()
+        release.refresh_from_db()
+        self.assertEqual(deck.document_date, date(2026, 11, 24))
+        self.assertEqual(release.document_date, date(2026, 10, 28))
+
+
 class RagIncludeFilterTests(SimpleTestCase):
     def test_both_legs_get_the_include_filter(self):
         from mcp_servers.rag_utils import RAGManager

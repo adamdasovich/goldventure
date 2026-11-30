@@ -109,7 +109,18 @@ class Command(BaseCommand):
         dateline while its URL is an opaque UUID, and a presentation's title
         slide carries the month the filename may omit. Filename parsing stays
         as the fallback for documents whose text was never chunked.
+
+        Decks and fact sheets are the exception (2026-11-30): their first
+        chunk is usually the cautionary page, whose first date is an old
+        one (Wolfden's "WLF Nov24 2026" deck was dated 2020-09-14), so they
+        take the later of their name's date and the latest date in their
+        first chunks (core.company_decks.document_deck_date).
         """
+        from core.company_decks import DECK_DOCUMENT_TYPES, document_deck_date
+        if doc.document_type in DECK_DOCUMENT_TYPES:
+            parsed = document_deck_date(doc)
+            return (parsed, 'deck') if parsed else (None, None)
+
         chunk = doc.chunks.order_by('chunk_index').first()
         if chunk:
             parsed, how = parse_date_from_body(chunk.text)
