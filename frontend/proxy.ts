@@ -32,6 +32,32 @@ const ID_WITH_SLUG = /^(\d+)-(.+)$/;
 // `{id}-{slug}` is sent to the canonical URL instead.
 const LEADING_DIGITS = /^(\d+)/;
 
+// A company address with a trailing slash reaches here without it: nginx
+// drops the slash internally and sets this header to "1"
+// (nginx/juniorminingintelligence.conf). Next's own trailing-slash 308 runs
+// before this file, so an outdated segment with a slash took two redirects
+// (that one, then ours). Every branch below that would let the page answer
+// sends such a request to the address without the slash instead (pass(),
+// serve()); a redirect to the canonical URL or a 404 stands as it is.
+const TRAILING_SLASH_HEADER = "x-trailing-slash";
+
+function slashDropped(request: NextRequest): boolean {
+  return request.headers.get(TRAILING_SLASH_HEADER) === "1";
+}
+
+/**
+ * Let the route answer, or, for an address nginx took a trailing slash off,
+ * 308 to the same address without it: the redirect Next's trailing-slash
+ * rule would have made, so the slash form is never served with a 200.
+ */
+function pass(request: NextRequest) {
+  if (!slashDropped(request)) return NextResponse.next();
+  const url = new URL(request.nextUrl.pathname, request.nextUrl.origin);
+  url.search = request.nextUrl.search;
+  url.hash = request.nextUrl.hash;
+  return NextResponse.redirect(url, 308);
+}
+
 /**
  * id -> canonical slug, cached in module scope.
  *
@@ -186,7 +212,7 @@ async function projectProxy(
 ) {
   const lead = LEADING_DIGITS.exec(segment);
   // Not a number at all: the page handler 404s it, as for the profile.
-  if (!lead) return NextResponse.next();
+  if (!lead) return pass(request);
   const id = lead[1];
   // The project segment is the bare id; anything else names no project.
   if (!NUMERIC_ONLY.test(projectSegment)) return notFound(request);
@@ -200,7 +226,7 @@ async function projectProxy(
   if (project.status === "found" && project.companyId !== id)
     return notFound(request);
   // A failed lookup passes through and lets the route decide.
-  if (company.status !== "found" || !company.slug) return NextResponse.next();
+  if (company.status !== "found" || !company.slug) return pass(request);
   if (segment !== `${id}-${company.slug}`)
     return canonicalRedirect(
       request,
@@ -208,7 +234,7 @@ async function projectProxy(
       company.slug,
       `/projects/${projectSegment}`,
     );
-  return NextResponse.next();
+  return pass(request);
 }
 
 function canonicalRedirect(
@@ -271,7 +297,8 @@ function notFound(request: NextRequest) {
  * The profile's rule moved here from the layout's metadata on 2026-11-19 for
  * the same reason.
  */
-function serve(suffix: string, facts: CompanyFacts) {
+function serve(request: NextRequest, suffix: string, facts: CompanyFacts) {
+  if (slashDropped(request)) return pass(request);
   const response = NextResponse.next();
   const noindex = suffix ? isThin(facts.newsCount) : facts.thinProfile;
   if (noindex) response.headers.set("X-Robots-Tag", "noindex, follow");
@@ -300,7 +327,7 @@ export async function proxy(request: NextRequest) {
   }
 
   const match = COMPANY_PATH.exec(request.nextUrl.pathname);
-  if (!match) return NextResponse.next();
+  if (!match) return pass(request);
   const [, segment, suffix = ""] = match;
 
   const withSlug = ID_WITH_SLUG.exec(segment);
@@ -311,19 +338,19 @@ export async function proxy(request: NextRequest) {
     if (result.status === "missing") return notFound(request);
     // A lookup failure must not turn a good page into a redirect loop or a
     // 404 -- serve it and let the route decide.
-    if (result.status !== "found") return NextResponse.next();
+    if (result.status !== "found") return pass(request);
     // Stale or wrong slug for a real company -- send it to the canonical URL.
     // (No slug on record: nothing better to point at, serve it.)
     if (result.slug && result.slug !== slug)
       return canonicalRedirect(request, id, result.slug, suffix);
 
-    return serve(suffix, result);
+    return serve(request, suffix, result);
   }
 
   if (NUMERIC_ONLY.test(segment)) {
     const result = await lookupCanonicalSlug(segment);
     if (result.status === "missing") return notFound(request);
-    if (result.status !== "found" || !result.slug) return NextResponse.next();
+    if (result.status !== "found" || !result.slug) return pass(request);
     return canonicalRedirect(request, segment, result.slug, suffix);
   }
 
@@ -336,10 +363,10 @@ export async function proxy(request: NextRequest) {
     const [, id] = junk;
     const result = await lookupCanonicalSlug(id);
     if (result.status === "missing") return notFound(request);
-    if (result.status !== "found") return NextResponse.next();
+    if (result.status !== "found") return pass(request);
     return canonicalRedirect(request, id, result.slug, suffix);
   }
 
   // Not a number at all — let the page handler 404 it.
-  return NextResponse.next();
+  return pass(request);
 }

@@ -123,11 +123,11 @@ function mockApi(routes) {
   return calls;
 }
 
-/** The slice of NextRequest proxy.ts reads: nextUrl, cloneable. */
-function request(url) {
+/** The slice of NextRequest proxy.ts reads: nextUrl, cloneable, and headers. */
+function request(url, headers = {}) {
   const nextUrl = new URL(url);
   nextUrl.clone = () => new URL(nextUrl.href);
-  return { nextUrl };
+  return { nextUrl, headers: new Headers(headers) };
 }
 
 const SITE = "https://juniorminingintelligence.com";
@@ -501,4 +501,54 @@ test("a project page under a non-numeric company segment is left to the page", a
   const { res, calls } = await run("/companies/acme/projects/45", {});
   assert.deepEqual(res, NEXT);
   assert.deepEqual(calls, []);
+});
+
+// ── a trailing slash nginx dropped (X-Trailing-Slash: 1) ──────────────────
+// nginx takes the slash off a company address before Next sees it, so that
+// Next's own trailing-slash 308 (which runs before proxy.ts) is not a first
+// hop. Without the header every path above behaves as tested there.
+
+const runSlashDropped = async (path, routes) => {
+  const calls = mockApi(routes);
+  const { proxy } = await loadProxy();
+  const req = request(`${SITE}${path}`, { "x-trailing-slash": "1" });
+  return { res: await proxy(req), calls };
+};
+
+test("a slash nginx dropped: an outdated segment reaches the canonical URL in one redirect", async () => {
+  for (const [path, to, routes] of [
+    ["/companies/123-old-name", "/companies/123-acme-gold", ACME],
+    ["/companies/123", "/companies/123-acme-gold", ACME],
+    ["/companies/123abc/news?q=1", "/companies/123-acme-gold/news?q=1", ACME],
+    [
+      "/companies/123-old-name/projects/45",
+      "/companies/123-acme-gold/projects/45",
+      OWNED,
+    ],
+  ]) {
+    const { res } = await runSlashDropped(path, routes);
+    assert.deepEqual(res, redirect(to), path);
+  }
+});
+
+test("a slash nginx dropped: an address the page would answer redirects to itself without the slash", async () => {
+  for (const [path, routes, label] of [
+    ["/companies/123-acme-gold", ACME, "canonical"],
+    ["/companies/123-acme-gold/news?q=1", ACME, "canonical archive"],
+    ["/companies/123-acme-gold/projects/45", OWNED, "canonical project"],
+    ["/companies/123-acme-gold", company({}), "thin profile"],
+    ["/companies/123-whatever", { "companies/123": { id: 123 } }, "no slug"],
+    ["/companies/123-acme-gold", { "companies/123": "throw" }, "lookup fails"],
+    ["/companies/acme-gold", {}, "not a number"],
+  ]) {
+    const { res } = await runSlashDropped(path, routes);
+    assert.deepEqual(res, redirect(path), label);
+  }
+});
+
+test("a slash nginx dropped: an unknown id is still a 404", async () => {
+  for (const path of ["/companies/999", "/companies/999-x/news"]) {
+    const { res } = await runSlashDropped(path, { "companies/999": 404 });
+    assert.deepEqual(res, NOT_FOUND, path);
+  }
 });
