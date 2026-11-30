@@ -86,7 +86,7 @@ _NOT_A_DECK = re.compile(
     r'|\bannual report\b|\bannual information form\b|\baif\b|\besg\b|\bsustainability report\b'
     # Firefox Gold's presentations page lists its statements as "Financials"
     # (20180630_FireFox_Gold_Corp_FS_SEDAR.pdf).
-    r'|\bfinancials?\b|\bfs\b')
+    r'|\bfinancials?\b|\bfs\b|\bmda\b')
 _CORPORATE = re.compile(r'\b(?:corporate|corp|investor|company)\b')
 # A page worth reading for deck links: its link text or address.
 _INVESTOR_PAGE = re.compile(
@@ -490,8 +490,23 @@ def decide(company, candidates: List[Dict], fetch: Optional[Callable] = None,
 
     decisions, notes = [], []
     proxy = None
+    oldest_year = timezone.localdate().year - 1
     for doc_type in types:
-        ranked = rank_candidates([c for c in candidates if c.get('type') == doc_type])
+        usable = []
+        for cand in candidates:
+            if cand.get('type') != doc_type:
+                continue
+            # A file its own name dates before last year is no current deck
+            # (Firefox Gold's 2018 MD&A, Lode Gold's 2024 mine list on their
+            # presentations pages, 2026-11-30); a job's address holds 500.
+            named = name_date(cand.get('title') or '', cand['url'])
+            if named and named.year < oldest_year:
+                notes.append(f"{doc_type} {cand['url']}: named {named}, too old for a current deck")
+            elif len(cand['url']) > 500:
+                notes.append(f"{doc_type} {cand['url'][:120]}...: address over 500 characters")
+            else:
+                usable.append(cand)
+        ranked = rank_candidates(usable)
         for cand in ranked[:CANDIDATES_TRIED]:
             if proxy is None:
                 proxy = proxy_url_for(company, 'deck fetch')

@@ -65,6 +65,21 @@ class ClassifierTests(SimpleTestCase):
 
     def test_financials_on_a_deck_page_are_not_a_deck(self):
         self.assertIsNone(decks.deck_type('Financials', 'https://x.com/2026/02/20180630_FireFox_Gold_Corp_FS_SEDAR.pdf'))
+        self.assertIsNone(decks.deck_type('MDA', 'https://x.com/20180630_FireFox_Silverstone_Resources_Corp_MDA_SEDAR.pdf'))
+
+    def test_a_file_named_before_last_year_or_too_long_is_not_fetched(self):
+        y = timezone.localdate().year
+        company = mock.Mock(use_egress_proxy=False)
+        company.name = 'Gold Co'
+        cands = [
+            {'url': f'https://x.com/Mines-California-Sept{y - 2}.pdf', 'title': 'Mines', 'type': 'presentation', 'position': 0},
+            {'url': 'https://x.com/' + 'a' * 500 + '.pdf', 'title': 'Fact Sheet', 'type': 'fact_sheet', 'position': 1},
+        ]
+        fetch = mock.Mock()
+        decisions, notes = decks.decide(company, cands, fetch=fetch)
+        fetch.assert_not_called()
+        self.assertEqual(decisions, [])
+        self.assertTrue(any('too old' in n for n in notes) and any('500 characters' in n for n in notes))
 
     def test_pdf_text_of_something_that_is_not_a_pdf_is_empty(self):
         self.assertEqual(decks.pdf_pages(b'<html>not a pdf</html>'), ([], 0))

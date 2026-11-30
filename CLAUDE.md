@@ -767,7 +767,9 @@ every deck and fact sheet it found.
   and that date sets the new row's year, which orders the header's links.
   Ranking counts a year in a deck's name only from last year on, so an old
   file with a year ("Investor Day 2023") does not outrank a current deck
-  whose name has none. `new` and `changed` queue a GPU job at the address as
+  whose name has none; a file its name dates before last year (Firefox
+  Gold's 2018 MD&A on its presentations page) is not fetched at all, nor an
+  address over the job's 500 characters. `new` and `changed` queue a GPU job at the address as
   found (a CDN may serve a cached file without its cache-buster); the old
   Document stays, so each deck keeps its date. A new row has no
   publication_date and the year of its cover, so it becomes the header's
