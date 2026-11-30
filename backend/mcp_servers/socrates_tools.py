@@ -455,7 +455,10 @@ class SocratesToolsServer(BaseMCPServer):
             # the website, which hands a PDF back unread.
             from core.company_decks import current_links
             from core.models import InformationCircular
-            out['documents']['latest_presentations'] = self._newest_decks(c, limit=2)
+            out['documents']['latest_presentations'] = self._newest_decks(c, limit=2, types=('presentation',))
+            fact_sheet = self._newest_decks(c, limit=1, types=('fact_sheet', 'factsheet'))
+            if fact_sheet:
+                out['documents']['latest_fact_sheet'] = fact_sheet[0]
             link = current_links(c).get('presentation')
             if link is not None:
                 out['documents']['presentation_link_on_profile'] = link.source_url
@@ -862,8 +865,8 @@ class SocratesToolsServer(BaseMCPServer):
                 params['fiscal_year'] = int(fiscal_year)
             out['financial'] = reports._financials_search(params)
         if kind in ('all', 'presentation'):
-            newest = self._newest_decks(c, limit=1) if c is not None else None
-            if c is not None and not newest:
+            newest = self._newest_decks(c, limit=1, types=('presentation',)) if c is not None else None
+            if c is not None and not newest and not self._visible_decks(c).exists():
                 out['presentation'] = {
                     'found': False, 'results': [],
                     'message': ("No deck or fact sheet of this company is processed; documents_list"
@@ -921,9 +924,15 @@ class SocratesToolsServer(BaseMCPServer):
             'file_url': d.file_url,
         }
 
-    def _newest_decks(self, c, limit: int = 2) -> List[Dict[str, Any]]:
+    def _newest_decks(self, c, limit: int = 2, types=None) -> List[Dict[str, Any]]:
+        """The newest decks on file, of `types` when given: "the latest
+        presentation" named 1911 Gold's fact sheet, processed the same hour
+        as its October deck, until 2026-11-30."""
         from core.company_decks import newest_first
-        return [self._deck_row(d) for d in newest_first(self._visible_decks(c))[:limit]]
+        docs = self._visible_decks(c)
+        if types:
+            docs = docs.filter(document_type__in=types)
+        return [self._deck_row(d) for d in newest_first(docs)[:limit]]
 
     def _deck_catalogue(self, c, limit: int = 10) -> Dict[str, Any]:
         """The company's corporate presentations and fact sheets on file,

@@ -81,7 +81,8 @@ _FACT_SHEET = re.compile(r'\bfact ?sheets?\b')
 _PRESENTATION = re.compile(r'\bpresentations?\b|\b(?:corp|corporate|investor|company)?decks?\b')
 # Words that make a PDF something else whatever else it says.
 _NOT_A_DECK = re.compile(
-    r'\b43 ?101\b|\btechnical report\b|\bnews release\b|\bpress release\b'
+    # No \b before 43: "NI43 101" (SLR's Galway MRE, taken for a deck 2026-11-30).
+    r'(?<!\d)43 ?101(?!\d)|\btechnical report\b|\bmre\b|\bnews release\b|\bpress release\b'
     r'|\bfinancial statements?\b|\bmd ?& ?a\b|\bcircular\b|\bproxy\b'
     r'|\bannual report\b|\bannual information form\b|\baif\b|\besg\b|\bsustainability report\b'
     # Firefox Gold's presentations page lists its statements as "Financials"

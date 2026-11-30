@@ -66,6 +66,7 @@ class ClassifierTests(SimpleTestCase):
     def test_financials_on_a_deck_page_are_not_a_deck(self):
         self.assertIsNone(decks.deck_type('Financials', 'https://x.com/2026/02/20180630_FireFox_Gold_Corp_FS_SEDAR.pdf'))
         self.assertIsNone(decks.deck_type('MDA', 'https://x.com/20180630_FireFox_Silverstone_Resources_Corp_MDA_SEDAR.pdf'))
+        self.assertIsNone(decks.deck_type('Presentation', 'https://x.com/SLR_20260827_Galway_ClarenceStream_MRE_NI43-101_Rev1.pdf'))
 
     def test_a_file_named_before_last_year_or_too_long_is_not_fetched(self):
         y = timezone.localdate().year
@@ -360,6 +361,20 @@ class DocumentToolTests(TestCase):
         self.assertEqual(docs['latest_presentations'][0]['document_id'], self.new.id)
         self.assertEqual(docs['presentation_link_on_profile'], URL)
         self.assertEqual((docs['circulars'], docs['latest_circular']['document_id']), (2, self.doc.id))
+
+    def test_the_newest_presentation_is_named_even_when_a_fact_sheet_is_newer(self):
+        # 1911 Gold, 2026-11-30: its fact sheet and its October deck were processed the same hour.
+        from mcp_servers.ni43101_reports import NI43101ReportsServer
+        sheet = _deck(self.c, 'https://www.deckgold.test/fs-nov.pdf', dated=date(2026, 11, 1), chunks=1,
+                      doc_type='fact_sheet')
+        rag = mock.MagicMock()
+        rag.search_documents.return_value = []
+        with mock.patch.object(NI43101ReportsServer, 'rag_manager', new_callable=mock.PropertyMock, return_value=rag):
+            out = self.tool('documents_search', query='deck', company='Deck Gold', kind='presentation')
+        self.assertEqual(out['presentation']['newest_on_file']['document_id'], self.new.id)
+        docs = self.tool('company_dossier', company='Deck Gold')['documents']
+        self.assertEqual([r['document_id'] for r in docs['latest_presentations']], [self.new.id, self.old.id])
+        self.assertEqual(docs['latest_fact_sheet']['document_id'], sheet.id)
 
     def _hit(self, doc, index, score=3.0):
         return {'text': f'chunk {index}', 'rerank_score': score,

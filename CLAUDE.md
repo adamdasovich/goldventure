@@ -793,8 +793,30 @@ every deck and fact sheet it found.
   discovery reaches them.
 - A deck or circular search first checks that the company has one processed
   (no index query otherwise; no circular anywhere had text on 2026-11-30).
-- Tests: `core/tests_company_decks.py` (37, passing locally 2026-11-30 with
-  the 267 of the suites around it).
+- "The latest presentation" is the newest `presentation` row
+  (`_newest_decks(types=...)`): the dossier's `latest_presentations` and the
+  search's `newest_on_file` named 1911 Gold's fact sheet, processed the same
+  hour as its October deck; a fact sheet is `latest_fact_sheet`.
+- **The backfill (2026-11-30):** two dry runs (the first one's misreadings
+  fixed: cover dates, old years ranking, "Corpdeck", financials / MD&A on a
+  deck page); the owner queued 406 (the second plan's 414 less 8 dated no
+  later than the copy on file; plans `/root/deck_plan_2026_11_30*.json`).
+  One droplet processed 405 in 1.83 h for US$2.88 (median 12 s a job, not
+  the 46 s estimated): 300 presentations, 105 fact sheets, 3,331 chunks, all
+  indexed within the hour; 74 unchanged files had their hash recorded.
+  Mundoro's deck failed: it is on `cdn.ploy.ai`, which the GPU worker's
+  allowlist refuses (BACKLOG). One technical report ("MRE NI43 101") went
+  in as a deck: `_NOT_A_DECK` now matches "NI43" and "MRE".
+- **Deck dates:** the worker stores none and the hourly
+  `backfill_document_dates` reads the opening text before the file name,
+  right for a release's dateline and wrong for a deck, whose opening chunk
+  is the cautionary page: of the batch's 405 it dated 271, 31 of them years
+  early (Wolfden's "Nov24 2026" deck as 2020-09-14). 39 more were dated from
+  the plans' `deck_date` by `c:/tmp/decisions/deck_dates_2026_11_30.py`
+  (empty dates only; backup `/root/deck_dates_backup_2026_11_30.json`); 87
+  have no date anywhere.
+- Tests: `core/tests_company_decks.py` (39, passing locally 2026-11-30 with
+  the suites around it).
 
 ---
 
