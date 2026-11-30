@@ -58,7 +58,7 @@ class LiquidityToolTests(TestCase):
         from claude_integration.socrates import extract_sources
         rows = extract_sources('insights_liquidity', {}, self.run_tool())
         urls = [r['url'] for r in rows]
-        self.assertIn(f'/companies/{self.deep.id}', urls)
+        self.assertIn(self.deep.profile_path, urls)   # /companies/<id>-<slug>, as every source links it
         self.assertTrue(any(u.startswith('/investor-tools/liquidity-screener?') for u in urls))
 
 
