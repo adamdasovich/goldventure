@@ -12,54 +12,66 @@ import {
   Activity,
   AlertCircle,
   Hash,
-  Info,
   ExternalLink,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { ApiError, apiFetch } from "@/lib/api";
+import { companyHref } from "@/lib/companyUrl";
 
-interface Company {
-  id: number;
-  name: string;
-  ticker_symbol: string;
-}
-
-interface Financing {
-  id: number;
-  company: Company;
-  price_per_share: string;
-  min_subscription: string;
-  max_subscription: string;
-}
-
-interface SubscriptionAgreement {
-  id: number;
-  financing: Financing;
-  investment_amount: string;
-  shares_allocated: number | null;
-  warrants_allocated: number | null;
-  status: string;
-  signed_at: string | null;
-}
-
+// Matches InvestmentTransactionSerializer, as the list page does:
+// subscription_agreement and financing are PK ints, with flat
+// company_id/company_name convenience fields. The page used to read a nested
+// `agreement.financing.company` (and a transaction type, date, reference
+// number and notes) that the payload never carried, and threw on load.
 interface InvestmentTransactionDetail {
   id: number;
-  agreement: SubscriptionAgreement;
-  transaction_type: string;
+  subscription_agreement: number;
+  financing: number;
+  company_id: number;
+  company_name: string;
   amount: string;
+  currency: string;
   status: string;
-  transaction_date: string;
-  reference_number: string;
-  notes: string;
+  status_display: string;
+  payment_method: string;
+  payment_reference: string;
+  payment_date: string | null;
+  shares_allocated: number | null;
+  price_per_share: string | null;
   created_at: string;
   updated_at: string;
+  completed_at: string | null;
 }
+
+// The slice of /agreements/<id>/ (SubscriptionAgreementDetailSerializer)
+// this page shows: the agreement, its company and the round's terms.
+interface AgreementDetail {
+  id: number;
+  company: {
+    id: number;
+    slug?: string | null;
+    name: string;
+    ticker_symbol: string;
+  };
+  num_shares: number;
+  price_per_share: string;
+  total_investment_amount: string;
+  currency: string;
+  includes_warrants: boolean;
+  warrant_shares: number | null;
+  status: string;
+  investor_signed_at: string | null;
+}
+
+// InvestmentTransaction.TRANSACTION_STATUS
+const PENDING_STATUSES = ["initiated", "payment_pending"];
 
 export default function TransactionDetail() {
   const router = useRouter();
   const params = useParams();
   const [transaction, setTransaction] =
     useState<InvestmentTransactionDetail | null>(null);
+  const [agreement, setAgreement] = useState<AgreementDetail | null>(null);
   const [loading, setLoading] = useState(true);
 
   // State is set only in the response handlers, so the effect below can
@@ -68,7 +80,16 @@ export default function TransactionDetail() {
     // apiFetch sends the stored session token and refreshes it on a 401;
     // a direct fetch here 401'd an hour after sign-in.
     apiFetch<InvestmentTransactionDetail>(`/investments/transactions/${id}/`)
-      .then((data) => setTransaction(data))
+      .then((data) => {
+        setTransaction(data);
+        // The agreement's details, the company's ticker and slug. The page
+        // shows the transaction without them if this request fails.
+        apiFetch<AgreementDetail>(`/agreements/${data.subscription_agreement}/`)
+          .then((a) => setAgreement(a))
+          .catch((error) =>
+            console.error("Error fetching the agreement:", error),
+          );
+      })
       .catch((error) => {
         if (error instanceof ApiError) {
           alert("Failed to load transaction details");
@@ -87,55 +108,47 @@ export default function TransactionDetail() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchTransaction is a plain closure recreated every render; listing it would refetch on every render
   }, [params.id]);
 
-  const getStatusBadge = (status: string) => {
-    const statusConfig: Record<
-      string,
-      { color: string; icon: LucideIcon; label: string }
-    > = {
-      pending: {
+  const getStatusBadge = (status: string, label: string) => {
+    // Keyed by InvestmentTransaction.TRANSACTION_STATUS; the label is the
+    // serializer's status_display.
+    const statusConfig: Record<string, { color: string; icon: LucideIcon }> = {
+      initiated: {
         color:
           "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-300",
         icon: Clock,
-        label: "Pending",
       },
-      processing: {
+      payment_pending: {
+        color:
+          "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-300",
+        icon: Clock,
+      },
+      payment_received: {
         color:
           "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300",
         icon: Activity,
-        label: "Processing",
+      },
+      shares_issued: {
+        color:
+          "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300",
+        icon: Activity,
       },
       completed: {
         color:
           "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300",
         icon: CheckCircle,
-        label: "Completed",
       },
       failed: {
         color: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300",
         icon: AlertCircle,
-        label: "Failed",
-      },
-      cancelled: {
-        color:
-          "bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300",
-        icon: AlertCircle,
-        label: "Cancelled",
       },
       refunded: {
         color:
           "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300",
         icon: AlertCircle,
-        label: "Refunded",
-      },
-      on_hold: {
-        color:
-          "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300",
-        icon: Clock,
-        label: "On Hold",
       },
     };
 
-    const config = statusConfig[status] || statusConfig.pending;
+    const config = statusConfig[status] || statusConfig.initiated;
     const Icon = config.icon;
 
     return (
@@ -143,43 +156,9 @@ export default function TransactionDetail() {
         className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium ${config.color}`}
       >
         <Icon className="w-4 h-4" />
-        {config.label}
+        {label}
       </span>
     );
-  };
-
-  const getTransactionTypeInfo = (type: string) => {
-    const types: Record<
-      string,
-      { label: string; color: string; description: string }
-    > = {
-      investment: {
-        label: "Investment",
-        color: "text-green-600 dark:text-green-400",
-        description: "Initial investment in the financing round",
-      },
-      dividend: {
-        label: "Dividend",
-        color: "text-blue-600 dark:text-blue-400",
-        description: "Dividend payment from company",
-      },
-      refund: {
-        label: "Refund",
-        color: "text-orange-600 dark:text-orange-400",
-        description: "Refund of investment amount",
-      },
-      fee: {
-        label: "Fee",
-        color: "text-red-600 dark:text-red-400",
-        description: "Administrative or processing fee",
-      },
-      transfer: {
-        label: "Transfer",
-        color: "text-purple-600 dark:text-purple-400",
-        description: "Transfer between accounts",
-      },
-    };
-    return types[type] || types.investment;
   };
 
   if (loading) {
@@ -214,7 +193,8 @@ export default function TransactionDetail() {
     );
   }
 
-  const typeInfo = getTransactionTypeInfo(transaction.transaction_type);
+  const pricePerShare =
+    transaction.price_per_share ?? agreement?.price_per_share;
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-800">
@@ -235,10 +215,13 @@ export default function TransactionDetail() {
                 Transaction #{transaction.id}
               </h1>
               <p className="text-lg text-slate-600 dark:text-slate-300">
-                {transaction.agreement.financing.company.name}
+                {transaction.company_name}
               </p>
             </div>
-            {getStatusBadge(transaction.status)}
+            {getStatusBadge(
+              transaction.status,
+              transaction.status_display || transaction.status,
+            )}
           </div>
         </div>
 
@@ -252,63 +235,60 @@ export default function TransactionDetail() {
           <div className="grid md:grid-cols-2 gap-6">
             <div>
               <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
-                Transaction Type
-              </p>
-              <p className={`text-2xl font-bold ${typeInfo.color}`}>
-                {typeInfo.label}
-              </p>
-              <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
-                {typeInfo.description}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
                 Amount
               </p>
               <p className="text-2xl font-bold text-slate-900 dark:text-white">
-                ${parseFloat(transaction.amount).toLocaleString()}
+                ${parseFloat(transaction.amount).toLocaleString()}{" "}
+                {transaction.currency}
               </p>
             </div>
 
             <div>
               <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
-                Transaction Date
+                Payment Date
               </p>
               <p className="text-lg font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                 <Calendar className="w-5 h-5" />
-                {new Date(transaction.transaction_date).toLocaleString()}
+                {transaction.payment_date
+                  ? new Date(transaction.payment_date).toLocaleString()
+                  : "Not yet received"}
               </p>
             </div>
 
-            {transaction.reference_number && (
+            {transaction.payment_method && (
               <div>
                 <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
-                  Reference Number
+                  Payment Method
+                </p>
+                <p className="text-lg font-semibold text-slate-900 dark:text-white">
+                  {transaction.payment_method}
+                </p>
+              </div>
+            )}
+
+            {transaction.payment_reference && (
+              <div>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
+                  Payment Reference
                 </p>
                 <p className="text-lg font-mono font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                   <Hash className="w-5 h-5" />
-                  {transaction.reference_number}
+                  {transaction.payment_reference}
+                </p>
+              </div>
+            )}
+
+            {transaction.shares_allocated !== null && (
+              <div>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
+                  Shares Allocated
+                </p>
+                <p className="text-lg font-semibold text-slate-900 dark:text-white">
+                  {transaction.shares_allocated.toLocaleString()}
                 </p>
               </div>
             )}
           </div>
-
-          {transaction.notes && (
-            <div className="mt-6 p-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
-              <div className="flex items-start gap-3">
-                <Info className="w-5 h-5 text-blue-600 dark:text-blue-400 mt-0.5 flex-shrink-0" />
-                <div>
-                  <h3 className="font-semibold text-blue-900 dark:text-blue-100 mb-1">
-                    Notes
-                  </h3>
-                  <p className="text-blue-800 dark:text-blue-200 whitespace-pre-wrap">
-                    {transaction.notes}
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
 
           <div className="mt-6 grid md:grid-cols-2 gap-4 text-sm pt-6 border-t border-slate-200 dark:border-slate-700">
             <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
@@ -339,64 +319,68 @@ export default function TransactionDetail() {
                 Agreement ID
               </p>
               <p className="text-lg font-semibold text-slate-900 dark:text-white">
-                #{transaction.agreement.id}
+                #{transaction.subscription_agreement}
               </p>
             </div>
 
-            <div>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
-                Agreement Status
-              </p>
-              <p className="text-lg font-semibold text-slate-900 dark:text-white">
-                {transaction.agreement.status.replace("_", " ").toUpperCase()}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
-                Total Investment
-              </p>
-              <p className="text-lg font-semibold text-slate-900 dark:text-white">
-                $
-                {parseFloat(
-                  transaction.agreement.investment_amount,
-                ).toLocaleString()}
-              </p>
-            </div>
-
-            {transaction.agreement.shares_allocated !== null && (
+            {agreement && (
               <div>
                 <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
-                  Shares Allocated
+                  Agreement Status
                 </p>
                 <p className="text-lg font-semibold text-slate-900 dark:text-white">
-                  {transaction.agreement.shares_allocated.toLocaleString()}
+                  {agreement.status.replace(/_/g, " ").toUpperCase()}
                 </p>
               </div>
             )}
 
-            {transaction.agreement.warrants_allocated !== null &&
-              transaction.agreement.warrants_allocated > 0 && (
+            {agreement && (
+              <div>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
+                  Total Investment
+                </p>
+                <p className="text-lg font-semibold text-slate-900 dark:text-white">
+                  $
+                  {parseFloat(
+                    agreement.total_investment_amount,
+                  ).toLocaleString()}{" "}
+                  {agreement.currency}
+                </p>
+              </div>
+            )}
+
+            {agreement && (
+              <div>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
+                  Shares Subscribed
+                </p>
+                <p className="text-lg font-semibold text-slate-900 dark:text-white">
+                  {agreement.num_shares.toLocaleString()}
+                </p>
+              </div>
+            )}
+
+            {agreement?.includes_warrants &&
+              agreement.warrant_shares !== null &&
+              agreement.warrant_shares > 0 && (
                 <div>
                   <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
-                    Warrants Allocated
+                    Warrants
                   </p>
                   <p className="text-lg font-semibold text-slate-900 dark:text-white">
-                    {transaction.agreement.warrants_allocated.toLocaleString()}
+                    {agreement.warrant_shares.toLocaleString()}
                   </p>
                 </div>
               )}
 
-            {transaction.agreement.signed_at && (
+            {agreement?.investor_signed_at && (
               <div>
                 <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
                   Signed On
                 </p>
                 <p className="text-lg font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                   <CheckCircle className="w-5 h-5 text-green-600 dark:text-green-400" />
-                  {new Date(
-                    transaction.agreement.signed_at,
-                  ).toLocaleDateString()}
+                  {new Date(agreement.investor_signed_at).toLocaleDateString()}
                 </p>
               </div>
             )}
@@ -406,7 +390,7 @@ export default function TransactionDetail() {
             <button
               onClick={() =>
                 router.push(
-                  `/financial-hub/agreements/${transaction.agreement.id}`,
+                  `/financial-hub/agreements/${transaction.subscription_agreement}`,
                 )
               }
               className="px-6 py-3 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition-colors inline-flex items-center gap-2"
@@ -430,70 +414,52 @@ export default function TransactionDetail() {
                 Company Name
               </p>
               <p className="text-lg font-semibold text-slate-900 dark:text-white">
-                {transaction.agreement.financing.company.name}
+                {transaction.company_name}
               </p>
             </div>
 
-            <div>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
-                Ticker Symbol
-              </p>
-              <p className="text-lg font-semibold text-slate-900 dark:text-white">
-                {transaction.agreement.financing.company.ticker_symbol}
-              </p>
-            </div>
+            {agreement?.company.ticker_symbol && (
+              <div>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
+                  Ticker Symbol
+                </p>
+                <p className="text-lg font-semibold text-slate-900 dark:text-white">
+                  {agreement.company.ticker_symbol}
+                </p>
+              </div>
+            )}
 
             <div>
               <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
                 Financing Round
               </p>
               <p className="text-lg font-semibold text-slate-900 dark:text-white">
-                #{transaction.agreement.financing.id}
+                #{transaction.financing}
               </p>
             </div>
 
-            <div>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
-                Price Per Share
-              </p>
-              <p className="text-lg font-semibold text-slate-900 dark:text-white">
-                $
-                {parseFloat(
-                  transaction.agreement.financing.price_per_share,
-                ).toFixed(2)}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
-                Min Subscription
-              </p>
-              <p className="text-lg font-semibold text-slate-900 dark:text-white">
-                $
-                {parseFloat(
-                  transaction.agreement.financing.min_subscription,
-                ).toLocaleString()}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
-                Max Subscription
-              </p>
-              <p className="text-lg font-semibold text-slate-900 dark:text-white">
-                $
-                {parseFloat(
-                  transaction.agreement.financing.max_subscription,
-                ).toLocaleString()}
-              </p>
-            </div>
+            {pricePerShare && (
+              <div>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">
+                  Price Per Share
+                </p>
+                <p className="text-lg font-semibold text-slate-900 dark:text-white">
+                  ${parseFloat(pricePerShare).toFixed(2)}
+                </p>
+              </div>
+            )}
           </div>
 
           <div className="mt-6">
             <button
               onClick={() =>
                 router.push(
-                  `/companies/${transaction.agreement.financing.company.id}`,
+                  companyHref(
+                    agreement?.company ?? {
+                      id: transaction.company_id,
+                      name: transaction.company_name,
+                    },
+                  ),
                 )
               }
               className="px-6 py-3 bg-slate-600 text-white font-semibold rounded-lg hover:bg-slate-700 transition-colors inline-flex items-center gap-2"
@@ -522,7 +488,7 @@ export default function TransactionDetail() {
           </div>
         )}
 
-        {transaction.status === "pending" && (
+        {PENDING_STATUSES.includes(transaction.status) && (
           <div className="mt-6 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-xl p-6">
             <div className="flex items-start gap-4">
               <Clock className="w-8 h-8 text-yellow-600 dark:text-yellow-400 mt-1 flex-shrink-0" />
