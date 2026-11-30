@@ -107,3 +107,72 @@ class QuoteMediaWidgetTests(SimpleTestCase):
         b = "https://herculesmetals.com/news-release?qmodStoryID=5405905531371962"
         self.assertTrue(is_valid_news_url(a))
         self.assertNotEqual(extract_url_slug(a), extract_url_slug(b))
+
+
+def _item(newsid, day, headline, topic):
+    return {"newsid": newsid, "datetime": f"{day}T09:00:00-05:00", "headline": headline, "topic": topic}
+
+
+# Topics as Hercules' feed tagged them on 2026-11-30 (cut down).
+OWN = "[ART00001,BADEF,BASICMAT,BIG:CA,C0X:FF,CANADA01]"
+OLD_OWN = "[ART00001,BIG:CA,6W0:FF]"
+FEED = {"results": {"pagecount": 1, "news": [{"newsitem": [
+    _item(1, "2026-11-16", "Hercules Metals Closes C$5.78M Private Placement with Barrick", OWN),
+    _item(2, "2026-11-12", "Hercules Metals Closes $50 Million Bought Deal", OWN),
+    _item(3, "2026-10-22", "Hercules Metals Announces $30 Million Bought Deal", "[ART00001,BIG:CA]"),
+    _item(4, "2026-05-29", "GoldHaven Scales Up Its Hunt for the Next Big BC Discovery",
+          "[4QS:FF,ART00001,BIG:CA,FWZ:CA,GLDC:CA,GOH:CNX,TAU:CA]"),
+    _item(5, "2026-05-26", "HER-25-25 Intersects Margins of a New Blind Copper Porphyry System", OWN),
+    _item(6, "2026-02-06", "Supply Chain Safety: Western Powers Race for Domestic Mineral Sovereignty",
+          "[AMQ:CNX,AMQFF,ART00001,BIG:CA,GOH:CNX,KDK:CA,MNO:CA]"),
+    _item(7, "2025-07-30", "Global Mining Market Size Poised to Cross $350 Billion in Revenue By 2037",
+          "[ART00001,BIG:CA,NGT:CA,USGD:CNX]"),
+    _item(8, "2022-08-18", "Bald Eagle Announces Name Change to Hercules Silver Corp.", OLD_OWN),
+    _item(9, "2022-06-13", "Bald Eagle Unveils New Porphyry-Style Copper Anomaly", OLD_OWN),
+    _item(10, "2022-05-16", "Bald Eagle Appoints Luis da Silva as Chairman of the Board", OLD_OWN),
+    _item(11, "2026-09-01", "Hercules Metals and Nova Copper Announce Joint Venture on the Hercules Project",
+          "[ART00001,BIG:CA,NOVA:CA]"),
+]}]}}
+
+
+class OtherIssuersTests(SimpleTestCase):
+    """An article that only tags the company is left out (2026-11-30)."""
+
+    def setUp(self):
+        self.spec = qm.page_spec(HERCULES, "https://herculesmetals.com/news/")
+        self.rows = qm.items(FEED, self.spec)
+
+    def test_other_listings_are_read_from_the_topic(self):
+        by_id = {r["newsid"]: r["others"] for r in self.rows}
+        self.assertEqual(by_id["1"], [])          # its own listing and its Frankfurt line
+        self.assertEqual(by_id["8"], [])          # an older Frankfurt code is still not another issuer
+        self.assertEqual(by_id["4"], ["FWZ:CA", "GLDC:CA", "GOH:CNX", "TAU:CA"])
+        self.assertEqual(by_id["6"], ["AMQ:CNX", "GOH:CNX", "KDK:CA", "MNO:CA"])  # AMQFF has no exchange
+
+    def test_the_three_articles_are_left_out_and_the_companys_own_kept(self):
+        kept, left_out = qm.split_other_issuers(self.rows)
+        self.assertEqual(sorted(r["newsid"] for r in left_out), ["4", "6", "7"])
+        kept_ids = {r["newsid"] for r in kept}
+        # Its drill result (no name in the headline), its former name, and a
+        # joint release that carries the other company's listing too.
+        self.assertTrue({"5", "8", "11"} <= kept_ids)
+        self.assertEqual(len(kept), 8)
+
+    def test_a_feed_tagged_mostly_with_other_listings_is_left_whole(self):
+        rows = [dict(r, others=["X:CA"]) for r in self.rows]
+        kept, left_out = qm.split_other_issuers(rows)
+        self.assertEqual((len(kept), left_out), (len(rows), []))
+
+    def test_a_conference_line_up_in_fcg_feed(self):
+        spec = qm.page_spec(FCG, "https://fcgraphite.com/investor-info/news/")
+        answer = {"results": {"news": [{"newsitem": [
+            _item(1, "2026-11-24", "First Canadian Graphite Mobilizes Drill Rig", "[FCI:CA]"),
+            _item(2, "2026-11-19", "First Canadian Graphite Reports 43.9% Graphitic Carbon", "[FCI:CA]"),
+            _item(3, "2026-11-12", "First Canadian Graphite Closes Over-Subscribed Financing", "[FCI:CA]"),
+            _item(4, "2026-03-31", "Hi-View Resources Inc. Has Acquired the Company's Stallion Project", "[FCI:CA]"),
+            _item(5, "2021-04-19", "Keynotes, Educational Panels and 66 Companies to Present at the Planet MicroCap",
+                  "[BAMM:CNX,BNXA:CA,CTS:CA,DN:CA,FCI:CA]"),
+        ]}]}}
+        kept, left_out = qm.split_other_issuers(qm.items(answer, spec))
+        self.assertEqual([r["newsid"] for r in left_out], ["5"])
+        self.assertEqual(len(kept), 4)

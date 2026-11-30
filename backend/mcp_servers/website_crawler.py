@@ -3082,7 +3082,7 @@ async def _quotemedia_items(http_session, page_html, page_url: str, cutoff_date:
         logger.info(f"[QMOD-NEWS] no token given, not read ({page_url})")
         return []
     oldest_wanted = cutoff_date.strftime('%Y-%m-%d')
-    items, seen = [], set()
+    feed, seen = [], set()
     for number in range(1, quotemedia_news.MAX_PAGES + 1):
         address = quotemedia_news.headlines_url(spec, token, number)
         if not is_safe_url(address):
@@ -3094,19 +3094,32 @@ async def _quotemedia_items(http_session, page_html, page_url: str, cutoff_date:
             payload = await _read_json_capped(response)
         rows = quotemedia_news.items(payload, spec)
         for row in rows:
-            if row['href'] in seen:
-                continue
-            seen.add(row['href'])
-            items.append({
-                'title': clean_news_title(row['title'], row['href']),
-                'url': row['href'],
-                'date': row['date'],
-                'document_type': 'news_release',
-                'year': row['date'][:4],
-            })
+            if row['href'] not in seen:
+                seen.add(row['href'])
+                feed.append(row)
         if not rows or number >= quotemedia_news.total_pages(payload) or rows[-1]['date'] < oldest_wanted:
             break
-    return items
+    # Other issuers' articles the feed carries under the company's symbol
+    # (quotemedia_news.split_other_issuers, 2026-11-30): left out, and their
+    # story addresses named as not releases, so no strategy stores them from
+    # the rendered page either.
+    feed, left_out = quotemedia_news.split_other_issuers(feed)
+    if left_out:
+        named = _non_release_urls.get()
+        if named is None:
+            named = set()
+            _non_release_urls.set(named)
+        for row in left_out:
+            named.add(row['href'].split('#', 1)[0].rstrip('/'))
+        logger.info(f"[QMOD-NEWS] {len(left_out)} items tagged with other issuers' listings left out: "
+                    + "; ".join(f"{r['title'][:50]} ({','.join(r['others'][:3])})" for r in left_out[:5]))
+    return [{
+        'title': clean_news_title(row['title'], row['href']),
+        'url': row['href'],
+        'date': row['date'],
+        'document_type': 'news_release',
+        'year': row['date'][:4],
+    } for row in feed]
 
 
 # The IRM lists and the web API lists this crawl has read: once a crawl each.

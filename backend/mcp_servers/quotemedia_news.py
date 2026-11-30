@@ -123,7 +123,9 @@ def token(payload) -> str:
 
 
 def items(payload, spec: Dict) -> List[Dict]:
-    """[{'title', 'href', 'date', 'newsid'}] from one answer, in its order (newest first)."""
+    """[{'title', 'href', 'date', 'newsid', 'others'}] from one answer, in its
+    order (newest first). `others` are the listings of other issuers the item
+    is tagged with (other_issuers)."""
     results = (payload or {}).get("results") if isinstance(payload, dict) else None
     out = []
     for group in (results or {}).get("news") or []:
@@ -134,8 +136,67 @@ def items(payload, spec: Dict) -> List[Dict]:
             if not newsid or not title or not day or HALT_RE.search(title):
                 continue
             out.append({"title": title, "href": f"{spec['story_base']}{newsid}", "date": day.group(0),
-                        "newsid": str(newsid)})
+                        "newsid": str(newsid), "others": other_issuers(item, spec)})
     return out
+
+
+# ---------------------------------------------------------------------------
+# Other issuers' articles (2026-11-30). A feed asked for by the company's
+# symbol also carries pieces that merely tag it: Hercules' feed had
+# GoldHaven's "Scales Up Its Hunt for the Next Big BC Discovery", a market
+# report and two sector round-ups from GlobeNewswire (stored as Hercules
+# releases until 2026-11-29), First Canadian Graphite's a conference line-up
+# of 66 companies. Each item's `topic` lists the listings it is tagged with
+# ("[ART00001,BADEF,BIG:CA,C0X:FF,...]"). The company's own releases carry
+# its own listing and, often, a Frankfurt line under a code of its own that
+# changes over the years (Hercules: 6W0, 8Q7, C0X); the others also carry
+# other issuers' Canadian listings (FWZ:CA, GOH:CNX, KDK:CA ...). Of 140
+# Hercules items and 28 FCG items read that day, the rule below leaves out
+# exactly those five.
+# ---------------------------------------------------------------------------
+_LISTING_RE = re.compile(r"^([A-Z0-9.]{1,6}):([A-Z]{2,3})$")
+SECONDARY_EXCHANGES = frozenset({"FF"})  # Frankfurt
+
+
+def other_issuers(item, spec: Dict) -> List[str]:
+    """The listings, other than the company's own and secondary ones, that
+    a feed item is tagged with."""
+    own = str(spec.get("symbol") or "").split(":")[0].upper()
+    out = []
+    for tag in str((item or {}).get("topic") or "").strip("[]").split(","):
+        match = _LISTING_RE.match(tag.strip())
+        if match and match.group(1) != own and match.group(2) not in SECONDARY_EXCHANGES:
+            out.append(match.group(0))
+    return out
+
+
+def _name_pairs(rows: List[Dict]) -> set:
+    """The company's name as its own releases in the feed open with: the
+    first two words of their headlines, those that open three or more
+    ("hercules metals", "hercules silver", "bald eagle")."""
+    counts: Dict[str, int] = {}
+    for row in rows:
+        words = re.findall(r"[a-z0-9&'-]+", row["title"].lower())
+        if len(words) >= 2:
+            pair = f"{words[0]} {words[1]}"
+            counts[pair] = counts.get(pair, 0) + 1
+    return {pair for pair, n in counts.items() if n >= 3}
+
+
+def split_other_issuers(rows: List[Dict]) -> tuple:
+    """(kept, left_out). An item tagged with another issuer's listing is left
+    out unless its headline names the company as the feed's own releases do
+    (a joint release, a deal with another issuer, carries both listings).
+    A feed where such items are not a minority is tagged in some other way,
+    and is returned whole."""
+    tagged = [r for r in rows if r.get("others")]
+    if not tagged or len(tagged) * 2 > len(rows):
+        return rows, []
+    names = _name_pairs([r for r in rows if not r.get("others")])
+    left_out = [r for r in tagged
+                if not any(name in " ".join(re.findall(r"[a-z0-9&'-]+", r["title"].lower())) for name in names)]
+    gone = {id(r) for r in left_out}
+    return [r for r in rows if id(r) not in gone], left_out
 
 
 # ---------------------------------------------------------------------------
