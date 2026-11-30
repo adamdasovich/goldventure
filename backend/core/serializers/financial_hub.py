@@ -291,6 +291,7 @@ class DRSDocumentSerializer(serializers.ModelSerializer):
     """Serializer for DRS Documents"""
     user_name = serializers.CharField(source='user.username', read_only=True)
     company_name = serializers.CharField(source='company.name', read_only=True)
+    company_slug = serializers.CharField(source='company.slug', read_only=True)
     document_type_display = serializers.CharField(source='get_document_type_display', read_only=True)
     delivery_status_display = serializers.CharField(source='get_delivery_status_display', read_only=True)
     # Flat convenience fields for the DRS pages, which need the agreement's
@@ -304,7 +305,7 @@ class DRSDocumentSerializer(serializers.ModelSerializer):
         model = DRSDocument
         fields = [
             'id', 'subscription_agreement', 'user', 'user_name', 'company',
-            'company_name', 'document_type', 'document_type_display',
+            'company_name', 'company_slug', 'document_type', 'document_type_display',
             'document_url', 'document_hash', 'num_shares', 'certificate_number',
             'issue_date', 'delivery_status', 'delivery_status_display',
             'delivery_method', 'sent_at', 'delivered_at', 'created_at', 'updated_at',

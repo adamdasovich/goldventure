@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { companyHref } from "@/lib/companyUrl";
 import { useRouter, useParams } from "next/navigation";
 import {
   Calendar,
@@ -56,6 +57,7 @@ interface SpeakerEvent {
   id: number;
   company: {
     id: number;
+    slug?: string | null;
     name: string;
     ticker_symbol: string;
   };
@@ -510,7 +512,7 @@ export default function EventDetailPage() {
 
         <div className="relative max-w-7xl mx-auto">
           <button
-            onClick={() => router.push(`/companies/${event.company.id}`)}
+            onClick={() => router.push(companyHref(event.company))}
             className="flex items-center gap-2 text-slate-300 hover:text-white mb-8 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />

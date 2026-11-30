@@ -247,6 +247,7 @@ export interface AdminReview {
   ineligible_by_reason: Record<string, number>;
   flagged_share_counts: {
     company_id: number;
+    company_slug?: string | null;
     name: string;
     ticker: string;
     exchange: string;
@@ -256,6 +257,7 @@ export interface AdminReview {
   }[];
   unassigned: {
     company_id: number;
+    company_slug?: string | null;
     name: string;
     ticker: string;
     commodity_how: string;
@@ -272,6 +274,7 @@ export interface AdminReview {
   frozen: {
     index: string;
     company_id: number;
+    company_slug?: string | null;
     name: string;
     ticker: string;
     held_price: number;

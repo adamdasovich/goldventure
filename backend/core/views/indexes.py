@@ -262,7 +262,8 @@ def admin_index_review(request):
                'flagship_commodity': flagship.primary_commodity if flagship else None}
         row['disagrees'] = bool(flagship and flagship.primary_commodity != c.index_commodity)
         overrides.append(row)
-    frozen = [{'index': r.index.code, 'company_id': r.company_id, 'name': r.company.name,
+    frozen = [{'index': r.index.code, 'company_id': r.company_id, 'company_slug': r.company.slug,
+               'name': r.company.name,
                'ticker': r.company.ticker_symbol, 'held_price': float(r.held_price),
                'held_since': r.held_since.isoformat() if r.held_since else None}
               for r in IndexConstituent.objects.filter(effective_to__isnull=True, held_price__isnull=False)
@@ -339,6 +340,14 @@ def admin_index_review(request):
                            'status': v.status if sm['active'] else 'not calculated',
                            'note': v.note, 'members': sm['members'], 'fresh_weight': float(v.fresh_weight),
                            'carried': v.carried, 'held': v.held_names} if v else None)
+    # Each row links its company's profile. The screen's rows come from the
+    # candidates, which carry no slug, and are cached without one; one
+    # lookup here saves each link the proxy's redirect from the bare id.
+    listed = screen_data['flagged_share_counts'] + screen_data['unassigned']
+    slugs = dict(Company.objects.filter(id__in={r['company_id'] for r in listed})
+                 .values_list('id', 'slug'))
+    for r in listed:
+        r['company_slug'] = slugs.get(r['company_id'])
     return Response({
         'as_of': today.isoformat(), 'universe': screen_data['universe'], 'eligible': screen_data['eligible'],
         'ineligible_by_reason': screen_data['ineligible_by_reason'],

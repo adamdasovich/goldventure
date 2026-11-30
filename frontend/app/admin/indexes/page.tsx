@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { companyHref } from "@/lib/companyUrl";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
@@ -323,7 +324,10 @@ export default function IndexesAdminPage() {
                   >
                     <span className="text-slate-500">{f.index}</span>
                     <Link
-                      href={`/companies/${f.company_id}`}
+                      href={companyHref({
+                        id: f.company_id,
+                        slug: f.company_slug,
+                      })}
                       className="text-slate-100 hover:text-gold-400"
                     >
                       {f.name}
@@ -374,7 +378,10 @@ export default function IndexesAdminPage() {
                     className="flex flex-wrap items-center gap-3 text-slate-300"
                   >
                     <Link
-                      href={`/companies/${f.company_id}`}
+                      href={companyHref({
+                        id: f.company_id,
+                        slug: f.company_slug,
+                      })}
                       className="text-slate-100 hover:text-gold-400"
                     >
                       {f.name}
@@ -450,7 +457,10 @@ export default function IndexesAdminPage() {
                       >
                         <td className="px-2 py-1.5">
                           <Link
-                            href={`/companies/${u.company_id}`}
+                            href={companyHref({
+                              id: u.company_id,
+                              slug: u.company_slug,
+                            })}
                             className="text-slate-100 hover:text-gold-400"
                           >
                             {u.name}

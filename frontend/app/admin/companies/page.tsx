@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
+import { companyHref } from "@/lib/companyUrl";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import { authorizedFetch } from "@/lib/api";
@@ -21,6 +22,7 @@ interface ScrapingJobStatus {
   data_extracted: { company: ScrapedCompany } | null;
   error_messages: string[];
   company_id?: number;
+  company_slug?: string | null;
 }
 
 export default function CompanyOnboardingPage() {
@@ -31,6 +33,7 @@ export default function CompanyOnboardingPage() {
   const [saveResult, setSaveResult] = useState<{
     success: boolean;
     company_id?: number;
+    company_slug?: string | null;
     company_name?: string;
   } | null>(null);
   const [onboardingStatus, setOnboardingStatus] = useState<string>("");
@@ -88,6 +91,7 @@ export default function CompanyOnboardingPage() {
         setSaveResult({
           success: true,
           company_id: jobData.company_id || undefined,
+          company_slug: jobData.company_slug,
           company_name: companyData?.name || "Company",
         });
         if (jobData.company_id) setChecklistId(jobData.company_id);
@@ -423,7 +427,14 @@ export default function CompanyOnboardingPage() {
                 each one landing.
               </p>
               <Link
-                href={`/companies/${saveResult.company_id}`}
+                href={companyHref(
+                  saveResult.company_id
+                    ? {
+                        id: saveResult.company_id,
+                        slug: saveResult.company_slug,
+                      }
+                    : null,
+                )}
                 className="inline-flex items-center gap-1 text-gold-400 hover:text-gold-300 mt-2"
               >
                 View Company Profile

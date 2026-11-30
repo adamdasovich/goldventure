@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { companyHref } from "@/lib/companyUrl";
 import { useRouter, useParams } from "next/navigation";
 import {
   ArrowLeft,
@@ -22,6 +23,7 @@ import { ApiError, apiFetch } from "@/lib/api";
 
 interface Company {
   id: number;
+  slug?: string | null;
   name: string;
   ticker_symbol: string;
 }
@@ -698,7 +700,7 @@ export default function AgreementDetail() {
 
           <div className="mt-6">
             <button
-              onClick={() => router.push(`/companies/${agreement.company.id}`)}
+              onClick={() => router.push(companyHref(agreement.company))}
               className="px-6 py-3 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition-colors inline-flex items-center gap-2"
             >
               View Company Details

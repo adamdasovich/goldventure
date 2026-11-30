@@ -1,6 +1,7 @@
 "use client";
 
 import { exchangeLabel } from "@/lib/companySeo";
+import { companyHref } from "@/lib/companyUrl";
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
@@ -8,6 +9,7 @@ import { authorizedFetch } from "@/lib/api";
 
 interface Company {
   id: number;
+  slug?: string | null;
   name: string;
   ticker_symbol: string;
   exchange: string;
@@ -550,7 +552,7 @@ export default function UpdateCompanyPage() {
               Update Another Company
             </button>
             <Link
-              href={`/companies/${updateResult.company_id}`}
+              href={companyHref(selectedCompany)}
               className="px-6 py-2 bg-gold-500 hover:bg-gold-600 text-slate-900 font-medium rounded-lg transition-colors flex items-center gap-2"
             >
               View Company Profile

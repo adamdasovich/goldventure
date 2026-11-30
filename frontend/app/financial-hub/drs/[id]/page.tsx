@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { companyHref } from "@/lib/companyUrl";
 import { useRouter, useParams } from "next/navigation";
 import {
   ArrowLeft,
@@ -28,6 +29,7 @@ interface DRSDocumentDetail {
   subscription_agreement: number;
   company: number;
   company_name: string;
+  company_slug?: string | null;
   agreement_total: string | null;
   price_per_share: string | null;
   document_type: string;
@@ -383,7 +385,14 @@ export default function DRSDocumentDetail() {
 
           <div className="mt-6">
             <button
-              onClick={() => router.push(`/companies/${document.company}`)}
+              onClick={() =>
+                router.push(
+                  companyHref({
+                    id: document.company,
+                    slug: document.company_slug,
+                  }),
+                )
+              }
               className="px-6 py-3 bg-slate-600 text-white font-semibold rounded-lg hover:bg-slate-700 transition-colors inline-flex items-center gap-2"
             >
               View Company Profile

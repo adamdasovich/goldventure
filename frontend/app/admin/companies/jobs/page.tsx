@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { companyHref } from "@/lib/companyUrl";
 import { useAuth } from "@/contexts/AuthContext";
 import { authorizedFetch } from "@/lib/api";
 
@@ -13,6 +14,7 @@ interface ScrapingJob {
   completed_at: string | null;
   company_id: number | null;
   company_name: string | null;
+  company_slug?: string | null;
   documents_found: number;
   people_found: number;
   news_found: number;
@@ -188,7 +190,11 @@ export default function ScrapingJobsPage() {
                     <div>
                       {job.company_name ? (
                         <a
-                          href={`/companies/${job.company_id}`}
+                          href={companyHref(
+                            job.company_id
+                              ? { id: job.company_id, slug: job.company_slug }
+                              : null,
+                          )}
                           className="text-gold-400 hover:text-gold-300 font-medium"
                         >
                           {job.company_name}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { companyHref } from "@/lib/companyUrl";
 import { useRouter, useParams } from "next/navigation";
 import { ArrowLeft, Calendar, Users, Plus, X, Save } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -13,6 +14,7 @@ import { ApiError, apiFetch } from "@/lib/api";
 
 interface Company {
   id: number;
+  slug?: string | null;
   name: string;
   ticker_symbol: string;
 }
@@ -266,7 +268,9 @@ export default function CreateEventPage() {
       <section className="relative py-12 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto">
           <button
-            onClick={() => router.push(`/companies/${params.id}`)}
+            onClick={() =>
+              router.push(companyHref(company ?? { id: companyId }))
+            }
             className="flex items-center gap-2 text-slate-300 hover:text-white mb-6 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -716,7 +720,9 @@ export default function CreateEventPage() {
                     type="button"
                     variant="ghost"
                     className="w-full"
-                    onClick={() => router.push(`/companies/${params.id}`)}
+                    onClick={() =>
+                      router.push(companyHref(company ?? { id: companyId }))
+                    }
                   >
                     Cancel
                   </Button>
