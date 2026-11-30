@@ -27,7 +27,8 @@ from core.security_utils import check_url_safety as is_safe_url
 # extract_url_slug so the slug and the URL normaliser agree on them.
 from core.api_utils import extract_url_slug, is_script_slug, ID_PARAM_WORDS
 from mcp_servers.egress_proxy import aiohttp_proxy, crawl4ai_proxy_config
-from mcp_servers import asx_announcements, duda_collection, irm_newsroom, next_flight, quotemedia_news, webapi_news
+from mcp_servers import (asx_announcements, duda_collection, irm_newsroom, next_flight, q4_press_releases,
+                         quotemedia_news, webapi_news)
 
 try:
     # RSS comes from third-party servers; the stdlib parser expands entities
@@ -3122,6 +3123,61 @@ async def _quotemedia_items(http_session, page_html, page_url: str, cutoff_date:
     } for row in feed]
 
 
+# The Q4 sites whose press-release feed this crawl has read: once a crawl.
+_q4_read: contextvars.ContextVar = contextvars.ContextVar('_q4_read', default=None)
+
+
+async def _q4_items(http_session, page_html, page_url: str, cutoff_date: datetime) -> List[Dict]:
+    """Releases from the press-release feed a Q4 site draws its list from
+    (q4_press_releases.py): pages of 50, newest first, an older page asked
+    for only while the one before was full and ended inside the window.
+    Nothing for a page Q4 did not build. Each release's own page is its
+    address; its PDF, which the rendered list links, is named as not a
+    release, so no strategy stores it beside the page."""
+    if not q4_press_releases.is_q4_page(page_html):
+        return []
+    base = q4_press_releases.origin(page_url)
+    asked = _q4_read.get()
+    if asked is not None:
+        if base in asked:
+            return []
+        asked.add(base)
+    named = _non_release_urls.get()
+    if named is None:
+        named = set()
+        _non_release_urls.set(named)
+    headers = {"User-Agent": _BROWSER_UA, "Referer": page_url, "Accept": "application/json"}
+    oldest_wanted = cutoff_date.strftime('%Y-%m-%d')
+    items, seen = [], set()
+    for number in range(q4_press_releases.MAX_PAGES):
+        address = q4_press_releases.feed_url(page_url, number)
+        if not address or not is_safe_url(address):
+            break
+        async with http_session.get(address, headers=headers) as response:
+            if response.status != 200 or 'json' not in response.headers.get('Content-Type', ''):
+                logger.info(f"[Q4-FEED] page {number}: HTTP {response.status}, not read ({address[:90]})")
+                break
+            payload = await _read_json_capped(response)
+        rows = q4_press_releases.items(payload, page_url)
+        for row in rows:
+            if row['pdf']:
+                named.add(row['pdf'].split('#', 1)[0].rstrip('/'))
+            if row['href'] in seen:
+                continue
+            seen.add(row['href'])
+            items.append({
+                'title': clean_news_title(row['title'], row['href']),
+                'url': row['href'],
+                'date': row['date'],
+                'document_type': 'news_release',
+                'year': row['date'][:4],
+            })
+        if (q4_press_releases.page_count(payload) < q4_press_releases.PAGE_SIZE
+                or (rows and rows[-1]['date'] < oldest_wanted)):
+            break
+    return items
+
+
 # The IRM lists and the web API lists this crawl has read: once a crawl each.
 _irm_read: contextvars.ContextVar = contextvars.ContextVar('_irm_read', default=None)
 # IRM pages asked for in this crawl, whatever list and page named them:
@@ -5542,6 +5598,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
     _non_release_urls.set(set())
     _duda_read.set(set())
     _qmod_read.set(set())
+    _q4_read.set(set())
     _irm_read.set(set())
     _irm_requests.set([0])
     _webapi_read.set(set())
@@ -6746,6 +6803,21 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                     f"{added} inside the window: {news_url}")
                 except Exception as e:
                     logger.debug(f"QuoteMedia feed read failed ({news_url}): {e}")
+
+                # ============================================================
+                # SPECIAL CASE: a Q4 site whose press-release list its own
+                # script draws from the site's feed (Discovery Mining,
+                # 2026-11-30): the feed is asked for itself, plainly.
+                # ============================================================
+                try:
+                    q4_items = await _q4_items(http_session, result.html, news_url, cutoff_date)
+                    if q4_items:
+                        added = sum(1 for item in q4_items
+                                    if _add_news_item(news_by_url, item, cutoff_date, "Q4-FEED"))
+                        logger.info(f"[Q4-FEED] {len(q4_items)} releases in the site's press-release feed, "
+                                    f"{added} inside the window: {news_url}")
+                except Exception as e:
+                    logger.debug(f"Q4 feed read failed ({news_url}): {e}")
 
                 # ============================================================
                 # SPECIAL CASE: a page whose announcements IRM's newsroom
