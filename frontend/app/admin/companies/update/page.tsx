@@ -2,7 +2,7 @@
 
 import { exchangeLabel } from "@/lib/companySeo";
 import { companyHref } from "@/lib/companyUrl";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import { authorizedFetch } from "@/lib/api";
@@ -18,11 +18,15 @@ interface Company {
   data_completeness_score: number;
 }
 
+// Built from the scraping job once it ends: scrape-save answers at once with
+// a job_id and the scrape runs on Celery, so the counts come from polling
+// admin/companies/scraping-jobs/<job_id>/, as /admin/companies does.
 interface UpdateResult {
   success: boolean;
   company_id: number;
+  company_slug?: string | null;
   company_name: string;
-  completeness_score: number;
+  completeness_score: number | null;
   people_count: number;
   documents_count: number;
   news_count: number;
@@ -30,6 +34,22 @@ interface UpdateResult {
   processing_started?: boolean;
   errors: string[];
 }
+
+/** The slice of admin/companies/scraping-jobs/<job_id>/ this page reads. */
+interface ScrapingJobStatus {
+  status:
+    "pending" | "running" | "success" | "failed" | "partial" | "cancelled";
+  company_id: number | null;
+  company_slug: string | null;
+  company_name: string | null;
+  data_completeness_score: number | null;
+  people_found: number;
+  documents_found: number;
+  news_found: number;
+  error_messages: string[] | null;
+}
+
+const POLL_MS = 3000;
 
 export default function UpdateCompanyPage() {
   const { accessToken } = useAuth();
@@ -40,6 +60,61 @@ export default function UpdateCompanyPage() {
   const [updateResult, setUpdateResult] = useState<UpdateResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopPolling = () => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  };
+
+  // Stop polling when the page goes away
+  useEffect(() => stopPolling, []);
+
+  const pollUpdate = async (jobId: number, company: Company) => {
+    try {
+      const response = await authorizedFetch(
+        `/admin/companies/scraping-jobs/${jobId}/`,
+      );
+      if (!response.ok) {
+        throw new Error("Failed to check the update's status");
+      }
+      const job: ScrapingJobStatus = await response.json();
+      if (job.status === "pending" || job.status === "running") return;
+
+      stopPolling();
+      setIsUpdating(false);
+      if (job.status === "success" || job.status === "partial") {
+        setUpdateResult({
+          success: true,
+          company_id: job.company_id ?? company.id,
+          company_slug: job.company_slug ?? company.slug,
+          company_name: job.company_name || company.name,
+          completeness_score: job.data_completeness_score,
+          people_count: job.people_found,
+          documents_count: job.documents_found,
+          news_count: job.news_found,
+          errors: job.error_messages || [],
+        });
+      } else {
+        setError(
+          job.error_messages?.[0] ||
+            (job.status === "cancelled"
+              ? "The update was cancelled"
+              : `The update ended with status: ${job.status}`),
+        );
+      }
+    } catch (err) {
+      stopPolling();
+      setIsUpdating(false);
+      setError(
+        err instanceof Error
+          ? err.message
+          : "An error occurred while checking the update",
+      );
+    }
+  };
 
   // Fetch list of companies
   useEffect(() => {
@@ -113,12 +188,14 @@ export default function UpdateCompanyPage() {
           setError(
             "Your session has expired. Please refresh the page and log in again.",
           );
+          setIsUpdating(false);
           return;
         }
         if (response.status === 403) {
           setError(
             "You do not have permission to update companies. Admin access required.",
           );
+          setIsUpdating(false);
           return;
         }
         const errData = await response.json();
@@ -128,15 +205,26 @@ export default function UpdateCompanyPage() {
       }
 
       const data = await response.json();
-      setUpdateResult(data);
+      if (typeof data.job_id !== "number") {
+        throw new Error("The update did not start: no job id in the response");
+      }
+      // isUpdating stays on until the job ends; pollUpdate turns it off.
+      const company = selectedCompany;
+      stopPolling();
+      pollRef.current = setInterval(
+        () => pollUpdate(data.job_id, company),
+        POLL_MS,
+      );
+      pollUpdate(data.job_id, company);
     } catch (err) {
       setError(err instanceof Error ? err.message : "An error occurred");
-    } finally {
       setIsUpdating(false);
     }
   };
 
   const handleReset = () => {
+    stopPolling();
+    setIsUpdating(false);
     setSelectedCompany(null);
     setUpdateResult(null);
     setError(null);
@@ -469,7 +557,9 @@ export default function UpdateCompanyPage() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div className="bg-slate-900/50 rounded-lg p-4 text-center">
                 <p className="text-2xl font-bold text-gold-400">
-                  {updateResult.completeness_score}%
+                  {updateResult.completeness_score === null
+                    ? "—"
+                    : `${updateResult.completeness_score}%`}
                 </p>
                 <p className="text-slate-400 text-sm">Completeness</p>
               </div>
@@ -552,7 +642,10 @@ export default function UpdateCompanyPage() {
               Update Another Company
             </button>
             <Link
-              href={companyHref(selectedCompany)}
+              href={companyHref({
+                id: updateResult.company_id,
+                slug: updateResult.company_slug,
+              })}
               className="px-6 py-2 bg-gold-500 hover:bg-gold-600 text-slate-900 font-medium rounded-lg transition-colors flex items-center gap-2"
             >
               View Company Profile

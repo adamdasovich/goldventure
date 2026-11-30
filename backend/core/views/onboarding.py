@@ -1063,6 +1063,7 @@ def get_scraping_job(request, job_id):
         'company_id': job.company_id,
         'company_name': job.company.name if job.company else None,
         'company_slug': job.company.slug if job.company else None,
+        'data_completeness_score': job.company.data_completeness_score if job.company else None,
         'data_extracted': job.data_extracted,
         'documents_found': job.documents_found,
         'people_found': job.people_found,
