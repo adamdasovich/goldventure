@@ -18,8 +18,10 @@ twenty-nine of the old ones (tool_registry.py has the list):
                        and a quick body fetch for the top rows without text
   news_read_release    one release's full text, fetched on demand when the
                        row has none
-  documents_search     technical reports and financial filings, by meaning
-  documents_list       the catalogue of a company's reports and filings
+  documents_search     technical reports, financial filings, corporate
+                       presentations and fact sheets, information circulars,
+                       by meaning (presentations and circulars since 2026-11-30)
+  documents_list       the catalogue of a company's documents, with dates
   industry_news        trade-press articles, latest or by keyword
 
 Each handler composes the server that owns the data (mining_data,
@@ -37,7 +39,8 @@ from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
-from django.db.models import Count, Q
+from django.db.models import Count, F, Q
+from django.utils import timezone
 
 from .base import BaseMCPServer
 from .data_filter import source_block
@@ -49,6 +52,17 @@ MAX_ID_LIST = 10000            # ids shipped in an IN list before the regex goes
 MAX_COUNTED_MATCHES = 1000     # news_search counts matches exactly up to here, then reports the cap
 ON_DEMAND_BUDGET_S = 9.0       # wall clock for all of them together
 SNIPPET_WIDTH = 220
+
+# documents_search's section_type values: a financial filing's statements,
+# and an information circular's sections (CircularSection.SECTION_TYPE_CHOICES).
+FINANCIAL_SECTIONS = ('balance_sheet', 'income_statement', 'cash_flow', 'mda', 'notes')
+CIRCULAR_SECTIONS = ('voting', 'business', 'director_nominees', 'exec_comp', 'equity_plans',
+                     'governance', 'audit_committee', 'interests', 'special_business')
+# Passages per kind in a search of every kind: decks and circulars are a
+# company's few dozen chunks beside its reports' hundreds.
+ALL_KINDS_SIDE_RESULTS = 3
+# A deck on file this many days old gets a note to look at the site.
+DECK_STALE_NOTE_DAYS = 120
 
 
 def _iso(d) -> Optional[str]:
@@ -225,16 +239,20 @@ class SocratesToolsServer(BaseMCPServer):
         )
         self.register_tool(
             'documents_search',
-            "Search inside stored documents by meaning: NI 43-101 technical reports (kind='technical'), "
-            "financial statements and MD&A (kind='financial', with optional section_type balance_sheet / "
-            "income_statement / cash_flow / mda and fiscal_year), or both. Returns the passages with their "
-            "document_id; reports_get_content reads a whole document.",
+            "Search inside stored documents by meaning: NI 43-101 technical reports and PEAs "
+            "(kind='technical'), financial statements and MD&A (kind='financial', with optional section_type "
+            "balance_sheet / income_statement / cash_flow / mda and fiscal_year), the company's corporate "
+            "presentations and fact sheets (kind='presentation'), its management information circulars "
+            "(kind='circular', with optional section_type exec_comp / director_nominees / equity_plans / "
+            "governance / special_business ...), or every kind. Each passage carries its document's date "
+            "and document_id; reports_get_content reads a whole document.",
             {'type': 'object',
              'properties': {
                  'query': {'type': 'string'},
                  'company': {'type': 'string', 'description': 'Company name, ticker or id (recommended)'},
-                 'kind': {'type': 'string', 'enum': ['technical', 'financial', 'all'], 'description': 'Default all'},
-                 'section_type': {'type': 'string', 'enum': ['balance_sheet', 'income_statement', 'cash_flow', 'mda', 'notes']},
+                 'kind': {'type': 'string', 'enum': ['technical', 'financial', 'presentation', 'circular', 'all'],
+                          'description': 'Default all'},
+                 'section_type': {'type': 'string', 'enum': list(FINANCIAL_SECTIONS) + list(CIRCULAR_SECTIONS)},
                  'fiscal_year': {'type': 'integer'},
                  'max_results': {'type': 'integer', 'description': 'Per kind (default 5, max 12)'},
              },
@@ -243,12 +261,15 @@ class SocratesToolsServer(BaseMCPServer):
         )
         self.register_tool(
             'documents_list',
-            "The catalogue: a company's technical reports (NI 43-101, PEA, PFS, FS) and financial filings "
-            "(annual and quarterly statements, MD&A) by period, with document_id where the text is "
-            "searchable and the PDF link otherwise.",
+            "The catalogue of a company's documents with their dates: technical reports (NI 43-101, PEA, "
+            "PFS, FS), financial filings (annual and quarterly statements, MD&A) by period, corporate "
+            "presentations and fact sheets (newest first, with the deck the company's page links now), and "
+            "management information circulars by meeting. document_id where the text is searchable, the "
+            "PDF link otherwise.",
             {'type': 'object',
              'properties': {'company': {'type': 'string'},
-                            'kind': {'type': 'string', 'enum': ['technical', 'financial', 'all'], 'description': 'Default all'},
+                            'kind': {'type': 'string', 'enum': ['technical', 'financial', 'presentation', 'circular', 'all'],
+                                     'description': 'Default all'},
                             'limit': {'type': 'integer', 'description': 'Per kind (default 10, max 40)'}},
              'required': ['company']},
             self._documents_list,
@@ -429,6 +450,25 @@ class SocratesToolsServer(BaseMCPServer):
                 'latest_filings': [{k: r.get(k) for k in r if k in ('document_id', 'kind', 'title', 'period_end', 'fiscal_year', 'fiscal_quarter', 'source_url')}
                                    for r in (fin.get('results') or [])[:3]] if isinstance(fin, dict) else [],
             }
+            # Decks and circulars (2026-11-30): a deck on file was in no list
+            # Socrates read, so "the latest corporate presentation" went to
+            # the website, which hands a PDF back unread.
+            from core.company_decks import current_links
+            from core.models import InformationCircular
+            out['documents']['latest_presentations'] = self._newest_decks(c, limit=2)
+            link = current_links(c).get('presentation')
+            if link is not None:
+                out['documents']['presentation_link_on_profile'] = link.source_url
+            circulars = InformationCircular.objects.filter(company=c).exclude(status='rejected')
+            latest = circulars.order_by(F('meeting_date').desc(nulls_last=True),
+                                        F('meeting_year').desc(nulls_last=True), '-discovered_at').first()
+            out['documents']['circulars'] = circulars.count()
+            if latest is not None:
+                out['documents']['latest_circular'] = {k: v for k, v in self._circular_row(latest).items()
+                                                       if k in ('document_id', 'meeting', 'meeting_date',
+                                                                'searchable', 'source_url')}
+            out['documents']['hint'] = ("documents_list(kind='presentation' | 'circular') lists them with dates; "
+                                        "documents_search(kind=...) searches inside them.")
         except Exception as exc:
             out['documents'] = {'error': str(exc)[:120]}
         return out
@@ -795,21 +835,53 @@ class SocratesToolsServer(BaseMCPServer):
         c, err = self._resolve_or_error(company)
         if err:
             return err
+        from core.company_decks import DECK_DOCUMENT_TYPES
+        from .rag_utils import RAGManager
+
         max_results = max(1, min(int(max_results or 5), 12))
+        kind = (kind or 'all').strip().lower()
+        section_type = (section_type or '').strip().lower() or None
+        # A circular's section asked of every kind is a circular question.
+        if section_type in CIRCULAR_SECTIONS and kind == 'all':
+            kind = 'circular'
+        side = max_results if kind != 'all' else min(max_results, ALL_KINDS_SIDE_RESULTS)
         reports = self._server('reports')
-        out: Dict[str, Any] = {'query': query, 'company': c.name if c else None, 'kind': kind or 'all'}
-        if kind in (None, '', 'all', 'technical'):
+        company_name = c.name if c else None
+        out: Dict[str, Any] = {'query': query, 'company': company_name, 'kind': kind}
+        if kind in ('all', 'technical'):
+            # Decks have their own kind; circulars stay out of this one
+            # (rag_utils.DEFAULT_EXCLUDED_DOCUMENT_TYPES) and have theirs.
             out['technical'] = reports._vector_search({
-                'query': query, 'company_name': c.name if c else None, 'max_results': max_results})
-        if kind in (None, '', 'all', 'financial'):
-            params = {'query': query, 'company_name': c.name if c else None, 'max_results': max_results}
-            if section_type:
+                'query': query, 'company_name': company_name, 'max_results': max_results,
+                'exclude_document_types': tuple(RAGManager.DEFAULT_EXCLUDED_DOCUMENT_TYPES) + DECK_DOCUMENT_TYPES})
+        if kind in ('all', 'financial'):
+            params = {'query': query, 'company_name': company_name, 'max_results': max_results}
+            if section_type in FINANCIAL_SECTIONS:
                 params['section_type'] = section_type
             if fiscal_year:
                 params['fiscal_year'] = int(fiscal_year)
             out['financial'] = reports._financials_search(params)
-        out['found'] = any(isinstance(v, dict) and v.get('found') for k, v in out.items() if k in ('technical', 'financial'))
-        out['hint'] = 'reports_get_content(document_id) reads a whole document; documents_list shows the catalogue.'
+        if kind in ('all', 'presentation'):
+            newest = self._newest_decks(c, limit=1) if c is not None else None
+            if c is not None and not newest:
+                out['presentation'] = {
+                    'found': False, 'results': [],
+                    'message': ("No deck or fact sheet of this company is processed; documents_list"
+                                "(kind='presentation') gives the link on its page, and company_web_read "
+                                "reads that PDF from the company's site.")}
+            else:
+                out['presentation'] = reports._vector_search({
+                    'query': query, 'company_name': company_name, 'max_results': side,
+                    'document_types': list(DECK_DOCUMENT_TYPES)})
+                if newest:
+                    out['presentation']['newest_on_file'] = newest[0]
+        if kind in ('all', 'circular'):
+            out['circular'] = self._circulars_search(
+                query, c, section_type if section_type in CIRCULAR_SECTIONS else None, side)
+        out['found'] = any(isinstance(v, dict) and v.get('found') for k, v in out.items()
+                           if k in ('technical', 'financial', 'presentation', 'circular'))
+        out['hint'] = ('reports_get_content(document_id) reads a whole document; documents_list shows the '
+                       'catalogue with dates. Name a deck or circular by its date when you use it.')
         return out
 
     def _documents_list(self, company: str, kind: str = 'all', limit: int = 10) -> Dict[str, Any]:
@@ -817,14 +889,178 @@ class SocratesToolsServer(BaseMCPServer):
         if err:
             return err
         limit = max(1, min(int(limit or 10), 40))
+        kind = (kind or 'all').strip().lower()
         reports = self._server('reports')
-        out: Dict[str, Any] = {'company': c.name, 'kind': kind or 'all', **self._company_row(c)}
-        if kind in (None, '', 'all', 'technical'):
+        out: Dict[str, Any] = {'company': c.name, 'kind': kind, **self._company_row(c)}
+        if kind in ('all', 'technical'):
             out['technical'] = reports._search_technical({'company_name': c.name, 'company_id': c.id, 'limit': limit})
-        if kind in (None, '', 'all', 'financial'):
+        if kind in ('all', 'financial'):
             out['financial'] = reports._financials_list({'company_name': c.name, 'limit': limit})
-        out['found'] = any(isinstance(v, dict) and v.get('found') for k, v in out.items() if k in ('technical', 'financial'))
+        if kind in ('all', 'presentation'):
+            out['presentation'] = self._deck_catalogue(c, limit)
+        if kind in ('all', 'circular'):
+            out['circular'] = self._circular_catalogue(c, limit)
+        out['found'] = any(isinstance(v, dict) and v.get('found') for k, v in out.items()
+                           if k in ('technical', 'financial', 'presentation', 'circular'))
         return out
+
+    # ------------------------------------------------- presentations, circulars
+    def _visible_decks(self, c):
+        from core.company_decks import DECK_DOCUMENT_TYPES
+        return self._server('reports')._visible_documents().filter(
+            company_id=c.id, document_type__in=DECK_DOCUMENT_TYPES)
+
+    def _deck_row(self, d, chunks: Optional[int] = None) -> Dict[str, Any]:
+        return {
+            'document_id': d.id,
+            'title': d.title,
+            'document_type': d.get_document_type_display() if d.document_type != 'fact_sheet' else 'Fact Sheet',
+            'document_date': _iso(d.document_date),
+            'processed_on': _iso(d.created_at.date()),
+            **({'searchable': chunks > 0} if chunks is not None else {}),
+            'file_url': d.file_url,
+        }
+
+    def _newest_decks(self, c, limit: int = 2) -> List[Dict[str, Any]]:
+        from core.company_decks import newest_first
+        return [self._deck_row(d) for d in newest_first(self._visible_decks(c))[:limit]]
+
+    def _deck_catalogue(self, c, limit: int = 10) -> Dict[str, Any]:
+        """The company's corporate presentations and fact sheets on file,
+        newest first, and the deck its page links now (the profile header's
+        link) with the copy on file at that address, if any."""
+        from core.company_decks import current_links, newest_first, stored_copies
+        from core.models import DocumentChunk
+
+        docs = newest_first(self._visible_decks(c))
+        counts = dict(DocumentChunk.objects.filter(document_id__in=[d.id for d in docs])
+                      .values_list('document_id').annotate(n=Count('id')))
+        rows = [self._deck_row(d, counts.get(d.id, 0)) for d in docs[:limit]]
+        links = []
+        for doc_type, link in current_links(c).items():
+            copy = next(iter(stored_copies(c.id, link.source_url, documents=docs)), None)
+            links.append({
+                'type': 'Corporate Presentation' if doc_type == 'presentation' else 'Fact Sheet',
+                'url': link.source_url,
+                'stored_document_id': copy.id if copy else None,
+                'stored_copy_processed_on': _iso(copy.created_at.date()) if copy else None,
+            })
+        out: Dict[str, Any] = {'found': bool(rows or links), 'total': len(docs), 'results': rows,
+                               'current_links': links}
+        newest = docs[0] if docs else None
+        age = (timezone.now() - newest.created_at).days if newest else None
+        if newest is None:
+            out['note'] = ("No deck of this company has been processed. company_web_read on a current_links "
+                           "url (or the investor page) reads the PDF's text from the company's site.")
+        elif age > DECK_STALE_NOTE_DAYS:
+            out['note'] = (f"The newest deck on file was processed {age} days ago; the company may have put up "
+                           "a newer one. company_web_read on its presentations or investor page shows the "
+                           "current link and reads a PDF there.")
+        else:
+            out['note'] = 'Newest first. reports_get_content(document_id) reads a whole deck.'
+        return out
+
+    @staticmethod
+    def _circular_row(ic) -> Dict[str, Any]:
+        processed = ic.status == 'processed' and ic.document_id
+        return {
+            'circular_id': ic.id,
+            'document_id': ic.document_id if processed else None,
+            'meeting': ic.meeting_label,
+            'meeting_date': _iso(ic.meeting_date),
+            'meeting_year': ic.meeting_year,
+            'circular_kind': ic.get_circular_kind_display(),
+            'special_business': ic.special_business or [],
+            'status': ic.status,
+            'searchable': bool(processed),
+            'source_url': ic.source_url,
+        }
+
+    def _circular_catalogue(self, c, limit: int = 10) -> Dict[str, Any]:
+        """The company's management information circulars by meeting, newest
+        first (core/models/circulars.py); a rejected link is not one."""
+        from core.models import InformationCircular
+
+        qs = (InformationCircular.objects.filter(company=c).exclude(status='rejected')
+              .order_by(F('meeting_date').desc(nulls_last=True), F('meeting_year').desc(nulls_last=True),
+                        '-discovered_at'))
+        total = qs.count()
+        rows = [self._circular_row(ic) for ic in qs[:limit]]
+        return {
+            'found': bool(rows), 'total': total, 'results': rows,
+            'note': ("Rows with a document_id are searchable: documents_search(kind='circular', section_type=...) "
+                     "or reports_get_content(document_id). Others are catalogued, not yet processed: "
+                     "give the reader source_url." if rows else
+                     'No management information circular of this company is on file.'),
+        }
+
+    def _circulars_search(self, query: str, c, section_type: Optional[str], max_results: int) -> Dict[str, Any]:
+        """Passages of processed circulars: both indexes (Chroma's vectors and
+        the Postgres keyword index, rag_utils.search_documents) limited to
+        info_circular, and a section through CircularSection's chunk ranges."""
+        from core.models import CircularSection, InformationCircular
+        from .retrieval_enhancements import apply_relevance_threshold
+
+        processed = InformationCircular.objects.filter(status='processed', document__isnull=False)
+        if c is not None:
+            processed = processed.filter(company=c)
+        if not processed.exists():
+            # No index query for what cannot be there: on 2026-11-30 no
+            # circular anywhere had been processed (catalogue-only mode).
+            return {'found': False, 'results': [],
+                    'message': ("No circular of this company has been processed yet; documents_list"
+                                "(kind='circular') shows what is catalogued, with each one's link."
+                                if c is not None else 'No circular has been processed yet.')}
+        reports = self._server('reports')
+        fetch_n = max_results * (6 if section_type else 3)
+        try:
+            candidates = reports.rag_manager.search_documents(
+                query=query, n_results=fetch_n, filter_company=c.name if c else None, threshold=False,
+                exclude_document_types=(), include_document_types=['info_circular'])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning('circular search failed: %s', exc)
+            return {'found': False, 'error': f'Circular search failed: {str(exc)[:120]}', 'results': []}
+        doc_ids = {(r.get('metadata') or {}).get('document_id') for r in candidates} - {None}
+        visible = {d.id: d for d in reports._visible_documents().filter(id__in=doc_ids)}
+        circulars = {ic.document_id: ic for ic in InformationCircular.objects.filter(
+            document_id__in=doc_ids, status='processed')}
+        ranges: Dict[int, List] = {}
+        for s in CircularSection.objects.filter(circular__in=circulars.values()):
+            ranges.setdefault(s.circular_id, []).append(s)
+
+        results = []
+        for r in apply_relevance_threshold(candidates):
+            meta = r.get('metadata') or {}
+            doc, ic = visible.get(meta.get('document_id')), circulars.get(meta.get('document_id'))
+            if doc is None or ic is None:
+                continue
+            index = meta.get('chunk_index')
+            section = next((s for s in ranges.get(ic.id, [])
+                            if index is not None and s.first_chunk_index <= index <= s.last_chunk_index), None)
+            if section_type and (section is None or section.section_type != section_type):
+                continue
+            results.append({
+                'rank': len(results) + 1,
+                'relevance_score': reports._relevance_score(r),
+                'below_threshold': bool(r.get('below_threshold')),
+                'text': source_block(r.get('text', ''), url=ic.source_url or doc.file_url or None,
+                                     title=ic.display_title()),
+                'section_type': section.section_type if section else None,
+                'section_heading': section.heading if section else None,
+                'source': {'document_id': doc.id, 'circular_id': ic.id, 'company': c.name if c else None,
+                           'meeting': ic.meeting_label, 'meeting_date': _iso(ic.meeting_date),
+                           'source_url': ic.source_url},
+            })
+            if len(results) >= max_results:
+                break
+        relevant = [r for r in results if not r['below_threshold']]
+        if not results:
+            return {'found': False, 'results': [],
+                    'message': ("No processed circular text matched. documents_list(kind='circular') shows "
+                                "what is catalogued.")}
+        return {'found': bool(relevant), 'total_results': len(results), 'results': results,
+                **({} if relevant else {'message': 'No circular passage is relevant enough to answer this. '
+                                                   'The closest is included for reference only.'})}
 
     # ------------------------------------------------------------ industry
     def _industry_news(self, keyword: str = None, limit: int = 10) -> Dict[str, Any]:

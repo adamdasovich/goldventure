@@ -433,7 +433,8 @@ class RAGManager:
 
     def search_documents(self, query: str, n_results: int = 5, filter_company: str = None,
                          threshold: bool = True,
-                         exclude_document_types=DEFAULT_EXCLUDED_DOCUMENT_TYPES) -> List[Dict]:
+                         exclude_document_types=DEFAULT_EXCLUDED_DOCUMENT_TYPES,
+                         include_document_types=None) -> List[Dict]:
         """
         Hybrid search across document chunks: vector (ChromaDB) + BM25 (PostgreSQL),
         merged via Reciprocal Rank Fusion, then re-ranked with a cross-encoder.
@@ -449,6 +450,10 @@ class RAGManager:
                 passes False and applies it itself.
             exclude_document_types: document_type values left out of both
                 legs (DEFAULT_EXCLUDED_DOCUMENT_TYPES: the circulars).
+            include_document_types: when given, both legs keep only these
+                document_type values (Socrates' presentation search: a deck
+                is about 20 chunks beside a company's hundreds of report
+                chunks, so a filter after the search found none of it).
 
         Returns:
             List of relevant chunks with metadata and scores
@@ -466,6 +471,11 @@ class RAGManager:
             conditions.append({"document_type": {"$ne": excluded[0]}})
         elif excluded:
             conditions.append({"document_type": {"$nin": excluded}})
+        included = [t for t in (include_document_types or ()) if t not in excluded]
+        if len(included) == 1:
+            conditions.append({"document_type": included[0]})
+        elif included:
+            conditions.append({"document_type": {"$in": included}})
         where_filter = None
         if len(conditions) == 1:
             where_filter = conditions[0]
@@ -498,6 +508,7 @@ class RAGManager:
             query, DocumentChunk, top_k=fetch_count,
             filter_company=canonical_name, filter_company_id=company_id,
             exclude_document_types=excluded,
+            include_document_types=included,
         )
         # Normalize BM25 results to match vector result format.
         #

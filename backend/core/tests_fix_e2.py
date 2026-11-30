@@ -366,6 +366,7 @@ class DiscoveryTaskTests(TestCase):
 
         with mock.patch('mcp_servers.website_crawler.crawl_company_website', fake_crawl), \
                 mock.patch.object(report_hunter, 'head_size_mb', return_value=9.7) as head, \
+                mock.patch('core.company_decks.refresh_from_crawl', return_value=[]) as deck_refresh, \
                 self.assertLogs('core.tasks', level='INFO') as logs:
             result = auto_discover_and_process_documents_task(company_ids=[self.company.id])
 
@@ -377,8 +378,13 @@ class DiscoveryTaskTests(TestCase):
         })
         self.assertEqual(result['jobs_created'], 2)
         # Figure refused on its name, gov.nl.ca held for review; the
-        # presentation is dropped before the gate, not counted as a refusal.
+        # presentation goes to the deck refresh (core/company_decks.py,
+        # 2026-11-30), never to the gate, and is not counted as a refusal.
         self.assertEqual(result['gated'], 2)
+        deck_refresh.assert_called_once()
+        self.assertEqual([d['url'] for d in deck_refresh.call_args.args[1]],
+                         ['https://testgold.com/reports/Corporate-Presentation.pdf'])
+        self.assertIs(deck_refresh.call_args.kwargs['apply_changes'], True)
         self.assertEqual(result['previously_cancelled'], 1)
         self.assertEqual([r['url'] for r in result['held_for_review']],
                          ['https://www.gov.nl.ca/reports/Other-PEA-2025.pdf'])

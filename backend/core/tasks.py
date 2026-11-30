@@ -1219,7 +1219,7 @@ def auto_discover_and_process_documents_task(self, company_ids=None, document_ty
                 discovered_count = len(documents)
                 # dedupe key -> every candidate of that subtype, newest first
                 candidates = {}
-                presentations_dropped = 0
+                deck_candidates = []
 
                 # Technical report types, in the canonical job vocabulary that
                 # crawl_company_website() now guarantees. This list previously
@@ -1264,12 +1264,14 @@ def auto_discover_and_process_documents_task(self, company_ids=None, document_ty
                         dedupe_key = doc.get('document_subtype') or doc_type
                         candidates.setdefault(dedupe_key, []).append(doc)
 
-                    # Presentations are never queued: the gate refuses every
-                    # one ('presentation' is in its negative pattern), so the
-                    # one-per-company this used to keep was ~150 of the 198
-                    # refusals logged 2026-09-14..27, burying the real ones.
-                    elif doc_type == 'presentation':
-                        presentations_dropped += 1
+                    # Decks and fact sheets never pass the report gate
+                    # ('presentation' is in its negative pattern: ~150 of the
+                    # 198 refusals logged 2026-09-14..27). Since 2026-11-30
+                    # they go to the deck refresh below instead of being
+                    # dropped (core/company_decks.py): the newest of each,
+                    # against the copy on file.
+                    elif doc_type in ('presentation', 'fact_sheet'):
+                        deck_candidates.append(doc)
 
                     # Skip old financial statements, news releases (handled separately), and 'other' types
                     elif doc_type in ['financial_statement', 'news_release', 'other']:
@@ -1295,7 +1297,7 @@ def auto_discover_and_process_documents_task(self, company_ids=None, document_ty
                 logger.info(
                     f"  Filtered to {candidate_count} technical candidates in "
                     f"{len(candidates)} subtypes (from {discovered_count} discovered; "
-                    f"{presentations_dropped} presentations dropped)"
+                    f"{len(deck_candidates)} decks and fact sheets to the deck refresh)"
                 )
                 total_discovered += candidate_count
 
@@ -1406,6 +1408,18 @@ def auto_discover_and_process_documents_task(self, company_ids=None, document_ty
                             jobs_created += 1
                             logger.info(f"    [QUEUED] {reason}: {title} ({doc_url})")
                         break
+
+                # The newest deck and fact sheet the crawl found, against
+                # the copies on file: a new or replaced file is queued, an
+                # unchanged one costs a download and a hash. A failure here
+                # never costs the company its technical reports above.
+                if deck_candidates:
+                    try:
+                        from core.company_decks import refresh_from_crawl
+                        decisions = refresh_from_crawl(company, deck_candidates, apply_changes=not dry_run)
+                        jobs_created += sum(1 for d in decisions if d.get('job_id'))
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(f"    [DECKS] {company.name}: refresh failed: {exc}")
 
                 total_jobs_created += jobs_created
                 companies_processed += 1

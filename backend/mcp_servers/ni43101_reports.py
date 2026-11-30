@@ -39,7 +39,9 @@ from .rag_utils import RAGManager
 logger = logging.getLogger(__name__)
 
 # Document types that count as "technical reports" for the structured search.
-TECHNICAL_REPORT_TYPES = ['ni43101', 'mda', 'annual_report', 'financial_stmt']
+# 'pea' and 'technical_report' since 2026-11-30: the 34 PEAs on file were in
+# no catalogue Socrates could list.
+TECHNICAL_REPORT_TYPES = ['ni43101', 'pea', 'technical_report', 'mda', 'annual_report', 'financial_stmt']
 
 # How many characters of reconstructed text to return by default in Tool 3.
 DEFAULT_MAX_CONTENT_CHARS = 50_000
@@ -374,8 +376,11 @@ class NI43101ReportsServer(BaseMCPServer):
                 # Either not visible to this user, or chunk's document was removed.
                 continue
 
-            # Post-filter by report type.
-            if document_type and doc.document_type != document_type:
+            # Post-filter by report type (one code, or a list of codes).
+            if isinstance(document_type, (list, tuple, set, frozenset)):
+                if doc.document_type not in document_type:
+                    continue
+            elif document_type and doc.document_type != document_type:
                 continue
 
             # Post-filter by date range.
@@ -416,6 +421,16 @@ class NI43101ReportsServer(BaseMCPServer):
 
         company_name = params.get("company_name")
         document_type = params.get("document_type")
+        # A list of codes searched inside the index itself (Socrates'
+        # presentations), and codes left out of it (the technical leg, which
+        # leaves the decks to their own leg). The single document_type stays
+        # a filter after the search, as it was.
+        document_types = list(params.get("document_types") or ())
+        search_kwargs = {}
+        if document_types:
+            search_kwargs["include_document_types"] = document_types
+        if params.get("exclude_document_types"):
+            search_kwargs["exclude_document_types"] = tuple(params["exclude_document_types"])
         date_from = self._parse_date(params.get("date_from"), "date_from")
         date_to = self._parse_date(params.get("date_to"), "date_to")
         max_results = max(1, min(int(params.get("max_results", 5)), 20))
@@ -446,20 +461,22 @@ class NI43101ReportsServer(BaseMCPServer):
                 n_results=fetch_n,
                 filter_company=company_name,
                 threshold=False,
+                **search_kwargs,
             )
 
             if not candidates:
                 return {
                     "found": False,
                     "query": query,
-                    "message": f"No NI 43-101 report content found for: {query}",
+                    "message": (f"No document content found for: {query}" if document_types
+                                else f"No NI 43-101 report content found for: {query}"),
                     "results": [],
                 }
 
             raw_results = apply_relevance_threshold(candidates)
             below_threshold = all(r.get("below_threshold") for r in raw_results)
             formatted = self._format_visible_results(
-                raw_results, max_results, document_type, date_from, date_to
+                raw_results, max_results, document_types or document_type, date_from, date_to
             )
             if len(formatted) >= max_results or len(candidates) < fetch_n:
                 # Filled, or the corpus is exhausted — widening can't help.
@@ -515,9 +532,12 @@ class NI43101ReportsServer(BaseMCPServer):
 
         qs = self._visible_documents().select_related("company", "project")
 
-        # Report type: explicit type, else default to the technical-report set.
+        # Report type: explicit type, an internal caller's list of types
+        # (Socrates' presentations), else the technical-report set.
         if document_type:
             qs = qs.filter(document_type=document_type)
+        elif params.get("document_types"):
+            qs = qs.filter(document_type__in=list(params["document_types"]))
         else:
             qs = qs.filter(document_type__in=TECHNICAL_REPORT_TYPES)
 

@@ -700,8 +700,16 @@ annual meeting a year plus the odd special meeting. Same GPU / Chroma path.
   legs by default (`DEFAULT_EXCLUDED_DOCUMENT_TYPES`), so no existing search
   (Socrates' technical arm, the document server, due diligence) returns a
   circular passage; a circular search must pass `exclude_document_types=()`
-  and its own filter. Socrates has no circular tool: the owner chose
-  "later". No Django admin page, API or frontend either.
+  and its own filter. Since 2026-11-30 (the owner: "Socrates needs direct
+  access to circulars") Socrates has them as their own kind:
+  `documents_search(kind='circular', section_type=exec_comp | director_nominees
+| equity_plans | governance | special_business ...)` searches both indexes
+  limited to `info_circular` (`include_document_types`) and reads the section
+  from `CircularSection`'s chunk ranges; a circular section asked of every
+  kind is a circular search; `documents_list(kind='circular')` and the
+  dossier read `InformationCircular` (every row but a rejected one, with
+  `document_id` once processed). The technical arm still leaves them out. No
+  Django admin page, API or frontend.
 - **Commands:** `hunt_information_circulars` (a dry run by default;
   `--apply`, `--queue-now`, `--no-queue`, `--company-id` / `--company-name`;
   an explicit run ignores `ENABLED`), `circular_pipeline_status
@@ -718,6 +726,57 @@ annual meeting a year plus the odd special meeting. Same GPU / Chroma path.
   ships with the pull (the orchestrator `scp`s it to each droplet).
 - Tests: `core/tests_circulars.py` (44, passing on the server 2026-11-29;
   run with a private TEST NAME while another session may be testing).
+
+---
+
+## Corporate presentations and fact sheets (2026-11-30)
+
+Asked for "the highlights of the latest corporate presentation" of 1911 Gold,
+Socrates said he could not open PDFs: the deck was on file (Document 3288,
+20 chunks) but no tool listed presentations, his prompt said they were not
+stored, `company_web_read` refused a PDF, and the copy was August's (the site's
+was replaced on October 7). Decks were processed once, at onboarding (links
+last touched Jan-Feb 2026; median deck on file 301 days old; 58 active
+companies with a link never processed), and the nightly discovery dropped
+every deck and fact sheet it found.
+
+- **Socrates:** `documents_search(kind='presentation')` searches decks and
+  fact sheets in both indexes (`include_document_types`; the technical arm
+  now leaves them out, with the circulars) and names the newest deck on
+  file; `documents_list(kind='presentation')` lists them newest first with
+  dates and the profile header's current link and its copy on file, with a
+  note to read the site when the newest copy is over 120 days old; the
+  dossier carries `latest_presentations`, `presentation_link_on_profile`,
+  the circular count and the latest circular. `TECHNICAL_REPORT_TYPES`
+  (`ni43101_reports.py`) gained `pea` and `technical_report`: the 34 PEAs on
+  file were in no list. `company_web_read` reads a PDF on the company's own
+  site (pypdf text layer, 80 pages, 30,000 characters to the model, 25 MB
+  fetch cap; not Docling) and names the processed copy at that address
+  (`stored_copy`). Prompt lines in `claude_integration/socrates.py`.
+- **Keeping them current:** `core/company_decks.py` decides. A deck's file
+  hash is kept on its `CompanyDocument` row (`content_sha256`, `checked_at`,
+  migration 0153): the same file again is `unchanged`, another file at a
+  recorded address `changed`, an address with no copy `new`; a copy from
+  before the hash is compared by cover date (31 days' slack), else by age
+  (`STALE_DAYS` 90). `new` and `changed` queue a GPU job at the address as
+  found (a CDN may serve a cached file without its cache-buster); the old
+  Document stays, so each deck keeps its date. A new row has no
+  publication_date and the year of its cover, so it becomes the header's
+  link unless an editor set one (`update_document_link` rows carry a
+  publication_date and still win).
+- The nightly discovery (`auto_discover_and_process_documents_task`) passes
+  its crawl's decks and fact sheets to `refresh_from_crawl` instead of
+  dropping them: about every three weeks per company.
+- `manage.py refresh_company_decks` (dry run by default; `--company`,
+  `--limit`, `--plan FILE`; `--from-plan FILE --apply` writes a plan under
+  24 h old without reading the sites again): the plain finder reads the
+  home page, the pages it links as presentations or investor pages and the
+  usual addresses (8 pages, 1 s apart), falls back to the header's link,
+  and prints the GPU estimate (medians 46 s a deck, 9 s a fact sheet).
+- A deck or circular search first checks that the company has one processed
+  (no index query otherwise; no circular anywhere had text on 2026-11-30).
+- Tests: `core/tests_company_decks.py` (35, passing locally 2026-11-30 with
+  the 267 of the suites around it).
 
 ---
 

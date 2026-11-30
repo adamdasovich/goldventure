@@ -11,7 +11,8 @@ Socrates tools over the site's own listings, reports and events (2026-11-07).
                       conferences, AGMs and roadshows companies list on their
                       profiles
   company_web_read    one page of a covered company's own website, refused
-                      for any other host (added 2026-11-07 with the web tools)
+                      for any other host (added 2026-11-07 with the web tools);
+                      a PDF there is read for its text since 2026-11-30
 
 The audit of 2026-11-07 found none of these tables reachable from chat, so
 "is there a gold property for option in BC" or "what happened in the sector
@@ -22,6 +23,7 @@ listings board, the weekly report and the events are free on the site.
 
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
+from urllib.parse import unquote
 
 from django.db.models import Q
 from django.utils import timezone
@@ -98,6 +100,9 @@ def _mentions(value, key):
 # company_web_read: how much of a page and how many of its links reach the
 # model, how long a read is kept, and the links that are files, not pages.
 COMPANY_WEB_MAX_CHARS = 6000
+# A PDF on the site (a deck, a fact sheet, a report the platform has not
+# processed): a deck's text layer runs 15,000 to 40,000 characters.
+COMPANY_WEB_PDF_MAX_CHARS = 30000
 COMPANY_WEB_MAX_LINKS = 40
 COMPANY_WEB_CACHE_S = 24 * 3600
 COMPANY_WEB_ASSET_SUFFIXES = ('.jpg', '.jpeg', '.png', '.gif', '.svg', '.webp', '.css', '.js', '.zip', '.mp4', '.mp3')
@@ -157,12 +162,13 @@ class SiteToolsServer(BaseMCPServer):
         )
         self.register_tool(
             'company_web_read',
-            "Read one page of a covered company's OWN website (its home page, a project page, its "
-            "investor or news page): for what the platform has not stored, such as a project page with "
-            "no technical report on file, a presentation page, or the team page. Only the company's own "
-            "site can be read; another site is refused. Returns the page text and the site's other "
-            "links (pass one's path as `page` to read it). The text is the company's own claims, not "
-            "verified facts: say so when you use it, and link the page.",
+            "Read one page or PDF of a covered company's OWN website (its home page, a project page, its "
+            "investor or presentations page, a deck or fact sheet PDF): for what the platform has not "
+            "stored or may hold an older copy of. A PDF comes back as its text, page by page, with the "
+            "processed copy on file when there is one. Only the company's own site can be read; another "
+            "site is refused. Returns the text and, for a page, the site's other links (pass one's path as "
+            "`page` to read it). The text is the company's own claims, not verified facts: say so when you "
+            "use it, and link the page.",
             {
                 'type': 'object',
                 'properties': {
@@ -374,7 +380,9 @@ class SiteToolsServer(BaseMCPServer):
         from bs4 import BeautifulSoup
         from django.core.cache import cache
 
-        from core.financing_extraction import ExtractionError, fetch_page, html_to_text, unusable
+        from core.financing_extraction import (
+            PDF_MAX_BYTES, ExtractionError, fetch_page, html_to_text, is_pdf_payload, unusable,
+        )
 
         c = self._resolve_company(company)
         if c is None:
@@ -405,7 +413,7 @@ class SiteToolsServer(BaseMCPServer):
             return {**cached, 'cached': True}
 
         try:
-            final_url, content_type, body = fetch_page(target)
+            final_url, content_type, body = fetch_page(target, pdf_max_bytes=PDF_MAX_BYTES)
         except ExtractionError as exc:
             return {'found': False, 'url': target, 'error': str(exc)[:200]}
         except Exception as exc:  # DNS, TLS, timeouts, HTTP errors
@@ -413,10 +421,11 @@ class SiteToolsServer(BaseMCPServer):
         if (urlsplit(final_url).hostname or '').lower() not in hosts:
             return {'found': False, 'url': target,
                     'error': 'The page redirected off the company\'s website, so it was not read.'}
-        if content_type == 'application/pdf' or final_url.lower().endswith('.pdf'):
-            return {'found': False, 'url': final_url,
-                    'error': ('That link is a PDF, which this tool does not read. Processed reports and '
-                              'filings are in documents_search; otherwise give the reader the link.')}
+        if is_pdf_payload(content_type, body) or final_url.lower().split('?')[0].endswith('.pdf'):
+            out = self._company_pdf(c, final_url, body)
+            if out.get('found'):
+                cache.set(key, out, COMPANY_WEB_CACHE_S)
+            return out
 
         text = html_to_text(body)
         if unusable(text):
@@ -455,6 +464,54 @@ class SiteToolsServer(BaseMCPServer):
         }
         cache.set(key, out, COMPANY_WEB_CACHE_S)
         return out
+
+    def _company_pdf(self, c, url: str, body: bytes) -> Dict[str, Any]:
+        """A PDF on the company's site (2026-11-30): its text layer, read on
+        the spot (core.company_decks.pdf_pages, pypdf; not Docling), and the
+        processed copy of the same address when one is on file. Until then a
+        PDF was refused, and Socrates told a reader he could not open 1911
+        Gold's deck, which was on file."""
+        from core.company_decks import DECK_DOCUMENT_TYPES, pages_text, pdf_pages, stored_copies
+        from core.models import Document
+
+        texts, total = pdf_pages(body)
+        text = pages_text(texts)
+        on_file = stored_copies(c.id, url, documents=Document.objects.filter(company_id=c.id, is_public=True))
+        if not on_file:
+            # A report or filing has the same address forms as a deck.
+            on_file = stored_copies(c.id, url, documents=Document.objects.filter(
+                company_id=c.id, is_public=True).exclude(document_type__in=DECK_DOCUMENT_TYPES))
+        stored = ({'document_id': on_file[0].id, 'title': on_file[0].title,
+                   'document_date': on_file[0].document_date.isoformat() if on_file[0].document_date else None,
+                   'processed_on': on_file[0].created_at.date().isoformat()} if on_file else None)
+        if not text.strip():
+            out = {'found': False, 'url': url, 'is_pdf': True, 'pages': total,
+                   'error': ('The PDF has no text layer to read (slides as images) or could not be opened. '
+                             + ('Its processed copy is on file: reports_get_content(stored_document_id).'
+                                if stored else 'Give the reader the link.'))}
+            if stored:
+                out['stored_document_id'] = stored['document_id']
+            return out
+        name = url.rsplit('/', 1)[-1].split('?')[0] or c.name
+        return {
+            'found': True,
+            'company': c.name,
+            'company_id': c.id,
+            'url': url,
+            'title': unquote(name),
+            'is_pdf': True,
+            'pages': total,
+            'pages_read': len(texts),
+            'text': source_block(text[:COMPANY_WEB_PDF_MAX_CHARS], url=url, title=name),
+            'truncated': len(text) > COMPANY_WEB_PDF_MAX_CHARS or total > len(texts),
+            'stored_copy': stored,
+            'note': ("The PDF's text as the company's site serves it today, read page by page ([Page N]); "
+                     "its claims, not verified facts. "
+                     + ("A processed copy of the same address is on file (stored_copy, with the day it was "
+                        "processed): documents_search searches it, reports_get_content reads it whole. "
+                        "This text is the current file." if stored else
+                        "Not processed on the platform yet.")),
+        }
 
     # ----------------------------------------------------------------- events
     def _events_upcoming(self, company: str = None, days: int = 60, limit: int = 15) -> Dict[str, Any]:

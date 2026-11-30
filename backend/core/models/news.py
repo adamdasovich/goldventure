@@ -1522,6 +1522,14 @@ class CompanyDocument(models.Model):
     relevance_score = models.FloatField(default=0.0)
     extracted_at = models.DateTimeField(null=True, blank=True)
 
+    # The deck refresh (core/company_decks.py, 2026-11-30): the SHA-256 of the
+    # file last read at source_url, so a deck put up again at the same
+    # address is processed again and an unchanged one is not.
+    content_sha256 = models.CharField(max_length=64, blank=True, default='',
+                                      help_text="SHA-256 of the file last read at this address")
+    checked_at = models.DateTimeField(null=True, blank=True,
+                                      help_text="When the deck refresh last read this address")
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

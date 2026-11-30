@@ -191,7 +191,8 @@ def _has_fts_index(model_class) -> bool:
 def bm25_search_postgres(query: str, model_class, top_k: int = 20,
                          filter_company: str = None,
                          filter_company_id: int = None,
-                         exclude_document_types=()) -> List[Dict]:
+                         exclude_document_types=(),
+                         include_document_types=()) -> List[Dict]:
     """
     BM25 keyword search against PostgreSQL-stored chunks.
 
@@ -206,6 +207,8 @@ def bm25_search_postgres(query: str, model_class, top_k: int = 20,
         filter_company: Optional company name filter
         exclude_document_types: Document.document_type values left out
             (DocumentChunk only; ignored for a model with no document)
+        include_document_types: when given, only these Document.document_type
+            values (DocumentChunk only), e.g. the corporate presentations
 
     Returns:
         List of result dicts with text, metadata, and bm25_score
@@ -236,6 +239,8 @@ def bm25_search_postgres(query: str, model_class, top_k: int = 20,
                 qs = qs.filter(company__name=filter_company)
         if exclude_document_types and hasattr(model_class, 'document'):
             qs = qs.exclude(document__document_type__in=list(exclude_document_types))
+        if include_document_types and hasattr(model_class, 'document'):
+            qs = qs.filter(document__document_type__in=list(include_document_types))
 
         # Fetch id and text — limit to 2000 chunks to bound memory
         # Candidates. The newest 2,000 chunks alone are days of news out of

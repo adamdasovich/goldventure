@@ -46,7 +46,7 @@ class CompanyWebReadTests(TestCase):
                         return_value=('https://goldcorp.test/projects/red-lake', 'text/html', PAGE)) as fetch:
             out = self.read(company='GLD', page='/projects/red-lake')
             again = self.read(company='GLD', page='/projects/red-lake')
-        fetch.assert_called_once_with('https://goldcorp.test/projects/red-lake')
+        fetch.assert_called_once_with('https://goldcorp.test/projects/red-lake', pdf_max_bytes=25 * 1024 * 1024)
         self.assertTrue(out['found'])
         self.assertIn('<source', out['text'])
         self.assertIn('12,000 metres', out['text'])
@@ -64,10 +64,11 @@ class CompanyWebReadTests(TestCase):
         self.assertIn("only the company's own site", out['error'])
         self.assertFalse(lookalike['found'])
 
-    def test_a_redirect_off_the_site_a_pdf_and_a_bot_check_are_not_read(self):
+    def test_a_redirect_off_the_site_an_unreadable_pdf_and_a_bot_check_are_not_read(self):
+        # A PDF with a text layer is read since 2026-11-30 (tests_company_decks.py).
         cases = [
             (('https://elsewhere.test/landing', 'text/html', PAGE), 'redirected off'),
-            (('https://goldcorp.test/deck.pdf', 'application/pdf', b'%PDF-1.7'), 'PDF'),
+            (('https://goldcorp.test/deck.pdf', 'application/pdf', b'%PDF-1.7'), 'no text layer'),
             (('https://goldcorp.test/', 'text/html', b'<html><body>Just a moment...</body></html>'), 'readable text'),
         ]
         for i, (fetched, words) in enumerate(cases):

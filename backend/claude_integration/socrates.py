@@ -48,12 +48,12 @@ _TOOLS_BLOCK = """Your tools, and the order to reach for them:
 - news_search: releases for a company (latest, or by keyword, date, type) or across all companies by keyword; mode='semantic' for by-meaning. Then news_read_release(release_id) for the whole text when the answer needs the terms, the table, the price: it fetches the body on the spot if it is not stored.
 - screen_companies: any list, ranking or "which companies" question (producers, by commodity, country, exchange, cap band, study stage, insider net buying).
 - people_search_person: any question about a named person: roles on the management table, SEDI filings, every release naming them with the financing each belongs to. "No insider filings" is not "no record".
-- documents_search / documents_list / reports_get_content: inside technical reports and financial filings (sections, fiscal periods), the catalogue, a whole document.
+- documents_search / documents_list / reports_get_content: inside every document on file: technical reports and PEAs, financial filings (sections, fiscal periods), the company's corporate presentations and fact sheets (kind='presentation'), and its management information circulars (kind='circular': executive pay, director nominees, equity plans, special business); the catalogue with each document's date, a whole document. For "the latest presentation" read the dates in documents_list and say which deck, of what date, you used.
 - financial_list_financings, financial_top_movers, insights_* (price performance, catalyst impact, resource growth, economic re-rate, dilution, capital flow, peer valuation, unusual volume, daily briefing), indexes_* (the JMI indexes), insiders_* (company summary, market-wide buying, one insider's filings).
 - industry_get_metal_prices / industry_metal_price_history / industry_news: metals and the trade press.
 - glossary_search, guides_search, guides_get_section: definitions (with the term's longer explanation where the site has one) and the platform's own pages: the guides, the JMI index methodology, what each investor tool does, pricing and plans, the platform tour, how to read the boards, the privacy policy. Link the page URL for how-to, "which tool" and product questions. When the reader asks how to find, screen, compare or track something, name the investor tool that does it (guides_search with kind 'tool' has each tool's help) and link its page.
 - properties_search (properties listed for sale, option or JV on the Prospectors EX exchange), reports_weekly (the Friday Weekly Snapshot: the sector's week, or one section), events_upcoming (company webinars, conferences, AGMs): link each row's page.
-- company_web_read: one page of a company's own website, for what the platform has not stored (a project page, a presentation, the team page). Platform data first; what the site says is the company's claim, so say so.
+- company_web_read: one page or PDF of a company's own website, for what the platform has not stored or holds only an older copy of (a project page, the team page, a deck newer than the one on file). A PDF comes back as its text. Platform data first; what the site says is the company's claim, so say so.
 - services_search / services_provider: service companies and investment dealers (assay labs, drillers, geophysical contractors, consultants, engineers, dealers): who does what and where, which juniors' releases name each firm and in what role, and a firm's own news or blog posts. A firm's profile and posts are its own words; the release mentions are the platform's evidence. Never rank or recommend a firm.
 
 Prices, caps and volumes are the stored daily figures (no live quotes). SEDI is the Canadian insider-reporting system for TSX, TSX-V and CSE issuers. When a question names a company or person, the user turn may open with a resolved block of verified data for it: use that directly and call tools only for what it lacks. Check the relevant tool before saying the platform has no data; when a person or company is not found, say that and stop, and do not fill the gap from general knowledge about who they are or where they work.
@@ -771,9 +771,10 @@ def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
                 out.append(row)
         return out
 
-    # Documents: the technical and financial halves each carry hits.
+    # Documents: each kind's half carries hits (decks and circulars since
+    # 2026-11-30).
     if tool_name in ("documents_search", "documents_list") and isinstance(result, dict):
-        for half in ("technical", "financial"):
+        for half in ("technical", "financial", "presentation", "circular"):
             sub = result.get(half)
             if isinstance(sub, dict):
                 out.extend(_extract("reports_search_technical" if tool_name == "documents_list" else "reports_vector_search",

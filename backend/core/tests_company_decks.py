@@ -1,0 +1,333 @@
+"""Decks, fact sheets and circulars for Socrates (2026-11-30): the deck
+refresh (core/company_decks.py), company_web_read reading a PDF, and the
+documents tools' presentation and circular kinds."""
+
+from datetime import date, timedelta
+from unittest import mock
+
+from django.core.cache import cache
+from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
+
+from core import company_decks as decks
+
+
+class ClassifierTests(SimpleTestCase):
+    def test_deck_and_fact_sheet_links(self):
+        self.assertEqual(decks.deck_type('Corporate Presentation'), 'presentation')
+        self.assertEqual(decks.deck_type('', 'https://x.com/_resources/presentations/028-1911%20Gold-Corp%20Presentation.pdf'),
+                         'presentation')
+        self.assertEqual(decks.deck_type('Download', 'https://x.com/_resources/factsheets/1911Gold-Factsheet.pdf'),
+                         'fact_sheet')
+        self.assertEqual(decks.deck_type('Fact Sheet'), 'fact_sheet')
+        self.assertEqual(decks.deck_type('PEA Webinar Presentation'), 'presentation')
+
+    def test_reports_filings_and_circulars_are_not_decks(self):
+        for text in ('NI 43-101 Technical Report presentation', 'Q3 2026 MD&A', 'Management Information Circular',
+                     'Form of Proxy', 'News Release', 'Financial Statements Q2'):
+            self.assertIsNone(decks.deck_type(text), text)
+
+    def test_one_address_whatever_its_cache_buster_and_www(self):
+        a = 'https://www.1911gold.com/_resources/presentations/corporate-presentation.pdf?v=123005'
+        b = 'https://1911gold.com/_resources/presentations/corporate-presentation.pdf?v=083102'
+        self.assertEqual(decks.identity(a), decks.identity(b))
+        self.assertNotEqual(decks.identity(a), decks.identity('https://1911gold.com/_resources/presentations/other.pdf'))
+
+    def test_ranking_year_then_corporate_then_site_order(self):
+        cands = [
+            {'url': 'https://x.com/agm-presentation.pdf', 'title': 'AGM Presentation', 'position': 0},
+            {'url': 'https://x.com/corporate-presentation.pdf', 'title': 'Corporate Presentation', 'position': 1},
+            {'url': 'https://x.com/wp-content/uploads/2025/03/deck.pdf', 'title': 'Presentation', 'position': 2},
+            {'url': 'https://x.com/wp-content/uploads/2026/10/webinar.pdf', 'title': 'Webinar Presentation', 'position': 3},
+        ]
+        order = [c['url'].rsplit('/', 1)[-1] for c in decks.rank_candidates(cands)]
+        self.assertEqual(order, ['webinar.pdf', 'deck.pdf', 'corporate-presentation.pdf', 'agm-presentation.pdf'])
+
+    def test_pdf_text_of_something_that_is_not_a_pdf_is_empty(self):
+        self.assertEqual(decks.pdf_pages(b'<html>not a pdf</html>'), ([], 0))
+        self.assertEqual(decks.pages_text(['Cover', '', 'Third']), '[Page 1]\nCover\n\n[Page 3]\nThird')
+
+
+HOME = b"""<html><body>
+<a href="/investors/presentations/">Presentations</a>
+<a href="/about/">About</a>
+<a href="/_resources/factsheets/Gold-Factsheet.pdf?v=1">Fact Sheet</a>
+<a href="https://elsewhere.test/presentations/">Off site</a>
+</body></html>"""
+DECK_PAGE = b"""<html><body>
+<a href="/_resources/presentations/028-Gold-Corp%20Presentation.pdf">October 2026 Corporate Presentation</a>
+<a href="/_resources/presentations/PEA-Webinar-Presentation.pdf">PEA Webinar Presentation</a>
+<a href="/_resources/reports/NI-43-101-Technical-Report.pdf">NI 43-101 Technical Report</a>
+</body></html>"""
+
+
+class FinderTests(SimpleTestCase):
+    def test_reads_the_home_page_then_the_presentations_page_it_links(self):
+        company = mock.Mock(website='https://www.goldco.test', use_egress_proxy=False)
+        company.name = 'Gold Co'
+        pages = {'https://www.goldco.test/': HOME, 'https://www.goldco.test/investors/presentations/': DECK_PAGE}
+
+        def fetch(url, proxy_url=''):
+            if url not in pages:
+                raise OSError('404')
+            return url, 'text/html', pages[url]
+
+        cands, read = decks.find_deck_links(company, fetch=fetch, pause=0)
+        self.assertEqual(read[:2], ['https://www.goldco.test/', 'https://www.goldco.test/investors/presentations/'])
+        self.assertNotIn('https://elsewhere.test/presentations/', read)
+        kinds = [(c['type'], c['url'].rsplit('/', 1)[-1]) for c in cands]
+        self.assertEqual(kinds, [('fact_sheet', 'Gold-Factsheet.pdf?v=1'),
+                                 ('presentation', '028-Gold-Corp%20Presentation.pdf'),
+                                 ('presentation', 'PEA-Webinar-Presentation.pdf')])
+        best = decks.rank_candidates([c for c in cands if c['type'] == 'presentation'])[0]
+        self.assertIn('028-Gold-Corp', best['url'])
+
+
+def _company(name='Deck Gold', website='https://www.deckgold.test'):
+    from core.models import Company
+    return Company.objects.create(name=name, ticker_symbol=name[:3].upper(), exchange='tsxv', is_active=True,
+                                  status='public', website=website)
+
+
+def _deck(company, url, dated=None, days_old=0, chunks=0, doc_type='presentation'):
+    from core.models import Document, DocumentChunk
+    d = Document.objects.create(company=company, title=url.rsplit('/', 1)[-1], document_type=doc_type,
+                                file_url=url, document_date=dated)
+    if days_old:
+        Document.objects.filter(id=d.id).update(created_at=timezone.now() - timedelta(days=days_old))
+        d.refresh_from_db()
+    for i in range(chunks):
+        DocumentChunk.objects.create(document=d, chunk_index=i, text=f'slide {i}', token_count=2)
+    return d
+
+
+URL = 'https://www.deckgold.test/_resources/presentations/corporate-presentation.pdf?v=123005'
+
+
+class AssessApplyTests(TestCase):
+    def setUp(self):
+        self.c = _company()
+
+    def assess(self, body=b'%PDF-1.7 deck', cover=None):
+        texts = [f'Corporate Presentation {cover}' if cover else 'Corporate Presentation']
+        with mock.patch.object(decks, 'pdf_pages', return_value=(texts, 30)):
+            return decks.assess(self.c, 'presentation', URL, 'Corporate Presentation', body)
+
+    def test_a_deck_not_on_file_is_new_and_apply_queues_it_once(self):
+        from core.models import CompanyDocument, DocumentProcessingJob
+        d = self.assess(cover='October 2026')
+        self.assertEqual(d['action'], 'new')
+        self.assertEqual(d['cover_date'], '2026-10-01')
+        job_id = decks.apply(self.c, d)
+        job = DocumentProcessingJob.objects.get(id=job_id)
+        self.assertEqual((job.url, job.document_type, job.status, job.company_name),
+                         (URL, 'presentation', 'pending', 'Deck Gold'))
+        row = CompanyDocument.objects.get(company=self.c)
+        self.assertEqual((row.content_sha256, row.year, row.is_latest), (d['sha256'], 2026, True))
+        self.assertIsNone(decks.apply(self.c, d))   # the job is still pending
+        self.assertEqual(self.assess(cover='October 2026')['action'], 'queued_already')
+
+    def test_the_same_file_again_is_unchanged_and_queues_nothing(self):
+        from core.models import DocumentProcessingJob
+        _deck(self.c, URL.replace('123005', '083102'), dated=date(2026, 8, 1), chunks=3)
+        first = self.assess(cover='October 2026')
+        self.assertEqual(first['action'], 'changed')        # no hash yet: the cover is after the copy
+        decks.apply(self.c, first)
+        DocumentProcessingJob.objects.update(status='completed')
+        again = self.assess(cover='October 2026')
+        self.assertEqual(again['action'], 'unchanged')
+        self.assertIsNone(decks.apply(self.c, again))
+        self.assertEqual(DocumentProcessingJob.objects.count(), 1)
+
+    def test_another_file_at_a_recorded_address_is_changed(self):
+        from core.models import CompanyDocument
+        _deck(self.c, URL, dated=date(2026, 8, 1), chunks=3)
+        CompanyDocument.objects.create(company=self.c, document_type='presentation', source_url=URL,
+                                       title='Corporate Presentation', content_sha256='0' * 64)
+        self.assertEqual(self.assess()['action'], 'changed')
+
+    def test_before_the_hash_by_cover_date_else_by_age(self):
+        doc = _deck(self.c, URL, dated=date(2026, 8, 7), chunks=3)
+        self.assertEqual(self.assess(cover='August 2026')['action'], 'unchanged')    # same month
+        self.assertEqual(self.assess(cover='October 2026')['action'], 'changed')
+        from core.models import Document
+        Document.objects.filter(id=doc.id).update(document_date=None)
+        self.assertEqual(self.assess()['action'], 'unchanged')                        # processed today
+        Document.objects.filter(id=doc.id).update(created_at=timezone.now() - timedelta(days=decks.STALE_DAYS + 1))
+        self.assertEqual(self.assess()['action'], 'changed')
+
+    def test_a_cancelled_address_is_not_queued_again(self):
+        from core.models import DocumentProcessingJob
+        DocumentProcessingJob.objects.create(url=URL, document_type='presentation', company_name='Deck Gold',
+                                             status='cancelled', error_message='not a deck')
+        self.assertEqual(self.assess()['action'], 'cancelled_before')
+
+    def test_the_profile_header_takes_the_new_row_but_not_over_an_editors_link(self):
+        from core.models import CompanyDocument
+        CompanyDocument.objects.create(company=self.c, document_type='presentation', year=2025,
+                                       source_url='https://www.deckgold.test/old-deck.pdf', title='Old')
+        decks.apply(self.c, self.assess(cover='October 2026'))
+        self.assertEqual(decks.current_links(self.c)['presentation'].source_url, URL)
+        CompanyDocument.objects.create(company=self.c, document_type='presentation', source_url='https://www.deckgold.test/chosen.pdf',
+                                       title='Chosen', publication_date=date(2026, 9, 1), year=2026)
+        self.assertEqual(decks.current_links(self.c)['presentation'].source_url, 'https://www.deckgold.test/chosen.pdf')
+
+    def test_refresh_from_crawl_skips_reports_and_applies_the_best_deck(self):
+        from core.models import DocumentProcessingJob
+        docs = [
+            {'url': 'https://www.deckgold.test/files/NI-43-101-presentation.pdf', 'title': 'NI 43-101 presentation',
+             'document_type': 'presentation'},
+            {'url': URL, 'title': 'Corporate Presentation', 'document_type': 'presentation'},
+        ]
+        fetched = []
+
+        def fetch(url, pdf_max_bytes=None, proxy_url=''):
+            fetched.append(url)
+            return url, 'application/pdf', b'%PDF-1.7 deck'
+
+        with mock.patch.object(decks, 'pdf_pages', return_value=(['Corporate Presentation'], 30)):
+            out = decks.refresh_from_crawl(self.c, docs, apply_changes=True, fetch=fetch)
+            dry = decks.refresh_from_crawl(self.c, docs, apply_changes=False, fetch=fetch)
+        self.assertEqual(fetched, [URL, URL])
+        self.assertEqual([(d['type'], d['action']) for d in out], [('presentation', 'new')])
+        self.assertTrue(out[0]['job_id'])
+        self.assertEqual(dry[0]['action'], 'queued_already')
+        self.assertEqual(DocumentProcessingJob.objects.count(), 1)
+
+
+class CompanyWebReadPdfTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.c = _company()
+
+    def read(self, page):
+        from mcp_servers.site_tools import SiteToolsServer
+        return SiteToolsServer()._company_web_read(company='Deck Gold', page=page)
+
+    def test_a_pdf_is_read_page_by_page_with_the_copy_on_file(self):
+        stored = _deck(self.c, URL.replace('123005', '083102'), dated=date(2026, 8, 1), chunks=3)
+        with mock.patch('core.financing_extraction.fetch_page',
+                        return_value=(URL, 'application/pdf', b'%PDF-1.7')) as fetch, \
+                mock.patch.object(decks, 'pdf_pages', return_value=(['True North mill', 'Rice Lake district'], 2)):
+            out = self.read(URL)
+        self.assertEqual(fetch.call_args.kwargs.get('pdf_max_bytes'), 25 * 1024 * 1024)
+        self.assertTrue(out['found'])
+        self.assertTrue(out['is_pdf'])
+        self.assertIn('[Page 2]\nRice Lake district', out['text'])
+        self.assertEqual(out['stored_copy']['document_id'], stored.id)
+
+    def test_a_pdf_with_no_text_says_so_and_points_at_the_copy(self):
+        stored = _deck(self.c, URL, chunks=3)
+        with mock.patch('core.financing_extraction.fetch_page', return_value=(URL, 'application/pdf', b'%PDF-1.7')), \
+                mock.patch.object(decks, 'pdf_pages', return_value=([''], 1)):
+            out = self.read(URL)
+        self.assertFalse(out['found'])
+        self.assertEqual(out['stored_document_id'], stored.id)
+        self.assertIn('no text layer', out['error'])
+
+
+class DocumentToolTests(TestCase):
+    def setUp(self):
+        from core.models import CircularSection, CompanyDocument, InformationCircular
+        self.c = _company()
+        self.old = _deck(self.c, 'https://www.deckgold.test/old.pdf', dated=date(2026, 3, 1), chunks=2)
+        self.new = _deck(self.c, URL, dated=date(2026, 10, 7), chunks=4)
+        self.fact_sheet = _deck(self.c, 'https://www.deckgold.test/fs.pdf', dated=date(2026, 9, 1), chunks=1,
+                                doc_type='fact_sheet')
+        CompanyDocument.objects.create(company=self.c, document_type='presentation', source_url=URL, title='Deck')
+        doc = _deck(self.c, 'https://www.deckgold.test/circ-2026.pdf', dated=date(2026, 6, 18), chunks=6,
+                    doc_type='info_circular')
+        self.circ = InformationCircular.objects.create(
+            company=self.c, document=doc, status='processed', meeting_year=2026, meeting_date=date(2026, 6, 18),
+            circular_kind='annual', source_url=doc.file_url, canonical_url=doc.file_url)
+        InformationCircular.objects.create(company=self.c, meeting_year=2025, source_url='https://www.deckgold.test/c25.pdf',
+                                           canonical_url='https://www.deckgold.test/c25.pdf')
+        InformationCircular.objects.create(company=self.c, meeting_year=2024, status='rejected',
+                                           source_url='https://www.deckgold.test/proxy.pdf',
+                                           canonical_url='https://www.deckgold.test/proxy.pdf')
+        CircularSection.objects.create(circular=self.circ, section_type='voting', first_chunk_index=0, last_chunk_index=2)
+        CircularSection.objects.create(circular=self.circ, section_type='exec_comp', first_chunk_index=3, last_chunk_index=5)
+        self.doc = doc
+
+    def tool(self, name, **params):
+        from mcp_servers.socrates_tools import SocratesToolsServer
+        return SocratesToolsServer().execute_tool(name, params)
+
+    def test_documents_list_has_decks_newest_first_and_circulars_by_meeting(self):
+        out = self.tool('documents_list', company='Deck Gold', kind='all')
+        decks_out = out['presentation']
+        self.assertEqual([r['document_id'] for r in decks_out['results']],
+                         [self.new.id, self.fact_sheet.id, self.old.id])
+        self.assertEqual(decks_out['current_links'][0]['stored_document_id'], self.new.id)
+        circ = out['circular']
+        self.assertEqual(circ['total'], 2)                                   # the rejected link is not one
+        self.assertEqual(circ['results'][0]['document_id'], self.doc.id)
+        self.assertIsNone(circ['results'][1]['document_id'])                 # catalogued, not processed
+        self.assertNotIn(self.doc.id, [r['document_id'] for r in out['technical'].get('results', [])])
+
+    def test_the_dossier_names_the_latest_deck_and_circular(self):
+        docs = self.tool('company_dossier', company='Deck Gold')['documents']
+        self.assertEqual(docs['latest_presentations'][0]['document_id'], self.new.id)
+        self.assertEqual(docs['presentation_link_on_profile'], URL)
+        self.assertEqual((docs['circulars'], docs['latest_circular']['document_id']), (2, self.doc.id))
+
+    def _hit(self, doc, index, score=3.0):
+        return {'text': f'chunk {index}', 'rerank_score': score,
+                'metadata': {'document_id': doc.id, 'chunk_index': index}}
+
+    def test_circular_search_uses_both_indexes_for_circulars_only_and_reads_the_section(self):
+        from mcp_servers.ni43101_reports import NI43101ReportsServer
+        rag = mock.Mock()
+        rag.search_documents.return_value = [self._hit(self.doc, 1), self._hit(self.doc, 4)]
+        with mock.patch.object(NI43101ReportsServer, 'rag_manager', new_callable=mock.PropertyMock, return_value=rag):
+            out = self.tool('documents_search', query='CEO salary', company='Deck Gold', section_type='exec_comp')
+        self.assertEqual(out['kind'], 'circular')                          # a circular section asks for circulars
+        kwargs = rag.search_documents.call_args.kwargs
+        self.assertEqual((kwargs['exclude_document_types'], kwargs['include_document_types']), ((), ['info_circular']))
+        rows = out['circular']['results']
+        self.assertEqual([(r['section_type'], r['source']['document_id']) for r in rows], [('exec_comp', self.doc.id)])
+        self.assertTrue(out['found'])
+
+    def test_presentation_search_is_its_own_leg_and_names_the_newest_deck(self):
+        from mcp_servers.ni43101_reports import NI43101ReportsServer
+        rag = mock.MagicMock()
+        rag.collection.query.return_value = {'documents': [[]], 'metadatas': [[]], 'distances': [[]]}
+        rag.search_documents.side_effect = lambda **kw: (
+            [self._hit(self.new, 0)] if kw.get('include_document_types') else [])
+        with mock.patch.object(NI43101ReportsServer, 'rag_manager', new_callable=mock.PropertyMock, return_value=rag):
+            out = self.tool('documents_search', query='mill capacity', company='Deck Gold', kind='all')
+        calls = [c.kwargs for c in rag.search_documents.call_args_list]
+        technical = next(c for c in calls if 'include_document_types' not in c)
+        self.assertIn('presentation', technical['exclude_document_types'])
+        self.assertIn('info_circular', technical['exclude_document_types'])
+        self.assertEqual(out['presentation']['results'][0]['source']['document_id'], self.new.id)
+        self.assertEqual(out['presentation']['newest_on_file']['document_id'], self.new.id)
+
+
+    def test_a_company_with_nothing_processed_is_not_searched(self):
+        from mcp_servers.ni43101_reports import NI43101ReportsServer
+        _company(name='Bare Gold', website='https://www.baregold.test')
+        rag = mock.MagicMock()
+        with mock.patch.object(NI43101ReportsServer, 'rag_manager', new_callable=mock.PropertyMock, return_value=rag):
+            circ = self.tool('documents_search', query='CEO pay', company='Bare Gold', kind='circular')
+            deck = self.tool('documents_search', query='mill', company='Bare Gold', kind='presentation')
+        rag.search_documents.assert_not_called()
+        self.assertFalse(circ['circular']['found'])
+        self.assertIn('catalogued', circ['circular']['message'])
+        self.assertFalse(deck['presentation']['found'])
+
+
+class RagIncludeFilterTests(SimpleTestCase):
+    def test_both_legs_get_the_include_filter(self):
+        from mcp_servers.rag_utils import RAGManager
+        rm = RAGManager.__new__(RAGManager)
+        rm.collection = mock.Mock()
+        rm.collection.query.return_value = {'documents': [[]], 'metadatas': [[]], 'distances': [[]]}
+        rm._hydrate_bm25_metadata = mock.Mock()
+        with mock.patch('mcp_servers.rag_utils.bm25_search_postgres', return_value=[]) as bm25, \
+                mock.patch('mcp_servers.rag_utils.rerank_results', return_value=[]):
+            rm.search_documents('deck', n_results=3, threshold=False, exclude_document_types=(),
+                                include_document_types=['presentation', 'fact_sheet'])
+        self.assertEqual(rm.collection.query.call_args.kwargs['where'],
+                         {'document_type': {'$in': ['presentation', 'fact_sheet']}})
+        self.assertEqual(bm25.call_args.kwargs['include_document_types'], ['presentation', 'fact_sheet'])
