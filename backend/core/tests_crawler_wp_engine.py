@@ -12,12 +12,20 @@ No database, no network.
 import asyncio
 from types import SimpleNamespace
 from unittest import mock
+from urllib.parse import urlparse
 
 from django.test import SimpleTestCase
 
 from core.tests_changes_2026_11_17 import FakeCrawler, failed
 from core.tests_crawler_archive_pages import KNOWN, SITE, listing_page
 from mcp_servers import website_crawler as wc
+
+
+def is_strapi_probe(url):
+    """The Strapi probe's request, by path: since 2026-11-29 it carries paging
+    (/api/news?pagination[pageSize]=100&pagination[page]=1, _strapi_page_url),
+    which an address test ending in /api/news no longer matched."""
+    return urlparse(url).path.endswith('/api/news')
 
 
 class PacerTests(SimpleTestCase):
@@ -125,7 +133,7 @@ class SweepTests(SimpleTestCase):
         for page in (f'{SITE}/investors/regulatory-news-alerts', f'{SITE}/investors/news'):
             self.assertNotIn(page, calls[:5])
         self.assertTrue(any('/wp-json/wp/v2/' in u for u in api_urls))
-        self.assertFalse([u for u in api_urls if u.endswith('/api/news') or 'blog-feed.xml' in u], api_urls)
+        self.assertFalse([u for u in api_urls if is_strapi_probe(u) or 'blog-feed.xml' in u], api_urls)
         self.assertEqual(len(items), 3)
 
     def test_a_news_url_on_wp_engine_is_read(self):
@@ -140,4 +148,4 @@ class SweepTests(SimpleTestCase):
         calls, api_urls, _items = self.sweep(False)
         self.assertEqual(calls[0], KNOWN)            # the known page first everywhere
         self.assertIn(f'{SITE}/news/default.aspx', calls)
-        self.assertTrue(any(u.endswith('/api/news') for u in api_urls))
+        self.assertTrue(any(is_strapi_probe(u) for u in api_urls))
