@@ -466,6 +466,29 @@ class DeckDateRuleTests(TestCase):
         self.assertEqual(release.document_date, date(2026, 10, 28))
 
 
+class CascadeMarkerTests(TestCase):
+    """2026-11-30: the backfill's cascade matched 'doc:17' inside 'doc:170'."""
+
+    def test_only_the_documents_own_estimates_are_re_dated(self):
+        from core.management.commands.backfill_document_dates import Command
+        from core.models import Document, Project, ResourceEstimate
+        c = _company()
+        p = Project.objects.create(company=c, name='Deck Project', project_stage='resource',
+                                   primary_commodity='gold', country='Canada')
+        doc = Document.objects.create(company=c, title='report', document_type='ni43101',
+                                      file_url='https://www.deckgold.test/r.pdf', document_date=date(2025, 1, 1))
+        old = date(2025, 1, 1)
+
+        def estimate(marker):
+            return ResourceEstimate.objects.create(project=p, category='indicated', tonnes=1000, report_date=old,
+                                                   effective_date=old, report_url=marker)
+        own, other = estimate(f'doc:{doc.id}'), estimate(f'doc:{doc.id}0')
+        self.assertEqual(Command()._cascade(doc, old, date(2026, 3, 1), dry_run=False), 1)
+        own.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual((own.report_date, other.report_date), (date(2026, 3, 1), old))
+
+
 class RagIncludeFilterTests(SimpleTestCase):
     def test_both_legs_get_the_include_filter(self):
         from mcp_servers.rag_utils import RAGManager

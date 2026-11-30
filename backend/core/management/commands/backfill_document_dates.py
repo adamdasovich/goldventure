@@ -140,11 +140,17 @@ class Command(BaseCommand):
         return (parsed, 'filename') if parsed else (None, None)
 
     def _cascade(self, doc, old_date, new_date, dry_run):
-        """Re-date estimates/studies that inherited this document's fallback date."""
+        """Re-date estimates/studies that inherited this document's fallback date.
+
+        Their report_url is exactly the marker extract_resources writes
+        (`doc:<id>`, 385 estimates and 57 studies on 2026-11-30, no other
+        form). Matched by equality since then: `__contains` let document 17
+        take the rows of 170 and 1721 whose date happened to equal 17's old
+        one (12 such rows against the 41 decks re-dated that day)."""
         marker = f'doc:{doc.id}'
         n = 0
         for model, field in ((ResourceEstimate, 'report_date'), (EconomicStudy, 'release_date')):
-            qs = model.objects.filter(report_url__contains=marker, **{field: old_date})
+            qs = model.objects.filter(report_url=marker, **{field: old_date})
             n += qs.count()
             if not dry_run:
                 qs.update(**{field: new_date})

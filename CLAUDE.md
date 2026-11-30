@@ -833,7 +833,9 @@ every deck and fact sheet it found.
   `/root/deck_redate_backup_2026_11_30_first41.json` and `_next19.json`), after
   39 undated ones of the batch were dated from the plans (backup
   `/root/deck_dates_backup_2026_11_30.json`). 379 have no date in their
-  name and keep the opening-text reading.
+  name and keep the opening-text reading. The backfill's cascade to
+  estimates and studies matches their `report_url` to `doc:<id>` exactly
+  since 2026-11-30 (`__contains` let document 17 take 170's rows).
 - Tests: `core/tests_company_decks.py` (43, passing locally 2026-11-30 with
   the suites around it).
 
