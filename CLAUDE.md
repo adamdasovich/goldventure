@@ -1586,6 +1586,13 @@ in `claude_integration/client_optimized.py` streams it.
     vectors cleared that day. `manage.py repair_binary_bodies [--apply]`
     re-reads byte bodies and removes byte chunks; its strict test spares the
     drill tables that `looks_binary`'s letter ratio flags at chunk size.
+    pdfplumber writes `(cid:N)` for a glyph its font maps to no character
+    (bullets in most releases, whole words in a PDF set in an embedded
+    font); since 2026-11-30 `_GLYPH_CODE` takes them out in
+    `_extract_pdf_text`, `_sanitize_text` and the "short" test of
+    `_body_rejection` (16 texts carried them, 0.1% to 92%; rebuilt from their
+    own text, `c:/tmp/decisions/glyph_texts_repair_2026_11_30.py`). Tests:
+    `core/tests_pdf_glyph_codes.py`.
   - **Long runs:** never queue a fetch with a countdown past about 90
     minutes. The broker's `visibility_timeout` is 2 h, after which Redis
     hands a reserved task to the worker a second time, and a worker restart

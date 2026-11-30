@@ -118,6 +118,12 @@ MIN_BODY_CHARS = 400
 # (Goldgroup's 10,381-character newsroom page on every release): the site
 # answered each release URL with one template page.
 DUPLICATE_PREFIX_CHARS = 3000
+# pdfplumber writes '(cid:N)' for a glyph its font gives no character for:
+# bullets and symbols in most releases, whole words in a PDF set in an
+# embedded font. They carry nothing and were stored and embedded as text: 16
+# releases on 2026-11-30, from 0.1% of a text (a few bullets) to 92% (Mithril's
+# pro forma balance sheet). Taken out of every text read or stored here.
+_GLYPH_CODE = re.compile(r'\(cid:\d+\)')
 # Read timeout of the fail-fast heartbeat before a processor's first Chroma use.
 HEARTBEAT_TIMEOUT_S = 5.0
 
@@ -428,7 +434,7 @@ class NewsContentProcessor(BaseMCPServer):
                         parts.append(page.extract_text() or '')
                     except Exception:
                         continue
-            text = '\n'.join(p for p in parts if p)
+            text = _GLYPH_CODE.sub('', '\n'.join(p for p in parts if p))
         except Exception as e:
             logger.warning(f"PDF text extraction failed for {url}: {e}")
             return None
@@ -587,11 +593,12 @@ class NewsContentProcessor(BaseMCPServer):
                     pass
 
     def _sanitize_text(self, text: str) -> str:
-        """Remove NUL characters and other problematic bytes, and undo a
-        page decoded with the wrong charset (see fix_mojibake)."""
+        """Remove NUL characters and other problematic bytes, a PDF's
+        unmapped glyph codes (_GLYPH_CODE), and undo a page decoded with the
+        wrong charset (see fix_mojibake)."""
         if not text:
             return ""
-        text = self.fix_mojibake(text)
+        text = self.fix_mojibake(_GLYPH_CODE.sub('', text))
         # Remove NUL bytes and other control characters except newlines/tabs
         cleaned = ''.join(char for char in text if char == '\n' or char == '\t' or (ord(char) >= 32 and ord(char) != 127))
         return cleaned
@@ -695,7 +702,7 @@ class NewsContentProcessor(BaseMCPServer):
         """
         from core.financing_extraction import looks_like_challenge, looks_like_not_found
 
-        stripped = (text or '').strip()
+        stripped = _GLYPH_CODE.sub('', text or '').strip()   # a PDF's glyph codes are not text
         if len(stripped) < MIN_BODY_CHARS:
             return 'short'
         if looks_like_challenge(stripped):
