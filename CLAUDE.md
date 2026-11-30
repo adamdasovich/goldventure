@@ -370,6 +370,18 @@ are set in nginx for both hosts since 2026-10-24, not in `next.config.ts`
 both `/ws/` locations have `access_log off` because older clients still put
 the JWT in the URL.
 
+Django sits behind `upstream django_backend` (since 2026-11-30): gunicorn's
+two loopback addresses, both `max_fails=0`. A gunicorn reload or a worker's
+max-requests recycle can still drop a connection an exiting worker had
+accepted ("recv() failed (104: Connection reset by peer) while reading
+response header from upstream" in error.log); nginx retries the GET on the
+other address. Until then the locations named `localhost:8000`, the
+defaults marked an address down for 10 s after one reset, and with both down
+nginx answered "no live upstreams": 7 requests got a 502 in five seconds that
+day. Load test after the change: 8 clients for 32 s across two reloads, 405
+of 405 answered 200 with three resets in error.log. POST is not retried, so a
+dropped POST still 502s.
+
 **Country block (2026-11-26, the owner's decision):** China, Russia, Singapore
 and Brazil are answered 444 on both hosts. GA4, 28 days: China 437 sessions
 with 7 engaged at 1.5 s, Singapore 593 / 26, Brazil 106 / 12, Russia 43 / 5;
