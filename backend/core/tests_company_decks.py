@@ -426,6 +426,13 @@ class DeckDateRuleTests(TestCase):
     """2026-11-30: the hourly backfill dated 31 of the day's decks from the
     first date on their cautionary page, years too early."""
 
+    def test_a_year_and_month_in_the_file_name_but_not_an_upload_folder(self):
+        self.assertEqual(decks.name_date('2026 09 GT Corporate Presentation',
+                                         'https://x.com/media/2026/10/05113148/2026_09_GT_Corporate_Presentation.pdf'),
+                         date(2026, 9, 1))
+        self.assertIsNone(decks.name_date('Corporate Presentation', 'https://x.com/wp-content/uploads/2026/11/deck.pdf'))
+        self.assertIsNone(decks.name_date('Deck', 'https://x.com/files/2026-13-deck.pdf'))   # no month 13
+
     def test_the_name_wins_over_a_milestone_in_the_opening(self):
         # The latest-date rule, tried and dropped the same day, read Forte's 2025-11-04 deck as 2026-06-30.
         url = 'https://x.com/2025-11-04-forte-corporate-presentationv2.pdf'

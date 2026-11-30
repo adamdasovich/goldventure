@@ -140,14 +140,28 @@ def rank_candidates(candidates: List[Dict]) -> List[Dict]:
     return sorted(candidates, key=key, reverse=True)
 
 
+_YEAR_MONTH = re.compile(r'(?<![\d/])(20\d{2})[-_ .](0[1-9]|1[0-2])(?![-_ .]?\d)')
+
+
 def name_date(title: str, url: str = '') -> Optional[date]:
     """The date a deck's link text or file name gives ("October 2026",
     2026-11-12-FWZ-Corporate-Presentation.pdf, WLF-Nov24-2026), or None. The
     latest of the readings: a name may also carry an older reference."""
     from core.document_dates import parse_date_from_text
     path = unquote(urlsplit(url or '').path)
+    file_name = path.rsplit('/', 1)[-1]
     found = [parse_date_from_text(t) for t in (title or '', path, path.replace('_', ' '))]
-    found = [d for d in found if d]
+    # A year and a month with no day: GT's "2026_09_GT_Corporate_Presentation"
+    # (2026-11-30). In the title and the file name only, never across a '/':
+    # an upload folder's /2026/11/ is when the file went up.
+    for text in (title or '', file_name):
+        for m in _YEAR_MONTH.finditer(text):
+            try:
+                found.append(date(int(m.group(1)), int(m.group(2)), 1))
+            except ValueError:
+                continue
+    today = timezone.localdate()
+    found = [d for d in found if d and d <= today]
     return max(found) if found else None
 
 
