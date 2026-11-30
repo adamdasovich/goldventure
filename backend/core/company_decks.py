@@ -150,18 +150,23 @@ def name_date(title: str, url: str = '') -> Optional[date]:
     from core.document_dates import parse_date_from_text
     path = unquote(urlsplit(url or '').path)
     file_name = path.rsplit('/', 1)[-1]
+    today = timezone.localdate()
     found = [parse_date_from_text(t) for t in (title or '', path, path.replace('_', ' '))]
+    found = [d for d in found if d and d <= today]
+    if found:
+        return max(found)
     # A year and a month with no day: GT's "2026_09_GT_Corporate_Presentation"
-    # (2026-11-30). In the title and the file name only, never across a '/':
-    # an upload folder's /2026/11/ is when the file went up.
+    # (2026-11-30). Only when the name gives no fuller date ("26Feb2025-12-pm"
+    # is February 26 at noon, not December), in the title and the file name
+    # only, never across a '/': an upload folder's /2026/11/ is when the
+    # file went up.
     for text in (title or '', file_name):
         for m in _YEAR_MONTH.finditer(text):
             try:
                 found.append(date(int(m.group(1)), int(m.group(2)), 1))
             except ValueError:
                 continue
-    today = timezone.localdate()
-    found = [d for d in found if d and d <= today]
+    found = [d for d in found if d <= today]
     return max(found) if found else None
 
 

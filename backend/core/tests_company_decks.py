@@ -432,6 +432,10 @@ class DeckDateRuleTests(TestCase):
                          date(2026, 9, 1))
         self.assertIsNone(decks.name_date('Corporate Presentation', 'https://x.com/wp-content/uploads/2026/11/deck.pdf'))
         self.assertIsNone(decks.name_date('Deck', 'https://x.com/files/2026-13-deck.pdf'))   # no month 13
+        # A fuller date in the name wins: February 26 at noon, not December.
+        self.assertEqual(decks.name_date('Corporate Presentation',
+                                         'https://x.com/Corporate-Presentation-26Feb2025-12-pm-copy.pdf'),
+                         date(2025, 2, 26))
 
     def test_the_name_wins_over_a_milestone_in_the_opening(self):
         # The latest-date rule, tried and dropped the same day, read Forte's 2025-11-04 deck as 2026-06-30.
