@@ -91,7 +91,8 @@ class Command(BaseCommand):
                       if d.get('stored_document_id') else '')
             job = f' -> job {d["job_id"]}' if d.get('job_id') else ''
             self.stdout.write(f'{head}: {d["type"]} {d["action"].upper()}{job} ({d["reason"]}) '
-                              f'cover {d["cover_date"]} {d["bytes"] // 1024} KB{stored}\n    {d["url"]}')
+                              f'dated {d.get("deck_date")} (cover {d["cover_date"]}) {d["bytes"] // 1024} KB'
+                              f'{stored} | {d["title"][:60]}\n    {d["url"]}')
 
     def _summary(self, decisions, plan, seconds, applied):
         counts = {}

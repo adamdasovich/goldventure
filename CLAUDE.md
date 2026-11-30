@@ -639,11 +639,13 @@ is posted on the company's site three to six weeks before its meeting
 (notice-and-access under NI 54-101 requires a site other than SEDAR+), one
 annual meeting a year plus the odd special meeting. Same GPU / Chroma path.
 
-- **State:** on since 2026-11-29 in **catalogue-only** mode:
-  `CIRCULAR_PIPELINE_ENABLED=true` and `CIRCULAR_QUEUE_WEEKDAYS=` (empty: no
-  GPU jobs) in the server `.env`. The BACKLOG line sets `0,2,4` after a week
-  of catalogue has been read (then restart celery-scrape and watch the first
-  queue day). Settings block `CIRCULAR_PIPELINE`; the resource floors are
+- **State:** on since 2026-11-29 (`CIRCULAR_PIPELINE_ENABLED=true`),
+  catalogue-only until 2026-11-30, when the owner had the queue days
+  switched on (`CIRCULAR_QUEUE_WEEKDAYS=0,2,4` in the server `.env`,
+  celery-scrape restarted 06:39 ET; the old file is
+  `/root/env-before-circular-queue-days-20261130`): the first hunt that
+  queues GPU jobs is Wednesday 2026-12-02 at 04:10 ET, on that morning's
+  droplet. Settings block `CIRCULAR_PIPELINE`; the resource floors are
   `FINANCIAL_PIPELINE`'s.
 - **Models** `core/models/circulars.py`: `InformationCircular` (the
   catalogue, unique `canonical_url`, 1:1 `Document`; `circular_kind` annual /
@@ -757,8 +759,15 @@ every deck and fact sheet it found.
   hash is kept on its `CompanyDocument` row (`content_sha256`, `checked_at`,
   migration 0153): the same file again is `unchanged`, another file at a
   recorded address `changed`, an address with no copy `new`; a copy from
-  before the hash is compared by cover date (31 days' slack), else by age
-  (`STALE_DAYS` 90). `new` and `changed` queue a GPU job at the address as
+  before the hash is compared by the deck's date (31 days' slack), else by
+  age (`STALE_DAYS` 90). A deck's date (`deck_date`) is the later of the
+  date its link text or file name gives and the date on its cover: the
+  cover alone often read a date from the cautionary text (the first dry
+  run had Fireweed's 2026-11-12 deck as 2017, Salazar's "Q3 2026" as 2021),
+  and that date sets the new row's year, which orders the header's links.
+  Ranking counts a year in a deck's name only from last year on, so an old
+  file with a year ("Investor Day 2023") does not outrank a current deck
+  whose name has none. `new` and `changed` queue a GPU job at the address as
   found (a CDN may serve a cached file without its cache-buster); the old
   Document stays, so each deck keeps its date. A new row has no
   publication_date and the year of its cover, so it becomes the header's

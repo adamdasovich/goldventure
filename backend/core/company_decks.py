@@ -83,7 +83,10 @@ _PRESENTATION = re.compile(r'\bpresentations?\b|\b(?:corp|corporate|investor|com
 _NOT_A_DECK = re.compile(
     r'\b43 ?101\b|\btechnical report\b|\bnews release\b|\bpress release\b'
     r'|\bfinancial statements?\b|\bmd ?& ?a\b|\bcircular\b|\bproxy\b'
-    r'|\bannual report\b|\bannual information form\b|\baif\b|\besg\b|\bsustainability report\b')
+    r'|\bannual report\b|\bannual information form\b|\baif\b|\besg\b|\bsustainability report\b'
+    # Firefox Gold's presentations page lists its statements as "Financials"
+    # (20180630_FireFox_Gold_Corp_FS_SEDAR.pdf).
+    r'|\bfinancials?\b|\bfs\b')
 _CORPORATE = re.compile(r'\b(?:corporate|corp|investor|company)\b')
 # A page worth reading for deck links: its link text or address.
 _INVESTOR_PAGE = re.compile(
@@ -117,19 +120,43 @@ def deck_type(text: str, url: str = '') -> Optional[str]:
 
 
 def _year(words: str) -> int:
+    """The newest year the words name, counted only from last year on: an
+    older year marks an old file, which must not outrank a current deck whose
+    name gives no year (E3 Lithium's "Investor Day 2023", 2026-11-30)."""
     years = [int(y) for y in re.findall(r'(?<!\d)(20\d{2})(?!\d)', words)]
-    return max(years) if years else 0
+    newest = max(years) if years else 0
+    return newest if newest >= timezone.localdate().year - 1 else 0
 
 
 def rank_candidates(candidates: List[Dict]) -> List[Dict]:
-    """Best first: the newest year the words or the address name (an upload
-    folder's year counts), then a corporate or investor deck before an
-    event's, then the order the site lists them in, which puts the current
-    deck first on the sites read."""
+    """Best first: the newest recent year the words or the address name (an
+    upload folder's year counts), then a corporate or investor deck before
+    an event's, then the order the site lists them in, which puts the
+    current deck first on the sites read."""
     def key(c):
         words = _words(c.get('title'), urlsplit(c.get('url') or '').path)
         return (_year(words), 1 if _CORPORATE.search(words) else 0, -int(c.get('position') or 0))
     return sorted(candidates, key=key, reverse=True)
+
+
+def name_date(title: str, url: str = '') -> Optional[date]:
+    """The date a deck's link text or file name gives ("October 2026",
+    2026-11-12-FWZ-Corporate-Presentation.pdf, WLF-Nov24-2026), or None. The
+    latest of the readings: a name may also carry an older reference."""
+    from core.document_dates import parse_date_from_text
+    path = unquote(urlsplit(url or '').path)
+    found = [parse_date_from_text(t) for t in (title or '', path, path.replace('_', ' '))]
+    found = [d for d in found if d]
+    return max(found) if found else None
+
+
+def deck_date(title: str, url: str, texts: List[str]) -> Optional[date]:
+    """When a deck is from: the later of its name's date and its cover's.
+    The cover alone read the first date on its first pages, often a date in
+    the cautionary text: Fireweed's 2026-11-12 deck read 2017-05-09 and
+    Salazar's "Q3 2026" deck 2021-10-26 (dry run of 2026-11-30)."""
+    found = [d for d in (name_date(title, url), cover_date(texts)) if d]
+    return max(found) if found else None
 
 
 def identity(url: str) -> str:
@@ -350,7 +377,8 @@ def assess(company, doc_type: str, url: str, title: str, body: bytes, source_pag
 
     sha = hashlib.sha256(body).hexdigest()
     texts, _total = pdf_pages(body, max_pages=2)
-    dated = cover_date(texts)
+    cover = cover_date(texts)
+    dated = deck_date(title, url, texts)
     ident = identity(url)
     rows = list(CompanyDocument.objects.filter(company=company, document_type__in=DECK_TYPES))
     at_address = next((r for r in rows if identity(r.source_url) == ident), None)
@@ -359,7 +387,8 @@ def assess(company, doc_type: str, url: str, title: str, body: bytes, source_pag
     out = {
         'company_id': company.id, 'company': company.name, 'type': doc_type, 'url': url,
         'title': (title or '')[:300], 'source_page': source_page, 'sha256': sha, 'bytes': len(body),
-        'cover_date': dated.isoformat() if dated else None,
+        'cover_date': cover.isoformat() if cover else None,
+        'deck_date': dated.isoformat() if dated else None,
         'stored_document_id': newest.id if newest else None,
         'stored_date': newest.document_date.isoformat() if newest and newest.document_date else None,
         'stored_on': newest.created_at.date().isoformat() if newest else None,
@@ -393,8 +422,8 @@ def assess(company, doc_type: str, url: str, title: str, body: bytes, source_pag
     stored = newest.document_date
     if dated and stored:
         if (dated - stored).days > SAME_DECK_DAYS:
-            return {**out, 'action': 'changed', 'reason': f'cover {dated} is after the copy on file ({stored})'}
-        return {**out, 'action': 'unchanged', 'reason': f'cover {dated}, copy on file {stored}'}
+            return {**out, 'action': 'changed', 'reason': f'deck dated {dated}, after the copy on file ({stored})'}
+        return {**out, 'action': 'unchanged', 'reason': f'deck dated {dated}, copy on file {stored}'}
     age = (timezone.now() - newest.created_at).days
     if age > STALE_DAYS:
         return {**out, 'action': 'changed',
@@ -414,7 +443,8 @@ def apply(company, decision: Dict) -> Optional[int]:
 
     doc_type, url = decision['type'], decision['url']
     ident = identity(url)
-    dated = date.fromisoformat(decision['cover_date']) if decision.get('cover_date') else None
+    when = decision.get('deck_date') or decision.get('cover_date')
+    dated = date.fromisoformat(when) if when else None
     queue = decision['action'] in QUEUING_ACTIONS
     now = timezone.now()
     with transaction.atomic():

@@ -33,15 +33,38 @@ class ClassifierTests(SimpleTestCase):
         self.assertEqual(decks.identity(a), decks.identity(b))
         self.assertNotEqual(decks.identity(a), decks.identity('https://1911gold.com/_resources/presentations/other.pdf'))
 
-    def test_ranking_year_then_corporate_then_site_order(self):
+    def test_ranking_recent_year_then_corporate_then_site_order(self):
+        y = timezone.localdate().year
         cands = [
             {'url': 'https://x.com/agm-presentation.pdf', 'title': 'AGM Presentation', 'position': 0},
             {'url': 'https://x.com/corporate-presentation.pdf', 'title': 'Corporate Presentation', 'position': 1},
-            {'url': 'https://x.com/wp-content/uploads/2025/03/deck.pdf', 'title': 'Presentation', 'position': 2},
-            {'url': 'https://x.com/wp-content/uploads/2026/10/webinar.pdf', 'title': 'Webinar Presentation', 'position': 3},
+            {'url': f'https://x.com/wp-content/uploads/{y - 1}/03/deck.pdf', 'title': 'Presentation', 'position': 2},
+            {'url': f'https://x.com/wp-content/uploads/{y}/10/webinar.pdf', 'title': 'Webinar Presentation', 'position': 3},
+            # E3 Lithium, 2026-11-30: an old year counts for nothing.
+            {'url': 'https://x.com/investor-day-presentation.pdf', 'title': f'Investor Day {y - 3}', 'position': 4},
         ]
         order = [c['url'].rsplit('/', 1)[-1] for c in decks.rank_candidates(cands)]
-        self.assertEqual(order, ['webinar.pdf', 'deck.pdf', 'corporate-presentation.pdf', 'agm-presentation.pdf'])
+        # "Investor" counts as a corporate deck, so the old investor day sits
+        # above the AGM deck but below the current corporate one.
+        self.assertEqual(order, ['webinar.pdf', 'deck.pdf', 'corporate-presentation.pdf',
+                                 'investor-day-presentation.pdf', 'agm-presentation.pdf'])
+
+    def test_a_deck_is_dated_by_its_name_when_the_cover_reads_an_older_date(self):
+        # Dry run of 2026-11-30: the cover reader took a date from the cautionary text.
+        fireweed = 'https://x.com/wp-content/uploads/2026/11/2026-11-12-FWZ-Corporate-Presentation.pdf'
+        self.assertEqual(decks.deck_date('Corporate Presentation Download Here', fireweed,
+                                         ['Corporate Presentation', 'dated May 9, 2017']), date(2026, 11, 12))
+        self.assertEqual(decks.name_date('View Corporation Presentation',
+                                         'https://x.com/wp-content/uploads/2026/11/WLF-Nov24-2026-CanoeRockland.pdf'),
+                         date(2026, 11, 24))
+        self.assertEqual(decks.name_date('', 'https://x.com/699/lara_exploration_corporate_presentation_october_2026.pdf'),
+                         date(2026, 10, 1))
+        self.assertEqual(decks.deck_date('Corporate Presentation', 'https://x.com/deck.pdf',
+                                         ['CORPORATE PRESENTATION SEPTEMBER 2026']), date(2026, 9, 1))
+        self.assertIsNone(decks.deck_date('Download', 'https://x.com/deck.pdf', ['']))
+
+    def test_financials_on_a_deck_page_are_not_a_deck(self):
+        self.assertIsNone(decks.deck_type('Financials', 'https://x.com/2026/02/20180630_FireFox_Gold_Corp_FS_SEDAR.pdf'))
 
     def test_pdf_text_of_something_that_is_not_a_pdf_is_empty(self):
         self.assertEqual(decks.pdf_pages(b'<html>not a pdf</html>'), ([], 0))
@@ -198,6 +221,15 @@ class AssessApplyTests(TestCase):
         self.assertEqual(self.assess()['action'], 'unchanged')                        # processed today
         Document.objects.filter(id=doc.id).update(created_at=timezone.now() - timedelta(days=decks.STALE_DAYS + 1))
         self.assertEqual(self.assess()['action'], 'changed')
+
+    def test_the_row_takes_the_year_of_the_decks_name_not_a_misread_cover(self):
+        from core.models import CompanyDocument
+        url = 'https://www.deckgold.test/files/2026-11-12-Corporate-Presentation.pdf'
+        with mock.patch.object(decks, 'pdf_pages', return_value=(['Presentation', 'May 9, 2017'], 30)):
+            d = decks.assess(self.c, 'presentation', url, 'Corporate Presentation', b'%PDF-1.7 x')
+        self.assertEqual((d['cover_date'], d['deck_date']), ('2017-05-09', '2026-11-12'))
+        decks.apply(self.c, d)
+        self.assertEqual(CompanyDocument.objects.get(source_url=url).year, 2026)
 
     def test_a_cancelled_address_is_not_queued_again(self):
         from core.models import DocumentProcessingJob
