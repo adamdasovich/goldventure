@@ -2572,7 +2572,16 @@ less its own amount). The first version tested the previous balance alone,
 which a second trade made after the one showing K also passes (it marked 88
 blank copies that way). Balances that differ, two type codes in one group,
 no earlier or no later balance to test, groups with every copy blank, and
-filings with no insider number are left alone.
+filings with no insider number are left alone by that pass. A third pass
+(2026-11-30, the owner's choice of three rules after reading every group a
+dry run would mark) marks blank copies it cannot prove: (A) a day whose
+balance-bearing filings chain from the balance before it, every blank being
+one of those trades (Gayton at Amerigo, 4 sells filed 14 times, C$1.37M off
+the 365-day sells); (B) a blank copy of an insider's first trade in a
+holding, the balance shown being the amount; (C) a blank open-market filing
+of shares also filed with a balance under an exercise, placement or plan
+code (Discovery's William John, C$1.03M off the buys). It never marks a
+filing that shows a balance. Dry run that day: 61 filings, 0 to clear.
 
 ---
 

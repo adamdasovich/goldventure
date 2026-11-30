@@ -139,11 +139,14 @@ class RepeatTests(SimpleTestCase):
     def test_every_copy_blank_stays(self):
         self.assertEqual(duplicate_ids([rep(1, '10000', day=BEFORE), rep(2, None), rep(3, None)]), set())
 
-    def test_two_type_codes_are_not_one_report(self):
-        # an option exercise beside an open-market buy of the same size: a misfiling, perhaps, not a repeat
+    def test_two_type_codes_are_not_one_report_here(self):
+        # an exercise beside an open-market buy of the same size is not a repeat of one report: the
+        # second pass leaves it, and rule C (ThirdPassTests) marks the blank open-market copy
+        from core.insider_duplicates import repeat_ids
         rows = [rep(1, '10000', day=BEFORE), rep(2, None, code=1), rep(3, '20000', code=22),
                 rep(4, '25000', day=AFTER, amount=5000)]
-        self.assertEqual(duplicate_ids(rows), set())
+        self.assertEqual(repeat_ids(rows), set())
+        self.assertEqual(duplicate_ids(rows), {2})
 
     def test_another_security_or_holding_is_another_trade(self):
         rows = [rep(1, '7700000', security='Warrants'), rep(2, '7700000'),
@@ -157,6 +160,95 @@ class RepeatTests(SimpleTestCase):
                 rep(2, '900000', insider='SVM', ownership='Indirect', relationship=HOLDER),
                 rep(5, '900000', insider='SVM', ownership='Indirect', relationship=HOLDER)]
         self.assertEqual(duplicate_ids(rows), {1, 5})
+
+
+class ThirdPassTests(SimpleTestCase):
+    """Reports filed again that the second pass cannot prove (2026-11-30)."""
+
+    def gayton(self):
+        # Amerigo, 2026-03-03: four sells chaining 293,740 -> 273,740 -> 253,740 -> 213,740 -> 193,740,
+        # filed blank on Mar 4, blank again on Mar 5 (some twice), then with the balances
+        rows = [rep(1, '293740', day=BEFORE, amount=87669, price='1.60', insider='GAY')]
+        trades = [(-20000, '5.69', '273740'), (-20000, '5.70', '253740'), (-40000, '5.70', '213740'),
+                  (-20000, '5.68', '193740')]
+        i = 10
+        for _batch in ('Mar 4', 'Mar 5'):
+            for amount, price, _ in trades:
+                rows.append(rep(i, None, amount=amount, price=price, insider='GAY')); i += 1
+        for amount, price, _ in trades[:2]:
+            rows.append(rep(i, None, amount=amount, price=price, insider='GAY')); i += 1
+        shown = []
+        for amount, price, balance in trades:
+            rows.append(rep(i, balance, amount=amount, price=price, insider='GAY')); shown.append(i); i += 1
+        blanks = {r['id'] for r in rows if r['balance_after'] is None}
+        return rows, blanks, shown
+
+    def test_a_days_report_filed_again(self):
+        rows, blanks, shown = self.gayton()
+        self.assertEqual(len(blanks), 10)
+        self.assertEqual(duplicate_ids(rows), blanks)
+
+    def test_the_chain_may_run_in_any_order(self):
+        rows, blanks, shown = self.gayton()
+        for n, i in enumerate(reversed(shown)):   # the balance filings listed last first
+            next(r for r in rows if r['id'] == i)['tmx_transaction_id'] = 5000 + n
+        self.assertEqual(duplicate_ids(rows), blanks)
+
+    def test_a_blank_that_is_none_of_the_days_trades_keeps_the_day(self):
+        rows, blanks, shown = self.gayton()
+        rows.append(rep(99, None, amount=-30000, price='5.70', insider='GAY'))   # a fifth sale, no balance
+        self.assertEqual(duplicate_ids(rows), set())
+
+    def test_a_trade_with_no_copy_keeps_the_day(self):
+        rows, blanks, shown = self.gayton()
+        # the 5.68 sale's blank copies gone: three trades have copies, one has none
+        rows = [r for r in rows if not (r['balance_after'] is None and r['unit_price'] == Decimal('5.68'))]
+        self.assertEqual(duplicate_ids(rows), set())
+
+    def test_balances_that_do_not_chain_keep_the_day(self):
+        rows, blanks, shown = self.gayton()
+        next(r for r in rows if r['id'] == shown[2])['balance_after'] = Decimal('200000')
+        self.assertEqual(duplicate_ids(rows), set())
+
+    def test_no_balance_before_the_day_keeps_it(self):
+        rows, blanks, shown = self.gayton()
+        rows = [r for r in rows if r['id'] != 1]
+        self.assertEqual(duplicate_ids(rows), set())
+
+    def test_a_first_holding_filed_twice(self):
+        # FCG's DeLuca: 100,000 bought, his first shares in that holding, filed blank and with 100,000
+        rows = [rep(1, None, amount=100000, code=7, insider='DEL'), rep(2, '100000', amount=100000, code=7,
+                                                                     insider='DEL')]
+        self.assertEqual(duplicate_ids(rows), {1})
+
+    def test_a_first_holding_whose_balance_is_not_the_amount_stays(self):
+        rows = [rep(1, None, amount=100000, insider='DEL'), rep(2, '150000', amount=100000, insider='DEL')]
+        self.assertEqual(duplicate_ids(rows), set())
+
+    def test_an_exercise_filed_again_as_an_open_market_buy(self):
+        # Discovery's William John: 500,000 @ 2.05 exercised (code 22, with its balance) and filed blank as
+        # an open-market buy (code 1); and a short sale code (33) is open market too
+        rows = [rep(1, '520000', amount=500000, price='2.05', code=22, insider='WJ'),
+                rep(2, None, amount=500000, price='2.05', code=1, insider='WJ'),
+                rep(3, '5604500', amount=1875000, price='0.08', code=7, insider='RL', day=AFTER),
+                rep(4, None, amount=1875000, price='0.08', code=33, insider='RL', day=AFTER)]
+        self.assertEqual(duplicate_ids(rows), {2, 4})
+
+    def test_an_open_market_filing_with_the_balance_stays(self):
+        # which of the two is wrong is not clear: both stand
+        rows = [rep(1, None, amount=500000, price='2.05', code=22, insider='WJ'),
+                rep(2, '520000', amount=500000, price='2.05', code=1, insider='WJ')]
+        self.assertEqual(duplicate_ids(rows), set())
+
+    def test_a_balance_bearing_filing_is_never_marked(self):
+        rows, blanks, shown = self.gayton()
+        rows += [rep(50, '100000', amount=100000, code=7, insider='DEL'), rep(51, None, amount=100000, code=7,
+                                                                           insider='DEL'),
+                 rep(60, '520000', amount=500000, price='2.05', code=22, insider='WJ'),
+                 rep(61, None, amount=500000, price='2.05', code=1, insider='WJ')]
+        marked = duplicate_ids(rows)
+        self.assertFalse(marked & {r['id'] for r in rows if r['balance_after'] is not None})
+        self.assertEqual(marked, blanks | {51, 61})
 
 
 class MarkTests(TestCase):

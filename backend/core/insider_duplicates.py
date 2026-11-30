@@ -36,8 +36,8 @@ more than once. It looks only at the filings the first rule leaves
 standing, so it never marks the filing that rule kept for a trade. A
 group is one insider's filings of one company with the same transaction
 date, signed amount, unit price, ownership type, security and TMX type
-code (an exercise beside an open-market trade of the same size may be a
-misfiling and its correction, and is left alone). In a group:
+code (an exercise beside an open-market trade of the same size is the
+third pass's rule C). In a group:
 
 - filings with the same balance after are one report listed twice: the
   latest filed stands (then the highest transaction id). Alkane's Ian
@@ -71,6 +71,15 @@ misfiling and its correction, and is left alone). In a group:
 Dry run of 2026-11-29, first version (the test before the day only): 99
 filings (11 same-balance copies, 88 blank copies) beside the first rule's
 598.
+
+A third pass (2026-11-30) marks blank copies the second cannot prove, on
+the filings the first two leave standing: (A) `day_chain_ids`, a day whose
+balance-bearing filings chain from the balance before it, every blank
+filing being one of those trades; (B) `first_holding_ids`, a blank copy of
+an insider's first trade in a holding (the balance shown is the amount, no
+earlier balance); (C) `exercise_copy_ids`, a blank open-market filing of
+shares also filed with a balance under an exercise, placement or plan code.
+Each function's docstring has its case.
 """
 
 import logging
@@ -79,6 +88,8 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Dict, Iterable, Optional, Set
+
+from mcp_servers.tmx_insider_client import TMX_TYPE_CATEGORY
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +119,9 @@ def duplicate_ids(rows: Iterable) -> Set[int]:
     listed more than once (`repeat_ids`)."""
     rows = list(rows)
     holder = holder_duplicate_ids(rows)
-    return holder | repeat_ids(rows, holder)
+    standing_out = holder | repeat_ids(rows, holder)
+    return (standing_out | day_chain_ids(rows, standing_out) | first_holding_ids(rows, standing_out)
+            | exercise_copy_ids(rows, standing_out))
 
 
 def _holding(r):
@@ -193,6 +206,136 @@ def repeat_ids(rows: Iterable, already: Set[int] = frozenset()) -> Set[int]:
                     and abs(prior + amount - shown) <= BALANCE_TOLERANCE
                     and abs(after - shown) <= BALANCE_TOLERANCE):
                 out.update(_get(r, 'id') for r in blank)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Third pass (2026-11-30, the owner's choice of three rules after a dry run):
+# reports filed again that the second pass cannot prove. Each rule looks only
+# at the filings the first two passes leave standing, marks only filings with
+# no balance, and never the filing that shows the balance. Dry run that day
+# over every company (c:/tmp/decisions/insider_three_rules_dry_run_2026_11_30.py):
+# 61 filings in 33 groups, each read as a trade filed more than once; the
+# 365-day sums lost C$1,366,600 of sells (A), C$45,000 of placements (B) and
+# C$1,025,000 of open-market buys (C).
+# ---------------------------------------------------------------------------
+OPEN_MARKET_CODES = frozenset(code for code, category in TMX_TYPE_CATEGORY.items() if category == 'open_market')
+
+
+def _near(a, b) -> bool:
+    return a is not None and b is not None and abs(a - b) <= BALANCE_TOLERANCE
+
+
+def _judged(rows: Iterable, already: Set[int]):
+    """(filings to judge, their balance histories by holding): the standing
+    filings with an insider number, as the second pass reads them."""
+    rows = [r for r in rows if _get(r, 'id') not in already and (_get(r, 'insider_number') or '').strip()]
+    history = defaultdict(list)
+    for r in rows:
+        balance = _opt(r, 'balance_after')
+        if balance is not None:
+            history[_holding(r)].append((_get(r, 'transaction_date'), _get(r, 'tmx_transaction_id'), balance))
+    for h in history.values():
+        h.sort()
+    return [r for r in rows if _get(r, 'amount')], history
+
+
+def _before_day(history, holding, day):
+    h = history.get(holding, [])
+    i = bisect_left(h, (day,))
+    return h[i - 1][2] if i else None
+
+
+def _trade(r):
+    return (_get(r, 'amount'), _get(r, 'unit_price'), _opt(r, 'tmx_type_code'))
+
+
+def day_chain_ids(rows: Iterable, already: Set[int] = frozenset()) -> Set[int]:
+    """Rule A, a day's report filed again. One holding's filings of one day
+    that show a balance form a chain from the balance before the day, each
+    balance the one before plus its own amount (in some order), two trades
+    or more; every blank filing of that day is one of those trades by
+    amount, price and TMX code, and every trade has a blank copy: the blanks
+    are the day filed again. Gayton at Amerigo, 2026-03-03: four sells
+    (293,740 to 273,740, 253,740, 213,740, 193,740) filed in four batches,
+    14 filings, C$569,400 of sells counted as C$1,936,000. The second pass
+    tests each trade against the balance before the day and the next
+    filing, which only the day's first and last trade can meet. The next
+    filing is not asked to start from the chain's end: Gayton's (2026-08-10)
+    starts 50,000 lower, and that test would keep every copy."""
+    rows, history = _judged(rows, already)
+    days = defaultdict(list)
+    for r in rows:
+        days[(_holding(r), _get(r, 'transaction_date'))].append(r)
+    out: Set[int] = set()
+    for (holding, day), group in days.items():
+        shown = [r for r in group if _opt(r, 'balance_after') is not None]
+        blank = [r for r in group if _opt(r, 'balance_after') is None]
+        if len(shown) < 2 or not blank:
+            continue
+        running = _before_day(history, holding, day)
+        if running is None:
+            continue
+        left = sorted(shown, key=lambda r: _get(r, 'tmx_transaction_id'))
+        trades = set()
+        while left:
+            step = next((r for r in left if _near(running + _get(r, 'amount'), _opt(r, 'balance_after'))), None)
+            if step is None:
+                break
+            left.remove(step)
+            running = _opt(step, 'balance_after')
+            trades.add(_trade(step))
+        if left or {_trade(r) for r in blank} != trades:
+            continue
+        out.update(_get(r, 'id') for r in blank)
+    return out
+
+
+def first_holding_ids(rows: Iterable, already: Set[int] = frozenset()) -> Set[int]:
+    """Rule B, the first trade in a holding filed twice. Blank filings beside
+    one balance K (one holding, day, amount, price and TMX code), no earlier
+    balance in that holding, and K is the amount: the balance before was 0
+    and the blanks are copies. Mostly option and rights grants filed twice;
+    FCG's DeLuca, 100,000 @ C$0.45 of 2026-11-17, was a placement counted
+    twice. The second pass, with no balance before the day, keeps them."""
+    rows, history = _judged(rows, already)
+    groups = defaultdict(list)
+    for r in rows:
+        groups[(_holding(r), _get(r, 'transaction_date')) + _trade(r)].append(r)
+    out: Set[int] = set()
+    for (holding, day, amount, _price, _code), group in groups.items():
+        shown = {_opt(r, 'balance_after') for r in group if _opt(r, 'balance_after') is not None}
+        blank = [r for r in group if _opt(r, 'balance_after') is None]
+        if not blank or len(shown) != 1 or _before_day(history, holding, day) is not None:
+            continue
+        if _near(next(iter(shown)), amount):
+            out.update(_get(r, 'id') for r in blank)
+    return out
+
+
+def exercise_copy_ids(rows: Iterable, already: Set[int] = frozenset()) -> Set[int]:
+    """Rule C, shares filed again under an open-market code. One holding,
+    day, amount and price filed with a balance under a code that is not an
+    open-market one (an exercise, a placement, a plan) and with no balance
+    under an open-market code: the open-market filing is the same shares
+    under the wrong code. Discovery's William John, 500,000 @ C$2.05 of
+    2026-01-23: an option exercise also filed (and amended) as an
+    open-market buy, C$1,025,000 in the buy signal. An open-market filing
+    that carries the balance is left: which of the two is wrong is not
+    clear from the filings."""
+    rows, _history = _judged(rows, already)
+    groups = defaultdict(list)
+    for r in rows:
+        groups[(_holding(r), _get(r, 'transaction_date'), _get(r, 'amount'), _get(r, 'unit_price'))].append(r)
+    out: Set[int] = set()
+    for group in groups.values():
+        if len({_opt(r, 'tmx_type_code') for r in group}) < 2:
+            continue
+        market_blank = [r for r in group if _opt(r, 'tmx_type_code') in OPEN_MARKET_CODES
+                        and _opt(r, 'balance_after') is None]
+        if market_blank and any(_opt(r, 'tmx_type_code') not in OPEN_MARKET_CODES
+                                and _opt(r, 'balance_after') is not None for r in group):
+            out.update(_get(r, 'id') for r in market_blank)
     return out
 
 
