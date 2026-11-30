@@ -851,10 +851,11 @@ class SocratesToolsServer(BaseMCPServer):
         reports = self._server('reports')
         company_name = c.name if c else None
         out: Dict[str, Any] = {'query': query, 'company': company_name, 'kind': kind}
+        legs = {}
         if kind in ('all', 'technical'):
             # Decks have their own kind; circulars stay out of this one
             # (rag_utils.DEFAULT_EXCLUDED_DOCUMENT_TYPES) and have theirs.
-            out['technical'] = reports._vector_search({
+            legs['technical'] = lambda: reports._vector_search({
                 'query': query, 'company_name': company_name, 'max_results': max_results,
                 'exclude_document_types': tuple(RAGManager.DEFAULT_EXCLUDED_DOCUMENT_TYPES) + DECK_DOCUMENT_TYPES})
         if kind in ('all', 'financial'):
@@ -863,7 +864,8 @@ class SocratesToolsServer(BaseMCPServer):
                 params['section_type'] = section_type
             if fiscal_year:
                 params['fiscal_year'] = int(fiscal_year)
-            out['financial'] = reports._financials_search(params)
+            legs['financial'] = lambda: reports._financials_search(params)
+        newest = None
         if kind in ('all', 'presentation'):
             newest = self._newest_decks(c, limit=1, types=('presentation',)) if c is not None else None
             if c is not None and not newest and not self._visible_decks(c).exists():
@@ -873,19 +875,51 @@ class SocratesToolsServer(BaseMCPServer):
                                 "(kind='presentation') gives the link on its page, and company_web_read "
                                 "reads that PDF from the company's site.")}
             else:
-                out['presentation'] = reports._vector_search({
+                legs['presentation'] = lambda: reports._vector_search({
                     'query': query, 'company_name': company_name, 'max_results': side,
                     'document_types': list(DECK_DOCUMENT_TYPES)})
-                if newest:
-                    out['presentation']['newest_on_file'] = newest[0]
         if kind in ('all', 'circular'):
-            out['circular'] = self._circulars_search(
-                query, c, section_type if section_type in CIRCULAR_SECTIONS else None, side)
+            circular_section = section_type if section_type in CIRCULAR_SECTIONS else None
+            legs['circular'] = lambda: self._circulars_search(query, c, circular_section, side)
+        # The RAG manager is built once before the threads start, not by each
+        # of them at the same time.
+        out.update(self._run_legs(legs, warm=lambda: reports.rag_manager))
+        if newest and isinstance(out.get('presentation'), dict):
+            out['presentation']['newest_on_file'] = newest[0]
         out['found'] = any(isinstance(v, dict) and v.get('found') for k, v in out.items()
                            if k in ('technical', 'financial', 'presentation', 'circular'))
         out['hint'] = ('reports_get_content(document_id) reads a whole document; documents_list shows the '
                        'catalogue with dates. Name a deck or circular by its date when you use it.')
         return out
+
+    @staticmethod
+    def _run_legs(legs: Dict[str, Any], warm=None) -> Dict[str, Any]:
+        """documents_search's kinds, at once: each is its own index query,
+        embedding call and BM25 read (the reranks still queue on the
+        cross-encoder's lock), and in series a search of every kind took the
+        sum of them, 12 to 19 s on 2026-11-30. A thread each, its own DB
+        connection closed on exit, as the chat client runs tool calls. In
+        series for one kind, and inside a transaction, whose uncommitted
+        rows another connection cannot see (a test, an atomic caller)."""
+        from django.db import connection
+
+        if len(legs) < 2 or connection.in_atomic_block:
+            return {name: run() for name, run in legs.items()}
+        if warm is not None:
+            try:
+                warm()
+            except Exception as exc:  # noqa: BLE001 - each kind meets it and says so itself
+                logger.warning('documents_search: warming the RAG manager failed: %s', exc)
+
+        def call(run):
+            try:
+                return run()
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=len(legs)) as pool:
+            futures = {name: pool.submit(call, run) for name, run in legs.items()}
+            return {name: future.result() for name, future in futures.items()}
 
     def _documents_list(self, company: str, kind: str = 'all', limit: int = 10) -> Dict[str, Any]:
         c, err = self._resolve_or_error(company)

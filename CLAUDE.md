@@ -800,6 +800,18 @@ every deck and fact sheet it found.
   discovery reaches them.
 - A deck or circular search first checks that the company has one processed
   (no index query otherwise; no circular anywhere had text on 2026-11-30).
+- Speed (2026-11-30, measured on a quiet server, no model calls): a deck
+  search alone took 6 to 10 s, 8 s of it the cross-encoder reranking twice,
+  because `_vector_search` widened a short page with a second pass at three
+  times the candidates. A search filtered inside the index
+  (`document_types`) now makes one pass at three times `max_results`: 3 to
+  5 s, the same passages on five companies' questions.
+  `documents_search(kind='all')` runs its kinds at once
+  (`SocratesToolsServer._run_legs`: a thread each, its DB connection closed
+  on exit; in series for one kind and inside a transaction, which a test
+  is), so it takes about its slowest kind: 5 to 11 s for those five
+  questions where it took 6 to 17 s. The reranks still queue on the
+  cross-encoder's lock (`retrieval_enhancements._cross_encoder_lock`).
 - "The latest presentation" is the newest `presentation` row
   (`_newest_decks(types=...)`): the dossier's `latest_presentations` and the
   search's `newest_on_file` named 1911 Gold's fact sheet, processed the same

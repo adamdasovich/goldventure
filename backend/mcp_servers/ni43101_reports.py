@@ -445,6 +445,12 @@ class NI43101ReportsServer(BaseMCPServer):
         # could actually surface more), retry once with heavier headroom.
         has_post_filter = bool(document_type or date_from or date_to)
         multipliers = [4, 8] if has_post_filter else [2, 6]
+        if document_types and not has_post_filter:
+            # Filtered inside the index: one pass. A company's decks are a
+            # few dozen chunks, so a short page means the threshold cut it,
+            # and the widened pass only reranked three times the candidates
+            # for weaker passages: 8 s of a deck search's 11 (2026-11-30).
+            multipliers = [3]
 
         from .retrieval_enhancements import apply_relevance_threshold
 

@@ -489,6 +489,66 @@ class CascadeMarkerTests(TestCase):
         self.assertEqual((own.report_date, other.report_date), (date(2026, 3, 1), old))
 
 
+class DocumentSearchSpeedTests(SimpleTestCase):
+    """2026-11-30: a search of every kind ran its kinds one after another
+    (12 to 19 s), and a deck search ran its pipeline twice."""
+
+    def test_the_kinds_run_at_once_outside_a_transaction(self):
+        import threading
+        import time as _time
+
+        from mcp_servers.socrates_tools import SocratesToolsServer
+        seen = []
+
+        def leg(name):
+            def run():
+                seen.append(threading.current_thread() is threading.main_thread())
+                _time.sleep(0.3)
+                return {'found': True, 'name': name}
+            return run
+        warm = mock.Mock()
+        started = _time.monotonic()
+        out = SocratesToolsServer._run_legs({k: leg(k) for k in ('technical', 'financial', 'presentation')},
+                                            warm=warm)
+        self.assertLess(_time.monotonic() - started, 0.75)
+        self.assertEqual({k: v['name'] for k, v in out.items()},
+                         {'technical': 'technical', 'financial': 'financial', 'presentation': 'presentation'})
+        self.assertEqual(seen, [False, False, False])
+        warm.assert_called_once()
+
+    def test_one_kind_runs_in_the_callers_thread(self):
+        import threading
+
+        from mcp_servers.socrates_tools import SocratesToolsServer
+        out = SocratesToolsServer._run_legs({'technical': lambda: threading.current_thread() is threading.main_thread()})
+        self.assertEqual(out, {'technical': True})
+
+
+class DocumentSearchInTransactionTests(TestCase):
+    def test_inside_a_transaction_the_kinds_run_in_order_in_the_callers_thread(self):
+        import threading
+
+        from mcp_servers.socrates_tools import SocratesToolsServer
+        out = SocratesToolsServer._run_legs({k: (lambda: threading.current_thread() is threading.main_thread())
+                                             for k in ('technical', 'financial')})
+        self.assertEqual(out, {'technical': True, 'financial': True})
+
+    def test_a_search_filtered_inside_the_index_makes_one_pass(self):
+        from mcp_servers.ni43101_reports import NI43101ReportsServer
+        rag = mock.Mock()
+        # A full page of candidates none of which is visible: the widening
+        # pass would run again with three times as many.
+        rag.search_documents.side_effect = lambda **kw: [
+            {'metadata': {'document_id': 10 ** 9}, 'text': 'x', 'rerank_score': 1.0}] * kw['n_results']
+        with mock.patch.object(NI43101ReportsServer, 'rag_manager', new_callable=mock.PropertyMock, return_value=rag):
+            NI43101ReportsServer()._vector_search({'query': 'q', 'max_results': 3,
+                                                  'document_types': ['presentation']})
+            self.assertEqual([c.kwargs['n_results'] for c in rag.search_documents.call_args_list], [9])
+            rag.search_documents.reset_mock()
+            NI43101ReportsServer()._vector_search({'query': 'q', 'max_results': 3})
+            self.assertEqual([c.kwargs['n_results'] for c in rag.search_documents.call_args_list], [6, 18])
+
+
 class RagIncludeFilterTests(SimpleTestCase):
     def test_both_legs_get_the_include_filter(self):
         from mcp_servers.rag_utils import RAGManager
