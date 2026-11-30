@@ -152,40 +152,23 @@ def name_date(title: str, url: str = '') -> Optional[date]:
 
 
 def deck_date(title: str, url: str, texts: List[str]) -> Optional[date]:
-    """When a deck is from: the later of its name's date and the latest date
-    in its opening `texts` (the first pages, or a processed copy's first
-    chunks). The first date there was often one in the cautionary text:
-    Fireweed's 2026-11-12 deck read 2017-05-09 and Salazar's "Q3 2026" deck
-    2021-10-26 (dry run of 2026-11-30)."""
-    found = [d for d in (name_date(title, url), latest_date(texts)) if d]
-    return max(found) if found else None
+    """When a deck is from: the date its link text or file name gives, else
+    the first date of its opening `texts` (cover_date).
 
-
-# How much of each opening page or chunk is read for a deck's dates.
-DATE_HEAD_CHARS = 3000
-# Chunks of a processed deck read for its date: Docling drops a cover that
-# is an image, so the first chunk is often the cautionary page.
-DATE_CHUNKS = 3
-
-
-def latest_date(texts: List[str], head: int = DATE_HEAD_CHARS) -> Optional[date]:
-    """The latest date, not after today, in the opening of each text: a full
-    date or a month and year. A deck cites dates before its own (the
-    technical report, the balance sheet, a past financing), not after."""
-    from core.document_dates import FULL_DATE_PATTERNS, MONTH_YEAR, _build
-    found = []
-    for text in texts:
-        opening = (text or '')[:head]
-        for pattern in (*FULL_DATE_PATTERNS, MONTH_YEAR):
-            found += [d for d in (_build(m) for m in pattern.finditer(opening)) if d]
-    return max(found) if found else None
+    The name first: the first date on the opening pages is often one in the
+    cautionary text (Fireweed's 2026-11-12 deck read 2017-05-09, Salazar's
+    "Q3 2026" deck 2021-10-26; dry run of 2026-11-30). The latest date there
+    was tried the same day and is worse: a deck lists milestones that were
+    ahead of it when it was written and are past now (Forte's deck of
+    2025-11-04 read 2026-06-30)."""
+    return name_date(title, url) or cover_date(texts)
 
 
 def document_deck_date(doc) -> Optional[date]:
-    """deck_date for a processed deck: its title, its address and its first
-    chunks. backfill_document_dates dates decks and fact sheets with it."""
-    texts = list(doc.chunks.order_by('chunk_index').values_list('text', flat=True)[:DATE_CHUNKS])
-    return deck_date(doc.title or '', doc.file_url or '', texts)
+    """The date a processed deck's title or address gives, or None:
+    backfill_document_dates dates a deck by it and otherwise reads the
+    document's opening text, as for any document."""
+    return name_date(doc.title or '', doc.file_url or '')
 
 
 def identity(url: str) -> str:
@@ -231,9 +214,11 @@ def pages_text(texts: List[str]) -> str:
 
 
 def cover_date(texts: List[str]) -> Optional[date]:
-    """The latest date a deck's first two pages give ("October 2026",
-    "November 7, 2026"), or None. A month alone is read as its first day."""
-    return latest_date(texts[:2])
+    """The date a deck's first two pages give ("October 2026", "November 7,
+    2026"), or None. A month alone is read as its first day."""
+    from core.document_dates import parse_date_from_body
+    parsed, _how = parse_date_from_body('\n'.join(texts[:2]))
+    return parsed
 
 
 def fetch_pdf(url: str, proxy_url: str = '', fetch: Optional[Callable] = None) -> Tuple[str, bytes]:

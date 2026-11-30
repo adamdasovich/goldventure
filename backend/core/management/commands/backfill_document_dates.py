@@ -110,16 +110,18 @@ class Command(BaseCommand):
         slide carries the month the filename may omit. Filename parsing stays
         as the fallback for documents whose text was never chunked.
 
-        Decks and fact sheets are the exception (2026-11-30): their first
-        chunk is usually the cautionary page, whose first date is an old
-        one (Wolfden's "WLF Nov24 2026" deck was dated 2020-09-14), so they
-        take the later of their name's date and the latest date in their
-        first chunks (core.company_decks.document_deck_date).
+        Decks and fact sheets take the date their title or address gives
+        first (2026-11-30): their first chunk is usually the cautionary
+        page, whose first date is an old one (Wolfden's "WLF Nov24 2026"
+        deck was dated 2020-09-14). Without one they are read as below.
+        The latest date in a deck's opening is no better: its milestones
+        were ahead of it when it was written.
         """
         from core.company_decks import DECK_DOCUMENT_TYPES, document_deck_date
         if doc.document_type in DECK_DOCUMENT_TYPES:
-            parsed = document_deck_date(doc)
-            return (parsed, 'deck') if parsed else (None, None)
+            named = document_deck_date(doc)
+            if named:
+                return named, 'deck name'
 
         chunk = doc.chunks.order_by('chunk_index').first()
         if chunk:

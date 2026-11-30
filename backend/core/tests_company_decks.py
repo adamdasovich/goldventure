@@ -426,11 +426,11 @@ class DeckDateRuleTests(TestCase):
     """2026-11-30: the hourly backfill dated 31 of the day's decks from the
     first date on their cautionary page, years too early."""
 
-    def test_the_latest_date_in_the_opening_not_the_first(self):
-        texts = ['CAUTIONARY STATEMENTS. The technical report dated September 14, 2020 and the '
-                 'statements as at December 31, 2024 ...', 'CORPORATE PRESENTATION NOVEMBER 2026']
-        self.assertEqual(decks.latest_date(texts), date(2026, 11, 1))
-        self.assertIsNone(decks.latest_date(['no dates here']))
+    def test_the_name_wins_over_a_milestone_in_the_opening(self):
+        # The latest-date rule, tried and dropped the same day, read Forte's 2025-11-04 deck as 2026-06-30.
+        url = 'https://x.com/2025-11-04-forte-corporate-presentationv2.pdf'
+        self.assertEqual(decks.deck_date('Corporate Presentation', url, ['PFS expected by June 30, 2026']),
+                         date(2025, 11, 4))
 
     def test_the_backfill_dates_a_deck_by_the_rule_and_a_release_as_before(self):
         from io import StringIO
