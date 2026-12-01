@@ -114,7 +114,10 @@ function BetaNote({ phone = false }: { phone?: boolean }) {
             : "mt-2 text-sm text-slate-400"
         }
       >
-        Every Prospector tool, unlocked while we build.
+        {/* On a phone the line breaks where it is told to (see the hero's
+            grid), on one line from 480px. */}
+        Every Prospector tool, {phone && <br className="min-[480px]:hidden" />}
+        unlocked while we build.
       </p>
     </div>
   );
@@ -256,20 +259,24 @@ export default function HomeClient({
             Below sm (2026-12-01) a grid: Socrates, smaller, in a fixed
             column at the foot of the first row, the beta badge and the
             headline beside him, and the rest centred across the full width
-            under them. The pair is centred as one: an empty flexible column
-            either side, which takes nothing on a phone too narrow for the
-            text's one-line width and splits what is left on a wider one
-            (at 600px the pair had hugged the left with ~170px empty on its
-            right). The three wrappers between here and the paragraph are
+            under them. The pair is centred on the page as one: an empty
+            flexible column either side splits what the pair leaves. For that
+            the text's column must be as wide as its longest line, and a
+            column of wrapped text is as wide as the room it has, its lines
+            ending short of it (at 440px the pair sat 17px from the left
+            edge and 40px from the right: the owner, 2026-12-01). So below
+            480px the badge's line and the headline break where they are told
+            to and do not wrap (max-sm:whitespace-nowrap), and the column is
+            their longest line; from 480px each is one line. Socrates is no
+            longer 8px into the gutter, which put the pair off centre too.
+            The three wrappers between here and the paragraph are
             display: contents from sm, so the row there is the one it always
             was. No column is sized by the spanning row: a long unbroken
             child (the "Read an answer" link) cannot widen a track. */}
-          <div className="relative max-w-4xl mx-auto grid grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,max-content)_minmax(0,1fr)] min-[360px]:grid-cols-[minmax(0,1fr)_5.5rem_minmax(0,max-content)_minmax(0,1fr)] items-center gap-y-4 text-center sm:flex sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
-            {/* Below sm: 8px out of his column (the column is 8px narrower
-              than he is: into the page's gutter on a narrow phone) and level
-              with the headline's last line. flex, so the inline-block link
-              sits with no line gap under it. */}
-            <div className="col-start-2 row-start-1 flex self-end max-sm:-ml-2 sm:contents">
+          <div className="relative max-w-4xl mx-auto grid grid-cols-[minmax(0,1fr)_5rem_minmax(0,max-content)_minmax(0,1fr)] min-[360px]:grid-cols-[minmax(0,1fr)_6rem_minmax(0,max-content)_minmax(0,1fr)] items-center gap-y-4 text-center sm:flex sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
+            {/* Below sm: level with the headline's last line. flex, so the
+              inline-block link sits with no line gap under it. */}
+            <div className="col-start-2 row-start-1 flex self-end sm:contents">
               {/* Left click: /ask-socrates with an empty box whose grey hint
                 suggests the capabilities question (nothing is typed for the
                 visitor). Right click (or a long press on a phone): the easter
@@ -295,11 +302,17 @@ export default function HomeClient({
                 gap between them (no column gap: the empty side columns would
                 take it on a narrow phone). 16px under 360px, where 20px put
                 the headline on three lines. */}
-              <div className="col-start-3 row-start-1 min-w-0 pl-4 min-[360px]:pl-5 text-left sm:contents">
+              <div className="col-start-3 row-start-1 min-w-0 pl-4 min-[360px]:pl-5 text-left max-sm:whitespace-nowrap sm:contents">
                 {BETA_FREE_ACCESS && <BetaNote phone />}
                 {BETA_FREE_ACCESS && <BetaNote />}
-                <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold sm:mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
-                  Junior mining research, in minutes
+                {/* 19px under 360px: at 20px "research, in minutes" is
+                    about 198px and a 320px screen leaves the column 192px,
+                    and text-balance (text-wrap: balance) wraps it whatever
+                    the cell's nowrap says: three lines, the pair 25px
+                    taller. */}
+                <h1 className="font-display text-[19px] min-[360px]:text-xl sm:text-2xl md:text-3xl font-semibold sm:mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
+                  Junior mining <br className="min-[480px]:hidden" />
+                  research, in minutes
                 </h1>
               </div>
               {/* Below sm: the rest, centred across the full width. */}
