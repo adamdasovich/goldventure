@@ -97,13 +97,6 @@ const NODES: MapNode[] = [
     href: "/companies",
   },
   {
-    key: "services",
-    cluster: "Research",
-    title: "Service Directory",
-    sub: "Labs, drillers, consultants and dealers, from the releases that name them",
-    href: "/services",
-  },
-  {
     key: "tools",
     cluster: "Research",
     title: "Investor Tools Suite",
@@ -124,6 +117,14 @@ const NODES: MapNode[] = [
     title: "Published Answers",
     sub: "Questions Socrates answered, with sources",
     href: SOCRATES_ANSWERS_PATH,
+  },
+  // Last of Research (the owner, 2026-12-01; it sat second).
+  {
+    key: "services",
+    cluster: "Research",
+    title: "Service Directory",
+    sub: "Labs, drillers, consultants and dealers, from the releases that name them",
+    href: "/services",
   },
   {
     key: "indexes",
