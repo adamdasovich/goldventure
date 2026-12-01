@@ -649,6 +649,30 @@ export default function SiteHeader({
                   beside the menu trigger has the button now, and with the
                   panel open the two sat one above the other (the owner
                   dropped the row). */}
+              {/* A member's Dashboard heads the list (the owner, 2026-12-01;
+                  it sat under the tools, past the Learn group). */}
+              {user && (
+                <Link
+                  href="/dashboard"
+                  onClick={closeMenu}
+                  aria-label={
+                    badgeCount > 0
+                      ? `Dashboard, ${newItemsLabel(badgeCount)}`
+                      : undefined
+                  }
+                  className="flex items-center gap-2 px-4 py-3 rounded-lg text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
+                >
+                  Dashboard
+                  {badgeCount > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="h-[18px] min-w-[18px] rounded-full bg-gold-500 px-1 text-center text-[10px] font-bold leading-[18px] text-slate-900"
+                    >
+                      {badgeText}
+                    </span>
+                  )}
+                </Link>
+              )}
               {/* The logo is the only other way home, and with the panel
                   open people read the list, not the logo. */}
               {pathname !== "/" && (
@@ -658,6 +682,18 @@ export default function SiteHeader({
                   className="block px-4 py-3 rounded-lg text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
                 >
                   Home
+                </Link>
+              )}
+              {/* The home page footer's About (the owner, 2026-12-01): until
+                  then the menu had no way to it. Not on /about itself, as
+                  Home is not on the home page. */}
+              {pathname !== "/about" && (
+                <Link
+                  href="/about"
+                  onClick={closeMenu}
+                  className="block px-4 py-3 rounded-lg text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
+                >
+                  About
                 </Link>
               )}
               {links.map((link) => (
@@ -721,29 +757,6 @@ export default function SiteHeader({
                   className="block px-4 py-3 mt-1 rounded-lg text-gold-400 hover:bg-slate-800/50 transition-colors"
                 >
                   Pricing
-                </Link>
-              )}
-
-              {user && (
-                <Link
-                  href="/dashboard"
-                  onClick={closeMenu}
-                  aria-label={
-                    badgeCount > 0
-                      ? `Dashboard, ${newItemsLabel(badgeCount)}`
-                      : undefined
-                  }
-                  className="flex items-center gap-2 px-4 py-3 rounded-lg text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
-                >
-                  Dashboard
-                  {badgeCount > 0 && (
-                    <span
-                      aria-hidden="true"
-                      className="h-[18px] min-w-[18px] rounded-full bg-gold-500 px-1 text-center text-[10px] font-bold leading-[18px] text-slate-900"
-                    >
-                      {badgeText}
-                    </span>
-                  )}
                 </Link>
               )}
 
