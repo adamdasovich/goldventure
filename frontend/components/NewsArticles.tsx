@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { useHydrated } from "@/hooks/useHydrated";
 import {
   ExternalLink,
   Newspaper,
@@ -54,6 +55,8 @@ export default function NewsArticles({
     initialTotal !== undefined && (initialArticles?.length ?? 0) < initialTotal,
   );
   const containerRef = useRef<HTMLDivElement>(null);
+  // Relative dates ("2h ago") only once hydrated: see formatDate.
+  const hydrated = useHydrated();
 
   const API_URL =
     process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
@@ -120,6 +123,19 @@ export default function NewsArticles({
   const formatDate = (dateString: string | null) => {
     if (!dateString) return "Unknown date";
     const date = new Date(dateString);
+    // The server's HTML and the render that hydrates it: Toronto's day in a
+    // fixed locale, which reads the same on the UTC server and in every
+    // browser. The relative text below depends on the clock and the reader's
+    // zone, and the home page's HTML is up to 15 minutes old (ISR): an hour
+    // boundary crossed in between failed the hydration (React #418,
+    // 2026-12-01). It replaces this once hydrated.
+    if (!hydrated) {
+      return date.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        timeZone: "America/Toronto",
+      });
+    }
     const now = new Date();
     const diffMs = now.getTime() - date.getTime();
     const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
