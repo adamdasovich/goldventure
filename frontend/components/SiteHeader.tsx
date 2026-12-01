@@ -536,7 +536,11 @@ export default function SiteHeader({
                 <div
                   className={`flex items-center space-x-3 ${DESKTOP_GAP} border-l border-slate-700`}
                 >
-                  <span className="text-sm text-slate-300">
+                  {/* From xl only (2026-12-01): between lg and xl a
+                      member's row ran past the screen, Logout 41px off a
+                      1024px one with a 15-letter name, 68px before the row
+                      was tightened. */}
+                  <span className="hidden text-sm text-slate-300 xl:inline">
                     {user.full_name || user.username}
                   </span>
                   <Button
