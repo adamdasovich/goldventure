@@ -208,7 +208,12 @@ export default function HomeClient({
               row is the band's only vertical padding on a phone; from md the
               44px goal comes off (it is phone-only by design) but the link
               keeps the 24px floor the suite checks at every width, 820px
-              tablets included (20px failed there on 2026-11-04). */}
+              tablets included (20px failed there on 2026-11-04).
+              Below sm (2026-12-01, the owner wanted the height back) the
+              words sit at the top of the 44px target and its lower 12px hang
+              into the hero's empty top padding, over it (z-10): the row is
+              32px. Not upward: the ticker's own links are 44px targets, and
+              the suite fails two targets that overlap. */}
           <div className="flex flex-wrap items-center justify-between gap-x-4 md:mt-1">
             <p className="hidden text-sm text-slate-400 md:block">
               <span className="font-semibold text-gold-400">JMI</span> is the
@@ -217,7 +222,7 @@ export default function HomeClient({
             </p>
             <Link
               href="/guides/junior-mining-index"
-              className="inline-flex min-h-11 items-center gap-1 text-sm text-slate-300 transition-colors hover:text-gold-300 md:min-h-6"
+              className="inline-flex min-h-11 items-center gap-1 text-sm text-slate-300 transition-colors hover:text-gold-300 md:min-h-6 max-sm:relative max-sm:z-10 max-sm:-mb-3 max-sm:items-start max-sm:pt-1"
             >
               What the JMI indexes measure
               <span aria-hidden="true">&rarr;</span>
@@ -228,8 +233,9 @@ export default function HomeClient({
 
       {/* Hero, Core Shack and platform map: the gaps between them are this
           wrapper's, not three sibling paddings that each moved the next gap
-          (16px, 24px from md; 4px more under the Core Shack card from md). */}
-      <div className="flex flex-col gap-4 md:gap-6">
+          (16px, 24px from md; 4px more under the Core Shack card from md;
+          8px below sm since 2026-12-01). */}
+      <div className="flex flex-col gap-2 sm:gap-4 md:gap-6">
         {/* ════════ Hero Section ════════ */}
         {/* Four stacked decorative layers came off here — a grid overlay, a
           pulsing radial wash and a particle field. Depth now comes from
@@ -239,7 +245,7 @@ export default function HomeClient({
           footer) at any size. */}
         <section
           data-editor-launcher-avoid
-          className="relative pt-6 md:pt-8 px-4 sm:px-6 lg:px-8 overflow-hidden"
+          className="relative pt-4 sm:pt-6 md:pt-8 px-4 sm:px-6 lg:px-8 overflow-hidden"
         >
           <div className="absolute inset-0 bg-linear-to-b from-[#0a0e1a] via-slate-900 to-slate-900"></div>
 
@@ -351,7 +357,7 @@ export default function HomeClient({
                         via: "home_hero",
                       })
                     }
-                    className="mt-3 inline-flex min-h-11 max-w-full items-center gap-1 text-sm text-slate-400 transition-colors hover:text-gold-300 md:min-h-6"
+                    className="inline-flex min-h-11 max-w-full items-center gap-1 text-sm text-slate-400 transition-colors hover:text-gold-300 sm:mt-3 md:min-h-6"
                   >
                     <span className="shrink-0">Read an answer:</span>
                     <span className="truncate text-slate-300">

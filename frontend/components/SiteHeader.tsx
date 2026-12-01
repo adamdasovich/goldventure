@@ -229,7 +229,8 @@ export default function SiteHeader({
      past the banner or the banner is dismissed, something between the two
      just under the top. The panel hangs under the header and ends at the
      bottom of the screen, so its height is the screen's less this and the
-     header's own 4rem. */
+     header's own height (--nav-h: 3.5rem below sm since 2026-12-01, 4rem
+     from sm). */
   const navRef = useRef<HTMLElement>(null);
   const [headerTop, setHeaderTop] = useState(0);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -342,14 +343,18 @@ export default function SiteHeader({
 
   return (
     <>
+      {/* --nav-h is the row's height below lg, for the phone menu's: 56px
+          below sm since 2026-12-01 (the owner wanted the phone's height
+          back; the row's tallest item is the 48px menu trigger), 64px from
+          sm. Keep the two in step with the row's h-14 / sm:h-16. */}
       <nav
         ref={navRef}
-        className="glass-nav sticky top-0 z-50"
+        className="glass-nav sticky top-0 z-50 [--nav-h:3.5rem] sm:[--nav-h:4rem]"
         role="navigation"
         aria-label="Main navigation"
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between h-16 lg:h-24">
+          <div className="flex items-center justify-between h-14 sm:h-16 lg:h-24">
             <Link href="/" className="flex items-center shrink-0 min-h-11">
               <LogoMono className="h-10 lg:h-14" />
             </Link>
@@ -594,7 +599,9 @@ export default function SiteHeader({
           <div
             id="site-menu"
             className="lg:hidden mobile-nav-overlay absolute inset-x-0 top-full border-t border-slate-700/50 animate-slide-in-up flex flex-col"
-            style={{ maxHeight: `calc(100dvh - 4rem - ${headerTop}px)` }}
+            style={{
+              maxHeight: `calc(100dvh - var(--nav-h, 4rem) - ${headerTop}px)`,
+            }}
           >
             <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain px-4 py-4">
               {/* No "Ask Socrates" row here since 2026-11-26: the header

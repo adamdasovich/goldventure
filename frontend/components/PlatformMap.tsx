@@ -326,7 +326,12 @@ export default function PlatformMap({
        Editor card, so nothing is lost while it is in view. */
     <div
       data-editor-launcher-avoid
-      className="relative overflow-hidden rounded-2xl border border-slate-700/50 bg-[#0a1120] px-4 py-8 sm:px-7"
+      /* The homepage's map (the heading, no Socrates card): 16px over the
+         heading and 12px under it below sm, where the owner wanted the
+         phone's height back (2026-12-01); /platform's is unchanged. */
+      className={`relative overflow-hidden rounded-2xl border border-slate-700/50 bg-[#0a1120] px-4 sm:px-7 ${
+        socratesCard ? "py-8" : "pt-4 pb-8 sm:pt-8"
+      }`}
     >
       {/* Faint gold wash behind the Socrates card, echoing the hero's mascot glow. */}
       <div
@@ -335,7 +340,7 @@ export default function PlatformMap({
       />
 
       {!socratesCard && (
-        <h2 className="relative mb-5 text-center font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
+        <h2 className="relative mb-3 text-center font-display text-lg font-bold tracking-tight text-gold-400 sm:mb-5 sm:text-xl">
           Platform Map
         </h2>
       )}

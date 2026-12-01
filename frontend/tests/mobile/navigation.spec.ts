@@ -146,10 +146,12 @@ test.describe("SiteHeader mobile menu", () => {
           expect(nav.y, "the header is on screen").toBeGreaterThanOrEqual(0);
         }
         const mb = (await menu.boundingBox())!;
+        // The header's own height: 56px below 640px since 2026-12-01, 64px
+        // from there (this read 60 while every phone header was 64).
         expect(
           mb.y,
-          `the panel starts under the header (top ${mb.y})`,
-        ).toBeGreaterThanOrEqual(nav.y + 60);
+          `the panel starts under the header (top ${mb.y}, header ${nav.y}+${nav.height})`,
+        ).toBeGreaterThanOrEqual(nav.y + nav.height - 1);
         expect(
           mb.y + mb.height,
           `the panel does not run past the bottom of the screen (${mb.y + mb.height} of ${vh})`,

@@ -197,7 +197,9 @@ export default function HeroAskBox({ dailyLimit, ref }: HeroAskBoxProps) {
       onTouchStart={warm}
       onFocus={warm}
       aria-label="Ask Socrates"
-      className="mb-4 w-full max-w-2xl"
+      /* mb-2 and the offer line's mt-1 below sm: the owner wanted the
+         phone's height back (2026-12-01). */
+      className="mb-2 w-full max-w-2xl sm:mb-4"
     >
       {/* One row from md. Between 640px and 768px a row left the box 206px,
           too narrow to read a question back in. Below sm only the box shows,
@@ -266,7 +268,7 @@ export default function HeroAskBox({ dailyLimit, ref }: HeroAskBoxProps) {
       </div>
       {/* Kept in the layout for a member, so signing in moves nothing. */}
       <p
-        className={`mt-2 text-sm text-slate-400 ${user ? "invisible" : ""}`}
+        className={`mt-1 text-sm text-slate-400 sm:mt-2 ${user ? "invisible" : ""}`}
         aria-hidden={user ? true : undefined}
       >
         Free account. {questionsADay(dailyLimit)}. No credit card.

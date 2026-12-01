@@ -1696,7 +1696,10 @@ in `claude_integration/client_optimized.py` streams it.
     - The phone menu (`#site-menu`) hangs under the header
       (`absolute top-full`, out of the page's flow as the Tools dropdown is,
       so opening it moves nothing) and ends at the bottom of the screen wherever the
-      header is: its height is the screen's less the header's 4rem and the
+      header is: its height is the screen's less the header's own (`--nav-h`
+      on the nav: 3.5rem below 640px since 2026-12-01, 4rem from 640px; keep
+      it in step with the row's `h-14 sm:h-16`, and the company profile's
+      sticky tab bar's `top-14 sm:top-16`) and the
       header's top edge on screen (`headerTop` in `SiteHeader.tsx`: the beta
       banner's 44px with the page at its top, 0 once the page has scrolled
       past it or the banner is dismissed), read as the menu button is
