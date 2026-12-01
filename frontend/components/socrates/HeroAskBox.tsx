@@ -14,6 +14,7 @@ import { CHIP_SHAPE } from "@/components/socrates/AskSocratesLink";
 import { chipAsksAtOnce } from "@/lib/chipAsk";
 import { questionsADay } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
+import { CAPABILITIES_LABEL } from "@/lib/socratesCapabilities";
 
 /** What the page can do to the box: put a question in it, for the reader
  *  to read and send (the example picker's pick, for a member). */
@@ -284,6 +285,14 @@ interface HeroExamplePickerProps {
  *  sm until the morning of 2026-12-01, from sm until later that day). */
 const PICKER_VIA = "home_hero_menu";
 
+/* The list's first entry is not a question: "See what Socrates can do"
+   opens the pop-up on his capabilities, as every header's button does
+   (AskAssistantButton, openCapabilities): nothing is sent and none of the
+   day's three is spent, for a visitor or a member (the owner, 2026-12-01).
+   Its own `via`, so GA4 tells it from the questions and the header. */
+const CAPABILITIES_VALUE = "capabilities";
+const CAPABILITIES_VIA = "home_hero_capabilities";
+
 /** Keys a closed select takes as a pick (see the picker's onKeyDown). */
 const PICK_KEYS = new Set([
   "ArrowUp",
@@ -319,9 +328,14 @@ export function HeroExamplePicker({
   className = "",
 }: HeroExamplePickerProps) {
   const { accessToken, isLoading } = useAuth();
-  const { open, warm } = useAssistant();
+  const { open, warm, openCapabilities } = useAssistant();
 
   const onChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    if (e.target.value === CAPABILITIES_VALUE) {
+      // openCapabilities() sends `socrates_open` with this `via` itself.
+      openCapabilities(CAPABILITIES_VIA);
+      return;
+    }
     const picked = examples[Number(e.target.value)];
     if (!picked) return;
     if (chipAsksAtOnce(isLoading, Boolean(accessToken))) {
@@ -392,6 +406,7 @@ export function HeroExamplePicker({
         <option value="" disabled>
           Try asking…
         </option>
+        <option value={CAPABILITIES_VALUE}>{CAPABILITIES_LABEL}</option>
         {examples.map((q, i) => (
           <option key={q.label} value={i}>
             {q.label}

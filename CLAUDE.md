@@ -1685,7 +1685,10 @@ in `claude_integration/client_optimized.py` streams it.
       (the server, the first paint) the middle wording at 16px.
     - Under the box, one row at every width: the "Try asking…" dropdown
       (`HeroExamplePicker`: a native select laid transparent over a
-      chip-shaped label, 16px so iOS does not zoom; the three
+      chip-shaped label, 16px so iOS does not zoom; first "See what Socrates
+      can do", which opens the pop-up on his capabilities as the header's
+      button does (`openCapabilities`, `via: home_hero_capabilities`,
+      nothing sent; the owner, 2026-12-01), then the three
       `HERO_QUESTIONS` and `HERO_MENU_EXTRA`'s "Best recent drill results",
       two consts because `tools/socrates-presets.mjs` names their places by
       them) and Recent Company News as a filled gold pill (slate 950 on gold
