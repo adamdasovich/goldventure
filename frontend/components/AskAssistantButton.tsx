@@ -86,7 +86,8 @@ export default function AskAssistantButton({
        target (the mobile suite's goal) drawn by nothing: 11px on two lines
        ("What he / can do" under 360px, "See what / Socrates can do" from
        there), one line of 12px from 440px. From sm the pill is the whole
-       44px and the words one line of 14px. */
+       44px and the words one line of 14px. Words only: the chat bubble
+       beside them came off on 2026-12-01 (the owner). */
     return (
       <button
         type="button"
@@ -95,8 +96,7 @@ export default function AskAssistantButton({
         aria-label={CAPABILITIES_LABEL}
         title={CAPABILITIES_LABEL}
       >
-        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-gold-500/50 bg-gold-500/10 px-2.5 py-1 text-[11px] font-medium leading-[13px] text-gold-300 transition-colors group-hover:bg-gold-500/20 min-[440px]:py-1.5 min-[440px]:text-xs sm:min-h-11 sm:gap-1.5 sm:px-3 sm:text-sm">
-          <ChatIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+        <span className="inline-flex items-center whitespace-nowrap rounded-lg border border-gold-500/50 bg-gold-500/10 px-2.5 py-1 text-[11px] font-medium leading-[13px] text-gold-300 transition-colors group-hover:bg-gold-500/20 min-[440px]:py-1.5 min-[440px]:text-xs sm:min-h-11 sm:px-3 sm:text-sm">
           <span className="flex flex-col text-left min-[360px]:hidden">
             <span>What he</span>
             <span>can do</span>
@@ -113,13 +113,13 @@ export default function AskAssistantButton({
     );
   }
 
-  /* Two lines of 12px, padding trimmed so the button is no wider than the
-     "Ask Socrates" one it replaced (135px against 136px): the site header's
-     from xl (icon only below it, `compact`), the store's at every width,
-     whose row already ran 22px past a 768px screen (one line ran 108px). */
-  const spacing = compact
-    ? "gap-1.5 px-3 py-1.5 xl:gap-1 xl:px-2.5 xl:py-1"
-    : "gap-1 px-2.5 py-1";
+  /* Two lines of 12px, words only (the chat bubble beside them came off on
+     2026-12-01), padding trimmed: the site header's from xl, the store's at
+     every width, whose row already ran 22px past a 768px screen (one line
+     ran 108px). Between lg and xl the site header's button is the bubble
+     alone (`compact`): the row there has no room for words, a visitor's
+     already 10px into its padding at 1024px. */
+  const spacing = compact ? "px-3 py-1.5 xl:px-2.5 xl:py-1" : "px-2.5 py-1";
 
   return (
     <button
@@ -129,7 +129,7 @@ export default function AskAssistantButton({
       aria-label={CAPABILITIES_LABEL}
       title={CAPABILITIES_LABEL}
     >
-      <ChatIcon className="h-4 w-4 shrink-0" />
+      {compact && <ChatIcon className="h-4 w-4 shrink-0 xl:hidden" />}
       <span
         className={`${compact ? "hidden xl:flex" : "flex"} flex-col text-left text-xs leading-[14px]`}
       >
