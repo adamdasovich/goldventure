@@ -1665,18 +1665,56 @@ in `claude_integration/client_optimized.py` streams it.
     - Tests: `core/tests_registration.py`; `tests/mobile/modals.spec.ts`
       measures the dialog at every width.
   - The home hero's question box and the phone header (2026-11-26, items 1
-    and 6 of the engagement plan).
+    and 6 of the engagement plan; the hero rebuilt on 2026-12-01).
     - `components/socrates/HeroAskBox.tsx` stands where the gold "See what
       Socrates can do!" pill stood: that pill typed "What are your
       capabilities?", which returned a 285-word feature list and spent one of
       a visitor's three questions. A question typed in the box opens the
       modal already sent (`open(text, "home_ask_box")`); the line under it
       reads the offer payload (`signupChatLimit`, fetched in `app/page.tsx`).
-      The grey hint has three lengths picked by screen width, because a hint
-      wider than the box ends in an ellipsis: the long one is 367px at 16px
-      and needs a 409px box (the row layout gives 462px from 1024px), the
-      middle one fits every phone from 360px, the short one the rest. One
-      row from md only: between 640px and 768px a row left the box 206px.
+      Since 2026-12-01 (below 640px that morning, 3aa2617c; at every width
+      that afternoon, 64186d0d) no Ask button stands beside the box: a 44px
+      send icon sits inside its right end and is the form's only submit
+      button, so Return submits. The grey hint names Socrates and is the
+      first entry of a list that fits the box, measured by wording and font
+      size, because a hint wider than the box ends in an ellipsis:
+      `PHONE_HINTS` below 640px ("Ask Socrates about a company, a
+      financing…" from 16px down to 13px, then "Ask Socrates about a
+      company…"), `WIDE_HINTS` from 640px, which leads with "…, a drill
+      result…" (about 440px, room from 768px). Before the box is measured
+      (the server, the first paint) the middle wording at 16px.
+    - Under the box, one row at every width: the "Try asking…" dropdown
+      (`HeroExamplePicker`: a native select laid transparent over a
+      chip-shaped label, 16px so iOS does not zoom; the three
+      `HERO_QUESTIONS` and `HERO_MENU_EXTRA`'s "Best recent drill results",
+      two consts because `tools/socrates-presets.mjs` names their places by
+      them) and Recent Company News as a filled gold pill (slate 950 on gold
+      500, 8.6:1). They replaced three chips and a slate news link, which
+      took a phone four rows (about 200px) and a 640px screen as much. A
+      pick does what a chip did (`lib/chipAsk.ts`): a member's fills the
+      box, a signed-out visitor's is asked in the pop-up, GA4 `via:
+      home_hero_menu` (the chips' `home_hero` no longer fires). A closed
+      select on Windows takes an arrow key or a typed letter as a pick with
+      no list shown, and Tab then ArrowDown asked the first question at
+      once: those keys (`PICK_KEYS`) call `showPicker()` instead. The hero
+      is 414px tall from 768px (458 before), 482px at 640px (690).
+    - Below 640px (3aa2617c to a0abf8a7) the hero is a grid: Socrates (80px
+      under 360px, 96px above) in a column his own width, the beta badge,
+      its line and the headline beside him, the rest centred under both. An
+      empty flexible column either side centres the pair, and for that the
+      text's column must be as wide as its longest line (a column of wrapped
+      text is as wide as its room, its lines ending short of it: the pair
+      sat 17px from the left edge and 40px from the right at 440px). So
+      below 480px the badge's line and the headline break where they are
+      told to and do not wrap (`max-sm:whitespace-nowrap`), and the headline
+      is 19px under 360px (at 20px `text-balance` put it on three lines).
+      The three wrappers are `display: contents` from 640px. Above the hero
+      the JMI band's "What the JMI indexes measure" sits at the top of its
+      44px target and the lower 12px hang into the hero's top padding
+      (z-10), so that row is 32px; the offer line, the dropdown row, "Read
+      an answer" and the Platform Map under the hero are spaced tighter
+      (b942f356). The phone hero is 433px at 375 and 390px (776px before
+      that day).
     - One sentence under the h1 says who Socrates is; its count is
       `stats.companies` floored to the nearest 50. The mascot is unchanged
       (the owner set its hint himself on 2026-11-22).
@@ -1697,6 +1735,12 @@ in `claude_integration/client_optimized.py` streams it.
       owner's call): with the panel open it sat right under the header's
       button. On `/ask-socrates` a phone therefore has no launcher, which is
       the page itself.
+    - Between lg and xl (1024-1279px) the desktop row makes room for the
+      button's two lines (`DESKTOP_TIGHT` / `DESKTOP_GAP` in
+      `SiteHeader.tsx`, 2026-12-01: 8px side padding on its buttons, a 48px
+      logo, an 8px gap before the account controls), and a signed-in
+      member's name shows from xl only: with a 15-letter name Logout ran
+      41px past a 1024px screen.
     - The phone menu (`#site-menu`) hangs under the header
       (`absolute top-full`, out of the page's flow as the Tools dropdown is,
       so opening it moves nothing) and ends at the bottom of the screen wherever the
