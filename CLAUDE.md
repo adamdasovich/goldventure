@@ -2823,6 +2823,16 @@ Single button click: scrape website → save to DB → scrape news → Claude-po
 
 **Verification** (`claude_validator.py`): Checks description, projects, ticker, news. Auto-fixes missing data. Scores: `complete` (90-100), `incomplete` (50-89), `needs_review` (<50).
 
+**Logo** (2026-12-01): written only at onboarding, by `pick_logo` in
+`mcp_servers/company_scraper.py`: `LOGO_SELECTORS` in order, the first image
+in each that `is_not_a_logo` lets through (no consent-plugin badge, ad or
+analytics pixel, `data:` placeholder or image inside a cookie banner; a
+lazy image is read from `data-src`). `[class*="logo"] img` had stored the
+GDPR Cookie Compliance plugin's `gdpr-logo.png` for 11 companies, plus a
+doubleclick pixel and a cookie "revisit" icon; the 13 were cleared that
+day (backup `/root/gdpr_logos_backup_2026_12_01.json`). Tests:
+`core/tests_scraper_logo.py`.
+
 **Backfill** (`core/tasks_onboarding.py`, since 2026-10-24): two minutes
 after the save, `backfill_company_task` runs every other per-company
 pipeline, waiting for the news crawl first: share count (TMX), Yahoo price

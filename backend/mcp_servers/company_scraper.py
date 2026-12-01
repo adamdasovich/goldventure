@@ -37,6 +37,88 @@ if sys.platform == 'win32':
 
 
 # ============================================================================
+# THE COMPANY'S LOGO
+#
+# The selectors below, '[class*="logo"] img' above all, also match the images
+# cookie-consent plugins and ad tags put in a page. On 2026-12-01 13 companies
+# had one stored as their logo (11 the GDPR Cookie Compliance plugin's
+# gdpr-logo.png, a doubleclick tracking pixel, CookieLawInfo's "revisit"
+# icon), shown on their profiles, the Core Shack card and /forums; they were
+# cleared that day (backup /root/gdpr_logos_backup_2026_12_01.json). The logo
+# is only written at onboarding, so this is where it is kept out.
+# ============================================================================
+
+LOGO_SELECTORS = [
+    'header img[src*="logo"]', '.logo img', 'img.logo',
+    'header img', '[class*="logo"] img', 'a.navbar-brand img',
+]
+
+# An image address that is not a logo: consent plugins, ad and analytics
+# pixels.
+_NOT_A_LOGO_URL = re.compile(
+    r'gdpr|cookie|consent|doubleclick\.net|googleadservices|google-analytics'
+    r'|googletagmanager|facebook\.com/tr\b|/pixel\b',
+    re.IGNORECASE,
+)
+# A consent banner around the image (id, class or alt): the plugin's own
+# markup, e.g. <div id="moove_gdpr_cookie_info_bar">.
+_CONSENT_MARKUP = re.compile(r'gdpr|cookie|consent', re.IGNORECASE)
+# How far up the tree a banner is looked for. Not to <body>: some themes put
+# a "cookies-accepted" class there, which would reject every image.
+_CONSENT_DEPTH = 6
+
+
+def _image_src(element) -> str:
+    """The image's address. A lazy-loaded image carries a data: placeholder
+    in src and the real address in data-src (or data-lazy-src)."""
+    src = (element.get('src') or '').strip()
+    if not src or src.lower().startswith('data:'):
+        src = (element.get('data-src') or element.get('data-lazy-src') or '').strip()
+    return src
+
+
+def is_not_a_logo(url: str, element=None) -> bool:
+    """True for an image that cannot be the company's logo: no address, an
+    inline data: image, a consent plugin's badge, an ad or analytics pixel,
+    or an image inside a cookie / consent banner."""
+    if not url or url.lower().startswith('data:'):
+        return True
+    if _NOT_A_LOGO_URL.search(url):
+        return True
+    if element is not None:
+        node, depth = element, 0
+        while node is not None and depth <= _CONSENT_DEPTH:
+            if getattr(node, 'name', None) in ('body', 'html', '[document]'):
+                break
+            if hasattr(node, 'get'):
+                ident = ' '.join([
+                    node.get('id') or '',
+                    ' '.join(node.get('class') or []),
+                    node.get('alt') or '' if node is element else '',
+                ])
+                if _CONSENT_MARKUP.search(ident):
+                    return True
+            node, depth = node.parent, depth + 1
+    return False
+
+
+def pick_logo(soup, base_url: str) -> Optional[str]:
+    """The page's logo: LOGO_SELECTORS in order, and in each the first image
+    is_not_a_logo lets through (until 2026-12-01 the first match of each,
+    whatever it was). None when nothing qualifies."""
+    for selector in LOGO_SELECTORS:
+        for element in soup.select(selector):
+            src = _image_src(element)
+            if not src:
+                continue
+            url = urljoin(base_url, src)
+            if is_not_a_logo(url, element):
+                continue
+            return url
+    return None
+
+
+# ============================================================================
 # CHECKED HTTP FETCHES
 #
 # The scraper probes URLs taken off company pages with `requests` (does this
@@ -1555,17 +1637,11 @@ class CompanyDataScraper:
                         self.extracted_data['company']['tagline'] = text
                         break
 
-            # Extract logo
-            logo_selectors = [
-                'header img[src*="logo"]', '.logo img', 'img.logo',
-                'header img', '[class*="logo"] img', 'a.navbar-brand img'
-            ]
-            for selector in logo_selectors:
-                element = soup.select_one(selector)
-                if element and element.get('src'):
-                    logo_url = urljoin(self.base_url, element['src'])
-                    self.extracted_data['company']['logo_url'] = logo_url
-                    break
+            # Extract logo: the first image the selectors find that is not a
+            # consent badge or an ad pixel (pick_logo)
+            logo_url = pick_logo(soup, self.base_url)
+            if logo_url:
+                self.extracted_data['company']['logo_url'] = logo_url
 
             # Extract description from meta tags - prefer og:description over name="description"
             # og:description often has more detailed content
