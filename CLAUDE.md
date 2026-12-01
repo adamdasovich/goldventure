@@ -1700,7 +1700,8 @@ in `claude_integration/client_optimized.py` streams it.
       select on Windows takes an arrow key or a typed letter as a pick with
       no list shown, and Tab then ArrowDown asked the first question at
       once: those keys (`PICK_KEYS`) call `showPicker()` instead. The hero
-      is 414px tall from 768px (458 before), 482px at 640px (690).
+      is 378px tall from 768px (458 that morning), 426px at 640px (690),
+      with the "Read an answer" row gone (below).
     - Below 640px (3aa2617c to a0abf8a7) the hero is a grid: Socrates (80px
       under 360px, 96px above) in a column his own width, the beta badge,
       its line and the headline beside him, the rest centred under both. An
@@ -1714,16 +1715,20 @@ in `claude_integration/client_optimized.py` streams it.
       The three wrappers are `display: contents` from 640px. Above the hero
       the JMI band's "What the JMI indexes measure" sits at the top of its
       44px target and the lower 12px hang into the hero's top padding
-      (z-10), so that row is 32px; the offer line, the dropdown row, "Read
-      an answer" and the Platform Map under the hero are spaced tighter
-      (b942f356). The phone hero is 433px at 375 and 390px (776px before
-      that day).
+      (z-10), so that row is 32px; the offer line, the dropdown row and the
+      Platform Map under the hero are spaced tighter (b942f356). The
+      hero's last row was "Read an answer: <the newest published answer>"
+      until 2026-12-01, when the owner had it taken off at every width
+      (`fetchLatestAnswer` in `app/page.tsx` went with it); the dropdown row
+      ends the hero now, 8px above the next block on a phone, 16px at
+      640px, 24px from 768px. "Read published answers" stays under the map.
+      The phone hero is 389px at 375 and 390px (776px before that day).
     - One sentence under the h1 says who Socrates is; its count is
       `stats.companies` floored to the nearest 50. The mascot is unchanged
       (the owner set its hint himself on 2026-11-22).
     - The hero's text column carries `min-w-0 max-w-full`. Without them it
-      is as wide as its widest unbreakable child, the "Read an answer" link
-      (a label that does not shrink plus the whole title): with a
+      is as wide as its widest unbreakable child, then the "Read an answer"
+      link (a label that does not shrink plus the whole title): with a
       54-character title that day the column was 434px in a 358px container
       and the chips and that link ran 22px past each edge of a 390px phone
       (57px at 320px), on the live site. The section's `overflow-hidden`

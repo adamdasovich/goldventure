@@ -24,7 +24,7 @@ import HeroAskBox, {
   type HeroAskBoxHandle,
 } from "@/components/socrates/HeroAskBox";
 import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
-import { trackHeroClick, trackMapClick, trackSocrates } from "@/lib/analytics";
+import { trackHeroClick, trackMapClick } from "@/lib/analytics";
 
 interface HomeClientProps {
   initialArticles?: ComponentProps<typeof NewsArticles>["initialArticles"];
@@ -36,8 +36,6 @@ interface HomeClientProps {
   /** The Live Now section's data (server-fetched); HeroCards fetches it
    *  itself when absent. */
   hero?: HeroData;
-  /** The newest published Socrates answer (server-fetched), or null. */
-  latestAnswer?: { slug: string; title: string } | null;
   /** Toronto's date (server), for the platform map's "New" labels. */
   today?: string;
   /** Socrates questions a day a new account gets, from the offer payload
@@ -137,7 +135,6 @@ export default function HomeClient({
   stats,
   coreShack,
   hero,
-  latestAnswer,
   today,
   signupChatLimit = 3,
 }: HomeClientProps) {
@@ -272,7 +269,8 @@ export default function HomeClient({
             The three wrappers between here and the paragraph are
             display: contents from sm, so the row there is the one it always
             was. No column is sized by the spanning row: a long unbroken
-            child (the "Read an answer" link) cannot widen a track. */}
+            child (the "Read an answer" link was one, until 2026-12-01)
+            cannot widen a track. */}
           <div className="relative max-w-4xl mx-auto grid grid-cols-[minmax(0,1fr)_5rem_minmax(0,max-content)_minmax(0,1fr)] min-[360px]:grid-cols-[minmax(0,1fr)_6rem_minmax(0,max-content)_minmax(0,1fr)] items-center gap-y-4 text-center sm:flex sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
             {/* Below sm: level with the headline's last line. flex, so the
               inline-block link sits with no line gap under it. */}
@@ -290,8 +288,9 @@ export default function HomeClient({
             </div>
 
             {/* max-w-full and min-w-0: without them this column is as wide as
-              its widest unbreakable child, which is the "Read an answer" link
-              (a label that does not shrink plus the whole title). With a
+              its widest unbreakable child, which was the "Read an answer" link
+              until 2026-12-01 (a label that does not shrink plus the whole
+              title). With a
               54-character title on 2026-11-26 the column was 434px in a 358px
               container: the chips and that link ran 22px past each edge of a
               390px phone (57px at 320px), cut off by the section's
@@ -328,8 +327,9 @@ export default function HomeClient({
                 {/* The box to type a question in (2026-11-26), where the gold
                 "See what Socrates can do!" pill stood from 2026-11-09: see
                 HeroAskBox for why. Under it: the example questions in one
-                dropdown, the news link, and one answer he has already given,
-                readable without an account. */}
+                dropdown and the news link. The "Read an answer: <the newest
+                published answer>" link under them came off on 2026-12-01 (the
+                owner); "Read published answers" stays under the map. */}
                 <HeroAskBox ref={heroBox} dailyLimit={signupChatLimit} />
                 <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
                   <HeroExamplePicker
@@ -345,24 +345,6 @@ export default function HomeClient({
                     <span aria-hidden="true">&rarr;</span>
                   </Link>
                 </div>
-                {latestAnswer && (
-                  <Link
-                    href={`${ASK_SOCRATES_PATH}/q/${latestAnswer.slug}`}
-                    onClick={() =>
-                      trackSocrates("answer_click", {
-                        slug: latestAnswer.slug,
-                        via: "home_hero",
-                      })
-                    }
-                    className="inline-flex min-h-11 max-w-full items-center gap-1 text-sm text-slate-400 transition-colors hover:text-gold-300 sm:mt-3 md:min-h-6"
-                  >
-                    <span className="shrink-0">Read an answer:</span>
-                    <span className="truncate text-slate-300">
-                      {latestAnswer.title}
-                    </span>
-                    <span aria-hidden="true">&rarr;</span>
-                  </Link>
-                )}
               </div>
             </div>
           </div>

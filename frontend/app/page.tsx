@@ -89,38 +89,6 @@ async function fetchHeroData(): Promise<HeroData | undefined> {
   }
 }
 
-/* The newest published Socrates answer, for the hero's "Read an answer"
-   link: what an answer looks like, readable without an account. */
-async function fetchLatestAnswer(): Promise<{
-  slug: string;
-  title: string;
-} | null> {
-  try {
-    const res = await fetch(`${API_BASE_URL}/socrates/public/`, {
-      next: { revalidate: 600 },
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      results?: { slug: string; title: string; published_at?: string | null }[];
-    };
-    // The newest published, not the list's first row: the list is in the
-    // order the questions were asked, so an answer published today to an
-    // older question never showed here (code review of 2026-11-23).
-    const latest = (data.results ?? []).reduce<{
-      slug: string;
-      title: string;
-      published_at?: string | null;
-    } | null>(
-      (best, r) =>
-        !best || (r.published_at ?? "") > (best.published_at ?? "") ? r : best,
-      null,
-    );
-    return latest ? { slug: latest.slug, title: latest.title } : null;
-  } catch {
-    return null;
-  }
-}
-
 export default async function Home() {
   let initialArticles: NonNullable<
     ComponentProps<typeof HomeClient>["initialArticles"]
@@ -133,10 +101,9 @@ export default async function Home() {
   // Independent of each other: fetched together, one round-trip not two.
   // The offer too: the hero's question box states how many questions a new
   // account gets, and that number is the server's to say.
-  const [coreShack, hero, latestAnswer, offer] = await Promise.all([
+  const [coreShack, hero, offer] = await Promise.all([
     fetchCoreShack(),
     fetchHeroData(),
-    fetchLatestAnswer(),
     fetchSignupOffer(),
   ]);
 
@@ -168,7 +135,6 @@ export default async function Home() {
         hero={hero}
         initialArticlesTotal={initialArticlesTotal}
         stats={stats}
-        latestAnswer={latestAnswer}
         today={todayToronto()}
         signupChatLimit={offer.signup_chat_limit}
       />
