@@ -204,6 +204,16 @@ export interface SiteHeaderProps {
   onRegisterClick?: () => void;
 }
 
+/* Between lg and xl the desktop row is full: a visitor's ran 10px into its
+   padding at 1024px with "Ask Socrates" an icon alone. Since 2026-12-01 the
+   "See what Socrates can do" button shows its words there too (the owner
+   had the chat bubble taken off), and the row makes the room: 8px of side
+   padding on its buttons where they have 12px, a 48px logo where it is
+   56px, and an 8px gap before the account controls where it is 12px. From
+   xl, where the row has room, nothing changes. */
+const DESKTOP_TIGHT = "lg:px-2 xl:px-3";
+const DESKTOP_GAP = "ml-2 pl-2 xl:ml-3 xl:pl-3";
+
 /**
  * The single navigation header for the whole site.
  *
@@ -356,7 +366,7 @@ export default function SiteHeader({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-14 sm:h-16 lg:h-24">
             <Link href="/" className="flex items-center shrink-0 min-h-11">
-              <LogoMono className="h-10 lg:h-14" />
+              <LogoMono className="h-10 lg:h-12 xl:h-14" />
             </Link>
 
             {/* ── Desktop ── */}
@@ -372,7 +382,7 @@ export default function SiteHeader({
                   className={buttonClasses(
                     active === link.href ? "primary" : "ghost",
                     "sm",
-                    "whitespace-nowrap",
+                    `whitespace-nowrap ${DESKTOP_TIGHT}`,
                   )}
                 >
                   {link.label}
@@ -384,6 +394,7 @@ export default function SiteHeader({
                   <Button
                     variant={toolsActive ? "primary" : "ghost"}
                     size="sm"
+                    className={DESKTOP_TIGHT}
                     onClick={() => setToolsOpen((o) => !o)}
                     aria-expanded={toolsOpen}
                     aria-haspopup="true"
@@ -471,7 +482,10 @@ export default function SiteHeader({
               )}
 
               {!BETA_FREE_ACCESS && (
-                <Link href="/pricing" className={buttonClasses("ghost", "sm")}>
+                <Link
+                  href="/pricing"
+                  className={buttonClasses("ghost", "sm", DESKTOP_TIGHT)}
+                >
                   Pricing
                 </Link>
               )}
@@ -481,7 +495,11 @@ export default function SiteHeader({
               {user && (
                 <Link
                   href="/dashboard"
-                  className={buttonClasses("ghost", "sm", "relative")}
+                  className={buttonClasses(
+                    "ghost",
+                    "sm",
+                    `relative ${DESKTOP_TIGHT}`,
+                  )}
                   aria-label={
                     badgeCount > 0
                       ? `Dashboard, ${newItemsLabel(badgeCount)}`
@@ -506,29 +524,48 @@ export default function SiteHeader({
                   <Link
                     key={link.href}
                     href={link.href}
-                    className={buttonClasses("ghost", "sm")}
+                    className={buttonClasses("ghost", "sm", DESKTOP_TIGHT)}
                   >
                     {link.label}
                   </Link>
                 ))}
 
-              <AskAssistantButton className="mr-1" compact />
+              <AskAssistantButton className="mr-1" />
 
               {user ? (
-                <div className="flex items-center space-x-3 ml-3 pl-3 border-l border-slate-700">
+                <div
+                  className={`flex items-center space-x-3 ${DESKTOP_GAP} border-l border-slate-700`}
+                >
                   <span className="text-sm text-slate-300">
                     {user.full_name || user.username}
                   </span>
-                  <Button variant="ghost" size="sm" onClick={() => logout()}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={DESKTOP_TIGHT}
+                    onClick={() => logout()}
+                  >
                     Logout
                   </Button>
                 </div>
               ) : (
-                <div className="flex items-center space-x-2 ml-3 pl-3 border-l border-slate-700">
-                  <Button variant="ghost" size="sm" onClick={openLogin}>
+                <div
+                  className={`flex items-center space-x-2 ${DESKTOP_GAP} border-l border-slate-700`}
+                >
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={DESKTOP_TIGHT}
+                    onClick={openLogin}
+                  >
                     Login
                   </Button>
-                  <Button variant="primary" size="sm" onClick={openRegister}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    className={DESKTOP_TIGHT}
+                    onClick={openRegister}
+                  >
                     Register
                   </Button>
                 </div>

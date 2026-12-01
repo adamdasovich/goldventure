@@ -6,16 +6,6 @@ import { CAPABILITIES_LABEL } from "@/lib/socratesCapabilities";
 interface AskAssistantButtonProps {
   className?: string;
   /**
-   * Icon only between lg and xl. The site header's row is 1044px of items
-   * at the 1024px breakpoint (an iPad in landscape); the label is the
-   * cheapest 100px to give back there. From xl the words are on two lines:
-   * a signed-in member's row had 12px to spare at 1280px with "Ask
-   * Socrates" on one (a 15-letter name, 2026-12-01), and the longer words on
-   * one line would have run 72px past it. Without `compact` (the store's
-   * header) the two lines show at every width.
-   */
-  compact?: boolean;
-  /**
    * The phone header's button (below lg). Until 2026-11-26 Socrates was
    * only inside the menu there, and phones bring 59% of ad clicks. Below
    * 440px the words are on two lines: beside the logo and the menu trigger
@@ -34,35 +24,17 @@ interface AskAssistantButtonProps {
   onOpen?: () => void;
 }
 
-function ChatIcon({ className }: { className: string }) {
-  return (
-    <svg
-      className={className}
-      fill="none"
-      stroke="currentColor"
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-    >
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={2}
-        d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"
-      />
-    </svg>
-  );
-}
-
 /**
  * "See what Socrates can do" (2026-12-01, the owner's words; it read "Ask
  * Socrates"): opens the site-wide assistant on what he can do
  * (lib/socratesCapabilities.ts) as his own message, with the example chips
- * and the box under it. Nothing is asked to show it. Small enough to drop
- * into any header.
+ * and the box under it. Nothing is asked to show it. Words only: the chat
+ * bubble that stood beside them, and alone in the desktop header between lg
+ * and xl, came off the same day (the owner). Small enough to drop into any
+ * header.
  */
 export default function AskAssistantButton({
   className = "",
-  compact = false,
   phone = false,
   via = "header",
   onOpen,
@@ -73,21 +45,12 @@ export default function AskAssistantButton({
     onOpen?.();
   };
 
-  const base =
-    "inline-flex items-center whitespace-nowrap font-medium cursor-pointer transition-colors";
-
-  /* The padding and the gap are set per variant below, never twice
-     unprefixed: two utilities for one property have no order to rely on. */
-  const styles =
-    "min-h-11 lg:min-h-0 rounded-lg border border-gold-500/50 bg-gold-500/10 text-gold-300 text-sm hover:bg-gold-500/20";
-
   if (phone) {
     /* Below sm the pill is small type beside a 40px logo, inside a 44px
        target (the mobile suite's goal) drawn by nothing: 11px on two lines
        ("What he / can do" under 360px, "See what / Socrates can do" from
        there), one line of 12px from 440px. From sm the pill is the whole
-       44px and the words one line of 14px. Words only: the chat bubble
-       beside them came off on 2026-12-01 (the owner). */
+       44px and the words one line of 14px. */
     return (
       <button
         type="button"
@@ -113,26 +76,20 @@ export default function AskAssistantButton({
     );
   }
 
-  /* Two lines of 12px, words only (the chat bubble beside them came off on
-     2026-12-01), padding trimmed: the site header's from xl, the store's at
-     every width, whose row already ran 22px past a 768px screen (one line
-     ran 108px). Between lg and xl the site header's button is the bubble
-     alone (`compact`): the row there has no room for words, a visitor's
-     already 10px into its padding at 1024px. */
-  const spacing = compact ? "px-3 py-1.5 xl:px-2.5 xl:py-1" : "px-2.5 py-1";
-
+  /* The desktop header's (from lg) and the store's (every width): two lines
+     of 12px, 115px. One line does not fit: a signed-in member's desktop row
+     had 12px to spare at 1280px beside "Ask Socrates" (a 15-letter name),
+     and the store's row already ran 22px past a 768px screen. Between lg and
+     xl the site header makes the room (SiteHeader: DESKTOP_TIGHT). */
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`${base} ${styles} ${spacing} ${className}`}
+      className={`inline-flex min-h-11 cursor-pointer items-center whitespace-nowrap rounded-lg border border-gold-500/50 bg-gold-500/10 px-2.5 py-1 text-sm font-medium text-gold-300 transition-colors hover:bg-gold-500/20 lg:min-h-0 ${className}`}
       aria-label={CAPABILITIES_LABEL}
       title={CAPABILITIES_LABEL}
     >
-      {compact && <ChatIcon className="h-4 w-4 shrink-0 xl:hidden" />}
-      <span
-        className={`${compact ? "hidden xl:flex" : "flex"} flex-col text-left text-xs leading-[14px]`}
-      >
+      <span className="flex flex-col text-left text-xs leading-[14px]">
         <span>See what</span>
         <span>Socrates can do</span>
       </span>
