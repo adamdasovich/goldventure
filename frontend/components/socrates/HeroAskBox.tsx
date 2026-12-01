@@ -10,7 +10,6 @@ import {
 } from "react";
 import { useAssistant } from "@/contexts/AssistantContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { goldCtaClasses } from "@/components/ui/Button";
 import { CHIP_SHAPE } from "@/components/socrates/AskSocratesLink";
 import { chipAsksAtOnce } from "@/lib/chipAsk";
 import { questionsADay } from "@/lib/socrates";
@@ -30,33 +29,38 @@ interface HeroAskBoxProps {
   ref?: Ref<HeroAskBoxHandle>;
 }
 
-/* The grey hint in the box, at the length the box has room for. A hint
-   wider than the box is cut with an ellipsis mid-phrase, and it is the first
-   thing a visitor reads there. Measured at 16px (2026-11-26): the long one
-   is 367px and needs a 409px box, which the row layout gives from 1024px
-   (462px); the middle one needs 289px, which the box gives at every width
-   from sm (342px at 640px). */
-const HINT_LONG = "Ask about a company, a financing, a drill result…";
-const HINT_MIDDLE = "Ask about a company, a financing…";
-
-/* Below sm (2026-12-01) the box has no Ask button beside it, so the hint
-   says whom the question goes to. The full hint is about 340px at 16px and
-   the phone box leaves 226px (320px screen) to 336px (430px) beside the send
-   icon, so it takes the largest size down to 13px at which it fits, measured
-   against the box; where none does (screens under about 375px) the shorter
-   one, whole rather than cut mid-word. The last entry is the server's and
-   the first paint's. */
-const HINT_PHONE = "Ask Socrates about a company, a financing…";
-const HINT_PHONE_SHORT = "Ask Socrates about a company…";
+/* The grey hint in the box, at the length and size the box has room for. A
+   hint wider than the box is cut with an ellipsis mid-phrase, and it is the
+   first thing a visitor reads there. The box has no Ask button beside it
+   (below sm since 2026-12-01, at every width later that day: the owner), so
+   the hint says whom the question goes to. Each width takes the first entry
+   that fits, measured against the box beside the send icon: the middle one
+   is about 340px at 16px and the phone box leaves 226px (320px screen) to
+   336px (430px), so a phone takes the largest size down to 13px at which it
+   fits, and where none does (screens under about 375px) the short one, whole
+   rather than cut mid-word. From sm the long one (about 440px) leads: the
+   box has 446px of room at 768px. */
+const HINT_LONG = "Ask Socrates about a company, a financing, a drill result…";
+const HINT_MIDDLE = "Ask Socrates about a company, a financing…";
+const HINT_SHORT = "Ask Socrates about a company…";
 const PHONE_HINTS: ReadonlyArray<readonly [string, number]> = [
-  [HINT_PHONE, 16],
-  [HINT_PHONE, 15],
-  [HINT_PHONE, 14],
-  [HINT_PHONE, 13],
-  [HINT_PHONE_SHORT, 15],
-  [HINT_PHONE_SHORT, 14],
-  [HINT_PHONE_SHORT, 13],
+  [HINT_MIDDLE, 16],
+  [HINT_MIDDLE, 15],
+  [HINT_MIDDLE, 14],
+  [HINT_MIDDLE, 13],
+  [HINT_SHORT, 15],
+  [HINT_SHORT, 14],
+  [HINT_SHORT, 13],
 ];
+/* Not offered below sm, whose hints stay as they were: from 540px a phone's
+   box would take it. */
+const WIDE_HINTS: ReadonlyArray<readonly [string, number]> = [
+  [HINT_LONG, 16],
+  ...PHONE_HINTS,
+];
+/* The server's and the first paint's, until the box is measured: no media
+   query matches there, so it is an entry of WIDE_HINTS. */
+const FIRST_PAINT_HINT = 1;
 
 /** The hero's breakpoint: below Tailwind's sm (640px) the hero is the
  *  phone layout. */
@@ -70,8 +74,7 @@ function useMediaQuery(query: string): boolean {
       return () => list.removeEventListener("change", onChange);
     },
     () => window.matchMedia(query).matches,
-    // The server, and the first paint: no query matches, so the middle
-    // hint is sent, as it always was.
+    // The server, and the first paint: no query matches.
     () => false,
   );
 }
@@ -79,16 +82,16 @@ function useMediaQuery(query: string): boolean {
 let measurer: CanvasRenderingContext2D | null | undefined;
 
 /**
- * Which of PHONE_HINTS fits the box, as an index: measured against the room
- * the input has beside the send icon, again when the box is resized or the
- * web font arrives (the same measure as AskBox's useFittingHint, over font
- * sizes as well as wordings).
+ * Which of `hints` fits the box: measured against the room the input has
+ * beside the send icon, again when the box is resized or the web font
+ * arrives (the same measure as AskBox's useFittingHint, over font sizes as
+ * well as wordings). The last entry where none fits.
  */
-function usePhoneHint(
+function useFittingHint(
   inputRef: React.RefObject<HTMLInputElement | null>,
-  active: boolean,
-): number {
-  const fallback = PHONE_HINTS.length - 1;
+  hints: ReadonlyArray<readonly [string, number]>,
+): readonly [string, number] {
+  const firstPaint = WIDE_HINTS[FIRST_PAINT_HINT];
   const subscribe = useCallback(
     (onChange: () => void) => {
       const input = inputRef.current;
@@ -110,11 +113,11 @@ function usePhoneHint(
   );
   const getSnapshot = () => {
     const input = inputRef.current;
-    if (!active || !input) return fallback;
+    if (!input) return firstPaint;
     if (measurer === undefined) {
       measurer = document.createElement("canvas").getContext("2d");
     }
-    if (!measurer) return fallback;
+    if (!measurer) return firstPaint;
     const style = getComputedStyle(input);
     // From the border box: for a text input Chrome's clientWidth already
     // leaves the padding out (see AskBox).
@@ -124,15 +127,15 @@ function usePhoneHint(
       parseFloat(style.borderRightWidth) -
       parseFloat(style.paddingLeft) -
       parseFloat(style.paddingRight);
-    const fits = PHONE_HINTS.findIndex(([text, px]) => {
+    const fits = hints.find(([text, px]) => {
       measurer!.font = `${style.fontStyle} ${style.fontWeight} ${px}px ${style.fontFamily}`;
       // Two pixels of slack: a hint that fits to the pixel still shows its
       // ellipsis in some browsers.
       return measurer!.measureText(text).width + 2 <= room;
     });
-    return fits === -1 ? fallback : fits;
+    return fits ?? hints[hints.length - 1];
   };
-  return useSyncExternalStore(subscribe, getSnapshot, () => fallback);
+  return useSyncExternalStore(subscribe, getSnapshot, () => firstPaint);
 }
 
 /**
@@ -151,20 +154,22 @@ function usePhoneHint(
  * carries them through sign-up (six of the seven who signed up from the
  * account card asked, four of the nineteen who signed up elsewhere).
  *
- * Below sm (2026-12-01) the gold "Ask Socrates" button under the box is gone
+ * The gold "Ask Socrates" button beside the box (under it below md) is gone
  * and a send icon sits inside the box's right end; Return (the keyboard's
- * "send" key) submits as before. The stacked button cost a phone 52px of
- * the hero.
+ * "send" key) submits as before. Below sm first (2026-12-01: the stacked
+ * button cost a phone 52px of the hero), then at every width the same day
+ * (the owner), which gives the box the button's width from md.
  */
 export default function HeroAskBox({ dailyLimit, ref }: HeroAskBoxProps) {
   const [question, setQuestion] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const { open, warm } = useAssistant();
   const { user } = useAuth();
-  const wide = useMediaQuery("(min-width: 1024px)");
   const phone = useMediaQuery(PHONE_QUERY);
-  const phoneHint = PHONE_HINTS[usePhoneHint(inputRef, phone)];
-  const hint = wide ? HINT_LONG : phone ? phoneHint[0] : HINT_MIDDLE;
+  const [hint, hintPx] = useFittingHint(
+    inputRef,
+    phone ? PHONE_HINTS : WIDE_HINTS,
+  );
 
   useImperativeHandle(
     ref,
@@ -201,18 +206,16 @@ export default function HeroAskBox({ dailyLimit, ref }: HeroAskBoxProps) {
          phone's height back (2026-12-01). */
       className="mb-2 w-full max-w-2xl sm:mb-4"
     >
-      {/* One row from md. Between 640px and 768px a row left the box 206px,
-          too narrow to read a question back in. Below sm only the box shows,
-          with the send icon laid over its right end (relative is for that,
-          and phone-only: from sm it changed the box's paint by a shade). */}
-      <div className="flex flex-col gap-2 max-sm:relative md:flex-row">
+      {/* The box alone, with the send icon laid over its right end (relative
+          is for that). */}
+      <div className="relative flex">
         <label htmlFor="hero-ask-box" className="sr-only">
           Your question for Socrates
         </label>
         {/* 16px text: iOS zooms the page on focus for anything smaller. The
-            hint alone may be smaller on a phone (--hint-size): zoom follows
-            the input's font, not the placeholder's. text-ellipsis is the
-            fallback should a hint still not fit. */}
+            hint alone may be smaller (--hint-size): zoom follows the input's
+            font, not the placeholder's. text-ellipsis is the fallback should
+            a hint still not fit. */}
         <input
           ref={inputRef}
           id="hero-ask-box"
@@ -223,30 +226,16 @@ export default function HeroAskBox({ dailyLimit, ref }: HeroAskBoxProps) {
           placeholder={hint}
           enterKeyHint="send"
           autoComplete="off"
-          style={
-            phone
-              ? ({ "--hint-size": `${phoneHint[1]}px` } as React.CSSProperties)
-              : undefined
-          }
-          className="min-h-11 w-full min-w-0 flex-1 text-ellipsis rounded-full border border-slate-600 bg-slate-800/60 px-5 py-2 text-base text-white placeholder-slate-400 focus:border-gold-500 focus:outline-none focus:ring-2 focus:ring-gold-500/60 max-sm:pl-4 max-sm:pr-11 max-sm:placeholder:text-[length:var(--hint-size,16px)]"
+          style={{ "--hint-size": `${hintPx}px` } as React.CSSProperties}
+          className="min-h-11 w-full min-w-0 flex-1 text-ellipsis rounded-full border border-slate-600 bg-slate-800/60 py-2 pl-4 pr-11 text-base text-white placeholder-slate-400 placeholder:text-[length:var(--hint-size,16px)] focus:border-gold-500 focus:outline-none focus:ring-2 focus:ring-gold-500/60 sm:pl-5"
         />
-        {/* The default button, so Return submits at every width; display:
-            none below sm, which leaves implicit submission working. */}
-        <button
-          type="submit"
-          className={goldCtaClasses(
-            "shrink-0 justify-center gap-1.5 rounded-full px-5 py-2 uppercase tracking-[0.12em] max-sm:hidden",
-          )}
-        >
-          Ask Socrates
-        </button>
-        {/* Below sm: the send icon inside the box, a 44px target around a
-            32px gold disc. */}
+        {/* The send icon inside the box, a 44px target around a 32px gold
+            disc; the form's only submit button, so Return submits. */}
         <button
           type="submit"
           aria-label="Ask Socrates"
           title="Ask Socrates"
-          className="group absolute inset-y-0 right-0 flex w-11 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-gold-300 sm:hidden"
+          className="group absolute inset-y-0 right-0 flex w-11 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-gold-300"
         >
           <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gold-500 text-slate-950 shadow-sm transition-colors group-hover:bg-gold-400 group-active:bg-gold-600">
             <svg
@@ -291,12 +280,25 @@ interface HeroExamplePickerProps {
   className?: string;
 }
 
-/** GA4 `via` for the picker, beside the chips' `home_hero`. */
+/** GA4 `via` for the picker. The chips it replaced sent `home_hero` (below
+ *  sm until the morning of 2026-12-01, from sm until later that day). */
 const PICKER_VIA = "home_hero_menu";
 
+/** Keys a closed select takes as a pick (see the picker's onKeyDown). */
+const PICK_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+]);
+
 /**
- * The hero's example questions as one dropdown, below sm (2026-12-01): the
- * three chips took a phone four rows, about 200px, under the box.
+ * The hero's example questions as one dropdown (2026-12-01): the three chips
+ * took a phone four rows, about 200px, under the box, and a 640px screen as
+ * much; from md two rows with the news link. Below sm first, then at every
+ * width the same day (the owner).
  *
  * A pick does what a chip does (lib/chipAsk.ts): a member's goes into the
  * box above, to read and send, because a send spends one of the day's three;
@@ -331,6 +333,30 @@ export function HeroExamplePicker({
     onFill(picked.question);
   };
 
+  /* A closed select on Windows takes an arrow key or a typed letter as a
+     pick, with no list shown: tabbing to the picker and pressing ArrowDown
+     asked the first question at once (measured in Chrome, 2026-12-01, when
+     the picker reached desktops). Those keys open the list instead, where
+     they move through it and Return picks. Where showPicker() is missing the
+     browser's own handling stays. */
+  const onKeyDown = (e: React.KeyboardEvent<HTMLSelectElement>) => {
+    const select = e.currentTarget;
+    if (typeof select.showPicker !== "function") return;
+    const typed =
+      e.key.length === 1 &&
+      e.key !== " " &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey;
+    if (!PICK_KEYS.has(e.key) && !typed) return;
+    e.preventDefault();
+    try {
+      select.showPicker();
+    } catch {
+      // Already open, or not allowed here: nothing is picked either way.
+    }
+  };
+
   return (
     <div
       className={`${CHIP_SHAPE} relative border-gold-500/40 text-gold-300 hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-200 has-[select:focus-visible]:border-gold-400 has-[select:focus-visible]:ring-2 has-[select:focus-visible]:ring-gold-500/60 ${className}`}
@@ -354,6 +380,7 @@ export function HeroExamplePicker({
         id="hero-examples"
         value=""
         onChange={onChange}
+        onKeyDown={onKeyDown}
         /* Before the pick: what the account card shows (lib/accountCardData). */
         onFocus={warm}
         onTouchStart={warm}

@@ -360,7 +360,7 @@ export async function buildManifest() {
     add({
       id: `home.hero.${i + 1}`,
       surface: "home",
-      place: "home hero, a chip (in the example dropdown below 640px)",
+      place: "home hero, the example dropdown (a chip from 640px until 2026-12-01)",
       kind: "fixed",
       label: c.label,
       question: text(c.question, "HERO_QUESTIONS"),
@@ -371,7 +371,7 @@ export async function buildManifest() {
     add({
       id: `home.menu.${i + 1}`,
       surface: "home",
-      place: "home hero below 640px, the example dropdown only",
+      place: "home hero, the example dropdown",
       kind: "fixed",
       label: c.label,
       question: text(c.question, "HERO_MENU_EXTRA"),

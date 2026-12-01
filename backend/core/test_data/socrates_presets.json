@@ -344,7 +344,7 @@
     {
       "id": "home.hero.1",
       "surface": "home",
-      "place": "home hero, a chip (in the example dropdown below 640px)",
+      "place": "home hero, the example dropdown (a chip from 640px until 2026-12-01)",
       "kind": "fixed",
       "scope": null,
       "label": "Who is buying their own stock?",
@@ -354,7 +354,7 @@
     {
       "id": "home.hero.2",
       "surface": "home",
-      "place": "home hero, a chip (in the example dropdown below 640px)",
+      "place": "home hero, the example dropdown (a chip from 640px until 2026-12-01)",
       "kind": "fixed",
       "scope": null,
       "label": "Private placements, past 7 days",
@@ -364,7 +364,7 @@
     {
       "id": "home.hero.3",
       "surface": "home",
-      "place": "home hero, a chip (in the example dropdown below 640px)",
+      "place": "home hero, the example dropdown (a chip from 640px until 2026-12-01)",
       "kind": "fixed",
       "scope": null,
       "label": "How are gold juniors doing?",
@@ -374,7 +374,7 @@
     {
       "id": "home.menu.1",
       "surface": "home",
-      "place": "home hero below 640px, the example dropdown only",
+      "place": "home hero, the example dropdown",
       "kind": "fixed",
       "scope": null,
       "label": "Best recent drill results",

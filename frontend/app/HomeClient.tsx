@@ -18,9 +18,7 @@ import IndexTicker from "@/components/indexes/IndexTicker";
 import PlatformMap from "@/components/PlatformMap";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import type { PlatformStats } from "@/lib/platformStats";
-import AskSocratesLink, {
-  CHIP_SHAPE,
-} from "@/components/socrates/AskSocratesLink";
+import { CHIP_SHAPE } from "@/components/socrates/AskSocratesLink";
 import HeroAskBox, {
   HeroExamplePicker,
   type HeroAskBoxHandle,
@@ -47,11 +45,13 @@ interface HomeClientProps {
   signupChatLimit?: number;
 }
 
-/* The hero's three example questions: answerable from data the library
-   always has (insider filings, the month's placements, the JMI Gold
-   index), so they do not go stale. Each prefills /ask-socrates and never
-   sends; the reader presses Ask. Below sm they are one dropdown
-   (HeroExamplePicker), whose pick fills the hero's own box. */
+/* The hero's example questions: answerable from data the library always
+   has (insider filings, the month's placements, the JMI Gold index), so
+   they do not go stale. Since 2026-12-01 they are one dropdown
+   (HeroExamplePicker) at every width, where they had been a row of chips:
+   a member's pick fills the hero's own box, to read and send. Two consts
+   because tools/socrates-presets.mjs names their places by them
+   (home.hero.N, home.menu.N). */
 const HERO_QUESTIONS = [
   {
     label: "Who is buying their own stock?",
@@ -70,12 +70,12 @@ const HERO_QUESTIONS = [
   },
 ];
 
-/* The phone's dropdown has room for more than the three chips: these follow
-   them there only (the row of chips from sm is unchanged). Each is a wording
-   that had already passed the preset check (the prospector's "Best recent
-   drill results": 20.7 s, 8 sources, no web search on 2026-11-27); a new one
-   goes through `npm run presets` and `check_socrates_presets --new --ask`
-   first. A plain literal: tools/socrates-presets.mjs reads it. */
+/* The dropdown has room for more than the three chips had: these follow
+   them there. Each is a wording that had already passed the preset check
+   (the prospector's "Best recent drill results": 20.7 s, 8 sources, no web
+   search on 2026-11-27); a new one goes through `npm run presets` and
+   `check_socrates_presets --new --ask` first. A plain literal:
+   tools/socrates-presets.mjs reads it. */
 const HERO_MENU_EXTRA = [
   {
     label: "Best recent drill results",
@@ -123,13 +123,13 @@ function BetaNote({ phone = false }: { phone?: boolean }) {
   );
 }
 
-/* The hero's news link below sm (2026-12-01): a filled gold pill, the key
-   action now that the gold Ask button is gone from a phone. Slate 950 on
-   gold 500 is 8.6:1, on gold 400 (hover) 12.1:1, on gold 600 (pressed)
-   6.2:1.
-   From sm it keeps the chips' slate outline. */
-const NEWS_PILL_PHONE =
-  "max-sm:border-gold-400 max-sm:bg-gold-500 max-sm:font-semibold max-sm:text-slate-950 max-sm:shadow-md max-sm:shadow-gold-500/25 max-sm:hover:bg-gold-400 max-sm:active:bg-gold-600 max-sm:focus-visible:outline-2 max-sm:focus-visible:outline-offset-2 max-sm:focus-visible:outline-gold-200";
+/* The hero's news link (2026-12-01): a filled gold pill, the key action now
+   that the gold Ask button is gone. Below sm first, at every width later
+   that day (the owner); until then it had the chips' slate outline. Slate
+   950 on gold 500 is 8.6:1, on gold 400 (hover) 12.1:1, on gold 600
+   (pressed) 6.2:1. */
+const NEWS_PILL =
+  "border-gold-400 bg-gold-500 font-semibold text-slate-950 shadow-md shadow-gold-500/25 hover:bg-gold-400 active:bg-gold-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-200";
 
 export default function HomeClient({
   initialArticles,
@@ -327,35 +327,19 @@ export default function HomeClient({
                 </p>
                 {/* The box to type a question in (2026-11-26), where the gold
                 "See what Socrates can do!" pill stood from 2026-11-09: see
-                HeroAskBox for why. Under it: three questions that prefill
-                Socrates (one dropdown below sm), and one answer he has
-                already given, readable without an account. */}
+                HeroAskBox for why. Under it: the example questions in one
+                dropdown, the news link, and one answer he has already given,
+                readable without an account. */}
                 <HeroAskBox ref={heroBox} dailyLimit={signupChatLimit} />
                 <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
                   <HeroExamplePicker
                     examples={HERO_MENU}
                     onFill={(q) => heroBox.current?.fill(q)}
-                    className="sm:hidden"
                   />
-                  {HERO_QUESTIONS.map((q) => (
-                    <AskSocratesLink
-                      key={q.label}
-                      question={q.question}
-                      via="home_hero"
-                      surface="home"
-                      className="max-sm:hidden"
-                    >
-                      {q.label}
-                    </AskSocratesLink>
-                  ))}
-                  {/* The chips' shape in slate, so it does not read as a fourth
-                  question; gold and filled below sm (NEWS_PILL_PHONE). Its
-                  hover is sm: so a narrow desktop window's hover cannot put
-                  slate text on the gold. */}
                   <Link
                     href="/news"
                     onClick={() => trackHeroClick("news")}
-                    className={`${CHIP_SHAPE} border-slate-600 text-slate-300 sm:hover:border-slate-400 sm:hover:text-slate-100 ${NEWS_PILL_PHONE}`}
+                    className={`${CHIP_SHAPE} ${NEWS_PILL}`}
                   >
                     Recent Company News
                     <span aria-hidden="true">&rarr;</span>
