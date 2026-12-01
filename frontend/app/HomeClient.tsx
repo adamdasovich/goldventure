@@ -247,18 +247,23 @@ export default function HomeClient({
             frame: Socrates on the left, vertically centred against the whole
             text stack — badge, headline, question chips and the latest
             answer — which shares one left edge.
-            Below sm (2026-12-01) a grid: Socrates, smaller, in a fixed left
+            Below sm (2026-12-01) a grid: Socrates, smaller, in a fixed
             column at the foot of the first row, the beta badge and the
-            headline beside him, and the rest centred across both columns
-            under them. The three wrappers between here and the paragraph are
+            headline beside him, and the rest centred across the full width
+            under them. The pair is centred as one: an empty flexible column
+            either side, which takes nothing on a phone too narrow for the
+            text's one-line width and splits what is left on a wider one
+            (at 600px the pair had hugged the left with ~170px empty on its
+            right). The three wrappers between here and the paragraph are
             display: contents from sm, so the row there is the one it always
-            was. The columns are fixed widths: a spanning row's long unbroken
-            child (the "Read an answer" link) cannot widen a fixed track. */}
-          <div className="relative max-w-4xl mx-auto grid grid-cols-[4.5rem_minmax(0,1fr)] min-[360px]:grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-4 text-center sm:flex sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
-            {/* Below sm: 8px into the page's gutter (the column is 8px
-              narrower than he is) and level with the headline's last line.
-              flex, so the inline-block link sits with no line gap under it. */}
-            <div className="flex self-end max-sm:-ml-2 sm:contents">
+            was. No column is sized by the spanning row: a long unbroken
+            child (the "Read an answer" link) cannot widen a track. */}
+          <div className="relative max-w-4xl mx-auto grid grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,max-content)_minmax(0,1fr)] min-[360px]:grid-cols-[minmax(0,1fr)_5.5rem_minmax(0,max-content)_minmax(0,1fr)] items-center gap-y-4 text-center sm:flex sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
+            {/* Below sm: 8px out of his column (the column is 8px narrower
+              than he is: into the page's gutter on a narrow phone) and level
+              with the headline's last line. flex, so the inline-block link
+              sits with no line gap under it. */}
+            <div className="col-start-2 row-start-1 flex self-end max-sm:-ml-2 sm:contents">
               {/* Left click: /ask-socrates with an empty box whose grey hint
                 suggests the capabilities question (nothing is typed for the
                 visitor). Right click (or a long press on a phone): the easter
@@ -280,16 +285,18 @@ export default function HomeClient({
               overflow-hidden, and nothing measured it. Below sm the column
               is display: contents and its two parts are grid cells. */}
             <div className="contents sm:flex sm:min-w-0 sm:max-w-full sm:flex-col sm:items-start">
-              {/* Below sm: the cell beside Socrates. */}
-              <div className="min-w-0 text-left sm:contents">
+              {/* Below sm: the cell beside Socrates; pl-3 is the gap between
+                them (no column gap: the empty side columns would take it on a
+                narrow phone). */}
+              <div className="col-start-3 row-start-1 min-w-0 pl-3 text-left sm:contents">
                 {BETA_FREE_ACCESS && <BetaNote phone />}
                 {BETA_FREE_ACCESS && <BetaNote />}
                 <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold sm:mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
                   Junior mining research, in minutes
                 </h1>
               </div>
-              {/* Below sm: the rest, centred across both columns. */}
-              <div className="col-span-2 flex min-w-0 max-w-full flex-col items-center sm:contents">
+              {/* Below sm: the rest, centred across the full width. */}
+              <div className="col-span-full flex min-w-0 max-w-full flex-col items-center sm:contents">
                 {/* Who Socrates is, said where a visitor first meets his name:
                 until 2026-11-26 the hero named him and never said what he
                 was. */}
