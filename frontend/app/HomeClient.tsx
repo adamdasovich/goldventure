@@ -87,15 +87,13 @@ const HERO_MENU_EXTRA = [
 const HERO_MENU = [...HERO_QUESTIONS, ...HERO_MENU_EXTRA];
 
 /* The open-beta badge and its line. From sm it heads the text column, as it
-   always has; below sm it stands to the right of Socrates (2026-12-01), a
-   row of its own where the two had been stacked, about 110px of a phone's
-   hero. The phone's pill is tracked tighter so the pair fits a 320px
+   always has; below sm it stands to the right of Socrates with the headline
+   under it (2026-12-01), where the three had been stacked under him. The
+   phone's pill is tracked tighter so it fits beside him on a 320px
    screen. */
 function BetaNote({ phone = false }: { phone?: boolean }) {
   return (
-    <div
-      className={phone ? "min-w-0 text-left sm:hidden" : "mb-4 max-sm:hidden"}
-    >
+    <div className={phone ? "mb-2 sm:hidden" : "mb-4 max-sm:hidden"}>
       <span
         className={
           phone
@@ -248,13 +246,19 @@ export default function HomeClient({
           {/* One composition filling the zone between the ticker and the map
             frame: Socrates on the left, vertically centred against the whole
             text stack — badge, headline, question chips and the latest
-            answer — which shares one left edge. Stacks centred on mobile,
-            where Socrates, smaller, has the beta badge on his right. */}
-          <div className="relative max-w-4xl mx-auto flex flex-col items-center gap-4 text-center sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
-            {/* Below sm: Socrates and the beta badge as one row. From sm the
-              wrapper is display: contents, so Socrates is this row's first
-              item as he always was. */}
-            <div className="flex items-center justify-center gap-3 sm:contents">
+            answer — which shares one left edge.
+            Below sm (2026-12-01) a grid: Socrates, smaller, in a fixed left
+            column at the foot of the first row, the beta badge and the
+            headline beside him, and the rest centred across both columns
+            under them. The three wrappers between here and the paragraph are
+            display: contents from sm, so the row there is the one it always
+            was. The columns are fixed widths: a spanning row's long unbroken
+            child (the "Read an answer" link) cannot widen a fixed track. */}
+          <div className="relative max-w-4xl mx-auto grid grid-cols-[4.5rem_minmax(0,1fr)] min-[360px]:grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-4 text-center sm:flex sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
+            {/* Below sm: 8px into the page's gutter (the column is 8px
+              narrower than he is) and level with the headline's last line.
+              flex, so the inline-block link sits with no line gap under it. */}
+            <div className="flex self-end max-sm:-ml-2 sm:contents">
               {/* Left click: /ask-socrates with an empty box whose grey hint
                 suggests the capabilities question (nothing is typed for the
                 visitor). Right click (or a long press on a phone): the easter
@@ -265,7 +269,6 @@ export default function HomeClient({
                 capabilitiesHint
                 className="w-20 min-[360px]:w-24 sm:w-40 lg:w-48"
               />
-              {BETA_FREE_ACCESS && <BetaNote phone />}
             </div>
 
             {/* max-w-full and min-w-0: without them this column is as wide as
@@ -274,74 +277,82 @@ export default function HomeClient({
               54-character title on 2026-11-26 the column was 434px in a 358px
               container: the chips and that link ran 22px past each edge of a
               390px phone (57px at 320px), cut off by the section's
-              overflow-hidden, and nothing measured it. */}
-            <div className="flex min-w-0 max-w-full flex-col items-center sm:items-start">
-              {BETA_FREE_ACCESS && <BetaNote />}
-              <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
-                Junior mining research, in minutes
-              </h1>
-              {/* Who Socrates is, said where a visitor first meets his name:
+              overflow-hidden, and nothing measured it. Below sm the column
+              is display: contents and its two parts are grid cells. */}
+            <div className="contents sm:flex sm:min-w-0 sm:max-w-full sm:flex-col sm:items-start">
+              {/* Below sm: the cell beside Socrates. */}
+              <div className="min-w-0 text-left sm:contents">
+                {BETA_FREE_ACCESS && <BetaNote phone />}
+                {BETA_FREE_ACCESS && <BetaNote />}
+                <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold sm:mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
+                  Junior mining research, in minutes
+                </h1>
+              </div>
+              {/* Below sm: the rest, centred across both columns. */}
+              <div className="col-span-2 flex min-w-0 max-w-full flex-col items-center sm:contents">
+                {/* Who Socrates is, said where a visitor first meets his name:
                 until 2026-11-26 the hero named him and never said what he
                 was. */}
-              <p className="mb-4 max-w-xl text-sm leading-relaxed text-slate-300 sm:text-base">
-                Ask Socrates, the site&apos;s research assistant, about any of{" "}
-                {companyFloor}+ TSX, TSXV and CSE juniors. He reads the
-                releases, filings and insider reports, and shows his sources.
-              </p>
-              {/* The box to type a question in (2026-11-26), where the gold
+                <p className="mb-4 max-w-xl text-sm leading-relaxed text-slate-300 sm:text-base">
+                  Ask Socrates, the site&apos;s research assistant, about any of{" "}
+                  {companyFloor}+ TSX, TSXV and CSE juniors. He reads the
+                  releases, filings and insider reports, and shows his sources.
+                </p>
+                {/* The box to type a question in (2026-11-26), where the gold
                 "See what Socrates can do!" pill stood from 2026-11-09: see
                 HeroAskBox for why. Under it: three questions that prefill
                 Socrates (one dropdown below sm), and one answer he has
                 already given, readable without an account. */}
-              <HeroAskBox ref={heroBox} dailyLimit={signupChatLimit} />
-              <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-                <HeroExamplePicker
-                  examples={HERO_MENU}
-                  onFill={(q) => heroBox.current?.fill(q)}
-                  className="sm:hidden"
-                />
-                {HERO_QUESTIONS.map((q) => (
-                  <AskSocratesLink
-                    key={q.label}
-                    question={q.question}
-                    via="home_hero"
-                    surface="home"
-                    className="max-sm:hidden"
-                  >
-                    {q.label}
-                  </AskSocratesLink>
-                ))}
-                {/* The chips' shape in slate, so it does not read as a fourth
+                <HeroAskBox ref={heroBox} dailyLimit={signupChatLimit} />
+                <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                  <HeroExamplePicker
+                    examples={HERO_MENU}
+                    onFill={(q) => heroBox.current?.fill(q)}
+                    className="sm:hidden"
+                  />
+                  {HERO_QUESTIONS.map((q) => (
+                    <AskSocratesLink
+                      key={q.label}
+                      question={q.question}
+                      via="home_hero"
+                      surface="home"
+                      className="max-sm:hidden"
+                    >
+                      {q.label}
+                    </AskSocratesLink>
+                  ))}
+                  {/* The chips' shape in slate, so it does not read as a fourth
                   question; gold and filled below sm (NEWS_PILL_PHONE). Its
                   hover is sm: so a narrow desktop window's hover cannot put
                   slate text on the gold. */}
-                <Link
-                  href="/news"
-                  onClick={() => trackHeroClick("news")}
-                  className={`${CHIP_SHAPE} border-slate-600 text-slate-300 sm:hover:border-slate-400 sm:hover:text-slate-100 ${NEWS_PILL_PHONE}`}
-                >
-                  Recent Company News
-                  <span aria-hidden="true">&rarr;</span>
-                </Link>
+                  <Link
+                    href="/news"
+                    onClick={() => trackHeroClick("news")}
+                    className={`${CHIP_SHAPE} border-slate-600 text-slate-300 sm:hover:border-slate-400 sm:hover:text-slate-100 ${NEWS_PILL_PHONE}`}
+                  >
+                    Recent Company News
+                    <span aria-hidden="true">&rarr;</span>
+                  </Link>
+                </div>
+                {latestAnswer && (
+                  <Link
+                    href={`${ASK_SOCRATES_PATH}/q/${latestAnswer.slug}`}
+                    onClick={() =>
+                      trackSocrates("answer_click", {
+                        slug: latestAnswer.slug,
+                        via: "home_hero",
+                      })
+                    }
+                    className="mt-3 inline-flex min-h-11 max-w-full items-center gap-1 text-sm text-slate-400 transition-colors hover:text-gold-300 md:min-h-6"
+                  >
+                    <span className="shrink-0">Read an answer:</span>
+                    <span className="truncate text-slate-300">
+                      {latestAnswer.title}
+                    </span>
+                    <span aria-hidden="true">&rarr;</span>
+                  </Link>
+                )}
               </div>
-              {latestAnswer && (
-                <Link
-                  href={`${ASK_SOCRATES_PATH}/q/${latestAnswer.slug}`}
-                  onClick={() =>
-                    trackSocrates("answer_click", {
-                      slug: latestAnswer.slug,
-                      via: "home_hero",
-                    })
-                  }
-                  className="mt-3 inline-flex min-h-11 max-w-full items-center gap-1 text-sm text-slate-400 transition-colors hover:text-gold-300 md:min-h-6"
-                >
-                  <span className="shrink-0">Read an answer:</span>
-                  <span className="truncate text-slate-300">
-                    {latestAnswer.title}
-                  </span>
-                  <span aria-hidden="true">&rarr;</span>
-                </Link>
-              )}
             </div>
           </div>
         </section>
