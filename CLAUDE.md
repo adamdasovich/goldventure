@@ -2604,6 +2604,66 @@ default list per user).
 
 ---
 
+## Community forums index (/forums, 2026-12-01)
+
+Every company has one real-time forum, the Community Forum tab on its
+profile (`ForumDiscussion` / `ForumMessage`, `core/consumers.py`); any
+signed-in user posts in any of them. `/forums` is their index, reached from
+the Platform Map's Connect column ("Community Forum", first there).
+
+- **Usage when built:** 372 discussions (one is created the first time a
+  signed-in reader opens a company's forum tab), 12 messages ever, all from
+  one staff account, none in the 7 days before. So the most-active list is
+  usually short or empty, and the first page carries `suggestions` beside
+  it: the companies with the most press releases in the same window ("Start
+  the conversation", the owner's choice), never mixed into the ranking.
+- **Rules:** `core/forum_activity.py`. Windows 24h / 3d / 7d (default 7d).
+  Per company over the window, deleted messages out: posts (a message with
+  no `reply_to`), comments (replies), participants (distinct authors);
+  score = posts x 1 + comments x 0.5 + participants x 2
+  (`ACTIVITY_WEIGHTS`, the one place to change them). Sorts: active,
+  members, recent (newest message). Only the directory's companies
+  (active, not deleted, approved unless a superuser asks). 20 a page; the
+  user-independent rows are cached 60 s under a version a join or leave
+  bumps.
+- **Join = follow** (the owner): `ForumMembership` (user, company,
+  `joined_at`; unique; migration 0155). It puts the forum on "My forums";
+  posting needs no join. Keyed by company, not discussion, so it outlives
+  an archived thread. No notifications yet.
+- **API** (`core/views/forums.py`): `GET forums/active/?window&sort&page[&mine=1]`
+  (public; `mine` needs a session, 401 otherwise), `GET forums/search/?q=`
+  (public; name, former name or ticker, case-insensitive and partial;
+  exact ticker, ticker prefix, name prefix, a word of the name, contains;
+  10 results; the query is cleaned and capped at 50 characters),
+  `POST` / `DELETE forums/<company_id>/membership/` (idempotent; 404 for a
+  company the directory does not show).
+- **Page:** `app/forums/ForumsClient.tsx`. Tabs Most active / My forums
+  (arrow keys move between them), the window toggle, a sort select (16px),
+  rows with logo (initials when there is none or it fails), ticker,
+  the window's counts, members, last message, and Join / Joined (reads
+  "Leave" under the pointer or focus, not straight after the click that
+  joined). Search takes the list's place while the box has words in it:
+  250 ms debounce, each request aborted when the words change, results as
+  rows, "Forums worth a look" under a search that found nothing. Loading
+  skeletons, an error with Retry, Load more. Request state is held by the
+  key it answers, so no effect sets state before its request returns.
+  Join is optimistic (`lib/forumMembership.ts`) and rolls back on failure,
+  announced in a polite live region. A signed-out Join is a pending action
+  (`forum_join` in `lib/pendingAction.ts`), joined after sign-up by
+  `components/PendingActions.tsx`, which fires `jmi:forum-joined` for an
+  open page. noindex and out of the sitemap while the forums are this quiet.
+- GA4: `forums_join`, `forums_leave` (`company_id`, `list`),
+  `forums_signin_prompt`, `forums_pending_joined`, `forums_search`
+  (`results`, never the words typed); the map card is `map_click` key
+  `forums`.
+- Left out on purpose: a trending badge (no activity to rise from),
+  per-forum notifications (want the email pipeline), recently viewed, a
+  report button (nothing receives a report).
+- Tests: `core/tests_forums.py` (24), `tests/unit/forumMembership.test.mjs`;
+  `/forums` is in the mobile suite's overflow and touch-target routes.
+
+---
+
 ## Insider Activity (SEDI via TMX Money)
 
 Prospector feature (free in beta): insider buys/sells per company on the

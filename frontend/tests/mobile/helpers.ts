@@ -29,6 +29,9 @@ export const PUBLIC_ROUTES = [
   "/investor-tools/grade-ranker",
   "/investor-tools/liquidity-screener",
   "/investor-tools/dilution-tracker",
+  // The forums' index (2026-12-01): its search box, tabs, window and sort
+  // controls and rows with a Join button each.
+  "/forums",
 ];
 
 /**

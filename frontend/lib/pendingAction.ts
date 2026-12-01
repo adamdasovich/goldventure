@@ -10,6 +10,8 @@
  *   signed in; it counts against the daily cap like any question.
  * - "watch": a company they pressed Watch on. components/PendingActions.tsx
  *   adds it to the watchlist after the reload, wherever the page is.
+ * - "forum_join": a company forum they pressed Join on (/forums). The same
+ *   component joins it after the reload.
  *
  * sessionStorage, so it belongs to the tab and dies with it; an action
  * older than MAX_AGE_MS is ignored (someone who wandered off and signed in
@@ -42,11 +44,19 @@ export type PendingAction =
       companyName?: string;
       path: string;
       savedAt: number;
+    }
+  | {
+      kind: "forum_join";
+      companyId: number;
+      companyName?: string;
+      path: string;
+      savedAt: number;
     };
 
 type NewAction =
   | Omit<Extract<PendingAction, { kind: "socrates" }>, "savedAt" | "path">
-  | Omit<Extract<PendingAction, { kind: "watch" }>, "savedAt" | "path">;
+  | Omit<Extract<PendingAction, { kind: "watch" }>, "savedAt" | "path">
+  | Omit<Extract<PendingAction, { kind: "forum_join" }>, "savedAt" | "path">;
 
 export function savePendingAction(action: NewAction): void {
   try {

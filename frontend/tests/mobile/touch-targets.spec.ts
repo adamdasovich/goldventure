@@ -40,6 +40,8 @@ const ROUTES = [
   "/data-exports",
   "/ask-socrates/answers",
   "/reports/weekly",
+  // Tabs, window toggle, sort and a Join button on every row (2026-12-01).
+  "/forums",
 ];
 
 const HARD_MIN = 24;

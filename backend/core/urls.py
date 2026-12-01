@@ -4,6 +4,7 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from . import views
 from .views import account_notifications as account_notifications_views, dashboard as dashboard_views
 from .views import company_extras as company_extras_views
+from .views import forums as forums_views
 
 # Create router for ViewSets
 router = DefaultRouter()
@@ -158,6 +159,10 @@ urlpatterns = [
     path('companies/<int:company_id>/discussion/', views.get_company_discussion, name='get_company_discussion'),
     # Public read-only preview of the company forum (no auth required)
     path('companies/<int:company_id>/forum-preview/', views.get_company_forum_preview, name='get_company_forum_preview'),
+    # The forums' index (/forums, 2026-12-01): most active, search, join = follow
+    path('forums/active/', forums_views.forums_active, name='forums_active'),
+    path('forums/search/', forums_views.forums_search, name='forums_search'),
+    path('forums/<int:company_id>/membership/', forums_views.forum_membership, name='forum_membership'),
 
     # Claude Chat endpoints
     path('claude/chat/', views.claude_chat, name='claude_chat'),

@@ -82,6 +82,7 @@ from .community import (  # noqa: F401
     ForumDiscussion,
     ForumMessage,
     UserPresence,
+    ForumMembership,
     SpeakerEvent,
     EventSpeaker,
     EventRegistration,

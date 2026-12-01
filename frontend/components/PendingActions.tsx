@@ -4,14 +4,20 @@ import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { watchlistAPI } from "@/lib/api";
 import { takePendingAction } from "@/lib/pendingAction";
-import { trackWatch } from "@/lib/analytics";
+import { trackForums, trackWatch } from "@/lib/analytics";
+import {
+  announceForumJoined,
+  clearForumCache,
+  setForumMembership,
+} from "@/lib/forums";
 import { announceWatchAdded, setWatchedLocally } from "@/hooks/useWatch";
 import WatchEmailPrompt from "@/components/WatchEmailPrompt";
 
 /**
- * Carries out a Watch the account wall interrupted, on the page load that
- * follows sign-in or registration, wherever that page is. (A pending
- * Socrates question is sent by the surface that held it; see useSocrates.)
+ * Carries out a Watch or a forum Join the account wall interrupted, on the
+ * page load that follows sign-in or registration, wherever that page is. (A
+ * pending Socrates question is sent by the surface that held it; see
+ * useSocrates.)
  * Also hosts the Saturday-email offer that follows any first Watch.
  */
 export default function PendingActions() {
@@ -22,7 +28,29 @@ export default function PendingActions() {
   useEffect(() => {
     if (ran.current || isLoading || !accessToken) return;
     ran.current = true;
-    const action = takePendingAction((a) => a.kind === "watch");
+    const action = takePendingAction(
+      (a) => a.kind === "watch" || a.kind === "forum_join",
+    );
+    if (action?.kind === "forum_join") {
+      // A forum Join from /forums (lib/forums.ts). Idempotent on the
+      // server, so a forum already joined elsewhere is no harm.
+      (async () => {
+        try {
+          const res = await setForumMembership(action.companyId, true);
+          clearForumCache();
+          announceForumJoined({
+            companyId: action.companyId,
+            members: res.members,
+          });
+          trackForums("pending_joined", { company_id: action.companyId });
+          setNotice(`You joined the ${action.companyName ?? "company"} forum.`);
+          window.setTimeout(() => setNotice(null), 5000);
+        } catch {
+          /* the button simply still reads Join */
+        }
+      })();
+      return;
+    }
     if (!action || action.kind !== "watch") return;
     (async () => {
       try {

@@ -150,6 +150,33 @@ class UserPresence(models.Model):
         return f"{self.user.username} - {status}{typing}"
 
 
+class ForumMembership(models.Model):
+    """A member following a company's forum: "Join" on /forums (2026-12-01).
+
+    Following only. Posting stays open to every signed-in user, as it was
+    before memberships existed; a membership puts the forum on the member's
+    "My forums" list (core/forum_activity.py). Keyed by company, not by
+    discussion: a company has one open discussion in practice
+    (get_company_discussion), and a membership must outlive that thread
+    being archived and replaced.
+    """
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='forum_memberships')
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='forum_memberships')
+    joined_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'forum_memberships'
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'company'], name='forum_membership_user_company'),
+        ]
+        indexes = [
+            models.Index(fields=['company']),
+        ]
+
+    def __str__(self):
+        return f"{self.user.username} follows {self.company.name}"
+
+
 # ============================================================================
 # GUEST SPEAKER EVENT MODELS
 # ============================================================================

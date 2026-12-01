@@ -210,6 +210,20 @@ export function trackWatch(name: WatchEvent, params: GtagParams = {}): void {
 }
 
 /**
+ * The forums' index (/forums): `forums_<name>`. `join` / `leave` carry
+ * `company_id` and `list` (active, suggested, mine, search); `signin_prompt`
+ * is a signed-out Join, kept and carried out after sign-in
+ * (`pending_joined`); `search` carries `results` (the count, never the
+ * words typed).
+ */
+export type ForumsEvent =
+  "join" | "leave" | "signin_prompt" | "pending_joined" | "search";
+
+export function trackForums(name: ForumsEvent, params: GtagParams = {}): void {
+  track(`forums_${name}`, params);
+}
+
+/**
  * The dashboard: `dashboard_<name>`. `start_here_step` carries `step`
  * (metals / watch / email / ask); `email_toggle` carries `email`
  * (briefing / weekly_report / alerts) and `enabled`.

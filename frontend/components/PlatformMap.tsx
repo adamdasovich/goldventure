@@ -227,6 +227,16 @@ const NODES: MapNode[] = [
     sub: "One junior a week, labelled as paid, beside our own data on it",
     href: "/core-shack",
   },
+  // The forums' index (the owner, 2026-12-01). Until then the map had no
+  // forum card: the old "Company Forums" card opened /companies, there
+  // being no index of the per-company forums.
+  {
+    key: "forums",
+    cluster: "Connect",
+    title: "Community Forum",
+    sub: "The busiest company forums, and any company's by name or ticker",
+    href: "/forums",
+  },
   {
     key: "events",
     cluster: "Connect",
