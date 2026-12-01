@@ -82,6 +82,9 @@ interface MapNode {
   editor?: boolean;
   /** Last day (YYYY-MM-DD, Toronto) the card carries a "New" label. */
   newUntil?: string;
+  /** Shown only to a signed-in member. The server's HTML has no session, so
+   *  such a card appears once the page knows who is reading. */
+  membersOnly?: boolean;
 }
 
 /* Keys are the analytics `key`; the ones that predate the 2026-11-03 re-cut
@@ -175,6 +178,15 @@ const NODES: MapNode[] = [
     title: "Weekly Financing Roundup",
     sub: "The week's raises in one report",
     href: "/reports/financings",
+  },
+  // A member's own page, first of Stay Current (the owner, 2026-12-01).
+  {
+    key: "dashboard",
+    cluster: "Stay Current",
+    title: "Dashboard",
+    sub: "Your watchlist, its moves and the daily briefing",
+    href: "/dashboard",
+    membersOnly: true,
   },
   {
     key: "briefing",
@@ -476,7 +488,9 @@ export default function PlatformMap({
             <p className="border-b border-slate-700/60 pb-1.5 font-mono text-[11px] uppercase tracking-[0.12em] text-slate-500">
               {cluster}
             </p>
-            {NODES.filter((n) => n.cluster === cluster).map((n) => {
+            {NODES.filter(
+              (n) => n.cluster === cluster && (!n.membersOnly || user),
+            ).map((n) => {
               const className = `block rounded-xl border px-3 py-2.5 text-left text-sm font-medium text-slate-100 transition-all hover:-translate-y-px ${
                 n.flagship
                   ? "border-gold-500/50 bg-gold-500/10 hover:border-gold-400 hover:bg-gold-500/15"
