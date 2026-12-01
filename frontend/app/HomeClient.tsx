@@ -285,10 +285,11 @@ export default function HomeClient({
               overflow-hidden, and nothing measured it. Below sm the column
               is display: contents and its two parts are grid cells. */}
             <div className="contents sm:flex sm:min-w-0 sm:max-w-full sm:flex-col sm:items-start">
-              {/* Below sm: the cell beside Socrates; pl-3 is the gap between
-                them (no column gap: the empty side columns would take it on a
-                narrow phone). */}
-              <div className="col-start-3 row-start-1 min-w-0 pl-3 text-left sm:contents">
+              {/* Below sm: the cell beside Socrates; its left padding is the
+                gap between them (no column gap: the empty side columns would
+                take it on a narrow phone). 16px under 360px, where 20px put
+                the headline on three lines. */}
+              <div className="col-start-3 row-start-1 min-w-0 pl-4 min-[360px]:pl-5 text-left sm:contents">
                 {BETA_FREE_ACCESS && <BetaNote phone />}
                 {BETA_FREE_ACCESS && <BetaNote />}
                 <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold sm:mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
