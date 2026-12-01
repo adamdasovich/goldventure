@@ -73,7 +73,15 @@ test.describe("a chip, signed out: one tap to the account card", () => {
   }, testInfo) => {
     const { width: vw } = testInfo.project.use.viewport!;
     await visit(page, "/");
-    await page.getByRole("link", { name: HERO_CHIP }).first().click();
+    // Below sm (640px) the hero's chips are one dropdown (2026-12-01), and a
+    // pick by a visitor with no session asks as the chip does.
+    if (vw < 640) {
+      await page
+        .getByLabel("Example questions for Socrates")
+        .selectOption({ label: HERO_CHIP });
+    } else {
+      await page.getByRole("link", { name: HERO_CHIP }).first().click();
+    }
 
     const dialog = page.locator('[role="dialog"]');
     await expect(dialog).toBeVisible({ timeout: 20_000 });

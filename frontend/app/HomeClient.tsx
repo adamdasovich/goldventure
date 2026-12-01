@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ComponentProps } from "react";
+import { useRef, useState, type ComponentProps } from "react";
 import Link from "next/link";
 import AskEditorWidget from "@/components/AskEditorWidget";
 import SocratesMascot from "@/components/socrates/SocratesMascot";
@@ -21,7 +21,10 @@ import type { PlatformStats } from "@/lib/platformStats";
 import AskSocratesLink, {
   CHIP_SHAPE,
 } from "@/components/socrates/AskSocratesLink";
-import HeroAskBox from "@/components/socrates/HeroAskBox";
+import HeroAskBox, {
+  HeroExamplePicker,
+  type HeroAskBoxHandle,
+} from "@/components/socrates/HeroAskBox";
 import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
 import { trackHeroClick, trackMapClick, trackSocrates } from "@/lib/analytics";
 
@@ -47,7 +50,8 @@ interface HomeClientProps {
 /* The hero's three example questions: answerable from data the library
    always has (insider filings, the month's placements, the JMI Gold
    index), so they do not go stale. Each prefills /ask-socrates and never
-   sends; the reader presses Ask. */
+   sends; the reader presses Ask. Below sm they are one dropdown
+   (HeroExamplePicker), whose pick fills the hero's own box. */
 const HERO_QUESTIONS = [
   {
     label: "Who is buying their own stock?",
@@ -66,6 +70,66 @@ const HERO_QUESTIONS = [
   },
 ];
 
+/* The phone's dropdown has room for more than the three chips: these follow
+   them there only (the row of chips from sm is unchanged). Each is a wording
+   that had already passed the preset check (the prospector's "Best recent
+   drill results": 20.7 s, 8 sources, no web search on 2026-11-27); a new one
+   goes through `npm run presets` and `check_socrates_presets --new --ask`
+   first. A plain literal: tools/socrates-presets.mjs reads it. */
+const HERO_MENU_EXTRA = [
+  {
+    label: "Best recent drill results",
+    question:
+      "What were the most notable drill results announced by junior miners in the last 30 days?",
+  },
+];
+
+const HERO_MENU = [...HERO_QUESTIONS, ...HERO_MENU_EXTRA];
+
+/* The open-beta badge and its line. From sm it heads the text column, as it
+   always has; below sm it stands to the right of Socrates (2026-12-01), a
+   row of its own where the two had been stacked, about 110px of a phone's
+   hero. The phone's pill is tracked tighter so the pair fits a 320px
+   screen. */
+function BetaNote({ phone = false }: { phone?: boolean }) {
+  return (
+    <div
+      className={phone ? "min-w-0 text-left sm:hidden" : "mb-4 max-sm:hidden"}
+    >
+      <span
+        className={
+          phone
+            ? "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-gold-500/40 bg-gold-500/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-gold-300"
+            : "inline-flex items-center gap-2 rounded-full border border-gold-500/40 bg-gold-500/10 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-gold-300"
+        }
+      >
+        <span
+          className="h-2 w-2 animate-pulse rounded-full bg-gold-400"
+          aria-hidden="true"
+        ></span>
+        Open Beta · 100% Free
+      </span>
+      <p
+        className={
+          phone
+            ? "mt-1.5 text-sm leading-snug text-slate-400"
+            : "mt-2 text-sm text-slate-400"
+        }
+      >
+        Every Prospector tool, unlocked while we build.
+      </p>
+    </div>
+  );
+}
+
+/* The hero's news link below sm (2026-12-01): a filled gold pill, the key
+   action now that the gold Ask button is gone from a phone. Slate 950 on
+   gold 500 is 8.6:1, on gold 400 (hover) 12.1:1, on gold 600 (pressed)
+   6.2:1.
+   From sm it keeps the chips' slate outline. */
+const NEWS_PILL_PHONE =
+  "max-sm:border-gold-400 max-sm:bg-gold-500 max-sm:font-semibold max-sm:text-slate-950 max-sm:shadow-md max-sm:shadow-gold-500/25 max-sm:hover:bg-gold-400 max-sm:active:bg-gold-600 max-sm:focus-visible:outline-2 max-sm:focus-visible:outline-offset-2 max-sm:focus-visible:outline-gold-200";
+
 export default function HomeClient({
   initialArticles,
   initialArticlesTotal,
@@ -79,6 +143,8 @@ export default function HomeClient({
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const { user, isLoading: authLoading } = useAuth();
+  // The hero's box, for the phone's example picker to fill.
+  const heroBox = useRef<HeroAskBoxHandle>(null);
   // The live count floored to the nearest 50, so the hero's sentence reads
   // "400+" at 415 companies and never names more than the database holds.
   const companyFloor = Math.floor((stats?.companies ?? 400) / 50) * 50;
@@ -182,13 +248,25 @@ export default function HomeClient({
           {/* One composition filling the zone between the ticker and the map
             frame: Socrates on the left, vertically centred against the whole
             text stack — badge, headline, question chips and the latest
-            answer — which shares one left edge. Stacks centred on mobile. */}
-          <div className="relative max-w-4xl mx-auto flex flex-col items-center gap-6 text-center sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
-            {/* Left click: /ask-socrates with an empty box whose grey hint
-              suggests the capabilities question (nothing is typed for the
-              visitor). Right click (or a long press on a phone): the easter
-              egg — he vibrates and farts. */}
-            <SocratesMascot priority surface="home" capabilitiesHint />
+            answer — which shares one left edge. Stacks centred on mobile,
+            where Socrates, smaller, has the beta badge on his right. */}
+          <div className="relative max-w-4xl mx-auto flex flex-col items-center gap-4 text-center sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
+            {/* Below sm: Socrates and the beta badge as one row. From sm the
+              wrapper is display: contents, so Socrates is this row's first
+              item as he always was. */}
+            <div className="flex items-center justify-center gap-3 sm:contents">
+              {/* Left click: /ask-socrates with an empty box whose grey hint
+                suggests the capabilities question (nothing is typed for the
+                visitor). Right click (or a long press on a phone): the easter
+                egg — he vibrates and farts. */}
+              <SocratesMascot
+                priority
+                surface="home"
+                capabilitiesHint
+                className="w-20 min-[360px]:w-24 sm:w-40 lg:w-48"
+              />
+              {BETA_FREE_ACCESS && <BetaNote phone />}
+            </div>
 
             {/* max-w-full and min-w-0: without them this column is as wide as
               its widest unbreakable child, which is the "Read an answer" link
@@ -198,20 +276,7 @@ export default function HomeClient({
               390px phone (57px at 320px), cut off by the section's
               overflow-hidden, and nothing measured it. */}
             <div className="flex min-w-0 max-w-full flex-col items-center sm:items-start">
-              {BETA_FREE_ACCESS && (
-                <div className="mb-4">
-                  <span className="inline-flex items-center gap-2 rounded-full border border-gold-500/40 bg-gold-500/10 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-gold-300">
-                    <span
-                      className="h-2 w-2 animate-pulse rounded-full bg-gold-400"
-                      aria-hidden="true"
-                    ></span>
-                    Open Beta · 100% Free
-                  </span>
-                  <p className="mt-2 text-sm text-slate-400">
-                    Every Prospector tool, unlocked while we build.
-                  </p>
-                </div>
-              )}
+              {BETA_FREE_ACCESS && <BetaNote />}
               <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
                 Junior mining research, in minutes
               </h1>
@@ -226,26 +291,34 @@ export default function HomeClient({
               {/* The box to type a question in (2026-11-26), where the gold
                 "See what Socrates can do!" pill stood from 2026-11-09: see
                 HeroAskBox for why. Under it: three questions that prefill
-                Socrates, and one answer he has already given, readable
-                without an account. */}
-              <HeroAskBox dailyLimit={signupChatLimit} />
+                Socrates (one dropdown below sm), and one answer he has
+                already given, readable without an account. */}
+              <HeroAskBox ref={heroBox} dailyLimit={signupChatLimit} />
               <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                <HeroExamplePicker
+                  examples={HERO_MENU}
+                  onFill={(q) => heroBox.current?.fill(q)}
+                  className="sm:hidden"
+                />
                 {HERO_QUESTIONS.map((q) => (
                   <AskSocratesLink
                     key={q.label}
                     question={q.question}
                     via="home_hero"
                     surface="home"
+                    className="max-sm:hidden"
                   >
                     {q.label}
                   </AskSocratesLink>
                 ))}
                 {/* The chips' shape in slate, so it does not read as a fourth
-                  question. */}
+                  question; gold and filled below sm (NEWS_PILL_PHONE). Its
+                  hover is sm: so a narrow desktop window's hover cannot put
+                  slate text on the gold. */}
                 <Link
                   href="/news"
                   onClick={() => trackHeroClick("news")}
-                  className={`${CHIP_SHAPE} border-slate-600 text-slate-300 hover:border-slate-400 hover:text-slate-100`}
+                  className={`${CHIP_SHAPE} border-slate-600 text-slate-300 sm:hover:border-slate-400 sm:hover:text-slate-100 ${NEWS_PILL_PHONE}`}
                 >
                   Recent Company News
                   <span aria-hidden="true">&rarr;</span>

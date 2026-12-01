@@ -344,7 +344,7 @@
     {
       "id": "home.hero.1",
       "surface": "home",
-      "place": "home hero, a chip",
+      "place": "home hero, a chip (in the example dropdown below 640px)",
       "kind": "fixed",
       "scope": null,
       "label": "Who is buying their own stock?",
@@ -354,7 +354,7 @@
     {
       "id": "home.hero.2",
       "surface": "home",
-      "place": "home hero, a chip",
+      "place": "home hero, a chip (in the example dropdown below 640px)",
       "kind": "fixed",
       "scope": null,
       "label": "Private placements, past 7 days",
@@ -364,11 +364,21 @@
     {
       "id": "home.hero.3",
       "surface": "home",
-      "place": "home hero, a chip",
+      "place": "home hero, a chip (in the example dropdown below 640px)",
       "kind": "fixed",
       "scope": null,
       "label": "How are gold juniors doing?",
       "question": "How is the JMI Gold index doing this month, and which members moved it?",
+      "source": "app/HomeClient.tsx"
+    },
+    {
+      "id": "home.menu.1",
+      "surface": "home",
+      "place": "home hero below 640px, the example dropdown only",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Best recent drill results",
+      "question": "What were the most notable drill results announced by junior miners in the last 30 days?",
       "source": "app/HomeClient.tsx"
     },
     {

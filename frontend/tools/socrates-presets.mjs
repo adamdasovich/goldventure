@@ -360,10 +360,21 @@ export async function buildManifest() {
     add({
       id: `home.hero.${i + 1}`,
       surface: "home",
-      place: "home hero, a chip",
+      place: "home hero, a chip (in the example dropdown below 640px)",
       kind: "fixed",
       label: c.label,
       question: text(c.question, "HERO_QUESTIONS"),
+      source: "app/HomeClient.tsx",
+    }),
+  );
+  constValue("app/HomeClient.tsx", "HERO_MENU_EXTRA").forEach((c, i) =>
+    add({
+      id: `home.menu.${i + 1}`,
+      surface: "home",
+      place: "home hero below 640px, the example dropdown only",
+      kind: "fixed",
+      label: c.label,
+      question: text(c.question, "HERO_MENU_EXTRA"),
       source: "app/HomeClient.tsx",
     }),
   );
