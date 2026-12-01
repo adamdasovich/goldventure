@@ -26,6 +26,10 @@ interface ChatInterfaceProps {
   /** The first-question offer for a new account (AssistantContext
    *  openWelcome): shown before the first message, one tap sends it. */
   welcome?: SocratesWelcomeOffer | null;
+  /** What Socrates can do, as his first message (AssistantContext
+   *  openCapabilities, the header's button): shown until a question is
+   *  put. */
+  capabilities?: boolean;
   /** Called once a question has been put here, the offered one or the
    *  reader's own, so the opener can tell an offer used from one closed. */
   onAsked?: () => void;
@@ -44,6 +48,7 @@ export default function ChatInterface({
   initialPrompt,
   initialScope,
   welcome,
+  capabilities = false,
   onAsked,
   onClose,
   className = "",
@@ -176,12 +181,16 @@ export default function ChatInterface({
           initialPrompt={initialPrompt}
           initialScope={initialScope}
           welcome={welcome}
+          capabilities={capabilities}
           hint={welcome ? WELCOME_COMPOSER_HINT : undefined}
           /* With the offer up the button is the first thing to press; an
              open keyboard on a phone would cover it. Nor when a question
              opened the pop-up: a visitor's next press is the account
-             card's button, and a member's box is disabled while he reads. */
-          autoFocus={Boolean(onClose) && !welcome && !initialPrompt}
+             card's button, and a member's box is disabled while he reads.
+             Nor over the capabilities, which are there to be read. */
+          autoFocus={
+            Boolean(onClose) && !welcome && !initialPrompt && !capabilities
+          }
         />
       </CardContent>
     </Card>

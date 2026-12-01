@@ -1234,8 +1234,11 @@ in `claude_integration/client_optimized.py` streams it.
 
 - **Surfaces:** `/ask-socrates` (full page: dialogues rail, conversation,
   Evidence panel, `@company` scope, `/` focuses the composer), the modal
-  (every header's "Ask Socrates", Cmd/Ctrl+K), the company dock ("Ask
-  Socrates about X"), the NI 43-101 analyzer embed. All share
+  (Cmd/Ctrl+K, and every header's "See what Socrates can do", which until
+  2026-12-01 read "Ask Socrates": `openCapabilities` opens it on what he can
+  do, `lib/socratesCapabilities.ts`, as his own message with the example
+  chips under it, nothing asked; keep that text in step with the tools), the
+  company dock ("Ask Socrates about X"), the NI 43-101 analyzer embed. All share
   `hooks/useSocrates.ts` + `components/socrates/SocratesConversation.tsx`;
   the send policy is `lib/chatStream.ts`.
 - **Mascot:** `components/socrates/SocratesMascot.tsx`. Left click goes to
@@ -1686,8 +1689,9 @@ in `claude_integration/client_optimized.py` streams it.
       cut them off, and the mobile suite's `findEscapees` does not report
       what an ancestor clips: measure such a column directly.
     - Below lg the header shows `AskAssistantButton phone` beside the menu
-      trigger (`via: mobile_header`; the words in full from 360px, "Ask"
-      below), on every page but `/ask-socrates` itself. Until then Socrates
+      trigger (`via: mobile_header`; since 2026-12-01 "See what / Socrates
+      can do" on two lines of 11px from 360px, "What he / can do" below, one
+      line from 440px), on every page but `/ask-socrates` itself. Until then Socrates
       was only inside the menu there, and phones bring 59% of ad clicks. The
       menu's own first row, "Ask Socrates", was dropped the same day (the
       owner's call): with the panel open it sat right under the header's

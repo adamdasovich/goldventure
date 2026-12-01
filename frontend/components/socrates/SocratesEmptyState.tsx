@@ -41,6 +41,9 @@ interface SocratesEmptyStateProps {
   full?: boolean;
   /** Company scope, if any: the chips become company questions. */
   companyName?: string | null;
+  /** The pop-up's chips alone, without the aphorism or the centring, under
+   *  the capabilities message (SocratesConversation). */
+  chipsOnly?: boolean;
 }
 
 function ago(iso: string) {
@@ -146,6 +149,7 @@ export default function SocratesEmptyState({
   sends = false,
   full = false,
   companyName,
+  chipsOnly = false,
 }: SocratesEmptyStateProps) {
   /* Picked once per mount, after it: the server render and the browser's
      first render must agree, and a pick in the render itself drew one
@@ -261,6 +265,17 @@ export default function SocratesEmptyState({
       ))}
     </ul>
   );
+
+  if (chipsOnly) {
+    return (
+      <div className="w-full pb-1 text-center">
+        <p className="mb-2 text-xs uppercase tracking-[0.14em] text-slate-500">
+          {companyName ? `Ask about ${companyName}` : "Or try one of these"}
+        </p>
+        {chipRow}
+      </div>
+    );
+  }
 
   if (!full) {
     return (

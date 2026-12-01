@@ -50,6 +50,11 @@ interface AssistantContextValue {
    *  account card shows is asked for now, once a page load, so the pop-up
    *  opens at its full height (lib/accountCardData.ts). Sends nothing. */
   warm: () => void;
+  /** Open the assistant on what Socrates can do (the header's "See what
+   *  Socrates can do", 2026-12-01): his capabilities as his own message,
+   *  the example chips and a live box under it. Nothing is sent. A
+   *  launcher, so `socrates_open` with its `via`. */
+  openCapabilities: (via?: string) => void;
   /** Open the assistant on the first-question offer: nothing is sent until
    *  the new member taps it. Not a launcher, so no `socrates_open`. */
   openWelcome: (offer: SocratesWelcomeOffer) => void;
@@ -88,6 +93,9 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
   const welcomeShown = useRef<SocratesWelcomeOffer | null>(null);
   const welcomeAsked = useRef(false);
 
+  /* The capabilities view (openCapabilities); any other opening clears it. */
+  const [capabilities, setCapabilities] = useState(false);
+
   const { accessToken } = useAuth();
 
   const warm = useCallback(() => {
@@ -121,6 +129,26 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
       setPromptScope(scope ?? null);
       welcomeShown.current = null;
       setWelcome(null);
+      setCapabilities(false);
+      setIsOpen(true);
+      trackSocrates(
+        "open",
+        via ? { surface: "modal", via } : { surface: "modal" },
+      );
+    },
+    [accessToken],
+  );
+
+  const openCapabilities = useCallback(
+    (via?: string) => {
+      // As open() with no question: a member's count, for a question typed
+      // under the list.
+      if (accessToken) void loadQuota();
+      setPrompt(undefined);
+      setPromptScope(null);
+      welcomeShown.current = null;
+      setWelcome(null);
+      setCapabilities(true);
       setIsOpen(true);
       trackSocrates(
         "open",
@@ -135,6 +163,7 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
     welcomeShown.current = offer;
     setPrompt(undefined);
     setPromptScope(null);
+    setCapabilities(false);
     setWelcome(offer);
     setIsOpen(true);
     trackSocrates("first_offer_shown", { key: offer.kind });
@@ -147,6 +176,7 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
     }
     welcomeShown.current = null;
     setWelcome(null);
+    setCapabilities(false);
     /* The question a launcher opened with is spent once it has been sent.
        Left in place, Cmd/Ctrl+K reopened the pop-up with it and the new
        conversation sent it again: a second of the day's three, for a
@@ -209,8 +239,8 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
   }, [pathname, isOpen, close]);
 
   const value = useMemo(
-    () => ({ open, warm, openWelcome, close, isOpen }),
-    [open, warm, openWelcome, close, isOpen],
+    () => ({ open, warm, openCapabilities, openWelcome, close, isOpen }),
+    [open, warm, openCapabilities, openWelcome, close, isOpen],
   );
 
   return (
@@ -233,6 +263,7 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
             initialPrompt={prompt}
             initialScope={promptScope}
             welcome={welcome}
+            capabilities={capabilities}
             onAsked={onAsked}
             onClose={close}
           />

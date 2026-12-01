@@ -53,6 +53,7 @@ import EvidencePanel from "./EvidencePanel";
 import CompanyScope from "./CompanyScope";
 import SocratesEmptyState from "./SocratesEmptyState";
 import SocratesWelcome from "./SocratesWelcome";
+import SocratesCapabilities from "./SocratesCapabilities";
 
 interface SocratesConversationProps {
   chat: SocratesChat;
@@ -81,6 +82,9 @@ interface SocratesConversationProps {
   /** The first-question offer for a new account, shown before the first
    *  message in place of the example chips. One tap on it sends. */
   welcome?: SocratesWelcomeOffer | null;
+  /** What Socrates can do, as his message before the first question, with
+   *  the example chips under it (the header's "See what Socrates can do"). */
+  capabilities?: boolean;
 }
 
 /** How close to the end (px) counts as "reading the tail": the stream is
@@ -189,6 +193,7 @@ export default function SocratesConversation({
   composerRef,
   hint,
   welcome,
+  capabilities = false,
 }: SocratesConversationProps) {
   const {
     messages,
@@ -603,6 +608,18 @@ export default function SocratesConversation({
   useEffect(() => {
     if (capped) trackSocrates("cap_shown", { surface: variant });
   }, [capped, variant]);
+
+  /* An example chip picked before the first question. At the cap there is
+     no box to fill: the pick goes to send, which keeps it for when the
+     questions are back. */
+  const pickExample = (q: string) => {
+    if (pickSends || capped) {
+      send(q);
+    } else {
+      setInput(q);
+      composer.current?.focus();
+    }
+  };
   /* The company the day's last answer is about, for "Watch {company}". */
   const capCompany = useMemo(
     () => (capped ? companyOfAnswer(lastAssistant?.sources, scope) : null),
@@ -863,18 +880,38 @@ export default function SocratesConversation({
               }
             }}
           />
+        ) : messages.length === 0 && capabilities ? (
+          /* The header's "See what Socrates can do": his capabilities in the
+             frame his answers have, then the example chips. Shown, not
+             asked: nothing is sent and no question is spent. */
+          <div className="space-y-5">
+            <div
+              data-testid="socrates-capabilities"
+              className="flex gap-2.5 animate-slide-in-up"
+            >
+              <Avatar />
+              <div className="min-w-0 flex-1">
+                <div className="mb-1 text-xs font-medium text-slate-400">
+                  Socrates
+                </div>
+                <div className="glass rounded-[var(--radius-md)] border border-slate-700 px-4 py-3">
+                  <SocratesCapabilities
+                    signedIn={isSignedIn}
+                    dailyLimit={dailyLimit}
+                  />
+                </div>
+              </div>
+            </div>
+            <SocratesEmptyState
+              onAsk={pickExample}
+              sends={pickSends}
+              companyName={scope?.companyName}
+              chipsOnly
+            />
+          </div>
         ) : messages.length === 0 ? (
           <SocratesEmptyState
-            onAsk={(q) => {
-              // At the cap there is no box to fill: the pick goes to send,
-              // which keeps it for when the questions are back.
-              if (pickSends || capped) {
-                send(q);
-              } else {
-                setInput(q);
-                composer.current?.focus();
-              }
-            }}
+            onAsk={pickExample}
             sends={pickSends}
             full={variant === "page"}
             companyName={scope?.companyName}
