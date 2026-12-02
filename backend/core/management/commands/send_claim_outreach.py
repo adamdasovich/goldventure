@@ -85,7 +85,7 @@ def record(c: Company, today) -> dict:
     return {"round": rnd, "releases": releases, "technical": technical, "deck": deck}
 
 
-def render(c: Company, email: str, rec: dict, sender_name: str, postal: str) -> tuple[str, str]:
+def render(c: Company, email: str, rec: dict, postal: str) -> tuple[str, str]:
     rnd = rec["round"]
     raise_line = ""
     if rnd is not None:
@@ -125,7 +125,7 @@ Two things would help investors who find you there:
 If anything on the page is wrong, reply and I will fix it the same day.
 
 Thanks,
-{sender_name}
+The Editor
 Junior Mining Intelligence
 {SITE}
 """
@@ -147,7 +147,10 @@ class Command(BaseCommand):
         parser.add_argument("--limit", type=int, default=10, help="companies per run (default 10)")
         parser.add_argument("--company", type=int, help="only this company id")
         parser.add_argument("--from-email", default=os.getenv("OUTREACH_FROM_EMAIL", "info@juniorminingintelligence.com"))
-        parser.add_argument("--from-name", default=os.getenv("OUTREACH_FROM_NAME", "Adam Dasovich"))
+        # Signed by the editor, not a person (owner, 2026-12-02, as the
+        # directory outreach since 2026-11-10): the From name is the site's
+        # and OUTREACH_FROM_NAME (the IR outreach's) is not read.
+        parser.add_argument("--from-name", default="Junior Mining Intelligence")
         parser.add_argument("--reply-to", default=os.getenv("OUTREACH_REPLY_TO", ""))
         parser.add_argument("--postal", default=os.getenv("OUTREACH_POSTAL_ADDRESS", ""))
 
@@ -203,9 +206,10 @@ class Command(BaseCommand):
             client = SendGridAPIClient(api_key)
 
         for c, email, source in batch:
-            subject, body = render(c, email, record(c, today), opts["from_name"], postal or "[postal address]")
+            subject, body = render(c, email, record(c, today), postal or "[postal address]")
             if not opts["send"]:
                 self.stdout.write("=" * 72)
+                self.stdout.write(f"From: {opts['from_name']} <{opts['from_email']}>")
                 self.stdout.write(f"To: {email}   ({source})")
                 self.stdout.write(f"Subject: {subject}")
                 self.stdout.write("")

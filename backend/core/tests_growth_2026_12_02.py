@@ -349,8 +349,9 @@ class ClaimOutreachRenderTests(SimpleTestCase):
         from core.management.commands.send_claim_outreach import render
         c = SimpleNamespace(id=5, name="Beta Metals Ltd.", slug="beta-metals", exchange="tsxv")
         subject, body = render(c, "ir@beta.test", {"round": None, "releases": 12, "technical": 1,
-                                                   "deck": None}, "Adam", "1 Main St, Toronto")
+                                                   "deck": None}, "1 Main St, Toronto")
         self.assertIn("Beta Metals Ltd.", subject)
+        self.assertIn("The Editor\nJunior Mining Intelligence", body)
         self.assertIn("12 news releases", body)
         self.assertIn("1 technical report", body)
         self.assertIn("1 Main St, Toronto", body)

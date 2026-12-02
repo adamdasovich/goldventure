@@ -112,6 +112,7 @@ export default function CapActions({
             companyName={company.name}
             surface="socrates_cap"
             withName
+            className="min-h-11 lg:min-h-9"
           />
         </div>
       )}

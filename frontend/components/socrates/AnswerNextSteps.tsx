@@ -118,6 +118,7 @@ export default function AnswerNextSteps({
             companyName={company.name}
             surface="first_answer"
             withName
+            className="min-h-11 lg:min-h-9"
           />
           <span className="text-xs text-slate-500">
             Its news, financings and filings in your briefing.

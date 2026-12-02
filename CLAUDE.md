@@ -2771,7 +2771,9 @@ watched a company, 6 of 179 accounts had the Saturday email on.
   default; companies with a round announced in 120 days and not closed, no
   pending or approved access request, not mailed by the IR campaign in 30
   days; its own log `backend/outreach/claim_outreach_log.csv`, CASL footer).
-  Sending is the owner's call.
+  Signed "The Editor", From "Junior Mining Intelligence" (the owner,
+  2026-12-02, as the directory outreach): no person's name on it, and
+  `OUTREACH_FROM_NAME` is not read. Sending is the owner's call.
 - Financing-row stars say what watching brings (`WatchButton.watchNote`).
 - GA4 added: `socrates_cap_upgrade_interest`, `socrates_answer_share`,
   `socrates_consent_prompt`, `watch_nudge_shown` / `_closed`,
