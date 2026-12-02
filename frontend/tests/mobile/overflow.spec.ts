@@ -1,6 +1,9 @@
 import { test, expect } from "@playwright/test";
 import {
+  NEWEST_ANSWER,
+  NO_ANSWER,
   PUBLIC_ROUTES,
+  resolveRoute,
   visit,
   findEscapees,
   describeEscapees,
@@ -12,13 +15,16 @@ import {
  * the side of every phone and took Login and Register with it.
  */
 test.describe("no horizontal overflow", () => {
-  for (const route of PUBLIC_ROUTES) {
+  for (const route of [...PUBLIC_ROUTES, NEWEST_ANSWER]) {
     test(`${route} keeps every element inside the viewport`, async ({
       page,
+      request,
     }) => {
-      await visit(page, route);
+      const path = await resolveRoute(route, request);
+      test.skip(!path, NO_ANSWER);
+      await visit(page, path!);
       const escapees = await findEscapees(page);
-      expect(escapees, describeEscapees(route, escapees)).toEqual([]);
+      expect(escapees, describeEscapees(path!, escapees)).toEqual([]);
     });
   }
 });

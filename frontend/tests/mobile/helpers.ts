@@ -1,4 +1,25 @@
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
+
+/**
+ * A route a spec lists that is only known at run time: the newest published
+ * Socrates answer (2026-12-02, when its page gained the share row). Its
+ * slug changes as the editor publishes and takes answers down, so it is read
+ * from /ask-socrates/answers, whose server HTML lists the answers newest
+ * first. A plain request: no script runs, so no analytics hit.
+ */
+export const NEWEST_ANSWER = "newest published answer";
+export const NO_ANSWER = "no answer is published";
+
+export async function resolveRoute(
+  route: string,
+  request: APIRequestContext,
+): Promise<string | null> {
+  if (route !== NEWEST_ANSWER) return route;
+  const res = await request.get("/ask-socrates/answers");
+  if (!res.ok()) return null;
+  const m = /href="(\/ask-socrates\/q\/[a-z0-9-]+)"/.exec(await res.text());
+  return m ? m[1] : null;
+}
 
 /** Routes a mobile visitor can actually reach without signing in. */
 export const PUBLIC_ROUTES = [

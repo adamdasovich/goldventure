@@ -2822,7 +2822,11 @@ watched a company, 6 of 179 accounts had the Saturday email on.
   (SavedView); all additive.
 - Tests: `core/tests_growth_2026_12_02.py`, `tests/unit/briefingWhy.test.mjs`;
   /daily-briefing, /indexes/jmi and the liquidity screener are in the mobile
-  suite's routes.
+  suite's routes, and so is the newest published answer (with its share
+  row): the overflow and touch-target specs list `NEWEST_ANSWER`, which
+  `resolveRoute` in `tests/mobile/helpers.ts` reads at run time from
+  /ask-socrates/answers (its server HTML, newest first; the test skips when
+  nothing is published).
 
 ---
 

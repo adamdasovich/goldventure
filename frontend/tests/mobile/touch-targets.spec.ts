@@ -1,5 +1,5 @@
 import { test, expect, type TestInfo } from "@playwright/test";
-import { visit } from "./helpers";
+import { NEWEST_ANSWER, NO_ANSWER, resolveRoute, visit } from "./helpers";
 
 /**
  * Touch target sizes.
@@ -47,6 +47,9 @@ const ROUTES = [
   "/daily-briefing",
   "/indexes/jmi",
   "/investor-tools/liquidity-screener",
+  // A published answer's page and its share row (2026-12-02): resolved at
+  // run time, its slug changes as answers are published (helpers.ts).
+  NEWEST_ANSWER,
 ];
 
 const HARD_MIN = 24;
@@ -135,14 +138,16 @@ const fmt = (list: Control[]) =>
 
 test.describe(`hard floor — ${HARD_MIN}x${HARD_MIN} (WCAG 2.5.8 AA)`, () => {
   for (const route of ROUTES) {
-    test(`${route}`, async ({ page }) => {
-      await visit(page, route);
+    test(`${route}`, async ({ page, request }) => {
+      const path = await resolveRoute(route, request);
+      test.skip(!path, NO_ANSWER);
+      await visit(page, path!);
       const bad = (await collect(page)).filter(
         (c) => !allowed(c) && (c.h < HARD_MIN || c.w < HARD_MIN),
       );
       expect(
         bad,
-        `${route}: ${bad.length} below the AA floor\n${fmt(bad)}`,
+        `${path}: ${bad.length} below the AA floor\n${fmt(bad)}`,
       ).toEqual([]);
     });
   }
@@ -150,16 +155,18 @@ test.describe(`hard floor — ${HARD_MIN}x${HARD_MIN} (WCAG 2.5.8 AA)`, () => {
 
 test.describe(`goal — ${GOAL}x${GOAL} for controls, ${GOAL} tall for text links`, () => {
   for (const route of ROUTES) {
-    test(`${route}`, async ({ page }, testInfo) => {
+    test(`${route}`, async ({ page, request }, testInfo) => {
       test.skip(!isPhone(testInfo), PHONE_ONLY);
-      await visit(page, route);
+      const path = await resolveRoute(route, request);
+      test.skip(!path, NO_ANSWER);
+      await visit(page, path!);
       const bad = (await collect(page)).filter((c) => {
         if (allowed(c)) return false;
         return c.looksLikeControl ? c.h < GOAL || c.w < GOAL : c.h < GOAL;
       });
       expect(
         bad,
-        `${route}: ${bad.length} below the ${GOAL}px goal\n${fmt(bad)}`,
+        `${path}: ${bad.length} below the ${GOAL}px goal\n${fmt(bad)}`,
       ).toEqual([]);
     });
   }
@@ -282,12 +289,14 @@ async function findOverlaps(
 
 test.describe(`no overlap between targets (> ${OVERLAP_TOLERANCE}px)`, () => {
   for (const route of ROUTES) {
-    test(`${route}`, async ({ page }) => {
-      await visit(page, route);
+    test(`${route}`, async ({ page, request }) => {
+      const path = await resolveRoute(route, request);
+      test.skip(!path, NO_ANSWER);
+      await visit(page, path!);
       const overlaps = await findOverlaps(page);
       expect(
         overlaps,
-        `${route}: ${overlaps.length} overlapping pair(s)\n` +
+        `${path}: ${overlaps.length} overlapping pair(s)\n` +
           overlaps
             .map(
               (o) =>
