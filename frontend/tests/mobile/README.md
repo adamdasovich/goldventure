@@ -69,6 +69,19 @@ strip (at 320px two had run 8px past it before they wrapped, 2026-11-24), and
 the "No close" card says so. Until then the suite saw /dashboard signed out
 only.
 
+`home-hero.spec.ts` and `capabilities.spec.ts` (2026-12-01, from that day's
+hand checks). The first holds the phone hero's Socrates pair centred below
+640px: the space left of Socrates and right of the longest line beside him
+(the beta pill, its line, the headline, measured from their line boxes)
+within 4px of each other off centre, the headline on two lines at most, and
+nothing in the hero past the screen; it skips at 640px and wider. The second
+holds the phone header's "See what Socrates can do": a 44px target clear of
+the logo and the menu trigger, a tap that opens the pop-up on his
+capabilities with no chat request (aborted and counted) and the box not
+focused, Ctrl+K afterwards opening the plain pop-up, and no button on
+/ask-socrates. The desktop row between 1024 and 1279px is past the suite's
+widest project and is not covered.
+
 **Overlap.** `touch-targets.spec.ts` also fails when two of the targets it
 measures (`button`, `a[href]`, not inline) overlap by more than 1px in both
 directions. On 2026-11-03 the homepage hero's "Ask Socrates →" label ran 6px

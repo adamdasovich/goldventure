@@ -29,6 +29,31 @@ Both site confs are enabled via symlinks in `/etc/nginx/sites-enabled/`.
 server but are **not enabled** — inert leftovers, kept only to avoid touching
 things that aren't broken.
 
+## The jmi.rocks alias (2026-12-01)
+
+`jmi.rocks` and `www.jmi.rocks` answer a 301 to
+`https://juniorminingintelligence.com` with the path and query kept, on
+ports 80 and 443. The two server blocks are the last ones in
+`goldventure-redirect.conf`.
+
+- **Certificate:** its own, cert name `jmi.rocks`, covering both names
+  (`/etc/letsencrypt/live/jmi.rocks/`), first issued 2026-12-01, expires
+  2027-03-01; `certbot renew --dry-run` passed that day. Certbot renews it
+  with the others. Over ssh the dry run takes minutes.
+- **DNS** is at GoDaddy (jmi.rocks → DNS): `@` A to the droplet
+  (137.184.168.166, TTL 30 minutes), `www` CNAME to the apex. The `www`
+  record must stay while the certificate names it, or the http-01 renewal
+  fails for both names.
+- **No HSTS** on the alias, on purpose: a lapsed certificate would then be
+  a hard block in every browser that had seen it, where without HSTS it is
+  only a warning before the redirect.
+- The port-80 block carries no bot or country snippet, like the other
+  hosts' port-80 blocks, so Let's Encrypt can validate from anywhere.
+- Nothing counts the alias's visits: they reach the site, and GA4, as
+  direct traffic. The domain sends no mail (no MX, no SPF; GoDaddy's
+  default DMARC record): see BACKLOG.md for the records that would close
+  it to spoofing.
+
 ## Making a change
 
 Edit here first, commit, then apply:

@@ -370,6 +370,14 @@ are set in nginx for both hosts since 2026-10-24, not in `next.config.ts`
 both `/ws/` locations have `access_log off` because older clients still put
 the JWT in the URL.
 
+**jmi.rocks (2026-12-01)** is a short alias: the last two server blocks of
+`nginx/goldventure-redirect.conf` answer `jmi.rocks` and `www.jmi.rocks`, on
+80 and 443, with one 301 to the main site, path and query kept. Its own
+certificate (cert name `jmi.rocks`, both names, to 2027-03-01) renews with
+the others; DNS is at GoDaddy (`@` A to the droplet, `www` CNAME to the apex,
+which must stay while the certificate names it). No HSTS on the alias on
+purpose. `nginx/README.md` has the rest.
+
 Django sits behind `upstream django_backend` (since 2026-11-30): gunicorn's
 two loopback addresses, both `max_fails=0`. A gunicorn reload or a worker's
 max-requests recycle can still drop a connection an exiting worker had
