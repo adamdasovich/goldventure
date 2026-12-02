@@ -12,6 +12,9 @@ export interface AlertPreferences {
   news: boolean;
   financings: boolean;
   insiders: boolean;
+  /** A new technical report or financial filing (since 2026-12-02; absent
+   *  from an older API, read as on). */
+  documents?: boolean;
   /** Close-to-close move that triggers a price alert; null = none. */
   price_move_pct: number | null;
 }

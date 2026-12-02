@@ -17,6 +17,10 @@ interface WatchButtonProps {
   /** The "link" variant names the company ("Watch Aston Bay"), for places
    *  where nothing beside the button says which one. */
   withName?: boolean;
+  /** Appended to the button's label and tooltip, to say what watching
+   *  brings where the row is about one thing (a financing row: its upsize,
+   *  tranches and close come in the briefing and alerts; 2026-12-02). */
+  watchNote?: string;
   className?: string;
 }
 
@@ -40,6 +44,7 @@ export default function WatchButton({
   onRequireLogin,
   variant = "link",
   withName = false,
+  watchNote,
   className = "",
 }: WatchButtonProps) {
   const { watched, toggle, busy, signedIn } = useWatch(companyId, {
@@ -48,11 +53,12 @@ export default function WatchButton({
     onRequireLogin,
   });
   const on = watched === true;
-  const label = !signedIn
+  const base = !signedIn
     ? `Sign in to watch ${companyName ?? "this company"}`
     : on
       ? `Remove ${companyName ?? "this company"} from your watchlist`
       : `Add ${companyName ?? "this company"} to your watchlist`;
+  const label = watchNote && !on ? `${base}: ${watchNote}` : base;
 
   const star = (
     <svg

@@ -1092,10 +1092,24 @@ class EmailService:
             # stored report carries a comment there, which the PDF and the
             # browser view do not show. Left out on any failure; the report
             # still goes.
+            # Above it since 2026-12-02, the reader's own week at their
+            # watched companies (core/snapshot_watchlist.py). Each block is
+            # left out on its own failure.
+            watch_block = ''
+            try:
+                from core.snapshot_watchlist import watchlist_block_html
+                watch_block = watchlist_block_html(user)
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as e:
+                logger.warning(
+                    f"Snapshot watchlist block left out for user "
+                    f"{getattr(user, 'id', '?')}: {e}"
+                )
             try:
                 from core.socrates_emails import inject_snapshot_block, snapshot_block_html
                 html_content = inject_snapshot_block(
-                    html_content, snapshot_block_html(report, user),
+                    html_content, watch_block + snapshot_block_html(report, user),
                 )
             except SoftTimeLimitExceeded:
                 raise
@@ -1104,6 +1118,12 @@ class EmailService:
                     f"Snapshot Socrates block left out for user "
                     f"{getattr(user, 'id', '?')}: {e}"
                 )
+                if watch_block:
+                    try:
+                        from core.socrates_emails import inject_snapshot_block
+                        html_content = inject_snapshot_block(html_content, watch_block)
+                    except Exception:  # noqa: BLE001
+                        pass
             # What is new on the platform, per member: the Daily Briefing's
             # announcements, so a feature is in the Snapshot for the same
             # window and stops once this member has used it.
@@ -1513,6 +1533,20 @@ class EmailService:
                     f'<span style="color:{color};font-weight:600;">'
                     f'{"Insider buy" if t["is_buy"] else "Insider sell"}</span> · '
                     f'{escape(t["text"])}</div>'
+                )
+            # New technical reports and filings (2026-12-02).
+            for d in c.get('documents', []):
+                doc_title = escape(EmailService._clip(d.get('title') or d['kind'], 140))
+                href = d.get('url') or ''
+                if href.startswith(('http://', 'https://')):
+                    doc_title = (f'<a href="{escape(href)}" style="color:#f1f5f9;'
+                                 f'text-decoration:none;">{doc_title}</a>')
+                dated = (f' <span style="color:#64748b;font-size:12px;">{escape(d["date"])}</span>'
+                         if d.get('date') else '')
+                lines += (
+                    f'<div style="font-size:13px;color:#f1f5f9;margin-top:6px;line-height:1.5;">'
+                    f'<span style="color:#93c5fd;font-weight:600;">{escape(d["kind"])}</span> · '
+                    f'{doc_title}{dated}</div>'
                 )
             for n in c.get('news', []):
                 title = escape(n['title'])

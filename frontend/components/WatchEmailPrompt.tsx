@@ -28,6 +28,11 @@ export default function WatchEmailPrompt() {
     "ask",
   );
   const [enabledHere, setEnabledHere] = useState(false);
+  /* The evening alerts digest, offered beside the Saturday email since
+     2026-12-02 (it sends only on a day something happened). Unticked:
+     CASL consent is a box the reader ticks, never one ticked for them. */
+  const [alertsToo, setAlertsToo] = useState(false);
+  const [alertsAlreadyOn, setAlertsAlreadyOn] = useState(false);
 
   useEffect(() => {
     const onAdded = (e: Event) => {
@@ -49,6 +54,8 @@ export default function WatchEmailPrompt() {
             setEnabledHere(true);
             return;
           }
+          setAlertsAlreadyOn(s.email_alerts_enabled === true);
+          setAlertsToo(false);
           setCompany(detail);
           setState("ask");
           trackWatch("email_prompt_shown", { company_id: detail.companyId });
@@ -76,7 +83,17 @@ export default function WatchEmailPrompt() {
     setState("saving");
     try {
       await dashboardAPI.setBriefingEmail(true, accessToken);
-      trackWatch("email_prompt_accept", { company_id: company.companyId });
+      if (alertsToo && !alertsAlreadyOn) {
+        // A failure here leaves the Saturday email on, which was asked
+        // for too; the settings page has the digest's own switch.
+        await notificationsAPI
+          .update({ email_alerts_enabled: true })
+          .catch(() => undefined);
+      }
+      trackWatch("email_prompt_accept", {
+        company_id: company.companyId,
+        alerts: alertsToo && !alertsAlreadyOn ? 1 : 0,
+      });
       remember();
       setEnabledHere(true);
       window.dispatchEvent(new Event(BRIEFING_EMAIL_ENABLED_EVENT));
@@ -102,8 +119,11 @@ export default function WatchEmailPrompt() {
     >
       {state === "done" ? (
         <p className="text-sm text-slate-200">
-          Done. Your watchlist briefing arrives Saturday mornings. Change it any
-          time in{" "}
+          Done. Your watchlist briefing arrives Saturday mornings
+          {alertsToo && !alertsAlreadyOn
+            ? ", and an evening email on a day something happens"
+            : ""}
+          . Change it any time in{" "}
           <Link
             href="/account/notifications"
             className="text-gold-400 hover:text-gold-300"
@@ -123,6 +143,20 @@ export default function WatchEmailPrompt() {
             Get a briefing on your watched companies every Saturday morning:
             price moves, releases, financings and insider trades.
           </p>
+          {!alertsAlreadyOn && (
+            <label className="mt-2 flex min-h-11 cursor-pointer items-start gap-2.5 text-sm leading-snug text-slate-300">
+              <input
+                type="checkbox"
+                checked={alertsToo}
+                onChange={(e) => setAlertsToo(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-gold-500"
+              />
+              <span>
+                Also email me the evening something happens at them: a release,
+                a financing, a new technical report.
+              </span>
+            </label>
+          )}
           {state === "error" && (
             <p className="mt-2 text-xs text-red-300">
               That did not save. Try again, or use the switch on your dashboard.

@@ -168,6 +168,35 @@ def index_composition(request, code):
     return Response(data)
 
 
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def index_movers(request, code):
+    """
+    GET /api/indexes/<code>/movers/?span=day|week   (2026-12-02)
+    What moved the index: the members that added and took away the most
+    index points over its latest day, or the seven days to it
+    (index_calc.contributions). Cached with the other public reads.
+    """
+    idx = _index_or_404(code)
+    span = 'week' if request.query_params.get('span') == 'week' else 'day'
+    key = f'indexes:{cache_version()}:movers:{code}:{span}'
+    data = cache.get(key)
+    if data is None:
+        latest = IndexValue.objects.filter(index=idx).order_by('-date').first()
+        result = None
+        if latest is not None:
+            if span == 'week':
+                since = latest.date - timedelta(days=7)
+            else:
+                prev = (IndexValue.objects.filter(index=idx, date__lt=latest.date)
+                        .order_by('-date').first())
+                since = prev.date if prev else latest.date
+            result = ic.contributions(idx, since, latest.date)
+        data = {'code': idx.code, 'name': idx.name, 'span': span, **(result or {'up': [], 'down': []})}
+        cache.set(key, data, CACHE_TTL)
+    return Response(data)
+
+
 def _public_detail(e: IndexEvent) -> dict:
     d = e.detail or {}
     if e.kind in ('reconstitution', 'base', 'proposal'):

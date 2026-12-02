@@ -73,6 +73,8 @@ interface Row {
   // The newest turn this row was built from; Publish sends it back, and the
   // API refuses (409) when the owner has added one since.
   last_turn_id: number | null;
+  /** Its post on X, once the editor posted it (2026-12-02). */
+  x_post_id?: string | null;
   flags: Flag[];
   blocked: boolean;
   turns?: Turn[];
@@ -252,6 +254,45 @@ export default function SocratesAnswersAdminPage() {
           close();
         }
       }
+      await fetchQueue();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That did not go through");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /* "Post on X" for a published answer (2026-12-02): the server composes
+     the post (heading and address), the editor reads it in the confirm box,
+     and one post per answer is all the API allows. X bills a post with a
+     link at about US$0.20 (core/social/x_client.py). */
+  const postToX = async (id: number) => {
+    setBusy(id);
+    setNotice(null);
+    setError(null);
+    try {
+      const path = `/admin/socrates-answers/${id}/post-x/`;
+      const preview = await authorizedFetch(path);
+      const p = await preview.json().catch(() => ({}));
+      if (!preview.ok) throw new Error(p.error || `HTTP ${preview.status}`);
+      if (p.x_post_id) {
+        setNotice("Already on X.");
+        await fetchQueue();
+        return;
+      }
+      if (!p.configured)
+        throw new Error("The X keys are not set on the server.");
+      if (
+        !window.confirm(
+          `Post this to X as @JuniorMini82636? X bills about US$0.20 for a post with a link.\n\n${p.text}`,
+        )
+      ) {
+        return;
+      }
+      const res = await authorizedFetch(path, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setNotice("Posted to X.");
       await fetchQueue();
     } catch (err) {
       setError(err instanceof Error ? err.message : "That did not go through");
@@ -451,6 +492,27 @@ export default function SocratesAnswersAdminPage() {
                       View page
                     </Link>
                   )}
+                  {r.is_public &&
+                    r.public_slug &&
+                    (r.x_post_id ? (
+                      <a
+                        href={`https://x.com/JuniorMini82636/status/${r.x_post_id}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-sm text-slate-400 hover:text-gold-300"
+                      >
+                        On X
+                      </a>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={working}
+                        onClick={() => postToX(r.id)}
+                      >
+                        Post on X
+                      </Button>
+                    ))}
                   {tab === "review" && (
                     <Button
                       size="sm"

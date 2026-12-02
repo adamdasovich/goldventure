@@ -280,3 +280,31 @@ export function companyOfAnswer(
   const [[id, name]] = [...pick.entries()];
   return name ? { id, name } : null;
 }
+
+/** The most companies "Watch these N" offers under one answer. */
+export const WATCH_MANY_MAX = 8;
+
+/**
+ * The companies an answer about several links by name (a screen, a list of
+ * financings, peer valuations), in the order it links them, for "Watch
+ * these N" under it (2026-12-02). A person's row ("Name, Title") links a
+ * company without naming it and is left out. Empty under two companies,
+ * where companyOfAnswer's single Watch applies, and past WATCH_MANY_MAX the
+ * first WATCH_MANY_MAX are offered.
+ */
+export function companiesOfAnswer(
+  sources: SourceLike[] | null | undefined,
+): { id: number; name: string }[] {
+  const seen = new Map<number, string>();
+  for (const s of sources ?? []) {
+    if (s.kind !== "company" || !s.url || s.title.includes(", ")) continue;
+    const m = /^\/companies\/(\d+)(?:[-/?#]|$)/.exec(s.url);
+    if (!m) continue;
+    const id = Number(m[1]);
+    if (!seen.has(id)) seen.set(id, s.title);
+  }
+  if (seen.size < 2) return [];
+  return [...seen.entries()]
+    .slice(0, WATCH_MANY_MAX)
+    .map(([id, name]) => ({ id, name }));
+}

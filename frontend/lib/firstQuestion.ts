@@ -49,6 +49,11 @@ export function takeNewAccountMark(): boolean {
   }
 }
 
+/** Fired on window when the pop-up that carried the first-question offer
+ *  closes, asked or not (contexts/AssistantContext.tsx). The watchlist step
+ *  follows it (components/socrates/WatchlistNudge.tsx, 2026-12-02). */
+export const FIRST_OFFER_CLOSED_EVENT = "jmi:first-offer-closed";
+
 /** /companies: the directory. A screen of it, which the page cannot do. */
 export const FIRST_QUESTION_COMPANIES =
   "Which copper juniors in British Columbia have a market cap under C$50 million?";

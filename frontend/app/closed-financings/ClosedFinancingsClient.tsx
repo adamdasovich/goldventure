@@ -698,6 +698,7 @@ export default function ClosedFinancingsClient() {
                               companyId={financing.company_id}
                               companyName={financing.company_name}
                               surface="financings"
+                              watchNote="its upsize, tranches and closing come in your briefing and alerts"
                               variant="star"
                               className="-my-2"
                             />

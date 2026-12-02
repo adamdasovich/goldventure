@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
+import { trackSignUpForm } from "@/lib/analytics";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
@@ -148,6 +149,21 @@ export function RegisterModal({
       ? `Create a free account to watch ${pendingWatch}`
       : "Create your free account";
 
+  /* The form's own funnel (lib/analytics trackSignUpForm, 2026-12-02):
+     shown once per opening, every refusal, and a close with no account. */
+  const trigger = pending?.kind ?? "none";
+  const shownSent = useRef(false);
+  const registered = useRef(false);
+  useEffect(() => {
+    if (shownSent.current) return;
+    shownSent.current = true;
+    trackSignUpForm("shown", { trigger });
+  }, [trigger]);
+  const close = () => {
+    if (!registered.current) trackSignUpForm("closed", { trigger });
+    onClose();
+  };
+
   // Null until it arrives, so the line is written once and not rewritten.
   const [offer, setOffer] = useState<SignupOffer | null>(null);
   useEffect(() => {
@@ -169,11 +185,13 @@ export function RegisterModal({
     // Validation
     if (!userType) {
       setError('Please choose one under "I am a..."');
+      trackSignUpForm("error", { trigger, reason: "role" });
       return;
     }
 
     if (!passwordLongEnough) {
       setError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+      trackSignUpForm("error", { trigger, reason: "password" });
       return;
     }
 
@@ -181,8 +199,10 @@ export function RegisterModal({
 
     try {
       await register(email, password, fullName, userType);
+      registered.current = true;
       onClose();
     } catch (err) {
+      trackSignUpForm("error", { trigger, reason: "server" });
       setError(
         err instanceof Error && err.message
           ? err.message
@@ -194,13 +214,13 @@ export function RegisterModal({
   };
 
   return (
-    <Modal onClose={onClose} size="md" labelledBy="register-modal-title">
+    <Modal onClose={close} size="md" labelledBy="register-modal-title">
       <Card variant="glass-card">
         <CardHeader>
           <div className="flex items-start justify-between gap-3">
             <CardTitle id="register-modal-title">{heading}</CardTitle>
             <button
-              onClick={onClose}
+              onClick={close}
               aria-label="Close registration"
               className="-mr-2 -mt-1 shrink-0 p-2 text-slate-400 hover:text-white transition-colors"
             >

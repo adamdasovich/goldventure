@@ -27,9 +27,16 @@ const formatRelative = (iso: string) => {
 interface CompanyForumProps {
   companyId: number;
   companyName: string;
+  /** Opens the message box with this text (a release to discuss); the
+   *  reader edits it and sends it, or not. */
+  draft?: string;
 }
 
-export function CompanyForum({ companyId, companyName }: CompanyForumProps) {
+export function CompanyForum({
+  companyId,
+  companyName,
+  draft = "",
+}: CompanyForumProps) {
   const [error, setError] = useState<string | null>(null);
   const [replyToMessageId, setReplyToMessageId] = useState<
     number | undefined
@@ -278,6 +285,7 @@ export function CompanyForum({ companyId, companyName }: CompanyForumProps) {
           replyToMessageId={replyToMessageId}
           replyToUserName={replyToUserName}
           onCancelReply={handleCancelReply}
+          initialText={draft}
         />
       </div>
 

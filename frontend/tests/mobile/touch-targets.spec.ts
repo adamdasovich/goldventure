@@ -42,6 +42,11 @@ const ROUTES = [
   "/reports/weekly",
   // Tabs, window toggle, sort and a Join button on every row (2026-12-01).
   "/forums",
+  // 2026-12-02: the sample briefing's cards, "What moved it" (one link per
+  // member), and the tool pages' "Save this view" with the findings block.
+  "/daily-briefing",
+  "/indexes/jmi",
+  "/investor-tools/liquidity-screener",
 ];
 
 const HARD_MIN = 24;

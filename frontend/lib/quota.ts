@@ -46,6 +46,8 @@ export interface QuotaState {
   reminder: ReminderState | null;
   /** null until the server has said. */
   saturdayEmail: boolean | null;
+  /** "Tell me when unlimited questions are available" was pressed. */
+  unlimitedInterest: boolean;
   kept: KeptQuestion | null;
 }
 
@@ -55,6 +57,7 @@ const EMPTY: QuotaState = {
   capped: false,
   reminder: null,
   saturdayEmail: null,
+  unlimitedInterest: false,
   kept: null,
 };
 
@@ -136,7 +139,12 @@ function wire() {
     if ((e as CustomEvent).detail === null) {
       request = null;
       usageVersion += 1;
-      set({ quota: null, reminder: null, saturdayEmail: null });
+      set({
+        quota: null,
+        reminder: null,
+        saturdayEmail: null,
+        unlimitedInterest: false,
+      });
     }
   });
   // The question kept in another tab.
@@ -181,6 +189,7 @@ export function loadQuota(force = false): Promise<void> {
       const patch: Partial<QuotaState> = {
         reminder: reminderFrom(r.reminder),
         saturdayEmail: r.saturday_email === true,
+        unlimitedInterest: r.unlimited_interest === true,
       };
       if (usageVersion === asked) {
         patch.quota = quotaFromServer(r.usage_remaining, Date.now());
@@ -268,4 +277,11 @@ export async function cancelReminder(): Promise<void> {
 
 export function setSaturdayEmail(on: boolean) {
   set({ saturdayEmail: on });
+}
+
+/** "Tell me when unlimited questions are available": recorded once on the
+ *  account (backend socrates/unlimited-interest/). Rejects on failure. */
+export async function registerUnlimitedInterest(): Promise<void> {
+  await socratesAPI.unlimitedInterest();
+  set({ unlimitedInterest: true });
 }

@@ -5,6 +5,9 @@ import { ApiUnavailable, fetchJsonOr404 } from "@/lib/apiFetch";
 import SiteHeader from "@/components/SiteHeader";
 import IndexChart from "@/components/indexes/IndexChart";
 import Composition from "@/components/indexes/Composition";
+import IndexMovers, {
+  type IndexMoversData,
+} from "@/components/indexes/IndexMovers";
 import AskSocratesLink from "@/components/socrates/AskSocratesLink";
 import { exchangeLabel } from "@/lib/companySeo";
 import { titleCase } from "@/lib/companyFormat";
@@ -41,6 +44,16 @@ async function getJson<T>(path: string): Promise<T | null> {
   return fetchJsonOr404<T>(`${API_BASE_URL}${path}`, {
     next: { revalidate: 600 },
   });
+}
+
+/** A section the page can do without (the movers, 2026-12-02): any
+ *  failure leaves it out rather than failing the page. */
+async function getOptional<T>(path: string): Promise<T | null> {
+  try {
+    return await getJson<T>(path);
+  } catch {
+    return null;
+  }
 }
 
 type Params = { params: Promise<{ code: string }> };
@@ -112,13 +125,16 @@ function eventLine(e: IndexEventRow): string {
 export default async function IndexDetailPage({ params }: Params) {
   const { code } = await params;
   if (!INDEX_CODES.includes(code as (typeof INDEX_CODES)[number])) notFound();
-  const [list, history, members, events, composition] = await Promise.all([
-    getJson<{ indexes: IndexSummary[] }>("/indexes/"),
-    getJson<IndexHistory>(`/indexes/${code}/history/?days=365&overlay=1`),
-    getJson<IndexConstituents>(`/indexes/${code}/constituents/`),
-    getJson<{ events: IndexEventRow[] }>(`/indexes/${code}/events/`),
-    getJson<IndexComposition>(`/indexes/${code}/composition/`),
-  ]);
+  const [list, history, members, events, composition, moversDay, moversWeek] =
+    await Promise.all([
+      getJson<{ indexes: IndexSummary[] }>("/indexes/"),
+      getJson<IndexHistory>(`/indexes/${code}/history/?days=365&overlay=1`),
+      getJson<IndexConstituents>(`/indexes/${code}/constituents/`),
+      getJson<{ events: IndexEventRow[] }>(`/indexes/${code}/events/`),
+      getJson<IndexComposition>(`/indexes/${code}/composition/`),
+      getOptional<IndexMoversData>(`/indexes/${code}/movers/?span=day`),
+      getOptional<IndexMoversData>(`/indexes/${code}/movers/?span=week`),
+    ]);
   if (!list) throw new ApiUnavailable("indexes list unavailable");
   const idx = list.indexes.find((i) => i.code === code);
   if (!idx) notFound();
@@ -205,6 +221,8 @@ export default async function IndexDetailPage({ params }: Params) {
             </div>
           )}
         </section>
+
+        <IndexMovers day={moversDay} week={moversWeek} />
 
         {composition && composition.members > 0 && (
           <section className="mt-10">

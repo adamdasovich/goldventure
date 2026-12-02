@@ -25,7 +25,7 @@ EMAIL_FIELDS = (
     'email_weekly_industry_report_enabled',
     'email_alerts_enabled',
 )
-ALERT_BOOL_KEYS = ('news', 'financings', 'insiders')
+ALERT_BOOL_KEYS = ('news', 'financings', 'insiders', 'documents')
 PRICE_MOVE_MIN = 1
 PRICE_MOVE_MAX = 100
 
@@ -66,7 +66,8 @@ def account_notifications(request):
       "email_weekly_industry_report_enabled": bool,
       "email_alerts_enabled": bool,
       "alert_preferences": {"news": bool, "financings": bool,
-                            "insiders": bool, "price_move_pct": number|null}
+                            "insiders": bool, "documents": bool,
+                            "price_move_pct": number|null}
     }
 
     alert_preferences is merged into what is stored, so a PATCH of one key

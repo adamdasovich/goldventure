@@ -7,6 +7,7 @@ import SiteHeader from "@/components/SiteHeader";
 import SocratesMarkdown from "@/components/socrates/SocratesMarkdown";
 import EvidencePanel from "@/components/socrates/EvidencePanel";
 import { AskQuestionLink } from "@/components/socrates/AskSocratesLink";
+import AnswerShareRow from "@/components/socrates/AnswerShareRow";
 import { CITES_NOT_RECOMMENDS, receiptLine } from "@/lib/socrates";
 import type { SocratesSource } from "@/types/api";
 import { jsonLd } from "@/lib/jsonLd";
@@ -51,6 +52,8 @@ interface PublicDialogue {
   /** When the first question was put. Absent from an API older than
    *  2026-11-22; the first turn's own date stands in. */
   asked_at?: string;
+  /** The first answer's opening, as the answers list shows it. */
+  excerpt?: string | null;
   published_at: string | null;
   updated_at: string;
   turns: PublicTurn[];
@@ -86,6 +89,11 @@ export async function generateMetadata({
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 160);
+  // A page that sets `openGraph` replaces the root's, image included, and
+  // inherits the root's generic `twitter` block: until 2026-12-02 a link to
+  // an answer showed on X as the site's title with no picture. Both carry
+  // the answer's own card now (app/og/answer/[slug]/route.tsx).
+  const card = `/og/answer/${encodeURIComponent(d.slug)}`;
   return {
     title: `${d.title} · Ask Socrates`,
     description,
@@ -95,6 +103,15 @@ export async function generateMetadata({
       description,
       url: `${BASE}/ask-socrates/q/${d.slug}`,
       type: "article",
+      images: [{ url: card, width: 1200, height: 630, alt: d.title }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      // A page's `twitter` replaces the root's whole, so the handle too.
+      site: "@JuniorMini82636",
+      title: d.title,
+      description,
+      images: [card],
     },
   };
 }
@@ -264,6 +281,13 @@ export default async function PublicAnswerPage({
             ),
           )}
         </div>
+
+        <AnswerShareRow
+          slug={d.slug}
+          url={`${BASE}/ask-socrates/q/${d.slug}`}
+          title={d.title}
+          excerpt={d.excerpt}
+        />
 
         <footer className="mt-10 rounded-2xl border border-gold-500/30 bg-slate-800/40 p-5 text-center">
           <p className="text-sm italic text-slate-400">

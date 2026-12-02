@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import BriefingAccountCTA from "./BriefingAccountCTA";
+import SampleBriefing from "./SampleBriefing";
+import type { Briefing } from "@/components/dashboard/useBriefing";
 import {
   RelatedResources,
   COMPANY_DATABASE,
@@ -26,22 +28,64 @@ import {
 
 const CANONICAL = "https://juniorminingintelligence.com/daily-briefing";
 
+// The live sample below is rebuilt by the API once an hour.
+export const revalidate = 3600;
+
+const API_BASE_URL =
+  process.env.API_BASE_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://localhost:8000/api";
+
+/** The briefing over a fixed list (backend dashboard/sample-briefing/);
+ *  null on any failure, and the page reads as it did before. */
+async function fetchSample(): Promise<Briefing | null> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/dashboard/sample-briefing/`, {
+      next: { revalidate },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as Briefing;
+  } catch {
+    return null;
+  }
+}
+
 export const metadata: Metadata = {
   // The root template appends "| Junior Mining Intelligence" itself.
   title: { absolute: "Daily Briefing — Track Your Junior Mining Watchlist" },
   description:
     "A daily briefing on the junior miners you follow: price moves with the news behind them, financings, and new NI 43-101 documents. Build a watchlist and see what changed while you were away.",
   alternates: { canonical: CANONICAL },
+  // `openGraph` here replaces the root's, image included, and `twitter`
+  // was the root's generic one: a shared link had no picture and the
+  // site's title until 2026-12-02.
   openGraph: {
     title: "Daily Briefing — Track Your Junior Mining Watchlist",
     description:
       "Price moves with the news behind them, financings, and new technical reports — for the juniors you actually follow.",
     type: "website",
     url: CANONICAL,
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Junior Mining Intelligence Daily Briefing",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    site: "@JuniorMini82636",
+    title: "Daily Briefing — Track Your Junior Mining Watchlist",
+    description:
+      "Price moves with the news behind them, financings, and new technical reports — for the juniors you actually follow.",
+    images: ["/og-image.png"],
   },
 };
 
-export default function DailyBriefingPage() {
+export default async function DailyBriefingPage() {
+  const sample = await fetchSample();
   return (
     <div className="min-h-screen">
       <SiteHeader active="/daily-briefing" />
@@ -60,6 +104,7 @@ export default function DailyBriefingPage() {
             chosen, and it tells you what changed.
           </p>
           <BriefingAccountCTA />
+          {sample && <SampleBriefing briefing={sample} />}
         </div>
       </section>
 

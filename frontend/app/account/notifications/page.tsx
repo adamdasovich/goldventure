@@ -29,7 +29,7 @@ const EMAIL_EVENT_NAME: Record<EmailField, string> = {
 const DEFAULT_PRICE_MOVE = 10;
 
 const ALERT_KINDS: {
-  key: "news" | "financings" | "insiders";
+  key: "news" | "financings" | "insiders" | "documents";
   label: string;
   description: string;
 }[] = [
@@ -47,6 +47,12 @@ const ALERT_KINDS: {
     key: "insiders",
     label: "Insider trades",
     description: "Open-market buys and sells of common shares, from SEDI.",
+  },
+  {
+    key: "documents",
+    label: "Technical reports and filings",
+    description:
+      "A new NI 43-101, PEA or technical report, or quarterly or annual financials.",
   },
 ];
 
@@ -273,7 +279,7 @@ export default function NotificationSettingsPage() {
                 >
                   <input
                     type="checkbox"
-                    checked={prefs[kind.key]}
+                    checked={prefs[kind.key] ?? true}
                     disabled={saving !== null}
                     onChange={(e) =>
                       setAlertPref({ [kind.key]: e.target.checked })

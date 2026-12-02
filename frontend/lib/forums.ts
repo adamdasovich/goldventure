@@ -112,6 +112,22 @@ export async function fetchForums(
   return data;
 }
 
+/**
+ * The company's forum tab with a release in the reader's message box,
+ * unsent (2026-12-02): discussion attached to the record it is about, the
+ * reader's own words around it. `profilePath` is the company's profile
+ * address (companyHref).
+ */
+export function discussHref(
+  profilePath: string,
+  title: string,
+  url?: string | null,
+): string {
+  const draft = `${title.trim()}${url ? `\n${url}` : ""}\n\n`;
+  const qs = new URLSearchParams({ tab: "forum", discuss: draft });
+  return `${profilePath}?${qs}`;
+}
+
 /** The longest query the server reads (core/forum_activity.QUERY_MAX_CHARS). */
 export const FORUM_QUERY_MAX = 50;
 

@@ -54,6 +54,7 @@ from ..models import (
 from claude_integration import billing
 from claude_integration.client_optimized import OptimizedClaudeClient
 from claude_integration.socrates import merge_sources, socrates_system_prompt, socrates_turn_context
+from core.socrates_publishing import text_unwritten
 # The injection patterns moved to mcp_servers.data_filter on 2026-10-24 so the
 # chat client can run the same check over tool results (flagging, never
 # dropping); re-exported here because core/tests.py imports them from this module.
@@ -264,17 +265,24 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
 
     recorded = False
     try:
-        # Record the real cost of the whole tool loop as the API reported it.
-        usage.record_usage(
-            result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE,
-            reserved=True,
-        )
+        unwritten = text_unwritten(result.get('message', ''), bool(result.get('partial')))
+        if unwritten:
+            # Nothing was written (blank, or the client's RAN_OUT_TEXT /
+            # NO_ANSWER_TEXT stand-in): the question is given back
+            # (2026-12-02). The cost is still in the SocratesSpend ledger.
+            _release_if_unrecorded(usage, False)
+        else:
+            # Record the real cost of the whole tool loop as the API reported it.
+            usage.record_usage(
+                result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE,
+                reserved=True,
+            )
         recorded = True
         tools_called = [tc.get('tool') for tc in result.get('tool_calls', [])]
         _log_assistant_turn(log_tag, user.id, tools_called, result.get('usage', {}))
 
         result['usage_remaining'] = _usage_remaining(usage)
-        result['first_question'] = _is_first_question(usage)
+        result['first_question'] = not unwritten and _is_first_question(usage)
         saved = persist_turns(
             user, options, company, message, result.get('message', ''),
             result.get('sources'), result.get('follow_up'), tools_called,
@@ -618,6 +626,11 @@ def _sse_chat_response(client, usage, message, conversation_history,
         recorded = False
         delivered = False
         persisted = False
+        # The stream ended on an error (API or ours), not on the reader
+        # leaving: with no answer text delivered, the question is given back
+        # (2026-12-02). A reader who leaves before any text is still charged,
+        # as before.
+        failed = False
         # chat_stream announces each tool with a status event before running it.
         tools_called = []
         sources_seen = []
@@ -654,14 +667,21 @@ def _sse_chat_response(client, usage, message, conversation_history,
                 elif event.get('type') == 'sources':
                     sources_seen.extend(event.get('items') or [])
                 if event.get('type') == 'done':
-                    record_once(
-                        event.get('usage', {}).get('total_tokens')
-                        or FALLBACK_TOKENS_PER_MESSAGE
-                    )
+                    unwritten = text_unwritten(''.join(answer_parts), bool(event.get('partial')))
+                    if unwritten:
+                        # Nothing was written: the question is given back
+                        # (2026-12-02), and the finally below charges nothing.
+                        recorded = True
+                        _release_if_unrecorded(usage, False)
+                    else:
+                        record_once(
+                            event.get('usage', {}).get('total_tokens')
+                            or FALLBACK_TOKENS_PER_MESSAGE
+                        )
                     _log_assistant_turn(log_tag, user_id, tools_called,
                                         event.get('usage', {}))
                     event['usage_remaining'] = _usage_remaining(usage)
-                    event['first_question'] = _is_first_question(usage)
+                    event['first_question'] = not unwritten and _is_first_question(usage)
                     saved = persist(''.join(answer_parts), event) if persist else None
                     persisted = True
                     event['dialogue'] = saved
@@ -669,15 +689,21 @@ def _sse_chat_response(client, usage, message, conversation_history,
                 yield f"data: {json.dumps(event, default=str)}\n\n"
                 delivered = True
         except anthropic.APIStatusError as e:
+            failed = True
             # 'code' mirrors the status _provider_error chose so the client
             # can react without string-matching the message text.
             msg, code = _provider_error(log_tag, user_id, e)
             yield f"data: {json.dumps({'type': 'error', 'error': msg, 'code': code})}\n\n"
         except Exception as e:
+            failed = True
             logger.error(f"{log_tag} error for user {user_id}: {str(e)}")
             yield f"data: {json.dumps({'type': 'error', 'error': 'An error occurred processing your request. Please try again.', 'code': 500})}\n\n"
         finally:
-            if delivered:
+            if delivered and failed and not ''.join(answer_parts).strip():
+                # A tool round was announced, then the stream failed before
+                # any answer text: nothing to read, so nothing charged.
+                _release_if_unrecorded(usage, recorded)
+            elif delivered:
                 # Aborted before 'done': the real multi-round total is unknown.
                 record_once(FALLBACK_TOKENS_PER_MESSAGE)
                 # The reader left mid-answer (GeneratorExit). The turn was

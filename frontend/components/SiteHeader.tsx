@@ -9,7 +9,10 @@ import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
 import AskAssistantButton from "@/components/AskAssistantButton";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
-import { apiFetch } from "@/lib/api";
+import {
+  loadSinceLastVisit,
+  markSinceLastVisitSeen,
+} from "@/lib/sinceLastVisit";
 import { trackToolsMenuClick } from "@/lib/analytics";
 import { lockPageScroll, unlockPageScroll } from "@/lib/scrollLock";
 import dynamic from "next/dynamic";
@@ -174,20 +177,9 @@ export const TOOLS_MENU: ToolsLink[] = [
 const ALL_QUESTIONS_HREF = "/investor-tools#questions";
 
 /* The Dashboard link's count of watchlist items since the user last opened
-   the dashboard. Every page renders its own header, so a fetch per mount
-   would fire on every click; this keeps it to one per page load. Failure
-   (signed out, endpoint missing, network) reads as zero: the pill is a
-   hint, and a header that throws is worse than one without it. */
-let sinceLastVisit: Promise<number> | null = null;
-
-function loadSinceLastVisit(): Promise<number> {
-  sinceLastVisit ??= apiFetch<{ count: number; since: string | null }>(
-    "/dashboard/since-last-visit/",
-  )
-    .then((d) => (typeof d?.count === "number" && d.count > 0 ? d.count : 0))
-    .catch(() => 0);
-  return sinceLastVisit;
-}
+   the dashboard: lib/sinceLastVisit.ts, one request per page load (every
+   page renders its own header, and the homepage's member line reads it
+   too). */
 
 function newItemsLabel(n: number): string {
   return `${n} new item${n === 1 ? "" : "s"} for your watchlist since your last visit`;
@@ -336,7 +328,7 @@ export default function SiteHeader({
   useEffect(() => {
     if (!signedIn) return;
     if (onDashboard) {
-      sinceLastVisit = Promise.resolve(0);
+      markSinceLastVisitSeen();
       return;
     }
     let live = true;

@@ -7,6 +7,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { watchlistAPI, companyAPI } from "@/lib/api";
 import { trackDashboard } from "@/lib/analytics";
 import { setWatchedLocally } from "@/hooks/useWatch";
+import { discussHref } from "@/lib/forums";
+import { whyLine } from "@/lib/briefingWhy";
 import AskSocratesLink from "@/components/socrates/AskSocratesLink";
 import EmailSwitch from "@/components/dashboard/EmailSwitch";
 import type {
@@ -337,13 +339,19 @@ function IndexStrip({
 
 /* ---------- company activity card ---------- */
 
-function CompanyCard({
+/** One company's card. Exported for the public sample on /daily-briefing
+ *  (app/daily-briefing/SampleBriefing.tsx, 2026-12-02). */
+export function CompanyCard({
   company,
   askHint,
   windowDays,
   sessionDate,
+  discuss = false,
 }: {
   company: CompanyBlock;
+  /** "Discuss" under the newest release: the company's forum with it in
+   *  the reader's message box (lib/forums discussHref, 2026-12-02). */
+  discuss?: boolean;
   /** Show "What changed at X in the past 7 days?" (accounts a week old or
    *  more). The card's own window, not "this week": on a Tuesday that is
    *  one session, and the card beside it covers seven days. */
@@ -426,6 +434,14 @@ function CompanyCard({
           </div>
         )}
       </div>
+
+      {/* the window's move beside what was published in it */}
+      {(() => {
+        const why = whyLine(company, windowDays);
+        return why ? (
+          <p className="mt-2 text-xs leading-relaxed text-slate-400">{why}</p>
+        ) : null;
+      })()}
 
       {/* the company's window against its own JMI index */}
       {vs && (
@@ -562,6 +578,23 @@ function CompanyCard({
             </span>
           ))}
         </div>
+      )}
+
+      {discuss && company.news.length > 0 && (
+        <Link
+          href={discussHref(
+            companyHref({ id: company.company_id, slug: company.slug }),
+            company.news[0].title,
+            company.news[0].url,
+          )}
+          onClick={() =>
+            trackDashboard("hint_click", { hint: "discuss_release" })
+          }
+          className="mt-3 inline-flex min-h-11 items-center text-xs text-slate-400 hover:text-gold-400 lg:min-h-9"
+        >
+          Discuss this release in the {company.ticker || company.name} forum
+          &rarr;
+        </Link>
       )}
 
       {askHint && (
@@ -897,6 +930,7 @@ export default function DailyBriefing({
                   askHint={showAskHint}
                   windowDays={briefing.window_days}
                   sessionDate={briefing.session_date}
+                  discuss
                 />
               ))}
             </div>

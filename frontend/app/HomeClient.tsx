@@ -19,6 +19,7 @@ import { FreeAccountCTA } from "@/components/FreeAccountCTA";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
 import IndexTicker from "@/components/indexes/IndexTicker";
+import MemberBriefingLine from "@/components/home/MemberBriefingLine";
 import PlatformMap from "@/components/PlatformMap";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import type { PlatformStats } from "@/lib/platformStats";
@@ -234,6 +235,11 @@ export default function HomeClient({
           </div>
         </div>
       </div>
+
+      {/* Members only (2026-12-02): what is new at their companies, or the
+          metal picker when they watch none. Nothing renders for a visitor,
+          so the hero below keeps its measured layout. */}
+      <MemberBriefingLine />
 
       {/* Hero, Core Shack and platform map: the gaps between them are this
           wrapper's, not three sibling paddings that each moved the next gap

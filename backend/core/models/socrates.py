@@ -68,6 +68,12 @@ class SocratesDialogue(models.Model):
     publish_passed_at = models.DateTimeField(
         null=True, blank=True, help_text="The editor passed on publishing it.",
     )
+    # The editor's "Post on X" for a published answer (2026-12-02): the
+    # post's id, so it is posted once (X bills each post with a link).
+    # db_default: an old worker's INSERT between `migrate` and the reload
+    # names no such column (the 0143 trap in BACKLOG.md).
+    x_post_id = models.CharField(max_length=40, blank=True, default='', db_default='')
+    x_posted_at = models.DateTimeField(null=True, blank=True)
     # "Ask this every Saturday": the dialogue's first question is asked again
     # early Saturday and the answer goes into the Saturday briefing email.
     # Counts against the owner's daily question cap like any other question.

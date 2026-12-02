@@ -216,6 +216,18 @@ const ALL_TABS: CompanyTab<TabId>[] = [
   { id: "forum", label: "Community Forum", dot: true },
 ];
 
+/** ?discuss=: a release to discuss, put in the forum's message box unsent
+ *  (lib/forums discussHref, 2026-12-02). Control characters out, 500
+ *  characters at most: it is the reader's own draft, which they can edit. */
+function readDiscussDraft(): string {
+  if (typeof window === "undefined") return "";
+  const raw = new URLSearchParams(window.location.search).get("discuss") || "";
+  return raw
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ")
+    .slice(0, 500)
+    .trim();
+}
+
 function readTabFromUrl(): TabId {
   if (typeof window === "undefined") return "overview";
   const tab = new URLSearchParams(window.location.search).get("tab");
@@ -249,8 +261,12 @@ export default function CompanyDetailClient({
   // from "overview" and syncing after mount keeps the server render intact,
   // and "overview" is the tab holding the indexable content anyway.
   const [activeTab, setActiveTabState] = useState<TabId>("overview");
+  // Read after mount like the tab, for the same prerendering reason.
+  const [forumDraft, setForumDraft] = useState("");
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the URL is read after mount so the page stays prerendered (see above)
+    setForumDraft(readDiscussDraft());
     const syncFromUrl = () => setActiveTabState(readTabFromUrl());
     // Deep links (?tab=forum) land on "overview" for one paint, then correct.
     syncFromUrl();
@@ -2873,6 +2889,7 @@ export default function CompanyDetailClient({
                   <CompanyForum
                     companyId={parseInt(companyId)}
                     companyName={company.name}
+                    draft={forumDraft}
                   />
                 </section>
               )}

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
+import { LiquidityFindings } from "../ToolFindings";
 import LiquidityScreenerClient from "./LiquidityScreenerClient";
 
 export const revalidate = 3600;
@@ -17,6 +18,7 @@ export default function LiquidityScreenerPage() {
       title="Liquidity & Days to Exit"
       intro="Work out how long it would actually take to sell a position in any junior mining stock, using median daily volume and a realistic share of it — the risk that never appears on a conventional screener."
       tool={<LiquidityScreenerClient />}
+      findings={<LiquidityFindings />}
       related={["signal-to-noise", "unusual-activity", "dilution-tracker"]}
       relatedNote={
         <>
@@ -60,12 +62,14 @@ export default function LiquidityScreenerPage() {
                 would it take to get out?
               </p>
               <p>
-                The answer is frequently uncomfortable. Across the companies we
-                track, the median listing turns over only a few thousand dollars
-                a day. At that level, a position most retail investors would
-                consider modest takes weeks to unwind — and that is assuming the
-                price holds while you do it, which selling pressure of that
-                duration tends to prevent.
+                The answer varies more than most investors expect. The typical
+                listing we track turns over tens of thousands of dollars on a
+                median day, but the spread is wide: a large minority trade less
+                than $25,000 a day, and some less than $1,000. For a name in
+                that thin tail, a position most retail investors would consider
+                modest takes weeks to unwind — and that is assuming the price
+                holds while you do it, which selling pressure of that duration
+                tends to prevent. Today&apos;s counts are in the panel above.
               </p>
             </>
           ),
@@ -104,7 +108,9 @@ export default function LiquidityScreenerPage() {
                 is a plain-language summary. Under $1,000 of daily turnover a
                 listing is treated as untradeable, under $5,000 as very thin,
                 under $25,000 as thin, under $100,000 as moderate, and above
-                that as liquid. Most junior listings sit in the first two bands.
+                that as liquid. Every band is well populated: a few listings are
+                untradeable and a large share clear $100,000 a day, so the band
+                of the stock in front of you matters more than any average.
               </p>
             </>
           ),
@@ -212,8 +218,8 @@ export default function LiquidityScreenerPage() {
           a: "No. It tells you how many days, not at what price. Selling into a thin order book pushes the price down as you go, so realised proceeds are usually worse than the current quote suggests. Treat the days figure as an optimistic floor.",
         },
         {
-          q: "Why are so many junior mining stocks this illiquid?",
-          a: "Because most are small exploration companies with narrow shareholder bases and no institutional following. Trading tends to be concentrated around news, so a listing can go weeks with almost no turnover and then trade heavily for a few days after a result. The long quiet stretches are the normal state, and they are what the median captures.",
+          q: "Why are so many junior mining stocks thinly traded?",
+          a: "Because many are small exploration companies with narrow shareholder bases and no institutional following. Trading tends to be concentrated around news, so a thin listing can go weeks with almost no turnover and then trade heavily for a few days after a result. For those names the long quiet stretches are the normal state, and they are what the median captures. The more liquid juniors, a large share of the listings we track, do not behave this way.",
         },
       ]}
     />

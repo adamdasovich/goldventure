@@ -1926,6 +1926,75 @@ def composition(index: IndexDefinition, day: date) -> dict:
             'by_exchange': by_exchange, 'by_cap_band': by_band, 'concentration': concentration}
 
 
+def _price_on(r, closes: Dict[int, Tuple[Decimal, date, str]], day: date) -> Optional[Decimal]:
+    """The price a spell was valued at on `day`: its held price once frozen
+    (held_since on or before the day), else the close as of the day."""
+    if r.held_price is not None and r.held_since is not None and r.held_since <= day:
+        return Decimal(r.held_price)
+    p = closes.get(r.company_id, (None,))[0]
+    return Decimal(p) if p is not None else None
+
+
+def contributions(index: IndexDefinition, since: date, until: date, top: int = 5) -> Optional[dict]:
+    """
+    What moved an index between its level on or before `since` and its level
+    on or before `until` (2026-12-02, "what moved the JMI"): the index points
+    each member added or took away, summed day by day. A day's contribution
+    is shares x cap factor x (price that day - price the day before) / that
+    day's divisor, over the members of both days, each priced as the run
+    priced it (held price once frozen). On a day with no divisor event the
+    contributions sum to the level's change; a reconstitution, deletion or
+    correction is no member's move, so `explained_points` and
+    `change_points` can differ by what those switched. Spells carry today's
+    share counts, so a member restated since is approximate on the days
+    before; the page says "about". None when there are not two levels.
+    """
+    start = IndexValue.objects.filter(index=index, date__lte=since).order_by('-date').first()
+    end = IndexValue.objects.filter(index=index, date__lte=until).order_by('-date').first()
+    if start is None or end is None or end.date <= start.date:
+        return None
+    values = [start] + list(IndexValue.objects.filter(index=index, date__gt=start.date, date__lte=end.date)
+                            .order_by('date'))
+    points: Dict[int, Decimal] = {}
+    spells: Dict[int, IndexConstituent] = {}
+    for prev, cur in zip(values, values[1:]):
+        if not cur.divisor:
+            continue
+        rows = [r for r in basket_on(index, cur.date) if r.effective_from <= prev.date]
+        ids = [r.company_id for r in rows]
+        c_cur, c_prev = closes_as_of(ids, cur.date), closes_as_of(ids, prev.date)
+        for r in rows:
+            a, b = _price_on(r, c_prev, prev.date), _price_on(r, c_cur, cur.date)
+            if a is None or b is None:
+                continue
+            pts = Decimal(r.shares) * Decimal(r.cap_factor) * (b - a) / Decimal(cur.divisor)
+            points[r.company_id] = points.get(r.company_id, ZERO) + pts
+            spells[r.company_id] = r
+    if not points:
+        return None
+    ids = list(points)
+    c_from, c_to = closes_as_of(ids, start.date), closes_as_of(ids, end.date)
+
+    def item(cid: int) -> dict:
+        r = spells[cid]
+        a, b = c_from.get(cid, (None,))[0], c_to.get(cid, (None,))[0]
+        ret = (float(Decimal(b) / Decimal(a) - 1) * 100.0) if a and b and Decimal(a) > 0 else None
+        c = r.company
+        return {'company_id': cid, 'name': c.name, 'ticker': c.ticker_symbol, 'path': c.profile_path,
+                'points': round(float(points[cid]), 2),
+                'ret_pct': round(ret, 2) if ret is not None else None}
+
+    ranked = sorted(ids, key=lambda cid: points[cid])
+    return {
+        'from': start.date.isoformat(), 'to': end.date.isoformat(),
+        'level_from': round(float(start.level), 2), 'level_to': round(float(end.level), 2),
+        'change_points': round(float(end.level - start.level), 2),
+        'explained_points': round(float(sum(points.values())), 2),
+        'up': [item(cid) for cid in reversed(ranked) if points[cid] > 0][:top],
+        'down': [item(cid) for cid in ranked if points[cid] < 0][:top],
+    }
+
+
 def next_reviews(today: Optional[date] = None, count: int = 4) -> List[dict]:
     """The next review dates, as the calendar the code runs them on."""
     today = today or today_et()

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
+import { WarrantFindings } from "../ToolFindings";
 import WarrantRadarClient from "./WarrantRadarClient";
 
 export const revalidate = 3600;
@@ -18,6 +19,7 @@ export default function WarrantRadarPage() {
       title="Warrant Overhang Radar"
       intro="See every live warrant tranche in the market: the price a stock must reach before warrants become exercisable, the shares that hit the market when they are, the cash that lands in treasury, and when the overhang expires."
       tool={<WarrantRadarClient />}
+      findings={<WarrantFindings />}
       related={[
         "dilution-tracker",
         "insider-placements",

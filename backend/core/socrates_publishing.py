@@ -98,10 +98,18 @@ def answer_unwritten(t) -> bool:
     NO_ANSWER_TEXT, always marked `partial`), alone or after a preamble
     streamed in an earlier tool round. An answer cut off part-way ends with
     CUT_OFF_NOTE instead: it was written, and is only flagged."""
-    text = (t.content or '').strip()
+    return text_unwritten(t.content, getattr(t, 'partial', False))
+
+
+def text_unwritten(text, partial) -> bool:
+    """answer_unwritten() on an answer's text and its `partial` mark, before
+    any turn is stored. The chat views give the reader's question back on
+    such an answer (core/views/ai_chat.py, 2026-12-02): nothing was written,
+    so nothing is charged against the day's three."""
+    text = (text or '').strip()
     if not text:
         return True
-    if not getattr(t, 'partial', False):
+    if not partial:
         return False
     from claude_integration.client_optimized import NO_ANSWER_TEXT, RAN_OUT_TEXT
     return text.endswith(RAN_OUT_TEXT) or text.endswith(NO_ANSWER_TEXT)

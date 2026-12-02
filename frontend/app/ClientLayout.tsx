@@ -10,6 +10,7 @@ import { AssistantProvider } from "@/contexts/AssistantContext";
 import BetaBanner from "@/components/BetaBanner";
 import PendingActions from "@/components/PendingActions";
 import FirstQuestionOffer from "@/components/socrates/FirstQuestionOffer";
+import WatchlistNudge from "@/components/socrates/WatchlistNudge";
 
 export default function ClientLayout({
   children,
@@ -28,6 +29,7 @@ export default function ClientLayout({
               <IdleWarningModal />
               <PendingActions />
               <FirstQuestionOffer />
+              <WatchlistNudge />
             </AssistantProvider>
           </CartProvider>
         </IdleTimeoutProvider>

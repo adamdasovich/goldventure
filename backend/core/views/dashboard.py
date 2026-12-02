@@ -16,7 +16,7 @@ from django.views.decorators.http import require_GET
 from django.utils import timezone
 
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status as http_status
 
@@ -563,7 +563,7 @@ def watchlist_toggle(request):
 # Daily briefing
 # --------------------------------------------------------------------------
 
-def build_briefing(user, weekly=False):
+def build_briefing(user, weekly=False, companies=None, watchlist_name=None, use_ai=True):
     """
     Build the watchlist-activity briefing for a user — price moves, news,
     financings and new documents over the window, with a generated headline.
@@ -576,9 +576,16 @@ def build_briefing(user, weekly=False):
     that session and its move over the window ending there. `weekly` is the
     Saturday email's: its headline leads with the week, where the
     dashboard's leads with the session.
+
+    `companies` (with `watchlist_name`) replaces the user's watchlist: the
+    public sample on /daily-briefing (sample_briefing, 2026-12-02) passes a
+    fixed list with `user` None, so the insider money is redacted as for any
+    visitor, and `use_ai=False` keeps that page off the Haiku bill.
     """
-    watchlist = _get_default_watchlist(user)
-    companies = list(watchlist.companies.filter(is_deleted=False))
+    if companies is None:
+        watchlist = _get_default_watchlist(user)
+        companies = list(watchlist.companies.filter(is_deleted=False))
+        watchlist_name = watchlist.name
     # Toronto's date: the droplet is UTC and a day ahead from 8 PM ET.
     today = today_et()
 
@@ -597,7 +604,7 @@ def build_briefing(user, weekly=False):
         return {
             'has_watchlist': False,
             'date': today.isoformat(),
-            'watchlist_name': watchlist.name,
+            'watchlist_name': watchlist_name,
             'company_count': 0,
             'window_days': BRIEFING_WINDOW_DAYS,
             'session_date': None,
@@ -908,13 +915,15 @@ def build_briefing(user, weekly=False):
         _redact_insider_money(blocks, stats)
 
     # Prefer an AI-written narrative; fall back to the deterministic template.
-    try:
-        headline = _generate_ai_briefing(
-            blocks, stats, len(companies), indexes, session=session, weekly=weekly,
-        )
-    except Exception as e:
-        logger.warning("AI briefing generation failed (%s) — using template.", e)
-        headline = None
+    headline = None
+    if use_ai:
+        try:
+            headline = _generate_ai_briefing(
+                blocks, stats, len(companies), indexes, session=session, weekly=weekly,
+            )
+        except Exception as e:
+            logger.warning("AI briefing generation failed (%s) — using template.", e)
+            headline = None
     if not headline:
         headline = _build_headline(
             blocks, stats, len(companies), indexes, session=session, weekly=weekly,
@@ -926,7 +935,7 @@ def build_briefing(user, weekly=False):
         'window_days': BRIEFING_WINDOW_DAYS,
         # The session every price on the briefing is read at.
         'session_date': session.isoformat() if session else None,
-        'watchlist_name': watchlist.name,
+        'watchlist_name': watchlist_name,
         'company_count': len(companies),
         'headline': headline,
         'stats': stats,
@@ -982,6 +991,76 @@ def daily_briefing(request):
         # feature, and should not keep showing for half an hour after.
         'announcements': _announcements(user),
     })
+
+
+# --------------------------------------------------------------------------
+# The public sample on /daily-briefing (2026-12-02)
+# --------------------------------------------------------------------------
+
+SAMPLE_INDEX = 'jmi-gold'
+SAMPLE_SIZE = 5
+SAMPLE_CACHE_SECONDS = 3600
+SAMPLE_LIST_NAME = 'The five largest JMI Gold members'
+
+
+def _sample_companies():
+    """The largest open members of JMI Gold by market cap; with no index
+    membership on file, the largest active companies."""
+    from django.db.models import F
+
+    from ..models import Company
+    from ..models.indexes import IndexConstituent
+
+    rows = (IndexConstituent.objects
+            .filter(index__code=SAMPLE_INDEX, effective_to__isnull=True,
+                    company__is_deleted=False, company__is_active=True)
+            .select_related('company')
+            .order_by(F('company__market_cap_usd').desc(nulls_last=True)))
+    seen, companies = set(), []
+    for r in rows:
+        if r.company_id not in seen:
+            seen.add(r.company_id)
+            companies.append(r.company)
+        if len(companies) == SAMPLE_SIZE:
+            return companies
+    if companies:
+        return companies
+    return list(Company.objects.filter(is_active=True, is_deleted=False,
+                                       market_cap_usd__isnull=False)
+                .order_by('-market_cap_usd')[:SAMPLE_SIZE])
+
+
+def _sample_wording(headline):
+    """The template headline speaks to the reader's own watchlist; the
+    sample is a fixed list."""
+    import re
+    if not headline:
+        return headline
+    text = re.sub(r'\byour (\d+) watched\b', r'these \1', headline)
+    text = text.replace('your watchlist', 'this list').replace('across your ', 'across these ')
+    return text
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def sample_briefing(request):
+    """
+    GET /api/dashboard/sample-briefing/   public
+    The daily briefing as a member would see it, built over a fixed list
+    (the five largest JMI Gold members) for /daily-briefing, which until
+    2026-12-02 described the briefing in prose and showed none. Built with
+    no user (insider money redacted, as for any visitor) and the template
+    headline (no Haiku call), cached an hour per Toronto day.
+    """
+    key = f'sample_briefing:v1:{today_et().isoformat()}'
+    data = cache.get(key)
+    if data is None:
+        data = build_briefing(None, companies=_sample_companies(),
+                              watchlist_name=SAMPLE_LIST_NAME, use_ai=False)
+        data['headline'] = _sample_wording(data.get('headline'))
+        data['sample'] = True
+        cache.set(key, data, SAMPLE_CACHE_SECONDS)
+    return Response(data)
 
 
 def _onboarding(user):

@@ -11,6 +11,7 @@ import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
 import DailyBriefing from "@/components/dashboard/DailyBriefing";
 import StartHere from "@/components/dashboard/StartHere";
+import SavedViews from "@/components/dashboard/SavedViews";
 import WatchlistMovers from "@/components/dashboard/WatchlistMovers";
 import PropertyExchangeBlock, {
   showPropertyBlock,
@@ -746,6 +747,9 @@ export default function DashboardPage() {
             sessionDate={brief.briefing.session_date}
           />
         )}
+
+        {/* Tool pages the member saved as set up (2026-12-02) */}
+        <SavedViews />
 
         {/* Personalized Daily Briefing */}
         <DailyBriefing

@@ -19,7 +19,12 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { LoginModal, RegisterModal } from "@/components/auth";
-import { type SocratesGlossaryRow, type SocratesPublicRow } from "@/lib/api";
+import {
+  socratesAPI,
+  type SocratesGlossaryRow,
+  type SocratesPublicRow,
+} from "@/lib/api";
+import { useAuth } from "@/contexts/AuthContext";
 import {
   ASK_SOCRATES_PATH,
   CITES_NOT_RECOMMENDS,
@@ -41,7 +46,8 @@ import {
   type SocratesWelcomeOffer,
 } from "@/lib/socrates";
 import { loadProofAnswer, peekProofAnswer } from "@/lib/accountCardData";
-import { companyOfAnswer } from "@/lib/capCopy";
+import { companiesOfAnswer, companyOfAnswer } from "@/lib/capCopy";
+import AnswerNextSteps from "./AnswerNextSteps";
 import { chipAsksAtOnce } from "@/lib/chipAsk";
 import { isEmailVisit } from "@/lib/emailVisit";
 import { trackSocrates } from "@/lib/analytics";
@@ -227,6 +233,8 @@ export default function SocratesConversation({
     reminder,
     requestReminder,
     cancelReminder,
+    unlimitedInterest,
+    askForUnlimited,
     firstQuestion,
     setSaturday,
     dialogueId,
@@ -625,6 +633,39 @@ export default function SocratesConversation({
     () => (capped ? companyOfAnswer(lastAssistant?.sources, scope) : null),
     [capped, lastAssistant, scope],
   );
+  /* Before the cap, the same reading for AnswerNextSteps (2026-12-02):
+     Watch for one company, "Watch these N" for an answer about several. */
+  const answerCompany = useMemo(
+    () => (capped ? null : companyOfAnswer(lastAssistant?.sources, scope)),
+    [capped, lastAssistant, scope],
+  );
+  const answerCompanies = useMemo(
+    () => (capped ? [] : companiesOfAnswer(lastAssistant?.sources)),
+    [capped, lastAssistant],
+  );
+  const { user } = useAuth();
+  const consentEligible =
+    isSignedIn &&
+    !user?.is_superuser &&
+    !!dialogueId &&
+    dialogueMeta?.id === dialogueId &&
+    dialogueMeta.publish_consent === false &&
+    !dialogueMeta.is_public &&
+    sourcesSoFar(lastAssistant?.sources ?? []) > 0;
+  const allowPublish = useCallback(
+    async (on: boolean) => {
+      if (!dialogueId) return;
+      const d = await socratesAPI.updateDialogue(dialogueId, {
+        publish_consent: on,
+      });
+      chat.setDialogueMeta((m) =>
+        m && m.id === dialogueId
+          ? { ...m, publish_consent: d.publish_consent ?? on }
+          : m,
+      );
+    },
+    [dialogueId, chat],
+  );
   /* Back with questions to spend: the one that was kept, offered above the
      box (never sent for them). Not when it is the "Next" chip's own
      question, which already stands there. */
@@ -721,6 +762,8 @@ export default function SocratesConversation({
             onRemind={requestReminder}
             onCancelReminder={cancelReminder}
             canUpgrade={tier === "explorer"}
+            unlimitedInterest={unlimitedInterest}
+            onAskForUnlimited={askForUnlimited}
           />
         ) : (
           <>
@@ -1018,6 +1061,19 @@ export default function SocratesConversation({
                         saturdayOn={dialogueMeta?.recurring_weekly === true}
                         onSaturday={setSaturday}
                         company={capCompany}
+                      />
+                    )}
+
+                    {/* Before the cap: Watch for what the answer is about,
+                        or, where none applies, the one-time publish-consent
+                        prompt (AnswerNextSteps, 2026-12-02). */}
+                    {isLast && !capped && lastIsAnswer && isSignedIn && (
+                      <AnswerNextSteps
+                        surface={variant}
+                        company={answerCompany}
+                        companies={answerCompanies}
+                        consentEligible={consentEligible}
+                        onConsent={allowPublish}
                       />
                     )}
 

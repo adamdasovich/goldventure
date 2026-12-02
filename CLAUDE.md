@@ -1375,7 +1375,9 @@ in `claude_integration/client_optimized.py` streams it.
   `internal_traffic`); until 2026-11-26 none was, so `via` and `surface`
   had been collected and unreadable since October. `User.last_login` is
   never set (neither registration nor the JWT refresh writes it): read
-  return visits from `last_briefing_seen` or the outstanding-token table.
+  return visits from `User.last_seen_at` (since 2026-12-02, once a day per
+  account) or, before that, `last_briefing_seen` and the outstanding-token
+  table.
 - Markdown in answers is rendered by `components/socrates/SocratesMarkdown.tsx`
   (no dependency; bold, lists, tables, links, glossary underlines).
 - **Tools (2026-10-14 consolidation):** 41 tools (with the two `services_`
@@ -2682,6 +2684,105 @@ the Platform Map's Connect column ("Community Forum", first there).
   report button (nothing receives a report).
 - Tests: `core/tests_forums.py` (24), `tests/unit/forumMembership.test.mjs`;
   `/forums` is in the mobile suite's overflow and touch-target routes.
+
+---
+
+## Growth and retention changes (2026-12-02)
+
+From the growth review of that day (the owner took every recommendation).
+The thesis: a first session should end in a watchlist and an email consent,
+and the platform's own findings should reach people outside it. Measured
+before: 14 of 35 new accounts (Nov 3-26) asked Socrates something, 4
+watched a company, 6 of 179 accounts had the Saturday email on.
+
+- **Unwritten answers are free.** `answer_question` and the stream
+  (`views/ai_chat.py`) give the reserved question back when the answer is
+  blank or the client's `RAN_OUT_TEXT` / `NO_ANSWER_TEXT` stand-in marked
+  partial (`socrates_publishing.text_unwritten`), and when a stream fails
+  after a tool round with no answer text. A reader who leaves before any
+  text is still charged. The cost stays in `SocratesSpend`.
+- **Visits:** `User.last_seen_at`, stamped once a Toronto day by
+  `core/authentication.SeenJWTAuthentication` (the DRF default class; cache
+  key per account and day, a cache error skips the stamp). Not
+  `last_login`: Django's password-reset token hashes it. The Monday quality
+  mail counts accounts seen.
+- **Demand for more than three:** the cap panel's "Tell me when unlimited
+  is available" (beta only) stamps `User.socrates_unlimited_interest_at`
+  (`socrates/unlimited-interest/`, flag in `socrates/usage/`), counted in
+  the Monday quality mail. Comp grants keep unlimited Socrates outside the
+  beta (the owner, BETA_MODE.md).
+- **First session to watchlist.** Under the latest answer before the cap,
+  `AnswerNextSteps` offers Watch {company} or "Watch these N" (companies the
+  answer links by name, `capCopy.companiesOfAnswer`, max 8) while the
+  reader watches fewer than 5; where none applies, a one-time publish-consent
+  prompt (localStorage `jmi_publish_consent_asked`). `useWatchMany` adds
+  several. `MetalWatchPicker` (Start here's step 2, "Watch all N" per
+  metal) also opens as `WatchlistNudge` when the first-question pop-up
+  closes (`FIRST_OFFER_CLOSED_EVENT`) for a member with nothing watched,
+  once per browser, not on /dashboard. The first-Watch email offer has an
+  unticked box for the evening alerts digest.
+- **Return channel.** The alerts digest has a `documents` kind
+  (`tasks_alerts.DOCUMENT_LABELS`: NI 43-101 / PEA / technical report,
+  statements, MD&A, annual report; dated within 120 days, or a technical
+  report with no date yet; decks, fact sheets, circulars left out), a
+  switch on /account/notifications. The Friday Snapshot opens with the
+  reader's own week at watched companies (`core/snapshot_watchlist.py`,
+  campaign `snapshot_watchlist`, before the Socrates block). The homepage
+  shows members one line (`components/home/MemberBriefingLine.tsx`: what is
+  new since the last briefing, or "Pick your metals"); the header pill and
+  it share `lib/sinceLastVisit.ts`.
+- **Public sample briefing** on /daily-briefing: `dashboard/sample-briefing/`
+  (`build_briefing(None, companies=..., use_ai=False)`: the five largest
+  open JMI Gold members, template headline reworded by `_sample_wording`,
+  insider money redacted, cached an hour per day), rendered with the
+  dashboard's `CompanyCard`. Cards carry a "why it mattered" line
+  (`lib/briefingWhy.whyLine`: a 5%+ move beside the window's release,
+  "a window that includes", never a cause; no model call) and, on the
+  dashboard, "Discuss this release" (`lib/forums.discussHref`: the forum tab
+  with `?discuss=` in the reader's message box, never sent by itself).
+- **Sharing.** Published answers have their own card
+  (`app/og/answer/[slug]/route.tsx`; the page set `openGraph` without an
+  image and inherited the root's generic `twitter`), a share row
+  (`AnswerShareRow`: copy link, copy takeaway, X intent, the phone's
+  sheet), and "Post on X" on /admin/socrates-answers
+  (`admin/socrates-answers/<id>/post-x/`: GET previews, POST posts once,
+  `SocratesDialogue.x_post_id`; about US$0.20 a post, the editor's click
+  each time). /daily-briefing has og:image and its own twitter block.
+- **Findings in the HTML.** Tool pages take a `findings` block
+  (`app/investor-tools/ToolFindings.tsx`), read from the anonymous teaser's
+  aggregates (the tier gate cuts rows, not summaries): liquidity screener
+  and warrant radar. The liquidity page's prose was rewritten that day: it
+  said the median listing turns over "a few thousand dollars a day" when the
+  data said C$42,114 (404 listings, 17% under $5,000). Prose states the
+  shape, the block states the figures.
+- **What moved the JMI.** `index_calc.contributions(index, since, until)`:
+  each member's market-value change over that day's divisor, summed day by
+  day (so the points equal the level's change on a day without a divisor
+  event; spells carry today's share counts, so a member restated since is
+  approximate). `indexes/<code>/movers/?span=day|week`, "What moved it" on
+  /indexes/<code> (`IndexMovers`), and the Friday report's index rows
+  (`movers`, two each way; the email shows the master's).
+- **Saved views:** `SavedView` (20 a user), `account/saved-views/`
+  (`views/saved_views.clean_path`: our tool, insider, financing, company,
+  index and news paths only, never a full address), "Save this view" on
+  every tool page (kept through sign-up: pending kind `save_view`), listed
+  on the dashboard.
+- **Issuer claim outreach:** `manage.py send_claim_outreach` (dry run by
+  default; companies with a round announced in 120 days and not closed, no
+  pending or approved access request, not mailed by the IR campaign in 30
+  days; its own log `backend/outreach/claim_outreach_log.csv`, CASL footer).
+  Sending is the owner's call.
+- Financing-row stars say what watching brings (`WatchButton.watchNote`).
+- GA4 added: `socrates_cap_upgrade_interest`, `socrates_answer_share`,
+  `socrates_consent_prompt`, `watch_nudge_shown` / `_closed`,
+  `sign_up_form_shown` / `_error` / `_closed` (`trigger`, `reason`),
+  `tool_save_view`; dashboard `hint_click` hints `home_member_line`,
+  `home_member_line_pick`, `discuss_release`; `panel_click` `saved_view`.
+- Migrations 0156 (User fields), 0157 (x_post_id with `db_default`), 0158
+  (SavedView); all additive.
+- Tests: `core/tests_growth_2026_12_02.py`, `tests/unit/briefingWhy.test.mjs`;
+  /daily-briefing, /indexes/jmi and the liquidity screener are in the mobile
+  suite's routes.
 
 ---
 

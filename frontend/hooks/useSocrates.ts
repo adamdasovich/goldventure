@@ -18,6 +18,7 @@ import {
   getServerQuotaState,
   keepQuestion,
   loadQuota,
+  registerUnlimitedInterest,
   requestReminder as requestQuotaReminder,
   setSaturdayEmail,
   subscribeQuota,
@@ -604,6 +605,13 @@ export function useSocrates(options: UseSocratesOptions) {
     trackSocrates("cap_reminder_cancel", { surface: options.surface });
   }, [options.surface]);
 
+  /** "Tell me when unlimited questions are available" on the cap panel:
+   *  the demand count the paid tier waits on. Rejects on failure. */
+  const askForUnlimited = useCallback(async () => {
+    await registerUnlimitedInterest();
+    trackSocrates("cap_upgrade_interest", { surface: options.surface });
+  }, [options.surface]);
+
   /* What "Ask this every Saturday" asks again: the conversation's first
      question (core/tasks_socrates.first_question), named on the button so
      the reader knows which. */
@@ -697,6 +705,8 @@ export function useSocrates(options: UseSocratesOptions) {
     reminder: accessToken ? quotaState.reminder : null,
     requestReminder,
     cancelReminder,
+    unlimitedInterest: accessToken ? quotaState.unlimitedInterest : false,
+    askForUnlimited,
     firstQuestion,
     setSaturday,
     /** Whether the reader's Saturday email is on; null until known. */

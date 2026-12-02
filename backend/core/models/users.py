@@ -45,13 +45,24 @@ class User(AbstractUser):
     # Opt-in (default off, CASL) for the daily watchlist alerts digest: one
     # email an evening listing what happened at watched companies that day.
     email_alerts_enabled = models.BooleanField(default=False)
-    # Which events the digest carries. Keys: news, financings, insiders
-    # (booleans) and price_move_pct (a number, or null for no price alerts).
-    # Missing keys take ALERT_PREFERENCE_DEFAULTS.
+    # Which events the digest carries. Keys: news, financings, insiders,
+    # documents (booleans; documents since 2026-12-02: a new technical report
+    # or financial filing processed for a watched company) and price_move_pct
+    # (a number, or null for no price alerts). Missing keys take
+    # ALERT_PREFERENCE_DEFAULTS.
     alert_preferences = models.JSONField(default=dict, blank=True)
     # When the one-time welcome email was sent — guards against double-sends
     # and makes the existing-user backfill batch safe to re-run.
     welcome_email_sent_at = models.DateTimeField(null=True, blank=True)
+    # The last Toronto day this account made a signed-in API request, stamped
+    # once a day by core.authentication.SeenJWTAuthentication (2026-12-02).
+    # Not last_login: Django's password-reset token hashes last_login, so a
+    # visit from another device would void a reset link sent minutes before.
+    last_seen_at = models.DateTimeField(null=True, blank=True)
+    # When the reader pressed "Tell me when unlimited questions are
+    # available" on the cap panel (first press only; 2026-12-02). The count
+    # of these is the demand the paid tier waits on (owner, 2026-10-17).
+    socrates_unlimited_interest_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -62,6 +73,7 @@ class User(AbstractUser):
         'news': True,
         'financings': True,
         'insiders': True,
+        'documents': True,
         'price_move_pct': 10,
     }
 
@@ -107,6 +119,36 @@ class WeeklyMailLog(models.Model):
 
     def __str__(self):
         return f"{self.kind} {self.week_ending} -> user {self.user_id}"
+
+
+class SavedView(models.Model):
+    """
+    A tool page as a member set it up, kept to open again (2026-12-02): the
+    investor tools read their filters from the address, so a view is the
+    page's path and query. Listed on the dashboard; saved with one button on
+    the tool page (components/SaveViewButton.tsx), and kept through sign-up
+    for a visitor (lib/pendingAction `save_view`). Imported by module path
+    (core.models.users), not re-exported.
+    """
+    MAX_PER_USER = 20
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='saved_views')
+    # A path on this site with its query, never a full address
+    # (views/saved_views.clean_path).
+    path = models.CharField(max_length=500)
+    title = models.CharField(max_length=200)
+    tool = models.CharField(max_length=60, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'saved_views'
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'path'], name='saved_view_user_path'),
+        ]
+
+    def __str__(self):
+        return f"{self.user_id}: {self.path}"
 
 
 class Company(models.Model):

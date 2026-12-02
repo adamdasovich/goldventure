@@ -5,6 +5,7 @@ from . import views
 from .views import account_notifications as account_notifications_views, dashboard as dashboard_views
 from .views import company_extras as company_extras_views
 from .views import forums as forums_views
+from .views import saved_views as saved_views_views
 
 # Create router for ViewSets
 router = DefaultRouter()
@@ -151,9 +152,14 @@ urlpatterns = [
     path('weekly-report-email/unsubscribe/', views.weekly_report_email_unsubscribe, name='weekly_report_email_unsubscribe'),
     path('dashboard/suggestions/', dashboard_views.dashboard_suggestions, name='dashboard_suggestions'),
     path('dashboard/since-last-visit/', dashboard_views.since_last_visit, name='dashboard_since_last_visit'),
+    # Public: the briefing over a fixed list, for /daily-briefing (2026-12-02).
+    path('dashboard/sample-briefing/', dashboard_views.sample_briefing, name='dashboard_sample_briefing'),
     path('alerts-email/unsubscribe/', dashboard_views.alerts_email_unsubscribe, name='alerts_email_unsubscribe'),
     path('email/unsubscribe/', dashboard_views.all_email_unsubscribe, name='all_email_unsubscribe'),
     path('account/notifications/', account_notifications_views.account_notifications, name='account_notifications'),
+    # Saved tool views (core/views/saved_views.py, 2026-12-02)
+    path('account/saved-views/', saved_views_views.saved_views, name='saved_views'),
+    path('account/saved-views/<int:view_id>/', saved_views_views.saved_view_detail, name='saved_view_detail'),
 
     # Company Forum Discussion endpoint
     path('companies/<int:company_id>/discussion/', views.get_company_discussion, name='get_company_discussion'),
@@ -184,10 +190,13 @@ urlpatterns = [
     # cap can ask for (core/socrates_cap.py)
     path('socrates/usage/', views.socrates_usage, name='socrates_usage'),
     path('socrates/reminder/', views.socrates_reminder, name='socrates_reminder'),
+    path('socrates/unlimited-interest/', views.socrates_unlimited_interest,
+         name='socrates_unlimited_interest'),
     # The editor's publishing queue (core/views/socrates_answers.py)
     path('admin/socrates-answers/', views.socrates_answers_queue, name='socrates_answers_queue'),
     path('admin/socrates-answers/<int:dialogue_id>/', views.socrates_answers_detail, name='socrates_answers_detail'),
     path('admin/socrates-answers/<int:dialogue_id>/publish/', views.socrates_answers_publish, name='socrates_answers_publish'),
+    path('admin/socrates-answers/<int:dialogue_id>/post-x/', views.socrates_answers_post_x, name='socrates_answers_post_x'),
 
     # News Scraping endpoints
     path('companies/<int:company_id>/scrape-news/', views.scrape_company_news, name='scrape_company_news'),
@@ -257,6 +266,7 @@ urlpatterns = [
     path('indexes/<slug:code>/constituents/', views.index_constituents, name='index_constituents'),
     path('indexes/<slug:code>/events/', views.index_events, name='index_events'),
     path('indexes/<slug:code>/composition/', views.index_composition, name='index_composition'),
+    path('indexes/<slug:code>/movers/', views.index_movers, name='index_movers'),
     path('companies/<int:company_id>/benchmark/', views.company_benchmark, name='company_benchmark'),
     path('admin/indexes/review/', views.admin_index_review, name='admin_index_review'),
 

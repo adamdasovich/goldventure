@@ -848,6 +848,9 @@ export interface SocratesUsage {
   usage_remaining: NonNullable<ChatStreamResult["usage_remaining"]>;
   reminder: SocratesReminderState | null;
   saturday_email: boolean;
+  /** The reader has asked to be told when unlimited questions are
+   *  available (absent from an API older than 2026-12-02). */
+  unlimited_interest?: boolean;
 }
 
 export interface SocratesAgoraRow {
@@ -930,6 +933,11 @@ export const socratesAPI = {
     }),
   cancelReminder: () =>
     apiFetch<void>("/socrates/reminder/", { method: "DELETE" }),
+  /** "Tell me when unlimited questions are available" (cap panel). */
+  unlimitedInterest: () =>
+    apiFetch<{ unlimited_interest: boolean }>("/socrates/unlimited-interest/", {
+      method: "POST",
+    }),
   deleteDialogue: (id: number) =>
     apiFetch<void>(`/socrates/dialogues/${id}/`, { method: "DELETE" }),
   agora: () => apiFetch<{ results: SocratesAgoraRow[] }>("/socrates/agora/"),

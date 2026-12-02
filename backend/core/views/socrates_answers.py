@@ -110,6 +110,7 @@ def _row(d, user, turns, published_keys):
         # Turns added after publication: not on the public page until the
         # editor publishes again.
         'turns_since_published': len(later) if d.is_public else 0,
+        'x_post_id': d.x_post_id or None,
         'flags': flags,
         'blocked': any(f['blocks'] for f in flags),
     }
@@ -242,3 +243,58 @@ def socrates_answers_publish(request, dialogue_id):
         else:
             publishing.unpublish(d)
     return Response(_detail(d, request.user))
+
+
+# What a post says: the page's heading, and the link (X counts any link as
+# 23 characters, so 280 - 23 - the newline leaves the heading 256).
+X_HEADING_MAX = 250
+PUBLIC_ANSWER_URL = 'https://juniorminingintelligence.com/ask-socrates/q/{slug}'
+
+
+def x_post_text(d) -> str:
+    """The post for a published answer: its heading, then its address."""
+    heading = re.sub(r'\s+', ' ', publishing.heading(d) or d.title or '').strip()
+    if len(heading) > X_HEADING_MAX:
+        heading = heading[:X_HEADING_MAX - 1].rsplit(' ', 1)[0] + '…'
+    return f"{heading}\n{PUBLIC_ANSWER_URL.format(slug=d.public_slug)}"
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsSuperUser])
+def socrates_answers_post_x(request, dialogue_id):
+    """
+    GET  admin/socrates-answers/<id>/post-x/   the post's text, nothing sent
+    POST admin/socrates-answers/<id>/post-x/   posts it as @JuniorMini82636
+
+    The editor's own click for one published answer, each time (2026-12-02;
+    nothing posts automatically). Refused for an answer that is not public
+    and for one already posted (its `x_post_id`): X bills a post with a link
+    at about $0.20 (core/social/x_client.py). The id is written in the same
+    transaction that holds the row, so two clicks cannot post twice.
+    """
+    from ..social import x_client
+
+    d = _get(request.user, dialogue_id)
+    if d is None or not d.is_public or not d.public_slug:
+        return Response({'error': 'Only a published answer can be posted.'},
+                        status=status.HTTP_404_NOT_FOUND if d is None else status.HTTP_400_BAD_REQUEST)
+    text = x_post_text(d)
+    if request.method == 'GET':
+        return Response({'text': text, 'x_post_id': d.x_post_id or None,
+                         'configured': x_client.is_configured()})
+
+    with transaction.atomic():
+        d = SocratesDialogue.objects.select_for_update().get(pk=d.pk)
+        if d.x_post_id:
+            return Response({'error': 'Already posted.', 'x_post_id': d.x_post_id},
+                            status=status.HTTP_409_CONFLICT)
+        try:
+            data = x_client.post_to_x(text)
+        except x_client.XNotConfigured as e:
+            return Response({'error': str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except (x_client.XPostError, ValueError) as e:
+            return Response({'error': str(e)}, status=status.HTTP_502_BAD_GATEWAY)
+        d.x_post_id = str(data.get('id') or '')
+        d.x_posted_at = timezone.now()
+        d.save(update_fields=['x_post_id', 'x_posted_at'])
+    return Response({'text': text, 'x_post_id': d.x_post_id})

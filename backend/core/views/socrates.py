@@ -389,7 +389,28 @@ def socrates_usage(request):
         'usage_remaining': _usage_remaining(usage),
         'reminder': socrates_cap.reminder_state(request.user),
         'saturday_email': bool(request.user.email_briefing_enabled),
+        'unlimited_interest': request.user.socrates_unlimited_interest_at is not None,
     })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def socrates_unlimited_interest(request):
+    """
+    POST /api/socrates/unlimited-interest/
+         "Tell me when unlimited questions are available" on the cap panel
+         (2026-12-02). Stamps User.socrates_unlimited_interest_at on the
+         first press; later presses change nothing. The count of these
+         accounts is the demand the paid tier waits on (owner, 2026-10-17);
+         the Monday quality mail reports it.
+    """
+    from django.utils import timezone
+
+    from core.models import User
+
+    User.objects.filter(pk=request.user.pk, socrates_unlimited_interest_at__isnull=True).update(
+        socrates_unlimited_interest_at=timezone.now())
+    return Response({'unlimited_interest': True})
 
 
 @api_view(['POST', 'DELETE'])

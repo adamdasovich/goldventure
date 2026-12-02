@@ -3,10 +3,12 @@ Tools that measure the *quality* of a listing rather than its prospects.
 
 Two endpoints:
 
-  liquidity_screener — how tradeable a stock actually is. 71% of the companies
-      tracked here have a median daily dollar volume under $5,000, which means
-      an ordinary retail position cannot be exited in any reasonable time. That
-      fact is invisible on every other screener, including this platform's own.
+  liquidity_screener — how tradeable a stock actually is. The spread is wide:
+      on 2026-12-02, of 404 listings, 69 (17%) had a median daily dollar volume
+      under $5,000, where an ordinary retail position cannot be exited in any
+      reasonable time, and 144 cleared $100,000 (median $42,114). That is
+      invisible on a conventional screener. (It said "71% under $5,000" until
+      then; the tool page states today's figures, ToolFindings.tsx.)
 
   signal_to_noise — how much of a company's news is results rather than
       corporate filler. Releases are already classified, so the ratio is

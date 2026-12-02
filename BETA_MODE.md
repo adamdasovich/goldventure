@@ -64,7 +64,9 @@ creation; only their copy changes ("create a free account" instead of
   at reactivation). `welcome_email_draft.html` gained the watchlist section,
   the Weekly Snapshot wording and the financing page names on 2026-11-03,
   like the beta template, and its "unlimited AI chat" lines were removed the
-  same day (comp grants are capped at 3 questions a day).
+  same day. Comp grants are capped at 3 questions a day **only while
+  `BETA_FREE_ACCESS` is on** (`chat_limit_for()`); once it is off a comp
+  grant reads as Prospector and asks without limit until it lapses (below).
 - **One-off announcement:** `python manage.py send_beta_announcement --dry-run`
   then without the flag. Template `beta_announcement_email.html`. Sends to all
   active users with an email; `--start-after <id>` resumes a partial send.
@@ -95,7 +97,13 @@ Explorer overnight. The off-ramp:
    `STRIPE_LAUNCH_PROMO_CODE` machinery still exists for a promo code).
 2. **Re-grant:** `python manage.py end_beta --dry-run`, review, then run live.
    Every active non-Stripe user gets a fresh 30-day comp Prospector grant and
-   their `expiry_notice_sent_at` is cleared.
+   their `expiry_notice_sent_at` is cleared. **That includes unlimited
+   Socrates for the 30 days** (`CHAT_LIMITS['prospector']` is 0), and so does
+   every new account while `WELCOME_FREE_MONTH_ENABLED` is on. The owner's
+   choice of 2026-12-02: the month is the trial of the paid tier, and the
+   drop back to 3 a day when it lapses is the upgrade moment the expiry email
+   names. Cap hits stop measuring demand for that month; read the
+   `socrates_unlimited_interest_at` count from before it.
 3. **Flip the flags off** (reverse of "Turning beta ON": env edits, Celery
    restart + gunicorn reload, frontend rebuild).
 4. Nothing else to do: everyone has ≥30 days of runway, and

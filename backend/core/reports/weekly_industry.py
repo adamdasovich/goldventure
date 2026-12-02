@@ -11,6 +11,7 @@ inclusive of the anchor Friday.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
@@ -38,6 +39,7 @@ from core.models import (
     StockPrice,
 )
 
+logger = logging.getLogger(__name__)
 
 WEEK_DAYS = 7
 WINDOW_TOLERANCE_DAYS = 4  # accept latest StockPrice within this many days of anchor
@@ -1158,6 +1160,17 @@ def get_index_week(week_ending: date) -> list[dict[str, Any]]:
         series = [{'d': d.isoformat(), 'p': round(float(lv), 2)} for d, lv in
                   IndexValue.objects.filter(index=idx, date__in=days).order_by('date').values_list('date', 'level')]
         members = len(rows)
+        # What moved it (2026-12-02): the two members that added and the two
+        # that took away the most index points over the week
+        # (index_calc.contributions). Never sinks the section.
+        movers = None
+        try:
+            from core.index_calc import contributions
+            moved = contributions(idx, start, v_end.date, top=2)
+            if moved and (moved['up'] or moved['down']):
+                movers = {'up': moved['up'], 'down': moved['down']}
+        except Exception:  # noqa: BLE001
+            logger.exception('Weekly report: index contributions failed for %s', idx.code)
         # Two decimals throughout: the narrative model quotes these figures
         # as given, and on 2026-10-30 the summary read "closed at
         # 645.228046, down -3.9886682864020777%".
@@ -1176,6 +1189,7 @@ def get_index_week(week_ending: date) -> list[dict[str, Any]]:
             'live_from': idx.live_from.isoformat() if idx.live_from else None,
             'base_label': base_label(idx),
             'is_new': is_new(idx, week_ending),
+            'movers': movers,
         })
     return out
 

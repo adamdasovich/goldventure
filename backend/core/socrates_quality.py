@@ -94,7 +94,18 @@ def quality_stats(days: int = 7) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001
         logger.exception('[SOCRATES QUALITY] Anthropic cost check failed')
         anthropic = None
+    # Demand for more than three a day (the cap panel's "Tell me when
+    # unlimited is available") and accounts seen signed in, both recorded
+    # since 2026-12-02 (User.socrates_unlimited_interest_at, last_seen_at).
+    from django.contrib.auth import get_user_model
+    users = get_user_model().objects.filter(is_superuser=False)
+    demand = {
+        'unlimited_interest_period': users.filter(socrates_unlimited_interest_at__gte=since).count(),
+        'unlimited_interest_total': users.filter(socrates_unlimited_interest_at__isnull=False).count(),
+        'accounts_seen': users.filter(last_seen_at__gte=since).count(),
+    }
     return {
+        **demand,
         'costs': costs,
         'anthropic': anthropic,
         'days': days, 'since': since.isoformat(), 'answers': n,
@@ -120,6 +131,11 @@ def render_report(stats: Dict[str, Any]) -> str:
         f"Average: {stats['avg_duration_ms'] / 1000:.1f} s, {stats['avg_rounds']} tool rounds, "
         f"{stats['avg_input_tokens']:,} input / {stats['avg_output_tokens']:,} output tokens",
     ]
+    if 'unlimited_interest_total' in stats:
+        lines.append(
+            f"Asked to be told when unlimited questions are available: "
+            f"{stats['unlimited_interest_period']} in the period, {stats['unlimited_interest_total']} in all; "
+            f"accounts seen signed in: {stats['accounts_seen']} (both recorded since 2026-12-02)")
     from core.socrates_costs import render_cost_lines
     lines += render_cost_lines(stats.get('costs'), stats.get('anthropic'))
     lines += [

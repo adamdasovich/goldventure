@@ -6,6 +6,8 @@ was recorded at their watched companies since their previous digest:
   news        new NewsRelease rows (title, Haiku summary, link)
   financings  rounds recorded, closed, upsized, tranche-closed (FinancingAmendment)
   insiders    open-market common-share trades by insiders (InsiderFiling.signal())
+  documents   a technical report or financial filing processed for the company
+              (Document, since 2026-12-02)
   price       a close-to-close move of at least the reader's threshold, today
 
 `User.alert_settings()` says which of the four a reader wants. A reader with
@@ -64,6 +66,24 @@ INSIDER_TRANSACTION_MAX_AGE_DAYS = 60
 # rounds announced months ago, and a late close or upsize can be entered for
 # an old round. Only events dated inside this window are news.
 FINANCING_EVENT_MAX_AGE_DAYS = 7
+# Documents (2026-12-02): what a reader of a junior acts on, a new NI 43-101
+# / PEA / technical report or a quarterly or annual filing. Decks, fact
+# sheets and circulars are left out (a deck is refreshed every few weeks).
+# The pipelines also store old filings (the financial hunt backfills two
+# years; a crawl fix finds an old report), so a document is news only when
+# its own date is recent. A technical report the worker stored with no date
+# yet counts: a report's date is filled in after it is stored, and a new
+# report is rare enough to mention.
+DOCUMENT_LABELS = {
+    'ni43101': 'NI 43-101 technical report',
+    'pea': 'Preliminary economic assessment',
+    'technical_report': 'Technical report',
+    'financial_stmt': 'Financial statements',
+    'mda': 'MD&A',
+    'annual_report': 'Annual report',
+}
+TECHNICAL_DOCUMENT_TYPES = ('ni43101', 'pea', 'technical_report')
+DOCUMENT_MAX_AGE_DAYS = 120
 PER_COMPANY_LIMIT = 5
 PRICE_LOOKBACK_DAYS = 10
 
@@ -120,22 +140,27 @@ def _watched_companies(user):
                 .only('id', 'name', 'ticker_symbol', 'exchange', 'website'))
 
 
-def collect_alerts(user, since, until, today) -> Optional[Dict]:
+def collect_alerts(user, since, until, today, prefs: Optional[Dict] = None) -> Optional[Dict]:
     """
     The digest for one reader over (since, until], or None when the
-    watchlist is empty or nothing the reader asked for happened.
+    watchlist is empty or nothing the reader asked for happened. `prefs`
+    replaces the reader's own digest settings (the Friday Snapshot's
+    watchlist block passes its own, core/snapshot_watchlist.py).
     {'date', 'date_label', 'since', 'since_label', 'until', 'counts',
      'insider_values_withheld', 'companies': [{company_id, name, ticker,
-     news[], financings[], insiders[], price_move}]}, busiest company first.
+     news[], financings[], insiders[], documents[], price_move}]}, busiest
+    company first.
     """
     from .entitlements import meets_tier
-    from .models import Financing, FinancingAmendment, InsiderFiling, NewsRelease, StockPrice
+    from .models import (
+        Document, Financing, FinancingAmendment, InsiderFiling, NewsRelease, StockPrice,
+    )
     from .views.dashboard import _ticker_display
 
     companies = _watched_companies(user)
     if not companies or since >= until:
         return None
-    prefs = user.alert_settings()
+    prefs = prefs or user.alert_settings()
     ids = [c.id for c in companies]
     exchange_of = {c.id: c.exchange for c in companies}
     blocks = {
@@ -144,7 +169,8 @@ def collect_alerts(user, since, until, today) -> Optional[Dict]:
         c.id: {'company_id': c.id, 'name': c.name,
                'ticker': _ticker_display(c) if (c.ticker_symbol or '').strip() else '',
                'website': (c.website or '').strip(),
-               'news': [], 'financings': [], 'insiders': [], 'price_move': None}
+               'news': [], 'financings': [], 'insiders': [], 'documents': [],
+               'price_move': None}
         for c in companies
     }
     window = {'created_at__gt': since, 'created_at__lte': until}
@@ -251,6 +277,26 @@ def collect_alerts(user, since, until, today) -> Optional[Dict]:
             text += f', traded {f.transaction_date.isoformat()}'
             items.append({'is_buy': f.amount > 0, 'text': text})
 
+    if prefs['documents']:
+        recent_doc = today - timedelta(days=DOCUMENT_MAX_AGE_DAYS)
+        docs = (Document.objects
+                .filter(company_id__in=ids, is_public=True,
+                        document_type__in=list(DOCUMENT_LABELS), **window)
+                .filter(Q(document_date__gte=recent_doc)
+                        | Q(document_date__isnull=True,
+                            document_type__in=TECHNICAL_DOCUMENT_TYPES))
+                .only('id', 'company_id', 'title', 'document_type', 'document_date', 'file_url')
+                .order_by('-created_at', '-id'))
+        for d in docs:
+            items = blocks[d.company_id]['documents']
+            if len(items) < PER_COMPANY_LIMIT:
+                items.append({
+                    'kind': DOCUMENT_LABELS.get(d.document_type, 'Document'),
+                    'title': d.title,
+                    'date': d.document_date.isoformat() if d.document_date else None,
+                    'url': d.file_url,
+                })
+
     threshold = prefs['price_move_pct']
     if threshold:
         latest_two = defaultdict(list)
@@ -284,7 +330,7 @@ def collect_alerts(user, since, until, today) -> Optional[Dict]:
 
     def weight(b):
         return (len(b['news']) + 2 * len(b['financings']) + 2 * len(b['insiders'])
-                + (3 if b['price_move'] else 0))
+                + 2 * len(b['documents']) + (3 if b['price_move'] else 0))
 
     active = sorted((b for b in blocks.values() if weight(b)), key=weight, reverse=True)
     if not active:
@@ -301,6 +347,7 @@ def collect_alerts(user, since, until, today) -> Optional[Dict]:
             'news': sum(len(b['news']) for b in active),
             'financings': sum(len(b['financings']) for b in active),
             'insiders': sum(len(b['insiders']) for b in active),
+            'documents': sum(len(b['documents']) for b in active),
             'price_moves': sum(1 for b in active if b['price_move']),
         },
         'companies': active,
@@ -311,7 +358,8 @@ def _describe(digest: Dict) -> str:
     c = digest['counts']
     names = ', '.join(b['ticker'] or b['name'] for b in digest['companies'])
     return (f"{c['news']} releases, {c['financings']} financing events, "
-            f"{c['insiders']} insider trades, {c['price_moves']} price moves ({names})")
+            f"{c['insiders']} insider trades, {c.get('documents', 0)} documents, "
+            f"{c['price_moves']} price moves ({names})")
 
 
 def run_alerts(apply: bool = False, user_id: Optional[int] = None,

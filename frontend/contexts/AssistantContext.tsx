@@ -19,6 +19,7 @@ import {
 } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
 import { takePendingAction } from "@/lib/pendingAction";
+import { FIRST_OFFER_CLOSED_EVENT } from "@/lib/firstQuestion";
 import { loadProofAnswer, loadSignupOffer } from "@/lib/accountCardData";
 import { loadQuota } from "@/lib/quota";
 import { useAuth } from "./AuthContext";
@@ -173,6 +174,11 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
     const offer = welcomeShown.current;
     if (offer && !welcomeAsked.current) {
       trackSocrates("first_offer_closed", { key: offer.kind });
+    }
+    if (offer) {
+      // Asked or not, the new member's next step is the watchlist
+      // (components/socrates/WatchlistNudge.tsx).
+      window.dispatchEvent(new Event(FIRST_OFFER_CLOSED_EVENT));
     }
     welcomeShown.current = null;
     setWelcome(null);

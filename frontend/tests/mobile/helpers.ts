@@ -32,6 +32,11 @@ export const PUBLIC_ROUTES = [
   // The forums' index (2026-12-01): its search box, tabs, window and sort
   // controls and rows with a Join button each.
   "/forums",
+  // 2026-12-02: the live sample briefing's cards, an index page's "What
+  // moved it" lists, and a published answer's share row.
+  "/daily-briefing",
+  "/indexes/jmi",
+  "/ask-socrates/answers",
 ];
 
 /**

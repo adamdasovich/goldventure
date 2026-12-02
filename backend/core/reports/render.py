@@ -183,7 +183,29 @@ def _render_indexes_rows_html(indexes: list[dict]) -> str:
             f'<td class="meta">{ix.get("members", 0)} members</td>'
             f'</tr>'
         )
+        # What moved the master index this week (2026-12-02); the column is
+        # narrow, so the sub-indexes keep their one row.
+        line = _movers_line(ix.get('movers')) if ix.get('code') == 'jmi' else ''
+        if line:
+            rows.append(f'<tr><td class="meta" colspan="4">Moved by: {line}</td></tr>')
     return ''.join(rows)
+
+
+def _movers_line(movers) -> str:
+    """'A +1.2 pts, B +0.8 · C −1.1 pts': the week's largest contributors in
+    index points (core/index_calc.contributions). '' without any."""
+    if not movers:
+        return ''
+
+    def one(m):
+        pts = m.get('points') or 0
+        sign = '+' if pts > 0 else '−'
+        return f'{escape(m.get("ticker") or m.get("name") or "")} {sign}{abs(pts):.1f}'
+
+    up = ', '.join(one(m) for m in movers.get('up') or [])
+    down = ', '.join(one(m) for m in movers.get('down') or [])
+    parts = [p for p in (up, down) if p]
+    return (' · '.join(parts) + ' pts') if parts else ''
 
 
 def _render_indexes_intro_html(indexes: list[dict]) -> str:

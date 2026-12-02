@@ -51,12 +51,24 @@ export type PendingAction =
       companyName?: string;
       path: string;
       savedAt: number;
+    }
+  | {
+      /* A tool page to keep, as set up (components/SaveViewButton.tsx,
+         2026-12-02). `view` is its path and query; `path` is where the
+         visitor was, as for every kind. */
+      kind: "save_view";
+      view: string;
+      title: string;
+      tool?: string;
+      path: string;
+      savedAt: number;
     };
 
 type NewAction =
   | Omit<Extract<PendingAction, { kind: "socrates" }>, "savedAt" | "path">
   | Omit<Extract<PendingAction, { kind: "watch" }>, "savedAt" | "path">
-  | Omit<Extract<PendingAction, { kind: "forum_join" }>, "savedAt" | "path">;
+  | Omit<Extract<PendingAction, { kind: "forum_join" }>, "savedAt" | "path">
+  | Omit<Extract<PendingAction, { kind: "save_view" }>, "savedAt" | "path">;
 
 export function savePendingAction(action: NewAction): void {
   try {

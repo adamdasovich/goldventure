@@ -235,6 +235,22 @@ export interface IndexWeek {
   base_label?: string;
   /** Went live within a month of the week: the section introduces it. */
   is_new?: boolean;
+  /** The members that added and took away the most index points over the
+   *  week (since 2026-12-02; absent on older reports). */
+  movers?: {
+    up: {
+      company_id: number;
+      name: string;
+      ticker: string | null;
+      points: number;
+    }[];
+    down: {
+      company_id: number;
+      name: string;
+      ticker: string | null;
+      points: number;
+    }[];
+  } | null;
 }
 
 export interface WeeklyData {
@@ -1336,6 +1352,19 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                       />
                     </>
                   )}
+                  {ix.movers &&
+                    (ix.movers.up.length > 0 || ix.movers.down.length > 0) && (
+                      <div className="mt-0.5 text-slate-500">
+                        Moved by:{" "}
+                        {[...ix.movers.up, ...ix.movers.down]
+                          .map(
+                            (m) =>
+                              `${m.ticker || m.name} ${m.points > 0 ? "+" : "−"}${Math.abs(m.points).toFixed(1)}`,
+                          )
+                          .join(", ")}{" "}
+                        pts
+                      </div>
+                    )}
                   {(ix.added.length > 0 || ix.removed.length > 0) && (
                     <div className="mt-0.5 text-slate-500">
                       {ix.added.length > 0 && `Added: ${ix.added.join(", ")}`}

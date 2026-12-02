@@ -1,37 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { companyHref } from "@/lib/companyUrl";
-import WatchButton from "@/components/WatchButton";
 import EmailSwitch from "@/components/dashboard/EmailSwitch";
+import MetalWatchPicker from "@/components/dashboard/MetalWatchPicker";
 import { Button } from "@/components/ui/Button";
-import ChipGroup, { type ChipClasses } from "@/components/ui/ChipGroup";
 import { useAssistant } from "@/contexts/AssistantContext";
 import { isWatchlistLoaded, useWatchedIds } from "@/hooks/useWatch";
 import { trackDashboard } from "@/lib/analytics";
 import { FIRST_QUESTION_DEFAULT } from "@/lib/firstQuestion";
 import { SOCRATES_ANSWERED_EVENT } from "@/lib/socrates";
-import { dashboardExtrasAPI, type SuggestedCompany } from "@/lib/accountApi";
 import type { Onboarding } from "@/components/dashboard/useBriefing";
-
-/** Project.COMMODITY_TYPES keys the suggestions endpoint accepts. */
-const METALS: { key: string; label: string }[] = [
-  { key: "gold", label: "Gold" },
-  { key: "silver", label: "Silver" },
-  { key: "copper", label: "Copper" },
-  { key: "lithium", label: "Lithium" },
-  { key: "uranium", label: "Uranium" },
-  { key: "nickel", label: "Nickel" },
-  { key: "rare_earths", label: "Rare earths" },
-];
-
-/* Larger than the shared chip, with the Button's 44px floor up to `lg`. */
-const METAL_CHIP: ChipClasses = {
-  base: "min-h-11 lg:min-h-9 rounded-full border px-4 text-sm transition-colors",
-  on: "border-gold-500 bg-gold-500/15 text-gold-300",
-  off: "border-slate-600 text-slate-300 hover:border-gold-500/50 hover:text-gold-300",
-};
 
 /* An account counts as new for this long; older accounts see the block
    only while their watchlist is empty. */
@@ -99,10 +77,10 @@ function StepMarker({ n, done }: { n: number; done: boolean }) {
 /**
  * "Start here": three steps that turn a new account into one the platform
  * can serve. Ask Socrates one question, watch a few companies (suggested
- * per metal, largest first), and switch on the Saturday email. Each
- * step's state comes from stored data (the daily-briefing response's
- * `onboarding`), so nothing new is recorded; the block hides itself once
- * all three are done.
+ * per metal, largest first, each metal with "Watch all" since 2026-12-02),
+ * and switch on the Saturday email. Each step's state comes from stored
+ * data (the daily-briefing response's `onboarding`), so nothing new is
+ * recorded; the block hides itself once all three are done.
  *
  * Socrates is first since 2026-11-26 and its button works with nothing
  * watched. Until then it was the third step and only a sentence until a
@@ -110,6 +88,10 @@ function StepMarker({ n, done }: { n: number; done: boolean }) {
  * before watched none, so 31 had nothing to press. One tap sends the
  * question in the pop-up; with a company watched it asks what changed
  * there, otherwise the general first question (lib/firstQuestion.ts).
+ *
+ * The metal picker is components/dashboard/MetalWatchPicker.tsx, shared
+ * with the watchlist step that follows the first-question offer on any
+ * page (components/socrates/WatchlistNudge.tsx).
  */
 export default function StartHere({
   onboarding,
@@ -131,10 +113,12 @@ export default function StartHere({
     return () =>
       window.removeEventListener(SOCRATES_ANSWERED_EVENT, onAnswered);
   }, []);
-  const [metals, setMetals] = useState<string[]>([]);
-  const [suggestions, setSuggestions] = useState<
-    Record<string, SuggestedCompany[] | "loading" | "error">
-  >({});
+  // The first company watched during this visit, for the Socrates step's
+  // question when the page loaded with none.
+  const [watchedHere, setWatchedHere] = useState<{
+    id: number;
+    name: string;
+  } | null>(null);
   const doneFired = useRef(false);
   const refreshPending = useRef(false);
 
@@ -150,16 +134,10 @@ export default function StartHere({
   const allDone = watchDone && emailDone && askDone;
 
   // The company the Socrates step asks about: the first one watched, or
-  // the first suggestion watched during this visit.
-  const suggested = Object.values(suggestions).flatMap((s) =>
-    Array.isArray(s) ? s : [],
-  );
+  // the first one watched during this visit while it is still watched.
   const firstCompany =
     onboarding?.first_company ??
-    (() => {
-      const hit = suggested.find((c) => watchedIds.has(c.id));
-      return hit ? { id: hit.id, name: hit.name } : null;
-    })();
+    (watchedHere && watchedIds.has(watchedHere.id) ? watchedHere : null);
 
   useEffect(() => {
     if (eligible && !allDone) storageSet(SEEN_KEY);
@@ -191,19 +169,6 @@ export default function StartHere({
 
   if (!eligible || allDone || !onboarding) return null;
 
-  const toggleMetal = (key: string) => {
-    const on = metals.includes(key);
-    setMetals((m) => (on ? m.filter((k) => k !== key) : [...m, key]));
-    if (on) return;
-    trackDashboard("start_here_step", { step: "metals", metal: key });
-    if (suggestions[key] && suggestions[key] !== "error") return;
-    setSuggestions((s) => ({ ...s, [key]: "loading" }));
-    dashboardExtrasAPI
-      .suggestions(key)
-      .then((res) => setSuggestions((s) => ({ ...s, [key]: res.companies })))
-      .catch(() => setSuggestions((s) => ({ ...s, [key]: "error" })));
-  };
-
   const doneCount = [watchDone, emailDone, askDone].filter(Boolean).length;
 
   // The Socrates step's question: about the first watched company when
@@ -228,8 +193,9 @@ export default function StartHere({
 
   return (
     <section
+      id="start-here"
       aria-labelledby="start-here-title"
-      className="glass-card rounded-2xl border border-gold-500/30 p-5 sm:p-6 mb-8"
+      className="glass-card rounded-2xl border border-gold-500/30 p-5 sm:p-6 mb-8 scroll-mt-24"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="start-here-title" className="text-xl font-semibold text-white">
@@ -283,82 +249,26 @@ export default function StartHere({
               Pick your metals, then watch a few companies
             </p>
             <p className="mt-0.5 text-xs text-slate-500">
-              The largest listed names for each metal. Tap the star to watch.
+              The largest listed names for each metal. Tap the star to watch
+              one, or watch the whole list.
             </p>
-            <ChipGroup
-              className="mt-3 flex flex-wrap gap-2"
-              role="group"
-              aria-label="Metals"
-              classes={METAL_CHIP}
-              options={METALS}
-              value={metals}
-              onSelect={toggleMetal}
+            <MetalWatchPicker
+              surface="start_here"
+              className="mt-3"
+              onMetalPicked={(metal) =>
+                trackDashboard("start_here_step", { step: "metals", metal })
+              }
+              onWatchChange={(companies, added) => {
+                refreshPending.current = true;
+                if (!added || !companies.length) return;
+                if (!watchedHere) setWatchedHere(companies[0]);
+                trackDashboard("start_here_step", {
+                  step: "watch",
+                  company_id: companies[0].id,
+                  ...(companies.length > 1 ? { bulk: companies.length } : {}),
+                });
+              }}
             />
-
-            {metals.map((key) => {
-              const label = METALS.find((m) => m.key === key)?.label ?? key;
-              const rows = suggestions[key];
-              return (
-                <div key={key} className="mt-4">
-                  <p className="text-xs uppercase tracking-widest text-gold-400/80">
-                    {label}
-                  </p>
-                  {rows === "loading" || rows === undefined ? (
-                    <p className="mt-2 text-sm text-slate-500">Loading…</p>
-                  ) : rows === "error" ? (
-                    <p className="mt-2 text-sm text-slate-500">
-                      Couldn&apos;t load suggestions. Pick the metal again to
-                      retry.
-                    </p>
-                  ) : rows.length === 0 ? (
-                    <p className="mt-2 text-sm text-slate-500">
-                      No listed companies for this metal yet.
-                    </p>
-                  ) : (
-                    <ul className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4">
-                      {rows.map((c) => (
-                        <li
-                          key={c.id}
-                          className="flex min-w-0 items-center gap-1 border-b border-slate-800/80"
-                        >
-                          <span
-                            onClickCapture={() => {
-                              // Capture phase: the star stops propagation.
-                              refreshPending.current = true;
-                              if (!watchedIds.has(c.id)) {
-                                trackDashboard("start_here_step", {
-                                  step: "watch",
-                                  company_id: c.id,
-                                });
-                              }
-                            }}
-                          >
-                            <WatchButton
-                              companyId={c.id}
-                              companyName={c.name}
-                              surface="start_here"
-                              variant="star"
-                              className="min-h-11 min-w-11 lg:min-h-9 lg:min-w-9"
-                            />
-                          </span>
-                          <Link
-                            href={companyHref(c)}
-                            className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-sm text-slate-200 hover:text-gold-400"
-                          >
-                            <span className="truncate">{c.name}</span>
-                            {c.ticker && c.ticker !== c.name && (
-                              <span className="shrink-0 text-xs text-slate-500">
-                                {c.ticker}
-                              </span>
-                            )}
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              );
-            })}
           </div>
         </li>
 

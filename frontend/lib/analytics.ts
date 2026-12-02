@@ -58,6 +58,24 @@ export function trackSignUp(method = "email", userType?: string): void {
   track("sign_up", params, process.env.NEXT_PUBLIC_ADS_SIGNUP_SEND_TO);
 }
 
+/**
+ * The registration form itself (components/auth/RegisterModal.tsx,
+ * 2026-12-02): `sign_up_form_shown`, `sign_up_form_error` (`reason`: role,
+ * password, server) and `sign_up_form_closed` (closed without an account).
+ * Each carries `trigger`, what the account wall interrupted (socrates,
+ * watch, forum_join, none). Until then GA4 saw `sign_up` and the click that
+ * led to the form, and nothing between: the form's own drop-off was a
+ * guess.
+ */
+export type SignUpFormEvent = "shown" | "error" | "closed";
+
+export function trackSignUpForm(
+  name: SignUpFormEvent,
+  params: GtagParams = {},
+): void {
+  track(`sign_up_form_${name}`, params);
+}
+
 /** Paid subscription completed (Stripe checkout returned success). */
 export function trackSubscribe(
   tier?: string,
@@ -152,6 +170,15 @@ export type SocratesEvent =
   | "cap_reminder"
   | "cap_reminder_cancel"
   | "cap_saturday"
+  /* "Tell me when unlimited is available" on the cap panel (beta only):
+     the demand count the paid tier waits on (2026-12-02). */
+  | "cap_upgrade_interest"
+  /* A published answer's share row (/ask-socrates/q/<slug>): `method`
+     copy_link, copy_takeaway, x, native; `slug`. */
+  | "answer_share"
+  /* The publish-consent prompt under a sourced answer: `on` 1 / 0
+     (0 = "Not this one"). */
+  | "consent_prompt"
   | "kept_use"
   | "fart";
 
@@ -203,7 +230,12 @@ export type WatchEvent =
   | "pending_added"
   | "email_prompt_shown"
   | "email_prompt_accept"
-  | "email_prompt_dismiss";
+  | "email_prompt_dismiss"
+  /* The watchlist step after the first-question pop-up closes, for a new
+     member with nothing watched (components/socrates/WatchlistNudge.tsx,
+     2026-12-02): shown, closed with `watched` (how many were added). */
+  | "nudge_shown"
+  | "nudge_closed";
 
 export function trackWatch(name: WatchEvent, params: GtagParams = {}): void {
   track(`watch_${name}`, params);
@@ -249,7 +281,15 @@ export function trackDashboard(
  * `chip` a CompanyActions link, `related` a Related-tools card,
  * `ask_socrates` the tool page's Socrates link.
  */
-export type ToolEvent = "view" | "run" | "chip" | "related" | "ask_socrates";
+export type ToolEvent =
+  | "view"
+  | "run"
+  | "chip"
+  | "related"
+  | "ask_socrates"
+  /* "Save this view" (components/SaveViewButton.tsx, 2026-12-02):
+     `signed_in` 1, or 0 when the account wall came first. */
+  | "save_view";
 
 export function trackTool(name: ToolEvent, params: GtagParams = {}): void {
   track(`tool_${name}`, params);

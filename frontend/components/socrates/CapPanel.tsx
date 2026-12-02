@@ -27,6 +27,9 @@ interface CapPanelProps {
   onCancelReminder: () => Promise<void>;
   /** The free tier outside the beta: a paid plan is the other way on. */
   canUpgrade: boolean;
+  /** "Tell me when unlimited questions are available" was pressed. */
+  unlimitedInterest: boolean;
+  onAskForUnlimited: () => Promise<void>;
 }
 
 /** The time, refreshed often enough for a countdown in minutes. */
@@ -69,6 +72,8 @@ export default function CapPanel({
   onRemind,
   onCancelReminder,
   canUpgrade,
+  unlimitedInterest,
+  onAskForUnlimited,
 }: CapPanelProps) {
   const now = useNow(30_000);
   const [busy, setBusy] = useState(false);
@@ -144,6 +149,34 @@ export default function CapPanel({
             </Button>
           </Link>
         )}
+        {/* During the beta there is no plan to buy: the same slot counts
+            who wants more than three a day (2026-12-02), the demand the
+            paid tier waits on. */}
+        {BETA_FREE_ACCESS &&
+          (unlimitedInterest ? (
+            <p
+              data-testid="cap-unlimited-noted"
+              className="flex min-h-11 items-center gap-2 text-sm leading-snug text-slate-300"
+            >
+              <Check
+                className="h-4 w-4 shrink-0 text-gold-300"
+                aria-hidden="true"
+              />
+              You&apos;ll hear when unlimited questions are available.
+            </p>
+          ) : (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() =>
+                act(onAskForUnlimited, "Could not note it. Try again.")
+              }
+              data-testid="cap-unlimited"
+            >
+              Tell me when unlimited is available
+            </Button>
+          ))}
       </div>
       {failed && (
         <p role="alert" className="mt-1 text-xs text-red-300">

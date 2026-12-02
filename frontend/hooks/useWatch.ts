@@ -137,6 +137,59 @@ export function announceWatchAdded(detail: WatchAddedDetail) {
   );
 }
 
+export interface WatchManyCompany {
+  id: number;
+  name?: string;
+}
+
+/**
+ * Watch several companies with one tap (2026-12-02): "Watch all" on a
+ * metal's suggestions in Start here, "Watch these N" under an answer that
+ * lists several. Signed-in readers only; each company not yet watched is
+ * added with the same explicit-state call the star makes, in order, and the
+ * Saturday-email offer is announced once, for the first one added. Resolves
+ * to how many were added.
+ */
+export function useWatchMany(surface: string) {
+  const { accessToken } = useAuth();
+  const ids = useWatchedIds();
+  const [busy, setBusy] = useState(false);
+
+  const watchAll = useCallback(
+    async (companies: WatchManyCompany[]): Promise<number> => {
+      if (!accessToken || busy) return 0;
+      const todo = companies.filter((c) => !ids.has(c.id));
+      if (!todo.length) return 0;
+      setBusy(true);
+      let added = 0;
+      try {
+        for (const c of todo) {
+          setWatchedLocally(c.id, true);
+          try {
+            const res = await watchlistAPI.toggle(c.id, accessToken, true);
+            setWatchedLocally(c.id, res.watched);
+            if (res.watched) {
+              trackWatch("add", { surface, company_id: c.id, bulk: 1 });
+              if (added === 0) {
+                announceWatchAdded({ companyId: c.id, companyName: c.name });
+              }
+              added += 1;
+            }
+          } catch {
+            setWatchedLocally(c.id, false);
+          }
+        }
+      } finally {
+        setBusy(false);
+      }
+      return added;
+    },
+    [accessToken, busy, ids, surface],
+  );
+
+  return { watchAll, busy, signedIn: Boolean(accessToken), watchedIds: ids };
+}
+
 interface UseWatchOptions {
   /** Where the star sits, for the `watch_*` events. */
   surface: string;

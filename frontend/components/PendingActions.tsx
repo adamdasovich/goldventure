@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { watchlistAPI } from "@/lib/api";
+import { savedViewsAPI } from "@/lib/savedViews";
 import { takePendingAction } from "@/lib/pendingAction";
 import { trackForums, trackWatch } from "@/lib/analytics";
 import {
@@ -29,8 +30,26 @@ export default function PendingActions() {
     if (ran.current || isLoading || !accessToken) return;
     ran.current = true;
     const action = takePendingAction(
-      (a) => a.kind === "watch" || a.kind === "forum_join",
+      (a) =>
+        a.kind === "watch" || a.kind === "forum_join" || a.kind === "save_view",
     );
+    if (action?.kind === "save_view") {
+      // A tool page kept through sign-up (components/SaveViewButton.tsx).
+      (async () => {
+        try {
+          await savedViewsAPI.save({
+            path: action.view,
+            title: action.title,
+            tool: action.tool,
+          });
+          setNotice("Saved to your dashboard.");
+          window.setTimeout(() => setNotice(null), 5000);
+        } catch {
+          /* the button can be pressed again */
+        }
+      })();
+      return;
+    }
     if (action?.kind === "forum_join") {
       // A forum Join from /forums (lib/forums.ts). Idempotent on the
       // server, so a forum already joined elsewhere is no harm.

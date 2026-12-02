@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
+import SaveViewButton from "@/components/SaveViewButton";
 import { toolBySlug } from "./tools";
 import {
   RelatedToolLink,
@@ -35,6 +36,10 @@ type Props = {
   related: string[];
   /** Optional closing paragraph under the related grid. */
   relatedNote?: ReactNode;
+  /** What the tool's own data says today, rendered on the server (2026-12-02,
+   *  app/investor-tools/ToolFindings.tsx): the tool's table loads in the
+   *  browser, so until then a crawler saw the prose and no figure. */
+  findings?: ReactNode;
 };
 
 /**
@@ -60,6 +65,7 @@ export default function ToolPageLayout({
   faqs,
   related,
   relatedNote,
+  findings,
 }: Props) {
   const canonical = `${BASE}/investor-tools/${slug}`;
   const socratesPrompt = toolBySlug(slug)?.socratesPrompt;
@@ -125,6 +131,10 @@ export default function ToolPageLayout({
           {socratesPrompt && (
             <ToolAskSocrates tool={slug} prompt={socratesPrompt} />
           )}
+          {/* The page as set up, kept on the dashboard (2026-12-02). */}
+          <div className="mt-2 flex justify-center">
+            <SaveViewButton tool={slug} title={title} />
+          </div>
         </div>
       </section>
 
@@ -133,6 +143,7 @@ export default function ToolPageLayout({
 
       {/* Explanatory content */}
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pb-20 pt-14 mt-6 flex flex-col gap-14 border-t border-slate-800">
+        {findings}
         {sections.map((s) => (
           <section
             key={s.id}
