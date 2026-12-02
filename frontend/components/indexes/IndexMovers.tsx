@@ -109,11 +109,14 @@ function SpanBlock({ data, label }: { data: IndexMoversData; label: string }) {
             .
           </>
         )}
-        {Math.abs(gap) >= 0.05 && (
+        {/* Under half a point is rounding and the approximation (spells
+            carry today's share counts): on 2026-12-01's week, 0.10. */}
+        {Math.abs(gap) >= 0.5 && (
           <span className="text-slate-500">
             {" "}
-            About {signed(gap)} points of that came from a divisor change (a
-            review, a deletion or a correction), which is no member&apos;s move.
+            About {signed(gap)} points of that are not in the members&apos;
+            figures below: a divisor change (a review, a deletion or a
+            correction) or a share count restated since.
           </span>
         )}
       </p>
