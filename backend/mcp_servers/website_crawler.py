@@ -121,7 +121,14 @@ def infer_year_for_month_day(month: int, day: int, today=None) -> int:
     return today.year
 
 
-_URL_FULL_DATE_RE = re.compile(r'(?<!\d)(20\d{2})[/_-]?(0[1-9]|1[0-2])[/_-]?(0[1-9]|[12]\d|3[01])(?!\d)')
+# Not a date when another year follows at once: "...-in-Q4-2025-02-19-2026-
+# 12-00-AM/default.aspx" is a headline's "Q4 2025" run into the timestamp Q4
+# appends to keep a slug unique (02-19-2026 12:00 AM). Read as 2025-02-19,
+# it moved Discovery's releases of 2026-02-19 and 2026-01-15 a year back
+# (reconcile_year_with_url), out of a 12-month crawl (2026-12-01).
+_URL_FULL_DATE_RE = re.compile(
+    r'(?<!\d)(20\d{2})[/_-]?(0[1-9]|1[0-2])[/_-]?(0[1-9]|[12]\d|3[01])(?!\d)(?![/_-]20\d{2}(?!\d))'
+)
 _URL_NAMED_DATE_RE = re.compile(
     r'(?<![A-Za-z])(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[-_](\d{1,2})[-_](20\d{2})(?!\d)',
     re.IGNORECASE,
@@ -3257,11 +3264,14 @@ async def _irm_items(http_session, page_html, page_url: str, cutoff_date: dateti
     return items
 
 
-async def _webapi_news_items(http_session, page_html, page_url: str) -> List[Dict]:
+async def _webapi_news_items(http_session, page_html, page_url: str, history: bool = True) -> List[Dict]:
     """Releases from the web API a page's `<news-list>` component reads
     (webapi_news.py): one plain request on the page's own host, every
-    release the site has."""
-    address = webapi_news.list_url(page_html, page_url)
+    release the site has. Outside a history crawl a page marked only by its
+    body's template is not asked: seventeen sites with that template answered
+    404 to the daily crawl, and Altiplano's own list gives the daily crawl
+    its newest ten."""
+    address = webapi_news.list_url(page_html, page_url, template_counts=history)
     if not address or not is_safe_url(address):
         return []
     asked = _webapi_read.get()
@@ -4669,6 +4679,77 @@ def _apply_year_tabs(soup) -> int:
         el.append(tag)
         completed.add(id(el))
     return len(completed)
+
+
+def _is_pdf_address(url: str) -> bool:
+    try:
+        return urlparse(url).path.lower().endswith('.pdf')
+    except ValueError:
+        return False
+
+
+def _same_site(a: str, b: str) -> bool:
+    """Two addresses on one host, a www twin counting as the same."""
+    try:
+        ha, hb = urlparse(a).netloc.lower(), urlparse(b).netloc.lower()
+    except ValueError:
+        return False
+    return bool(ha) and ha.removeprefix('www.') == hb.removeprefix('www.')
+
+
+def _q4_item_links(item, page_url: str):
+    """(the item's own pages on the site, its PDFs) for one Q4 `.module_item`,
+    as absolute addresses in the item's order."""
+    pages, pdfs = [], []
+    for a in item.find_all('a', href=True):
+        full = _safe_urljoin(page_url, a['href'].strip())
+        if not full:
+            continue
+        full = full.split('#', 1)[0]
+        if _is_pdf_address(full):
+            pdfs.append(full)
+        elif _same_site(full, page_url) and full.rstrip('/') != page_url.split('#', 1)[0].rstrip('/'):
+            pages.append(full)
+    return pages, pdfs
+
+
+def _name_q4_pdfs(soup, page_url: str) -> int:
+    """Name the PDF of each Q4 list item that also links its own page on the
+    site as not a release; returns how many.
+
+    Discovery's press-release list (dsvmining.com, Q4 Web Systems) gives each
+    release a "Download PDF" button to q4cdn.com beside "Read more" to the
+    release's page. The Q4 feed reader names those PDFs (2026-11-30), but only
+    when the feed answers, and Cloudflare answers the droplet's feed 429 after
+    a burst: the link readers then stored each PDF as a release of its own,
+    headlined '(Headline)"(opens in new window)' from the button's screen-
+    reader text. An item with only a PDF keeps it: that PDF is the release."""
+    named = _non_release_urls.get()
+    if named is None:
+        named = set()
+        _non_release_urls.set(named)
+    count = 0
+    for item in soup.select('.module_item'):
+        pages, pdfs = _q4_item_links(item, page_url)
+        if not pages:
+            continue
+        for pdf in pdfs:
+            key = pdf.rstrip('/')
+            if key not in named:
+                named.add(key)
+                count += 1
+    return count
+
+
+def _visible_text(el) -> str:
+    """An element's text without its screen-reader-only parts ("(opens in new
+    window)", a button's headline again)."""
+    if el is None:
+        return ''
+    copy = BeautifulSoup(str(el), 'html.parser')
+    for hidden in copy.select('.sr-only, .visually-hidden, .screen-reader-text, .visuallyhidden'):
+        hidden.decompose()
+    return ' '.join(copy.get_text(' ').split())
 
 
 _RELEASE_DIRS = frozenset(('press-releases', 'news-releases', 'press-release', 'news-release'))
@@ -6755,6 +6836,10 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 if media_named:
                     logger.info(f"[MEDIA-SIBLINGS] {media_named} links beside the page's press-releases directory "
                                 f"are not stored: {news_url}")
+                q4_pdfs_named = _name_q4_pdfs(soup, news_url)
+                if q4_pdfs_named:
+                    logger.info(f"[Q4-PDF] {q4_pdfs_named} PDFs beside their release's own page are not stored: "
+                                f"{news_url}")
 
                 # ============================================================
                 # SPECIAL CASE: a Next.js page whose list is in its flight
@@ -6840,7 +6925,8 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 # 2026-11-29): its older pages all show the newest ten.
                 # ============================================================
                 try:
-                    webapi_items = await _webapi_news_items(http_session, result.html, news_url)
+                    webapi_items = await _webapi_news_items(http_session, result.html, news_url,
+                                                            history=months > 6)
                     if webapi_items:
                         added = sum(1 for item in webapi_items
                                     if _add_news_item(news_by_url, item, cutoff_date, "WEBAPI-NEWS"))
@@ -8596,31 +8682,47 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 # Structure: div.module_item containing:
                 #   - div.module_date-text > span.module_date-text (date)
                 #   - div.module_headline > a.module_headline-link (title + URL)
-                # Detection: .module-news or .module_item with q4cdn in page
+                # or, Discovery's press-release list (2026-12-01):
+                #   - div.module_headline-text > p: the date, then
+                #     span.module_date-time holding the headline
+                #   - div.module_links: "Download PDF" to q4cdn and
+                #     "Read more" to the release's own page
+                # The release's own page is the address wherever the item
+                # links one (its PDF is named by _name_q4_pdfs), and the
+                # headline is read without its screen-reader text.
                 # ============================================================
                 for item in soup.select('.module_item'):
                     try:
-                        # Get date from module_date-text
                         date_el = item.select_one('.module_date-text')
-                        if not date_el:
+                        headline_box = item.select_one('.module_headline-text')
+                        own_pages, _pdfs = _q4_item_links(item, news_url)
+                        if date_el:
+                            date_str = parse_date_standalone(date_el.get_text(strip=True))
+                            link = item.select_one('.module_headline-link, .module_headline a')
+                            if not link:
+                                continue
+                            href = link.get('href', '')
+                            if not href:
+                                continue
+                            title = _visible_text(link)
+                        elif headline_box and headline_box.select_one('.module_date-time') and own_pages:
+                            headline_el = headline_box.select_one('.module_date-time')
+                            title = _visible_text(headline_el)
+                            date_copy = BeautifulSoup(str(headline_box), 'html.parser')
+                            for el in date_copy.select('.module_date-time'):
+                                el.decompose()
+                            date_str = parse_date_standalone(_visible_text(date_copy))
+                            href = own_pages[0]
+                        else:
                             continue
-                        date_text = date_el.get_text(strip=True)
-                        date_str = parse_date_standalone(date_text)
-
-                        # Get title and URL from module_headline-link
-                        link = item.select_one('.module_headline-link, .module_headline a')
-                        if not link:
-                            continue
-                        href = link.get('href', '')
-                        if not href:
-                            continue
-                        title = link.get_text(strip=True)
                         if not title or len(title) < 10:
                             continue
 
                         # Build full URL
                         if not href.startswith('http'):
                             href = urljoin(news_url, href)
+                        if _is_pdf_address(href) and own_pages:
+                            href = own_pages[0]
 
                         if not is_valid_news_url(href):
                             continue

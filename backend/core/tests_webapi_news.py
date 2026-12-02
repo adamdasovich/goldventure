@@ -44,6 +44,13 @@ class ListAddressTests(SimpleTestCase):
                     '<section id="news-releases"><div><h5>Search Press Releases</h5></div></section></div></body></html>')
         self.assertEqual(webapi_news.list_url(rendered, PAGE_URL), 'https://apnmetals.com/webapi/news/list/')
 
+    def test_the_template_alone_counts_only_when_asked(self):
+        # Viva Gold, Velocity, Faraday: the agency's template on a list the server sends whole, no API (2026-12-01).
+        rendered = '<html><body data-template="news-list"><a href="/news/x/">x</a></body></html>'
+        self.assertEqual(webapi_news.list_url(rendered, PAGE_URL, template_counts=False), '')
+        self.assertEqual(webapi_news.list_url(PAGE, PAGE_URL, template_counts=False),
+                         'https://apnmetals.com/webapi/news/list/')
+
     def test_a_page_without_the_component(self):
         for html in ('', None, '<html><body><news-latest></news-latest></body></html>',
                      '<html><body><p>news-list</p></body></html>',
@@ -119,3 +126,12 @@ class CrawlerReadTests(SimpleTestCase):
         session = FakeSession()
         self.assertEqual(self.read(session, html='<html><body><a href="/news/x">x</a></body></html>'), [])
         self.assertEqual(session.asked, [])
+
+    def test_the_daily_crawl_asks_only_a_page_with_the_element(self):
+        rendered = '<html><body data-template="news-list"><a href="/news/x/">x</a></body></html>'
+        session = FakeSession(FakeResponse(ANSWER))
+        self.assertEqual(asyncio.run(wc._webapi_news_items(session, rendered, PAGE_URL, history=False)), [])
+        self.assertEqual(session.asked, [])
+        items = asyncio.run(wc._webapi_news_items(session, PAGE, PAGE_URL, history=False))
+        self.assertEqual(len(items), 2)
+        self.assertEqual(session.asked, ['https://apnmetals.com/webapi/news/list/'])

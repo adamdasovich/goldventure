@@ -28,17 +28,27 @@ ENDPOINT = '/webapi/news/list/'
 # The element as the server sends it, or the template the page's <body>
 # names, which is all that is left of it once Vue has drawn the list: the
 # crawler reads the browser's copy, where `<news-list>` is gone.
-_COMPONENT_RE = re.compile(r'<news-list[\s>/]|<body[^>]*\sdata-template\s*=\s*["\']news-list["\']', re.IGNORECASE)
+#
+# The template alone is weak: it is the agency's ProcessWire template name,
+# and Viva Gold, Velocity, Faraday and fourteen more of its sites carry it
+# on a list the server sends whole, with no web API (404 to the daily
+# crawl of 2026-11-30 and 2026-12-01). In the browser's copy the two look
+# alike, so the template counts only when the caller says so (a history
+# crawl, where the whole archive is what the API adds).
+_ELEMENT_RE = re.compile(r'<news-list[\s>/]', re.IGNORECASE)
+_TEMPLATE_RE = re.compile(r'<body[^>]*\sdata-template\s*=\s*["\']news-list["\']', re.IGNORECASE)
 _DATE_FORMATS = ('%B %d, %Y', '%b %d, %Y', '%d %B %Y', '%Y-%m-%d')
 
 
-def list_url(html, page_url: str) -> str:
+def list_url(html, page_url: str, template_counts: bool = True) -> str:
     """The web API address a page's `<news-list>` component reads, on the
     page's own host, or '' for a page without the component (neither the
-    element nor `<body data-template="news-list">`)."""
+    element nor, when `template_counts`, `<body data-template="news-list">`)."""
     if isinstance(html, bytes):
         html = html.decode('utf-8', 'replace')
-    if not html or not _COMPONENT_RE.search(html):
+    if not html:
+        return ''
+    if not (_ELEMENT_RE.search(html) or (template_counts and _TEMPLATE_RE.search(html))):
         return ''
     return urljoin(page_url, ENDPOINT)
 
