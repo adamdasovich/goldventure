@@ -53,13 +53,22 @@ LOGO_SELECTORS = [
     'header img', '[class*="logo"] img', 'a.navbar-brand img',
 ]
 
-# An image address that is not a logo: consent plugins, ad and analytics
-# pixels.
-_NOT_A_LOGO_URL = re.compile(
-    r'gdpr|cookie|consent|doubleclick\.net|googleadservices|google-analytics'
-    r'|googletagmanager|facebook\.com/tr\b|/pixel\b',
+# Hosts that serve no company's logo: ad and analytics tags (their
+# pixels) and consent-banner vendors.
+_NOT_A_LOGO_HOST = re.compile(
+    r'(?:^|\.)(?:doubleclick\.net|googleadservices\.com|google-analytics\.com'
+    r'|googletagmanager\.com|cookielaw\.org|onetrust\.com|cookiebot\.com'
+    r'|iubenda\.com|termly\.io|osano\.com|consentmanager\.net)$',
     re.IGNORECASE,
 )
+# A consent plugin's own folder (WordPress: /wp-content/plugins/
+# gdpr-cookie-compliance/..., /plugins/cookie-law-info/...). The path only,
+# never the host or any folder: a company at cookie-creek-gold.com, or a
+# logo under /consent-gold/, is not one (code review, 2026-12-01).
+_CONSENT_PLUGIN_PATH = re.compile(r'/plugins/[^/]*(?:gdpr|cookie|consent)', re.IGNORECASE)
+# A tracking pixel by its own name (/pixel, /pixel.gif, /pixel/...), not
+# /img/pixel-ridge-logo.png.
+_PIXEL_PATH = re.compile(r'/pixel(?:\.(?:gif|png|jpe?g))?(?:/|$)', re.IGNORECASE)
 # A consent banner around the image (id, class or alt): the plugin's own
 # markup, e.g. <div id="moove_gdpr_cookie_info_bar">.
 _CONSENT_MARKUP = re.compile(r'gdpr|cookie|consent', re.IGNORECASE)
@@ -83,7 +92,14 @@ def is_not_a_logo(url: str, element=None) -> bool:
     or an image inside a cookie / consent banner."""
     if not url or url.lower().startswith('data:'):
         return True
-    if _NOT_A_LOGO_URL.search(url):
+    parts = urlparse(url)
+    host = (parts.hostname or '').lower()
+    path = parts.path or ''
+    if _NOT_A_LOGO_HOST.search(host):
+        return True
+    if host.endswith('facebook.com') and path.rstrip('/') == '/tr':
+        return True
+    if _CONSENT_PLUGIN_PATH.search(path) or _PIXEL_PATH.search(path):
         return True
     if element is not None:
         node, depth = element, 0

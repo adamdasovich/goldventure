@@ -2618,7 +2618,9 @@ the Platform Map's Connect column ("Community Forum", first there).
   it: the companies with the most press releases in the same window ("Start
   the conversation", the owner's choice), never mixed into the ranking.
 - **Rules:** `core/forum_activity.py`. Windows 24h / 3d / 7d (default 7d).
-  Per company over the window, deleted messages out: posts (a message with
+  Per company over the window, counting only what the forum tab can show
+  (not deleted, in a discussion neither archived nor inactive:
+  `LIVE_MESSAGES`, also for "last message"): posts (a message with
   no `reply_to`), comments (replies), participants (distinct authors);
   score = posts x 1 + comments x 0.5 + participants x 2
   (`ACTIVITY_WEIGHTS`, the one place to change them). Sorts: active,
@@ -2633,8 +2635,10 @@ the Platform Map's Connect column ("Community Forum", first there).
 - **API** (`core/views/forums.py`): `GET forums/active/?window&sort&page[&mine=1]`
   (public; `mine` needs a session, 401 otherwise), `GET forums/search/?q=`
   (public; name, former name or ticker, case-insensitive and partial;
-  exact ticker, ticker prefix, name prefix, a word of the name, contains;
-  10 results; the query is cleaned and capped at 50 characters),
+  exact ticker, ticker prefix, name prefix, a word of the name, contains,
+  ordered in the database before the `SEARCH_CANDIDATES` (200) cut so a
+  short query cannot lose an exact ticker; 10 results; the query is
+  cleaned, a leading "$" dropped, and capped at 50 characters),
   `POST` / `DELETE forums/<company_id>/membership/` (idempotent; 404 for a
   company the directory does not show).
 - **Page:** `app/forums/ForumsClient.tsx`. Tabs Most active / My forums
@@ -2650,8 +2654,14 @@ the Platform Map's Connect column ("Community Forum", first there).
   Join is optimistic (`lib/forumMembership.ts`) and rolls back on failure,
   announced in a polite live region. A signed-out Join is a pending action
   (`forum_join` in `lib/pendingAction.ts`), joined after sign-up by
-  `components/PendingActions.tsx`, which fires `jmi:forum-joined` for an
-  open page. noindex and out of the sitemap while the forums are this quiet.
+  `components/PendingActions.tsx`, which fires `jmi:forum-joined`; an open
+  page patches the row and asks for its list again (its first request may
+  have read the memberships before the join was saved). A cache clear
+  bumps a generation, so a request already on its way cannot refill the
+  cache with the old page. Such a sign-up still gets the first-question
+  offer (only a kept question or Watch skips it). A search that finds
+  nothing suggests forums on the Most active tab only. noindex and out of
+  the sitemap while the forums are this quiet.
 - GA4: `forums_join`, `forums_leave` (`company_id`, `list`),
   `forums_signin_prompt`, `forums_pending_joined`, `forums_search`
   (`results`, never the words typed); the map card is `map_click` key
@@ -2825,9 +2835,12 @@ Single button click: scrape website → save to DB → scrape news → Claude-po
 
 **Logo** (2026-12-01): written only at onboarding, by `pick_logo` in
 `mcp_servers/company_scraper.py`: `LOGO_SELECTORS` in order, the first image
-in each that `is_not_a_logo` lets through (no consent-plugin badge, ad or
-analytics pixel, `data:` placeholder or image inside a cookie banner; a
-lazy image is read from `data-src`). `[class*="logo"] img` had stored the
+in each that `is_not_a_logo` lets through (no image on an ad, analytics or
+consent-vendor host, in a consent plugin's folder (`/plugins/gdpr-...`,
+`/plugins/cookie-...`), named `pixel`, a `data:` placeholder or inside a
+cookie banner; judged on host and path, so a company domain or folder
+with "cookie" or "consent" in it passes; a lazy image is read from
+`data-src`). `[class*="logo"] img` had stored the
 GDPR Cookie Compliance plugin's `gdpr-logo.png` for 11 companies, plus a
 doubleclick pixel and a cookie "revisit" icon; the 13 were cleared that
 day (backup `/root/gdpr_logos_backup_2026_12_01.json`). Tests:

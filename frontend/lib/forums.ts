@@ -71,6 +71,10 @@ export interface ForumListParams {
    every row carries the reader's own `joined`. */
 const CACHE_MS = 60_000;
 const pageCache = new Map<string, { at: number; data: ForumPage }>();
+/* Bumped by every clear. A request already on its way when the cache was
+   cleared read the memberships before the change, so it may not refill the
+   cache with that page (code review, 2026-12-01). */
+let cacheGeneration = 0;
 
 function cacheKey(p: ForumListParams, signedIn: boolean): string {
   return `${signedIn ? "m" : "v"}|${p.window}|${p.sort}|${p.page}|${p.mine ? 1 : 0}`;
@@ -86,6 +90,7 @@ export function cachedForums(
 
 export function clearForumCache(): void {
   pageCache.clear();
+  cacheGeneration += 1;
 }
 
 export async function fetchForums(
@@ -99,8 +104,11 @@ export async function fetchForums(
     page: String(p.page),
   });
   if (p.mine) qs.set("mine", "1");
+  const generation = cacheGeneration;
   const data = await apiFetch<ForumPage>(`/forums/active/?${qs}`, { signal });
-  pageCache.set(cacheKey(p, signedIn), { at: Date.now(), data });
+  if (generation === cacheGeneration) {
+    pageCache.set(cacheKey(p, signedIn), { at: Date.now(), data });
+  }
   return data;
 }
 
@@ -111,11 +119,17 @@ export const FORUM_QUERY_MAX = 50;
  *  collapsed, at most FORUM_QUERY_MAX characters. The server cleans it
  *  again; this keeps an empty or overlong query from being sent at all. */
 export function cleanForumQuery(raw: string): string {
-  return raw
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, FORUM_QUERY_MAX);
+  return (
+    raw
+      .replace(/[\u0000-\u001f\u007f]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      // A ticker written as a cashtag ("$NFG"), as the server reads it:
+      // "$" alone is then no query, not a search for "$".
+      .replace(/^\$+/, "")
+      .trim()
+      .slice(0, FORUM_QUERY_MAX)
+  );
 }
 
 export function searchForums(

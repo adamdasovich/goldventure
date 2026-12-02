@@ -10,7 +10,7 @@ import {
   ReactNode,
 } from "react";
 import { markInternalTraffic, trackSignUp } from "@/lib/analytics";
-import { hasPendingAction } from "@/lib/pendingAction";
+import { hasPendingAction, peekPendingAction } from "@/lib/pendingAction";
 import { markNewAccount } from "@/lib/firstQuestion";
 import { noteEmailVisit } from "@/lib/emailVisit";
 import {
@@ -426,8 +426,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // A registration that carried no question (and no Watch, which has its
     // own offer, the Saturday email) is offered a first question on the
     // page load that follows: components/socrates/FirstQuestionOffer.tsx.
+    // A forum Join kept through sign-up (2026-12-01) has no offer of its
+    // own, so it still gets this one; `pending` below (the redirect) counts
+    // every kind.
     const pending = hasPendingAction();
-    if (!pending) markNewAccount();
+    const kept = peekPendingAction();
+    if (kept?.kind !== "socrates" && kept?.kind !== "watch") markNewAccount();
 
     // Stay on the page when signing up was about it: a question or a Watch
     // the account wall interrupted is carried out there (lib/pendingAction

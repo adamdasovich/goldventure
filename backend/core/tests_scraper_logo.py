@@ -23,7 +23,10 @@ class NotALogoTests(SimpleTestCase):
             "http://example-gold.com/wp-content/plugins/cookie-law-info/lite/frontend/images/revisit.svg",
             "https://ad.doubleclick.net/ddm/activity/src=1;type=invmedia;gdpr=0",
             "https://www.facebook.com/tr?id=1&ev=PageView",
-            "https://example-gold.com/consent/banner.png",
+            "https://cdn.cookielaw.org/logos/static/powered_by_logo.svg",
+            "https://consent.cookiebot.com/logo.svg",
+            "https://example-gold.com/pixel.gif",
+            "https://example-gold.com/track/pixel/1",
             "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
             "",
         ):
@@ -35,6 +38,12 @@ class NotALogoTests(SimpleTestCase):
             "https://cdn.prod.website-files.com/6164f/SCGC-logo.svg",
             "https://example-gold.com/img/logo/logo-fury.png",
             "https://example-gold.com/pixelated-ridge-logo.png",
+            # The words in a company's own host or folders (code review,
+            # 2026-12-01): only a consent plugin's folder counts.
+            "https://cookie-creek-gold.com/img/logo.png",
+            "https://example-gold.com/consent-gold/logo.png",
+            "https://example-gold.com/img/pixel-ridge-logo.png",
+            "https://www.facebook.com/images/fb_logo.png",
         ):
             self.assertFalse(is_not_a_logo(url), url)
 

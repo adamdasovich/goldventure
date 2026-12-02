@@ -414,10 +414,15 @@ export default function ForumsClient() {
   );
 
   // A join the sign-up replay carried out (components/PendingActions.tsx).
+  // It runs beside this page's first list request: patching the rows is not
+  // enough, since that request may have read the memberships before the
+  // join was saved, or answer after the patch (code review, 2026-12-01).
+  // The list is asked for again; the patch covers the moment in between.
   useEffect(() => {
     const onJoined = (e: Event) => {
       const d = (e as CustomEvent<ForumJoinedDetail>).detail;
       applyMembership(d.companyId, true, d.members);
+      setReload((n) => n + 1);
     };
     window.addEventListener(FORUM_JOINED_EVENT, onJoined);
     return () => window.removeEventListener(FORUM_JOINED_EVENT, onJoined);
@@ -500,11 +505,13 @@ export default function ForumsClient() {
       searchStatus = `${plural(search.rows.length, "forum", "forums")} found.`;
   }
 
-  // Under a search that found nothing: forums worth a look instead.
-  const fallback = (list.rows.length > 0 ? list.rows : list.suggested).slice(
-    0,
-    NO_RESULT_SUGGESTIONS,
-  );
+  // Under a search that found nothing: forums worth a look instead, from
+  // the Most active tab only. On My forums the list is the reader's own,
+  // which is no suggestion (code review, 2026-12-01).
+  const fallbackRows =
+    tab !== "active" ? [] : list.rows.length > 0 ? list.rows : list.suggested;
+  const fallbackKind: ListName = list.rows.length > 0 ? "active" : "suggested";
+  const fallback = fallbackRows.slice(0, NO_RESULT_SUGGESTIONS);
 
   return (
     <section className="relative px-4 pt-6 pb-14 sm:px-6 sm:pt-10 lg:px-8">
@@ -591,9 +598,7 @@ export default function ForumsClient() {
                       Forums worth a look
                     </p>
                     <ul className="space-y-2">
-                      {fallback.map((r) =>
-                        item(r, list.rows.length > 0 ? "active" : "suggested"),
-                      )}
+                      {fallback.map((r) => item(r, fallbackKind))}
                     </ul>
                   </>
                 )}

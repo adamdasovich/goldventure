@@ -202,6 +202,32 @@ class ForumIndexTests(TestCase):
         self.assertTrue(all(r["joined"] for r in page.results))
         self.assertEqual(page.suggestions, [])
 
+    def test_archived_and_inactive_threads_do_not_count(self):
+        # The forum tab shows the open discussion only (code review,
+        # 2026-12-01): a busy archived or inactive thread neither ranks the
+        # forum nor dates its last message.
+        from core.models import ForumDiscussion, ForumMessage
+
+        for flags in ({"is_archived": True}, {"is_active": False}):
+            d = ForumDiscussion.objects.create(company=self.quiet, title="old", created_by=self.u1, **flags)
+            for _ in range(3):
+                m = ForumMessage.objects.create(discussion=d, user=self.u2, content="text")
+                ForumMessage.objects.filter(id=m.id).update(created_at=self.now - timedelta(hours=1))
+        self.assertEqual(fa.active_forums(window="24h").results, [])
+        self.assertEqual(fa.last_active([self.quiet.id]), {})
+
+    def test_exact_ticker_survives_a_small_candidate_cut(self):
+        # Ranked in the database before the cut (code review, 2026-12-01):
+        # by name alone the first two matches are Azz and Bzz, and the exact
+        # ticker ZZ, named last, was cut before it could rank.
+        from core.models import Company
+
+        for name, ticker in (("Azz One", "AZ1"), ("Bzz Two", "BZ2"), ("Yzz Last", "ZZ")):
+            Company.objects.create(name=name, ticker_symbol=ticker, exchange="tsxv", is_active=True, status="public")
+        with mock.patch.object(fa, "SEARCH_CANDIDATES", 2):
+            names = [r["name"] for r in fa.search_forums("zz")]
+        self.assertEqual(names[0], "Yzz Last")
+
     def test_search_order_and_visibility(self):
         names = lambda q: [r["name"] for r in fa.search_forums(q)]  # noqa: E731
         self.assertEqual(names("nfg")[0], "New Found Gold")

@@ -32,7 +32,7 @@ from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.core.cache import cache
-from django.db.models import Count, Max, Q
+from django.db.models import Case, Count, IntegerField, Max, Q, Value, When
 from django.utils import timezone
 
 from core.models import Company, ForumMembership, ForumMessage, NewsRelease
@@ -55,6 +55,8 @@ DEFAULT_SORT = "active"
 
 PAGE_SIZE = 20
 SEARCH_LIMIT = 10
+# Companies a search reads before its final order (search_forums).
+SEARCH_CANDIDATES = 200
 SUGGESTION_LIMIT = 10
 QUERY_MAX_CHARS = 50
 # Seconds the user-independent rows are kept; a join or leave bumps the
@@ -130,9 +132,17 @@ def window_start(window: str, now: datetime | None = None) -> datetime:
     return (now or timezone.now()) - WINDOWS[parse_window(window)]
 
 
+# The messages the profile's Community Forum tab can show: not deleted, in
+# an open discussion (get_company_discussion takes the newest one not
+# archived; core/consumers.py refuses an inactive one). Messages left in an
+# archived or inactive thread neither rank a forum nor date its "last
+# message" (code review, 2026-12-01).
+LIVE_MESSAGES = Q(is_deleted=False, discussion__is_active=True, discussion__is_archived=False)
+
+
 def activity_by_company(since: datetime, company_ids=None) -> dict[int, Activity]:
     """Each company's forum activity since `since`."""
-    qs = ForumMessage.objects.filter(is_deleted=False, created_at__gte=since)
+    qs = ForumMessage.objects.filter(LIVE_MESSAGES, created_at__gte=since)
     if company_ids is not None:
         qs = qs.filter(discussion__company_id__in=list(company_ids))
     rows = qs.values("discussion__company_id").annotate(
@@ -150,7 +160,7 @@ def activity_by_company(since: datetime, company_ids=None) -> dict[int, Activity
 def last_active(company_ids) -> dict[int, datetime]:
     """Each company's newest message ever (not only in the window)."""
     rows = (
-        ForumMessage.objects.filter(is_deleted=False, discussion__company_id__in=list(company_ids))
+        ForumMessage.objects.filter(LIVE_MESSAGES, discussion__company_id__in=list(company_ids))
         .values("discussion__company_id")
         .annotate(last=Max("created_at"))
     )
@@ -356,8 +366,26 @@ def search_forums(raw_query, user=None, limit: int = SEARCH_LIMIT) -> list[dict]
     q = clean_query(raw_query)
     if not q:
         return []
+    # Ordered in the database by the same tiers as _rank before the cut:
+    # cut first, a short query that matches more than SEARCH_CANDIDATES
+    # names kept the first of them by name, and an exact ticker whose name
+    # sorts late was never ranked (code review, 2026-12-01). "A word of the
+    # name" is approximated here by a space before it; _rank decides it
+    # exactly on what is kept.
+    tier = Case(
+        When(ticker_symbol__iexact=q, then=Value(0)),
+        When(ticker_symbol__istartswith=q, then=Value(1)),
+        When(name__istartswith=q, then=Value(2)),
+        When(name__icontains=" " + q, then=Value(3)),
+        When(name__icontains=q, then=Value(4)),
+        default=Value(5),
+        output_field=IntegerField(),
+    )
     candidates = list(
-        visible_companies(user).filter(Company.name_q(q) | Q(ticker_symbol__icontains=q))[:200]
+        visible_companies(user)
+        .filter(Company.name_q(q) | Q(ticker_symbol__icontains=q))
+        .annotate(search_tier=tier)
+        .order_by("search_tier", "name", "id")[:SEARCH_CANDIDATES]
     )
     ids = [c.id for c in candidates]
     members = member_counts(ids)
