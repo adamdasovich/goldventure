@@ -52,15 +52,18 @@ function MoverList({
           {rows.map((m) => (
             <li
               key={m.company_id}
-              className="flex min-h-11 items-center justify-between gap-3 py-1.5 text-sm"
+              className="flex items-center justify-between gap-3 text-sm"
             >
+              {/* The link is the row's height (44px on a phone, 36px from
+                  md): a 20px line of text failed the mobile suite's 24px
+                  floor on the first deploy. */}
               <Link
                 href={m.path}
-                className="min-w-0 truncate text-slate-200 hover:text-gold-400"
+                className="flex min-h-11 min-w-0 items-center text-slate-200 hover:text-gold-400 md:min-h-9"
               >
-                {m.name}
+                <span className="truncate">{m.name}</span>
                 {m.ticker ? (
-                  <span className="ml-1.5 text-xs text-slate-500">
+                  <span className="ml-1.5 shrink-0 text-xs text-slate-500">
                     {m.ticker}
                   </span>
                 ) : null}

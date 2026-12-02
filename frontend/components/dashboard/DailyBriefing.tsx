@@ -372,7 +372,9 @@ export function CompanyCard({
       <div className="flex items-start justify-between gap-3">
         <Link
           href={companyHref({ id: company.company_id, slug: company.slug })}
-          className="group min-w-0"
+          // 44px on a phone: 36px (name and ticker) failed the mobile
+          // suite's goal once the card was public on /daily-briefing.
+          className="group block min-h-11 min-w-0 md:min-h-0"
         >
           <p className="text-sm font-semibold text-slate-100 group-hover:text-gold-400 transition-colors truncate">
             {company.name}
