@@ -278,6 +278,12 @@ _HARD_NEGATIVE = re.compile(
 # circular is not the circular. Combined PDFs name both.
 _NOTICE_ONLY = re.compile(r'notice\s+of\s+(?:(?:the\s+)?(?:annual|special)\s+)?(?:general\s+)?meeting',
                           re.IGNORECASE)
+# "proxy" anywhere in a file name that does not name the circular is the
+# proxy (2026-12-02): Argentina Lithium links every AGM paper as "PDF" under
+# a heading that names the circular, and 'amyq_sedar_proxy_english.pdf'
+# passed _NEGATIVE, which wants "proxy" last. A file name that says "proxy
+# circular" or "proxy statement" names the circular and never reaches this.
+_FILE_PROXY = re.compile(r'(?<![a-z])proxy(?![a-z])', re.IGNORECASE)
 
 # Link texts that say nothing about the document: the row or heading does.
 _GENERIC_LINK = re.compile(
@@ -421,7 +427,7 @@ def classify_circular_candidate(link_text: str, url: str, context: str = '',
         reasons.append('link names a paper beside the circular')
         out['is_negative'] = True
         return out
-    if not named_link and not named_file and _NEGATIVE.search(spaced_name):
+    if not named_link and not named_file and (_NEGATIVE.search(spaced_name) or _FILE_PROXY.search(spaced_name)):
         reasons.append('file name names a paper beside the circular')
         out['is_negative'] = True
         return out
@@ -431,7 +437,10 @@ def classify_circular_candidate(link_text: str, url: str, context: str = '',
         return out
     if not (named_link or named_file or named_context):
         return out
-    if not named_link and not named_file and _NOTICE_ONLY.search(link_text):
+    # The file name speaks for a link that says nothing: Argentina Lithium's
+    # "PDF" to 'lit_2026_agsm_notice_of_meeting_final.pdf' (2026-12-02).
+    if not named_link and not named_file and (
+            _NOTICE_ONLY.search(link_text) or (generic_link and _NOTICE_ONLY.search(spaced_name))):
         reasons.append('notice of meeting alone')
         out['is_negative'] = True
         return out

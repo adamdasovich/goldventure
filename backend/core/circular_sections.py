@@ -24,7 +24,7 @@ patterns are the wording juniors use; an unmatched heading is not a failure.
 import re
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from mcp_servers.financial_hunter import _dates_in
+from mcp_servers.financial_hunter import _dates_in, _dates_with_pos
 
 # (section_type, heading pattern), tried in order: the first match wins, so
 # the narrower subjects come before the broad ones that share words with them
@@ -225,7 +225,6 @@ def audit_circular(texts: Sequence[str]) -> Tuple[bool, str]:
 
 _HELD = re.compile(r'(?:to\s+be|will\s+be|is\s+being|being)\s+held\b|se\s+tiendra|aura\s+lieu',
                    re.IGNORECASE)
-_RECORD = re.compile(r'record\s+date|close\s+of\s+business\s+on|date\s+de\s+r[ée]f[ée]rence', re.IGNORECASE)
 _CIRCULAR_DATED = re.compile(
     r'(?:this\s+(?:management\s+)?(?:information\s+|proxy\s+)?circular\s+is\s+dated|'
     r'(?:information\s+)?(?:contained\s+)?(?:herein|in\s+this\s+(?:management\s+)?(?:information\s+)?circular)'
@@ -246,15 +245,94 @@ _KIND_ANNUAL = re.compile(
 # X, Suite 1500, 625 Howe Street, Vancouver, British Columbia on Thursday,
 # June 18, 2026 at 10:00 a.m.").
 _HELD_WINDOW = 320
-_RECORD_WINDOW = 160
 _DATED_WINDOW = 80
 
 
-def _date_after(pattern: re.Pattern, text: str, window: int):
+# A date the text gives as the end of a period is not the meeting's: Nobel's
+# notice reads "The Meeting is being held for the following purposes: 1. To
+# receive the audited financial statements ... for the financial year ended
+# December 31, 2025", and that was stored as its 2026 meeting (2026-12-02).
+_PERIOD_ENDED = re.compile(r'\b(?:ended|ending)\s*(?:on\s+)?$', re.IGNORECASE)
+
+
+def _date_after(pattern: re.Pattern, text: str, window: int, skip: Optional[re.Pattern] = None):
     for m in pattern.finditer(text):
-        dates = _dates_in(text[m.end():m.end() + window])
-        if dates:
-            return dates[0]
+        segment = text[m.end():m.end() + window]
+        for pos, day in _dates_with_pos(segment):
+            if skip is not None and skip.search(segment[max(0, pos - 30):pos]):
+                continue
+            return day
+    return None
+
+
+# The record date (2026-12-02). It was read like the meeting date, the first
+# date within 160 characters after "record date" or "close of business on",
+# in the first six chunks: 9 of the first 49 processed circulars had one.
+# Three things missed it. The sentence often puts the date first ("have
+# fixed November 9, 2026, as the record date", "issued and outstanding as at
+# May 15, 2026 (the "Record Date")"); a long sentence puts it past the window
+# (Revival's "The record date for the determination of Shareholders entitled
+# to ... thereof is September 29, 2026"); and the notice or the voting section
+# that states it is often past the sixth chunk or the first 20,000 characters
+# (New Found Gold, ATEX, Aldebaran). Two read wrong: Revival's 2025 circular
+# and K2's took the meeting day itself.
+#
+# Now: the first sentence, in the first RECORD_CHARS characters, that names
+# a record ("record date", "of record") and holds a date within
+# RECORD_REACH characters of that cue; the date just before a "(the "Record
+# Date")" definition, else the date nearest the cue. A date the meeting does
+# not follow by RECORD_LEAD_DAYS is passed over: NI 54-101 sets the record
+# date 30 to 60 days before the meeting, and a date on or after it is the
+# meeting's or a typo ("shareholders of record on the close of business on
+# the July 29, 2026", K2's meeting day).
+RECORD_CHARS = 60000
+RECORD_REACH = 260
+RECORD_LEAD_DAYS = (10, 90)
+_RECORD_CUE = re.compile(r'record\s+date|of\s+record\b|date\s+de\s+r[ée]f[ée]rence', re.IGNORECASE)
+_RECORD_DEFINED = re.compile(
+    r'\(\s*(?:the\s+|la\s+)?["“”\']?\s*(?:record\s+date|date\s+de\s+r[ée]f[ée]rence)\s*["“”\']?\s*\)',
+    re.IGNORECASE)
+# "the 20th day of May, 2026" (Almadex) reads as "20 May, 2026", and
+# "November 10 th , 2026" (Solstice) as "November 10, 2026".
+_DAY_OF = re.compile(r'\b(\d{1,2})(?:st|nd|rd|th)?\s+day\s+of\s+', re.IGNORECASE)
+_ORDINAL_GAP = re.compile(r'\b(\d{1,2})\s+(?:st|nd|rd|th)\b\s*(?=,|\s\d{4})', re.IGNORECASE)
+# A sentence that never says "record" but sets it all the same: "Persons who
+# are registered shareholders at the close of business on May 20, 2025, will
+# be entitled to receive notice of and vote at the Meeting" (Alaska Silver).
+_CLOSE_OF_BUSINESS = re.compile(r'close\s+of\s+business\s+on', re.IGNORECASE)
+_ENTITLED = re.compile(r'entitled\s+to\s+(?:receive\s+)?(?:notice|vote|have)', re.IGNORECASE)
+_SENTENCE_BREAK = re.compile(r'(?<=[.;])\s+(?=[A-Z"“(#])|\s(?=#{1,6}\s)')
+
+
+def read_record_date(texts: Sequence[str], meeting_date=None):
+    """The record date the circular states, or None. `meeting_date`, when
+    known, rules out a date it does not follow by RECORD_LEAD_DAYS."""
+    text = ' '.join(_opening_text(texts, RECORD_CHARS).split())
+    text = _ORDINAL_GAP.sub(r'\1', _DAY_OF.sub(r'\1 ', text))
+    for sentence in _SENTENCE_BREAK.split(text):
+        cues = list(_RECORD_CUE.finditer(sentence))
+        if not cues and _ENTITLED.search(sentence):
+            cues = list(_CLOSE_OF_BUSINESS.finditer(sentence))
+        if not cues:
+            continue
+        dated = [(pos, day) for pos, day in _dates_with_pos(sentence) if day]
+        if not dated:
+            continue
+        defined = _RECORD_DEFINED.search(sentence)
+        before = [(pos, day) for pos, day in dated if defined and pos < defined.start()
+                  and defined.start() - pos <= RECORD_REACH]
+        if before:
+            pick = before[-1][1]
+        else:
+            near = [(min(abs(pos - c.start()) for c in cues), day) for pos, day in dated]
+            reach, pick = min(near, key=lambda kv: kv[0])
+            if reach > RECORD_REACH:
+                continue
+        if meeting_date:
+            lead = (meeting_date - pick).days
+            if not RECORD_LEAD_DAYS[0] <= lead <= RECORD_LEAD_DAYS[1]:
+                continue
+        return pick
     return None
 
 
@@ -271,9 +349,10 @@ def read_meeting_facts(texts: Sequence[str]) -> Dict:
         kind = 'annual'
     elif _KIND_SPECIAL.search(opening):
         kind = 'special'
+    meeting_date = _date_after(_HELD, opening, _HELD_WINDOW, skip=_PERIOD_ENDED)
     return {
-        'meeting_date': _date_after(_HELD, opening, _HELD_WINDOW),
-        'record_date': _date_after(_RECORD, opening, _RECORD_WINDOW),
+        'meeting_date': meeting_date,
+        'record_date': read_record_date(texts, meeting_date),
         'circular_date': _date_after(_CIRCULAR_DATED, opening, _DATED_WINDOW),
         'kind': kind,
     }

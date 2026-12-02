@@ -25,6 +25,7 @@ from core.circular_sections import (
     audit_circular,
     classify_circular_chunks,
     read_meeting_facts,
+    read_record_date,
     special_business_tags,
 )
 from mcp_servers import circular_hunter
@@ -147,6 +148,20 @@ class ClassifierTests(SimpleTestCase):
                           'Information Circular and Proxy Materials | Form of Proxy Download')
         self.assertFalse(v['is_circular'])
         self.assertTrue(v['is_negative'])
+
+    def test_generic_link_takes_the_file_name_for_the_papers_beside(self):
+        # Argentina Lithium (2026-12-02): every AGM paper linked "PDF" under a heading naming the circular.
+        context = '2026 Annual General & Special Meeting Information Circular | PDF'
+        for url in ('https://argentinalithium.com/site/assets/files/6733/lit_2026_agsm_notice_of_meeting_final.pdf',
+                    'https://argentinalithium.com/site/assets/files/6731/amyq_sedar_proxy_english.pdf'):
+            v = self.classify('PDF', url, context)
+            self.assertFalse(v['is_circular'], url)
+            self.assertTrue(v['is_negative'], url)
+        v = self.classify('PDF', 'https://argentinalithium.com/site/assets/files/6732/'
+                                 'lit_2026_agsm_notice_and_info_circular_v4_final.pdf', context)
+        self.assertTrue(v['is_circular'])
+        v = self.classify('PDF', 'https://x.com/files/2026-management-proxy-circular.pdf', context)
+        self.assertTrue(v['is_circular'])
 
     def test_abbreviated_file_name(self):
         v = self.classify('VIEW', 'https://x.com/docs/2025-MIC.pdf')
@@ -319,6 +334,59 @@ class SectionTests(SimpleTestCase):
         ok, reason = audit_circular(late)
         self.assertFalse(ok)
         self.assertIn('does not call itself', reason)
+
+
+class RecordDateTests(SimpleTestCase):
+    """The record date as the first 49 processed circulars state it (2026-12-02: 9 read, 46 after)."""
+
+    def test_the_date_before_the_cue(self):
+        self.assertEqual(read_record_date(['The directors of the Corporation have fixed November 9, 2026, as the '
+                                           'record date (the "Record Date") for the determination of the persons '
+                                           'entitled to receive notice of the Meeting.']), date(2026, 11, 9))
+        self.assertEqual(read_record_date(['88,749,150 common shares are issued and outstanding as at May 15, 2026 '
+                                           '(the "Record Date"). Persons who are registered shareholders at the '
+                                           'close of business on the Record Date will be entitled to vote.']),
+                         date(2026, 5, 15))
+
+    def test_a_long_sentence(self):
+        # Revival's: the date 180 characters after "record date".
+        text = ('The record date for the determination of Shareholders entitled to receive notice of, and to vote '
+                'at, the Meeting or any adjournments or postponements thereof is September 29, 2026 (the "Record '
+                'Date").')
+        self.assertEqual(read_record_date([text], date(2026, 11, 18)), date(2026, 9, 29))
+
+    def test_ordinals_written_out(self):
+        self.assertEqual(read_record_date(['The directors have determined that all shareholders of record as of '
+                                           'the 20th day of May, 2026 will be entitled to vote.']), date(2026, 5, 20))
+        self.assertEqual(read_record_date(['Only shareholders of record at the close of business on November 10 th '
+                                           ', 2026 (the "Record Date"), will be entitled to vote.']),
+                         date(2026, 11, 10))
+
+    def test_the_meeting_day_is_not_the_record_date(self):
+        # K2's text gives its meeting day; nothing else in it is a record date.
+        texts = ['Only shareholders of record on the close of business on the July 29, 2026, will be entitled to '
+                 'have their shares voted at the Meeting.']
+        self.assertIsNone(read_record_date(texts, date(2026, 7, 29)))
+        self.assertEqual(read_record_date(texts), date(2026, 7, 29))
+
+    def test_close_of_business_needs_the_entitlement(self):
+        self.assertEqual(read_record_date(['Persons who are registered shareholders at the close of business on '
+                                           'May 20, 2025, will be entitled to receive notice of and vote at the '
+                                           'Meeting.'], date(2025, 6, 26)), date(2025, 5, 20))
+        self.assertIsNone(read_record_date(['Additional director nominations must be received no later than the '
+                                            'close of business on June 3, 2025.']))
+
+    def test_past_the_sixth_chunk(self):
+        texts = ['short'] * 8 + [FILLER * 4, 'The board has fixed May 6, 2026 as the record date for the Meeting.']
+        self.assertEqual(read_meeting_facts(texts)['record_date'], date(2026, 5, 6))
+
+    def test_a_period_end_is_not_the_meeting(self):
+        # Nobel's notice: the meeting stored as December 31, 2025.
+        facts = read_meeting_facts(['The Meeting is being held for the following purposes: 1. To receive the '
+                                    'audited financial statements for the financial year ended December 31, 2025.',
+                                    FILLER, 'The directors have fixed August 28, 2026 as the record date.'])
+        self.assertIsNone(facts['meeting_date'])
+        self.assertEqual(facts['record_date'], date(2026, 8, 28))
 
 
 class PayloadTests(SimpleTestCase):
