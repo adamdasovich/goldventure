@@ -2773,7 +2773,12 @@ watched a company, 6 of 179 accounts had the Saturday email on.
   days; its own log `backend/outreach/claim_outreach_log.csv`, CASL footer).
   Signed "The Editor", From "Junior Mining Intelligence" (the owner,
   2026-12-02, as the directory outreach): no person's name on it, and
-  `OUTREACH_FROM_NAME` is not read. Sending is the owner's call.
+  `OUTREACH_FROM_NAME` is not read. It quotes only a round an outside
+  investor can join (`Financing.EQUITY_TYPES`, not a top-up: `joinable`) and
+  not one that has most likely closed unrecorded (`stale`: over 14 days past
+  its expected close, or undated and over 60 days old); a company with no
+  such round is left out and listed with its reason in the dry run. A deck
+  is named only when under a year old. Sending is the owner's call.
 - Financing-row stars say what watching brings (`WatchButton.watchNote`).
 - GA4 added: `socrates_cap_upgrade_interest`, `socrates_answer_share`,
   `socrates_consent_prompt`, `watch_nudge_shown` / `_closed`,

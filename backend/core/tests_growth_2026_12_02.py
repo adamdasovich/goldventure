@@ -357,3 +357,43 @@ class ClaimOutreachRenderTests(SimpleTestCase):
         self.assertIn("1 Main St, Toronto", body)
         self.assertIn('Reply "no thanks"', body)
         self.assertNotIn("Open Financings list", body)
+
+    def test_possessive_of_a_name_ending_in_s(self):
+        from core.management.commands.send_claim_outreach import render
+        c = SimpleNamespace(id=6, name="Gamma Resources", slug="gamma", exchange="tsxv")
+        _, body = render(c, "info@gamma.test", {"round": None, "releases": 0, "technical": 0,
+                                                "deck": None}, "1 Main St")
+        self.assertIn("as Gamma Resources' contact address", body)
+
+
+class ClaimOutreachRoundTests(SimpleTestCase):
+    """Which open round the claim email may quote (2026-12-02)."""
+
+    @staticmethod
+    def _r(**kw):
+        base = dict(financing_type="private_placement", notes="", press_release_url="",
+                    closing_date=None, announced_date=date(2026, 11, 20))
+        base.update(kw)
+        return SimpleNamespace(**base)
+
+    def test_only_rounds_an_outside_investor_can_join(self):
+        from core.management.commands.send_claim_outreach import joinable
+        self.assertTrue(joinable(self._r()))
+        self.assertTrue(joinable(self._r(financing_type="bought_deal")))
+        for kind in ("debt", "royalty_stream", "warrant_exercise", "other"):
+            self.assertFalse(joinable(self._r(financing_type=kind)), kind)
+        self.assertFalse(joinable(self._r(
+            press_release_url="https://x.test/news/american-eagle-announces-top-up-investment-from-south32")))
+        self.assertFalse(joinable(self._r(notes='Created from news flag: "X Announces Top-Up Investment"\nmore')))
+        # Only the headline line counts: a placement's notes may mention a top-up right.
+        self.assertTrue(joinable(self._r(
+            notes='Created from news flag: "X Announces Placement"\nA holder waived its top-up right.')))
+
+    def test_a_round_that_has_most_likely_closed_is_stale(self):
+        from core.management.commands.send_claim_outreach import stale
+        today = date(2026, 12, 2)
+        self.assertFalse(stale(self._r(closing_date=date(2026, 11, 30)), today))
+        self.assertFalse(stale(self._r(closing_date=date(2026, 11, 18)), today))
+        self.assertTrue(stale(self._r(closing_date=date(2026, 11, 4)), today))
+        self.assertFalse(stale(self._r(announced_date=date(2026, 10, 28)), today))
+        self.assertTrue(stale(self._r(announced_date=date(2026, 9, 11)), today))

@@ -17,9 +17,21 @@ opt-out line, SendGrid, one email per company ever (its own log), and a
 company the IR campaign wrote to in the last COOL_OFF_DAYS is skipped so no
 company gets two of ours in a month. A dry run by default: nothing is sent
 without --send, and the owner decides when that is.
+
+Which round counts (2026-12-02, after the first dry run): the email says the
+round is where "investors look for rounds to join", so it quotes only a round
+an outside investor can buy into (Financing.EQUITY_TYPES, and not a top-up
+reserved for one holder under its investor rights). Debt, royalty sales and
+warrant exercises were 5 of the first 29. A round more than
+STALE_AFTER_CLOSE_DAYS past its expected close, or with no expected close and
+announced more than UNDATED_STALE_DAYS ago, has most likely closed without a
+recorded closing (3 of the 7 such rounds that day had), so its company is left
+out rather than told its round is open. A deck is named only when it is under
+DECK_MAX_AGE_DAYS old. The dry run lists every company left out and why.
 """
 import csv
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -37,6 +49,13 @@ CLAIM_LOG = Path(settings.BASE_DIR) / "outreach" / "claim_outreach_log.csv"
 OPEN_ROUND_DAYS = 120
 COOL_OFF_DAYS = 30
 TECHNICAL_TYPES = ("ni43101", "pea", "technical_report")
+STALE_AFTER_CLOSE_DAYS = 14
+UNDATED_STALE_DAYS = 60
+DECK_MAX_AGE_DAYS = 365
+# A top-up under an investor rights agreement is recorded as a placement
+# (the owner's convention) but only that holder can buy it. Read from the
+# round's release address and its first notes line (the flag's headline).
+TOP_UP_RE = re.compile(r"\btop[\s-]?up\b", re.I)
 
 
 def read_log() -> dict[int, dict]:
@@ -73,14 +92,51 @@ def _recent_ir(now) -> set[int]:
     return out
 
 
+def possessive(name: str) -> str:
+    return f"{name}'" if name.endswith("s") else f"{name}'s"
+
+
+def open_rounds(c: Company, today):
+    """The company's rounds announced in OPEN_ROUND_DAYS, not closed or cancelled, newest first."""
+    return (Financing.objects.filter(company=c, is_deleted=False, is_closed=False,
+                                     announced_date__gte=today - timedelta(days=OPEN_ROUND_DAYS))
+            .exclude(status="cancelled").order_by("-announced_date", "-id"))
+
+
+def joinable(rnd: Financing) -> bool:
+    """An outside investor can buy into it: equity, and not a top-up."""
+    if rnd.financing_type not in Financing.EQUITY_TYPES:
+        return False
+    headline = (rnd.notes or "").split("\n", 1)[0]
+    return not TOP_UP_RE.search(f"{rnd.press_release_url or ''} {headline}")
+
+
+def stale(rnd: Financing, today) -> bool:
+    """Most likely closed already: well past its expected close, or old with none."""
+    if rnd.closing_date:
+        return rnd.closing_date < today - timedelta(days=STALE_AFTER_CLOSE_DAYS)
+    return rnd.announced_date < today - timedelta(days=UNDATED_STALE_DAYS)
+
+
+def pick_round(c: Company, today) -> tuple[Financing | None, str, list]:
+    """(the round the email quotes, '' ) or (None, why not, the rounds looked at)."""
+    rounds = list(open_rounds(c, today))
+    can_join = [r for r in rounds if joinable(r)]
+    if not can_join:
+        return None, "not_open_to_investors", rounds
+    live = [r for r in can_join if not stale(r, today)]
+    if not live:
+        return None, "past_expected_close", can_join
+    return live[0], "", rounds
+
+
 def record(c: Company, today) -> dict:
     """What the page holds for `c`, from its own rows."""
-    rnd = (Financing.objects.filter(company=c, is_deleted=False, is_closed=False,
-                                    announced_date__gte=today - timedelta(days=OPEN_ROUND_DAYS))
-           .exclude(status="cancelled").order_by("-announced_date").first())
+    rnd = pick_round(c, today)[0]
     releases = NewsRelease.objects.filter(company=c, release_date__gte=today - timedelta(days=365)).count()
     technical = Document.objects.filter(company=c, document_type__in=TECHNICAL_TYPES).count()
-    deck = (Document.objects.filter(company=c, document_type="presentation", document_date__isnull=False)
+    deck = (Document.objects.filter(company=c, document_type="presentation",
+                                    document_date__gte=today - timedelta(days=DECK_MAX_AGE_DAYS))
             .order_by("-document_date").first())
     return {"round": rnd, "releases": releases, "technical": technical, "deck": deck}
 
@@ -132,7 +188,7 @@ Junior Mining Intelligence
     body = body.replace("\n\n \n", "\n\n").replace("\n\n\n", "\n\n")
     body += f"""
 --
-You are receiving this because {email} is published as {c.name}'s contact address. Reply "no thanks" and I will not write again.
+You are receiving this because {email} is published as {possessive(c.name)} contact address. Reply "no thanks" and I will not write again.
 Junior Mining Intelligence, {postal}
 """
     return subject, body
@@ -168,7 +224,9 @@ class Command(BaseCommand):
         if opts["company"]:
             companies = Company.objects.filter(id=opts["company"])
 
-        queue, skipped = [], {"claimed": 0, "sent_before": 0, "ir_recent": 0, "no_email": 0}
+        queue, left_out = [], []
+        skipped = {"claimed": 0, "sent_before": 0, "ir_recent": 0,
+                   "not_open_to_investors": 0, "past_expected_close": 0, "no_email": 0}
         for c in companies:
             if c.id in claimed:
                 skipped["claimed"] += 1
@@ -179,6 +237,11 @@ class Command(BaseCommand):
             if c.id in recent_ir:
                 skipped["ir_recent"] += 1
                 continue
+            rnd, why, looked_at = pick_round(c, today)
+            if rnd is None:
+                skipped[why] += 1
+                left_out.append((c, why, looked_at))
+                continue
             email, source = pick_contact(c)
             if not email:
                 skipped["no_email"] += 1
@@ -187,6 +250,12 @@ class Command(BaseCommand):
 
         self.stdout.write(f"raising now: {len(raising)}  to write: {len(queue)}  "
                           + "  ".join(f"{k}: {v}" for k, v in skipped.items()))
+        for c, why, looked_at in left_out:
+            rounds = "; ".join(
+                f"#{r.id} {r.get_financing_type_display()} ann {r.announced_date}"
+                f"{f' close {r.closing_date}' if r.closing_date else ''}"
+                for r in looked_at)
+            self.stdout.write(f"  left out ({why}): {c.id} {c.name}: {rounds}")
         if opts["status"]:
             return
 
