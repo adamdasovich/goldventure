@@ -547,6 +547,28 @@ dated that day; deleted 2026-11-27 (backups `bulgold_spam_rows-20261127-073023-4
   known. No address or headline blocklist exists.
 - Tests: `core/tests_news_guard.py`.
 
+**Wire watch (2026-12-02, `core/wire_watch.py`).** The crawl reads company
+sites only; some releases are on a newswire and on no company page (measured
+over 90 days: 27 at 18 companies, among them Axo's C$63.25M and Silver
+Tiger's C$100M bought-deal closings; 26 more at 4 companies were on the
+site and missed by the crawl). The owner chose a weekly list over a wire
+source: Monday 6:30 AM ET (`tasks_wire_watch.wire_watch_weekly_task`,
+`scrape`, about 8 minutes) mails the report recipients TMX Money's
+headlines (`getNewsForSymbol`, every wire via QuoteMedia; non-commercial
+terms, as the insider feed) of the 7 days ending 2 days ago for every active
+TSX / TSX-V / CSE company, less media pieces, releases on file (headline
+words within 5 days: never at any date, headlines recur), noise classes
+(halts, conferences, paid features, law firms, holders' early-warning
+reports, exchange and research items) and headlines that do not name the
+company (TMX returns AAR Corp's news for Clean Air Metals, AIR, and Terex's
+for Targa, TEX); financings first. Nothing is stored or shown to readers.
+`manage.py wire_watch [--days N] [--lag N] [--company ID] [--send]` is the
+dry run. A wire release's text can be read where the wire refuses the
+droplet (GlobeNewswire, Cision): the TMX `newsid` is QuoteMedia's story id,
+which `news_bodies._quotemedia_story_text` reads with a QuoteMedia story
+page's spec (Hercules' `qmodStoryID` page, id swapped). Tests:
+`core/tests_wire_watch.py`.
+
 ---
 
 ## GPU Document Processing
@@ -3088,6 +3110,7 @@ Googlebot from the sitemap, which then held it for months. Check with
 | `tasks_news_health.check_news_crawl_health_task`        | 10:30 AM ET daily (`scrape` queue)      |
 | `tasks_socrates.send_first_question_notes_task`         | 10:15 AM ET daily (`default` queue)     |
 | `tasks_socrates.send_cap_reminders_task`                | 7:30 AM ET daily (`default` queue)      |
+| `tasks_wire_watch.wire_watch_weekly_task`               | Monday 6:30 AM ET (`scrape` queue)      |
 
 ### Celery Workers — three queues, one worker each
 

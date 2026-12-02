@@ -4986,3 +4986,5 @@ from . import tasks_exports  # noqa: E402,F401
 from . import tasks_services  # noqa: E402,F401
 # The /advertise media kit's monthly audience snapshot (core/tasks_advertising.py).
 from . import tasks_advertising  # noqa: E402,F401
+# Weekly list of wire releases not on file (core/tasks_wire_watch.py).
+from . import tasks_wire_watch  # noqa: E402,F401

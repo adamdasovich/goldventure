@@ -632,6 +632,9 @@ CELERY_TASK_ROUTES = {
     'core.tasks_news_bodies.embed_stored_bodies_task':          {'queue': 'scrape'},
     # Runs the news crawler over 12 months for a dozen companies a day.
     'core.tasks_news_health.check_news_crawl_health_task':      {'queue': 'scrape'},
+    # Weekly list of wire releases not on file (core/wire_watch.py): one TMX
+    # request per company, 1.2 s apart, about 8 minutes.
+    'core.tasks_wire_watch.wire_watch_weekly_task':             {'queue': 'scrape'},
     # Service and dealer directory (core/tasks_services.py). The mention
     # extractor is regex over stored text, no network. An onboarding from a
     # website URL is plain HTTP plus one Claude call; the admin view sends a
@@ -1075,6 +1078,12 @@ CELERY_BEAT_SCHEDULE = {
     'check-news-crawl-health': {
         'task': 'core.tasks_news_health.check_news_crawl_health_task',
         'schedule': crontab(hour=10, minute=30),  # 10:30 AM ET
+    },
+    # Wire releases not on file, the week ending two days ago, mailed to the
+    # report recipients (core/wire_watch.py; the owner's choice of 2026-12-02).
+    'wire-watch-weekly': {
+        'task': 'core.tasks_wire_watch.wire_watch_weekly_task',
+        'schedule': crontab(day_of_week=1, hour=6, minute=30),  # Monday 6:30 AM ET
     },
     # Service and dealer mentions (core/service_mentions.py) in the last few
     # days' releases and in every body fetched in the last 30 hours, however
