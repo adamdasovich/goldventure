@@ -1,5 +1,6 @@
 import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
+import { InsiderPlacementFindings } from "../ToolFindings";
 import InsiderPlacementsClient from "./InsiderPlacementsClient";
 
 export const revalidate = 3600;
@@ -18,6 +19,7 @@ export default function InsiderPlacementsPage() {
       title="Insider Placement Tracker"
       intro="Which financings the insiders put their own money into, and how much of each round they took — from the SEDI filings directors, officers and 10% holders must make when they buy into a placement."
       tool={<InsiderPlacementsClient />}
+      findings={<InsiderPlacementFindings />}
       related={["dilution-tracker", "warrant-radar", "financing-flow"]}
       relatedNote={
         <>

@@ -2751,7 +2751,12 @@ watched a company, 6 of 179 accounts had the Saturday email on.
 - **Findings in the HTML.** Tool pages take a `findings` block
   (`app/investor-tools/ToolFindings.tsx`), read from the anonymous teaser's
   aggregates (the tier gate cuts rows, not summaries): liquidity screener
-  and warrant radar. The liquidity page's prose was rewritten that day: it
+  and warrant radar; signal-to-noise, insider placements and financing flow
+  later that day. Financing flow states equity rounds and loan facilities
+  apart: 12 loans (C$2.8B) outweighed 187 equity rounds (C$2.5B) in six
+  months, so one total would read as money raised from investors. The
+  dilution tracker and resource growth are per-company tools whose visitor
+  response holds no aggregate, so they have no block. The liquidity page's prose was rewritten that day: it
   said the median listing turns over "a few thousand dollars a day" when the
   data said C$42,114 (404 listings, 17% under $5,000). Prose states the
   shape, the block states the figures.

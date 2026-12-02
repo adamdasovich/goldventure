@@ -142,6 +142,182 @@ export async function LiquidityFindings() {
   );
 }
 
+interface SignalTeaser {
+  summary?: {
+    companies: number;
+    sector_signal_pct: number;
+    total_releases: number;
+    hard_releases: number;
+    min_releases: number;
+  };
+}
+
+/** The Signal-to-Noise sector line (tools/signal-to-noise/, every release
+ *  on file, companies with min_releases or more). */
+export async function SignalFindings() {
+  const data = await fetchTool<SignalTeaser>("/tools/signal-to-noise/");
+  const s = data?.summary;
+  if (!s || !s.companies || !s.total_releases) return null;
+  const share = `${Number(s.sector_signal_pct).toFixed(1)}%`;
+  return (
+    <Block
+      heading="How much junior mining news reports a result"
+      stats={[
+        { label: "Companies", value: s.companies.toLocaleString("en-CA") },
+        {
+          label: "Releases classified",
+          value: s.total_releases.toLocaleString("en-CA"),
+        },
+        {
+          label: "Report a result",
+          value: s.hard_releases.toLocaleString("en-CA"),
+        },
+        { label: "Sector signal", value: share },
+      ]}
+    >
+      <p>
+        Of the {s.total_releases.toLocaleString("en-CA")} press releases on file
+        from the {s.companies.toLocaleString("en-CA")} companies with at least{" "}
+        {s.min_releases} of them, {s.hard_releases.toLocaleString("en-CA")} (
+        {share}) report drill results, a resource update or a study. The rest
+        are financings, appointments, conference notices and other corporate
+        news. That share is the sector line the table below measures each
+        company against.
+      </p>
+    </Block>
+  );
+}
+
+interface InsiderPlacementTeaser {
+  summary?: {
+    rounds_checked: number;
+    rounds_with_take_up: number;
+    total_insider_value: number;
+    median_share_of_round: number | null;
+    rounds_majority_insider: number;
+    window_days: number;
+  };
+}
+
+/** The Insider Placement Tracker's totals (tools/insider-placements/). */
+export async function InsiderPlacementFindings() {
+  const data = await fetchTool<InsiderPlacementTeaser>(
+    "/tools/insider-placements/",
+  );
+  const s = data?.summary;
+  if (!s || !s.rounds_checked || !s.rounds_with_take_up) return null;
+  const median =
+    s.median_share_of_round != null
+      ? `${Math.round(s.median_share_of_round * 100)}%`
+      : null;
+  return (
+    <Block
+      heading="Insider money in the past year's financings"
+      stats={[
+        {
+          label: "Financings",
+          value: s.rounds_checked.toLocaleString("en-CA"),
+        },
+        {
+          label: "Insiders bought in",
+          value: `${s.rounds_with_take_up.toLocaleString("en-CA")} (${pct(s.rounds_with_take_up, s.rounds_checked)})`,
+        },
+        { label: "Insider dollars", value: `C${money(s.total_insider_value)}` },
+        {
+          label: "Insiders took half+",
+          value: s.rounds_majority_insider.toLocaleString("en-CA"),
+        },
+      ]}
+    >
+      <p>
+        Of the {s.rounds_checked.toLocaleString("en-CA")} financings announced
+        at the juniors on file in the last {s.window_days} days, insiders filed
+        placement purchases on SEDI in{" "}
+        {s.rounds_with_take_up.toLocaleString("en-CA")} (
+        {pct(s.rounds_with_take_up, s.rounds_checked)}), for about C
+        {money(s.total_insider_value)} in all.
+        {median
+          ? ` In the median round they bought into, they took ${median} of the announced size; in ${s.rounds_majority_insider.toLocaleString("en-CA")} they took half or more.`
+          : ` In ${s.rounds_majority_insider.toLocaleString("en-CA")} they took half or more of the announced size.`}{" "}
+        The table below lists each round and who filed.
+      </p>
+    </Block>
+  );
+}
+
+interface FinancingFlowTeaser {
+  summary?: { total_count: number; total_usd: number; period_months: number };
+  by_type?: { type: string; count: number; total_usd: number }[];
+  by_commodity?: { commodity: string; count: number }[];
+  monthly_trend?: { month: string; count: number }[];
+}
+
+const EQUITY = new Set(["private_placement", "bought_deal", "rights_offering"]);
+
+/** "2026-09-01" as "September 2026". */
+function monthName(isoMonth: string): string {
+  const [y, m] = isoMonth.slice(0, 7).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString("en-CA", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/** The Financing Flow Tracker's split (tools/financing-flow/). Equity and
+ *  debt are stated apart: a dozen loan facilities outweigh the placements
+ *  in dollars, so one total would read as money raised from investors. */
+export async function FinancingFlowFindings() {
+  const data = await fetchTool<FinancingFlowTeaser>("/tools/financing-flow/");
+  const s = data?.summary;
+  const types = data?.by_type;
+  if (!s || !s.total_count || !types?.length) return null;
+  const equity = types.filter((t) => EQUITY.has(t.type));
+  const equityCount = equity.reduce((n, t) => n + (t.count || 0), 0);
+  const equityTotal = equity.reduce((n, t) => n + (t.total_usd || 0), 0);
+  const debt = types.find((t) => t.type === "debt");
+  const gold = data?.by_commodity?.find((c) => c.commodity === "gold");
+  const busiest = [...(data?.monthly_trend ?? [])].sort(
+    (a, b) => b.count - a.count,
+  )[0];
+  if (!equityCount) return null;
+  return (
+    <Block
+      heading={`Where junior mining capital went in the last ${s.period_months} months`}
+      stats={[
+        { label: "Financings", value: s.total_count.toLocaleString("en-CA") },
+        {
+          label: "Equity rounds",
+          value: equityCount.toLocaleString("en-CA"),
+        },
+        { label: "Equity raised", value: `C${money(equityTotal)}` },
+        {
+          label: "Gold companies",
+          value: gold ? pct(gold.count, s.total_count) : "—",
+        },
+      ]}
+    >
+      <p>
+        {s.total_count.toLocaleString("en-CA")} financings were announced at the
+        juniors on file in the last {s.period_months} months.{" "}
+        {equityCount.toLocaleString("en-CA")} were equity rounds (private
+        placements, bought deals and rights offerings) for about C
+        {money(equityTotal)}.
+        {debt && debt.count
+          ? ` ${debt.count.toLocaleString("en-CA")} were loan facilities for C${money(debt.total_usd)}: a few large loans outweigh hundreds of placements in dollars, which is why the breakdown below separates the types.`
+          : ""}
+        {gold
+          ? ` Gold companies announced ${gold.count.toLocaleString("en-CA")} of the ${s.total_count.toLocaleString("en-CA")} (${pct(gold.count, s.total_count)}).`
+          : ""}
+        {busiest && busiest.count
+          ? ` The busiest month was ${monthName(busiest.month)}, with ${busiest.count}.`
+          : ""}{" "}
+        Amounts are in each round&apos;s own currency, mostly Canadian dollars.
+      </p>
+    </Block>
+  );
+}
+
 interface WarrantTeaser {
   summary?: {
     live_tranches: number;

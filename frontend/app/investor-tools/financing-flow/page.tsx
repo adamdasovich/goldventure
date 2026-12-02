@@ -1,5 +1,6 @@
 import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
+import { FinancingFlowFindings } from "../ToolFindings";
 import FinancingFlowClient from "./FinancingFlowClient";
 
 export const revalidate = 3600;
@@ -13,6 +14,7 @@ export default function FinancingFlowPage() {
       title="Financing Flow Tracker"
       intro="Follow where capital is actually entering junior mining — by month, by commodity and by financing type — because money moves into a theme before prices do."
       tool={<FinancingFlowClient />}
+      findings={<FinancingFlowFindings />}
       related={[
         "warrant-radar",
         "dilution-tracker",

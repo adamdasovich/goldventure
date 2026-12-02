@@ -1,5 +1,6 @@
 import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
+import { SignalFindings } from "../ToolFindings";
 import SignalToNoiseClient from "./SignalToNoiseClient";
 
 export const revalidate = 3600;
@@ -17,6 +18,7 @@ export default function SignalToNoisePage() {
       title="Signal-to-Noise Ratio"
       intro="Measure what share of a company's announcements report an actual result — drill intercepts, resource updates, economic studies — rather than corporate housekeeping. It separates the companies exploring from the companies announcing."
       tool={<SignalToNoiseClient />}
+      findings={<SignalFindings />}
       related={["drill-scanner", "catalyst-calendar", "liquidity-screener"]}
       relatedNote={
         <>
