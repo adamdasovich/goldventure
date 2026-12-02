@@ -699,7 +699,11 @@ annual meeting a year plus the odd special meeting. Same GPU / Chroma path.
   "notice (and) access" paper, the notice of meeting alone, voting results,
   request cards, a release about a circular. French twins of an English
   circular of the same year are dropped. A row dated only by its year is
-  judged at a June 15 meeting.
+  judged at a June 15 meeting. A link that says nothing is also judged by
+  its file name (2026-12-02, efb6a446): a name with "notice of meeting" and
+  no circular in it is the notice alone, and "proxy" anywhere in a name that
+  does not name the circular is the proxy (Argentina Lithium links every
+  AGM paper as "PDF"; its notice and proxy had been processed as circulars).
 - **Calendar:** the expected meeting E is the latest meeting known for sure
   (a circular's text, or a meeting-results release, `AGM_RESULTS`), else a
   meeting date read off a link, else the fiscal year-end plus six months,
@@ -723,7 +727,12 @@ annual meeting a year plus the odd special meeting. Same GPU / Chroma path.
   chunks they take, since 2026-12-02: Altius's circular opens with an
   image marker, a heading and its notice in short chunks and names itself
   in the eighth), the meeting, record and circular dates and the meeting type
-  are read from the opening pages, sections classified by heading (a
+  are read from the opening pages (the record date since 2026-12-02 from the
+  first 60,000 characters, `read_record_date`: the sentence that names a
+  record, the date before its '(the "Record Date")' definition or nearest
+  the cue, never one the meeting does not follow by 10 to 90 days; it had
+  been read on 9 of 49, now 46; a date right after "ended" is never the
+  meeting), sections classified by heading (a
   sub-heading stays in its section), special business read from the
   **notice of meeting only** (every circular describes its option plan),
   Document retitled and redated, Chroma metadata `doc_kind='info_circular'`,
