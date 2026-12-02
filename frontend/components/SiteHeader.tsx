@@ -63,6 +63,8 @@ export const PRIMARY_NAV: NavLink[] = [
   { href: "/#news-section", label: "Media" },
 ];
 
+export const ABOUT_HREF = "/about";
+
 /* One flat list, because the homepage footer maps PRIMARY_NAV and this
    together; `group` decides only where an item sits in the menu. Eleven
    items in one column read as a pile, and the four financing pages were
@@ -154,6 +156,15 @@ export const TOOLS_MENU: ToolsLink[] = [
     href: "/glossary",
     label: "Glossary",
     desc: "Mining and financing terms explained",
+    group: "Learn",
+  },
+  // The desktop menu's way to the footer's About (the owner, 2026-12-02).
+  // The phone panel has its own About row at the top and the homepage
+  // footer its own link, so both leave this one out (ABOUT_HREF).
+  {
+    href: ABOUT_HREF,
+    label: "About",
+    desc: "Who we are and what the platform covers",
     group: "Learn",
   },
 ];
@@ -718,7 +729,10 @@ export default function SiteHeader({
                         {group}
                       </p>
                       {toolsMenu
-                        .filter((item) => item.group === group)
+                        .filter(
+                          (item) =>
+                            item.group === group && item.href !== ABOUT_HREF,
+                        )
                         .map((item) => (
                           <Link
                             key={item.href}

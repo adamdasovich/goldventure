@@ -8,7 +8,11 @@ import CoreShackTeaser from "@/components/core-shack/CoreShackTeaser";
 import type { CoreShackCard as CoreShackCardData } from "@/lib/coreShack";
 import NewsArticles from "@/components/NewsArticles";
 import LogoMono from "@/components/LogoMono";
-import SiteHeader, { PRIMARY_NAV, TOOLS_MENU } from "@/components/SiteHeader";
+import SiteHeader, {
+  ABOUT_HREF,
+  PRIMARY_NAV,
+  TOOLS_MENU,
+} from "@/components/SiteHeader";
 import HeroCards, { type HeroData } from "@/components/HeroCards";
 import SectionHeading from "@/components/SectionHeading";
 import { FreeAccountCTA } from "@/components/FreeAccountCTA";
@@ -485,15 +489,18 @@ export default function HomeClient({
               >
                 Ask Socrates
               </Link>
-              {[...PRIMARY_NAV, ...TOOLS_MENU].map((link) => (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  className="inline-block py-3 -my-3 text-sm text-slate-400 hover:text-gold-400 transition-colors"
-                >
-                  {link.label}
-                </Link>
-              ))}
+              {/* About has its own link in the row below. */}
+              {[...PRIMARY_NAV, ...TOOLS_MENU]
+                .filter((link) => link.href !== ABOUT_HREF)
+                .map((link) => (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    className="inline-block py-3 -my-3 text-sm text-slate-400 hover:text-gold-400 transition-colors"
+                  >
+                    {link.label}
+                  </Link>
+                ))}
               {!BETA_FREE_ACCESS && (
                 <Link
                   href="/pricing"
