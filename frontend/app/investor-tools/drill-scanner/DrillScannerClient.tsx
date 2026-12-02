@@ -5,6 +5,12 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import ExportButton from "@/components/ui/ExportButton";
 import { toolsAPI } from "@/lib/api";
+import {
+  oneOf,
+  plainText,
+  useAdoptFromAddress,
+  useToolView,
+} from "@/lib/savedViews";
 import Link from "next/link";
 import { companyHref } from "@/lib/companyUrl";
 
@@ -106,6 +112,41 @@ export default function DrillScannerClient() {
     const t = setTimeout(() => setDebouncedSearch(search), 400);
     return () => clearTimeout(t);
   }, [search]);
+
+  // The filters in the address, read once and written back, for "Save
+  // this view" (lib/savedViews.ts, 2026-12-02); defaults are left out.
+  const adopted = useAdoptFromAddress((p) => {
+    const d = oneOf(p.get("days"), DAY_OPTIONS.map(String));
+    if (d) setDays(Number(d));
+    const c = oneOf(
+      p.get("commodity"),
+      COMMODITIES.map((o) => o.value),
+    );
+    if (c) setCommodity(c);
+    const q = plainText(p.get("q"));
+    if (q) {
+      setSearch(q);
+      setDebouncedSearch(q);
+    }
+  });
+  const query = debouncedSearch.trim();
+  useToolView(
+    {
+      days: days !== 30 ? String(days) : null,
+      commodity: commodity || null,
+      q: query || null,
+    },
+    [
+      commodity
+        ? (COMMODITIES.find((o) => o.value === commodity)?.label ?? "")
+        : "",
+      days !== 30 ? `${days} days` : "",
+      query ? `"${query}"` : "",
+    ]
+      .filter(Boolean)
+      .join(", ") || null,
+    adopted,
+  );
 
   // Monotonic request counter: a slow earlier response must not overwrite
   // the result of a later change; only the newest request writes state.

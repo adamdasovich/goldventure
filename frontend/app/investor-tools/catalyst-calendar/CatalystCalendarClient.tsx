@@ -7,6 +7,11 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import ExportButton from "@/components/ui/ExportButton";
 import { toolsAPI } from "@/lib/api";
+import {
+  oneOf,
+  useAdoptFromAddress,
+  useToolView,
+} from "@/lib/savedViews";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -78,6 +83,13 @@ const COMMODITY_OPTIONS = [
 ];
 
 type SortMode = "most_active" | "most_quiet" | "alphabetical";
+
+/* For the saved view's title (lib/savedViews.ts). */
+const SORT_LABELS: Record<SortMode, string> = {
+  most_active: "Most Active",
+  most_quiet: "Most Quiet",
+  alphabetical: "A-Z",
+};
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
@@ -243,6 +255,37 @@ export default function CatalystCalendarClient() {
   const [days, setDays] = useState<DaysOption>(60);
   const [commodity, setCommodity] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("most_active");
+
+  // The filters in the address, read once and written back, for "Save
+  // this view" (lib/savedViews.ts, 2026-12-02); defaults are left out.
+  const adopted = useAdoptFromAddress((p) => {
+    const d = oneOf(p.get("days"), DAYS_OPTIONS.map(String));
+    if (d) setDays(Number(d) as DaysOption);
+    const c = oneOf(
+      p.get("commodity"),
+      COMMODITY_OPTIONS.map((o) => o.value),
+    );
+    if (c) setCommodity(c);
+    const s = oneOf(p.get("sort"), Object.keys(SORT_LABELS));
+    if (s) setSortMode(s as SortMode);
+  });
+  useToolView(
+    {
+      days: days !== 60 ? String(days) : null,
+      commodity: commodity || null,
+      sort: sortMode !== "most_active" ? sortMode : null,
+    },
+    [
+      commodity
+        ? (COMMODITY_OPTIONS.find((o) => o.value === commodity)?.label ?? "")
+        : "",
+      days !== 60 ? `${days} days` : "",
+      sortMode !== "most_active" ? SORT_LABELS[sortMode] : "",
+    ]
+      .filter(Boolean)
+      .join(", ") || null,
+    adopted,
+  );
 
   // Monotonic request counter: a slow earlier response must not overwrite
   // the result of a later change; only the newest request writes state.

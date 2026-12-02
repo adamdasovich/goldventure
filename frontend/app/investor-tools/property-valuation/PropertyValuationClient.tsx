@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { toolsAPI } from "@/lib/api";
+import { plainText, useAdoptFromAddress, useToolView } from "@/lib/savedViews";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 
@@ -96,6 +97,20 @@ export default function PropertyValuationClient() {
   const [availableMinerals, setAvailableMinerals] = useState<string[]>([]);
   const [availableCountries, setAvailableCountries] = useState<string[]>([]);
 
+  // The filters in the address, read once and written back, for "Save
+  // this view" (lib/savedViews.ts, 2026-12-02).
+  const adopted = useAdoptFromAddress((p) => {
+    const m = plainText(p.get("mineral"), 40);
+    if (m) setMineral(m);
+    const c = plainText(p.get("country"), 60);
+    if (c) setCountry(c);
+  });
+  useToolView(
+    { mineral: mineral || null, country: country || null },
+    [mineral, country].filter(Boolean).join(", ") || null,
+    adopted,
+  );
+
   // Monotonic request counter: a slow earlier response must not overwrite
   // the result of a later change; only the newest request writes state.
   const fetchSeq = useRef(0);
@@ -153,7 +168,10 @@ export default function PropertyValuationClient() {
 
   const median = data?.benchmarks?.median_price_per_ha ?? 0;
 
-  const benchmarkCards = data?.benchmarks
+  // The endpoint sends `benchmarks: {}` when no listing has a price (none
+  // was active on 2026-12-02): an empty object is truthy, and reading
+  // sample_size off it crashed the page for every signed-in reader.
+  const benchmarkCards = data?.benchmarks?.sample_size
     ? [
         {
           label: "Avg $/Hectare",
@@ -257,7 +275,7 @@ export default function PropertyValuationClient() {
                   </p>
                 </div>
               ))}
-            {!loading && !data?.benchmarks && (
+            {!loading && benchmarkCards.length === 0 && (
               <div className="col-span-full glass-card rounded-xl p-5 text-center text-slate-500">
                 No benchmark data available
               </div>

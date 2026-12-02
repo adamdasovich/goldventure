@@ -4,6 +4,12 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { companyHref } from "@/lib/companyUrl";
 import { toolsAPI } from "@/lib/api";
+import {
+  oneOf,
+  plainText,
+  useAdoptFromAddress,
+  useToolView,
+} from "@/lib/savedViews";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import ExportButton from "@/components/ui/ExportButton";
@@ -104,6 +110,41 @@ export default function GradeRankerClient() {
   const [availableCommodities, setAvailableCommodities] =
     useState<string[]>(DEFAULT_COMMODITIES);
   const [availableStages, setAvailableStages] = useState<string[]>([]);
+
+  // The filters in the address, read once and written back, for "Save
+  // this view" (lib/savedViews.ts, 2026-12-02); defaults are left out.
+  const adopted = useAdoptFromAddress((p) => {
+    const c = plainText(p.get("commodity"), 40);
+    if (c) setCommodity(c);
+    const s = oneOf(
+      p.get("sort"),
+      SORT_OPTIONS.map((o) => o.value),
+    );
+    if (s) setSortBy(s);
+    const st = plainText(p.get("stage"), 40);
+    if (st) setStage(st);
+    const oz = p.get("min_oz");
+    if (oz && /^\d{1,9}$/.test(oz)) setMinOunces(oz);
+  });
+  useToolView(
+    {
+      commodity: commodity || null,
+      sort: sortBy !== "grade" ? sortBy : null,
+      stage: stage || null,
+      min_oz: minOunces || null,
+    },
+    [
+      commodity,
+      sortBy !== "grade"
+        ? (SORT_OPTIONS.find((o) => o.value === sortBy)?.label ?? "")
+        : "",
+      stage.replace(/_/g, " "),
+      minOunces ? `${Number(minOunces).toLocaleString("en-CA")}+ oz` : "",
+    ]
+      .filter(Boolean)
+      .join(", ") || null,
+    adopted,
+  );
 
   // Monotonic request counter: a slow earlier response must not overwrite
   // the result of a later change; only the newest request writes state.

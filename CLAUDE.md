@@ -2782,10 +2782,17 @@ watched a company, 6 of 179 accounts had the Saturday email on.
   "Dilution Tracker: New Found Gold Corp" or "Financing Flow Tracker: Gold,
   12 months". The five company pickers read the address once (`adopted`):
   re-read whenever the picker emptied, "Change" would bring the company
-  back. The eight filter-only tools (liquidity, signal-to-noise, insider
-  placements, grade ranker, drill scanner, catalyst calendar, metal
-  correlation, property valuation) keep their filters on the page, so their
-  saved view is the bare tool (BACKLOG).
+  back. Later the same day the eight filter-only tools (liquidity,
+  signal-to-noise, insider placements, grade ranker, drill scanner,
+  catalyst calendar, metal correlation, property valuation) joined them:
+  each reads its filters once on mount (`useAdoptFromAddress`; a value is
+  taken only when it is one of the tool's own options, `oneOf`, or plain
+  text, `plainText`), writes back only the ones that differ from its
+  default, and names them ("Insider Placement Tracker: 24 months, TSX-V,
+  Majority insider"). Metal correlation, which runs on a button, writes the
+  analysis that ran, as the stock comparator does. The drill scanner page,
+  which does not use ToolPageLayout, got the button that day. Every tool
+  page now saves its own view.
 - **Issuer claim outreach:** `manage.py send_claim_outreach` (dry run by
   default; companies with a round announced in 120 days and not closed, no
   pending or approved access request, not mailed by the IR campaign in 30

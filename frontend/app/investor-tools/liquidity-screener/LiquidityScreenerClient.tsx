@@ -5,6 +5,12 @@ import { useEffect, useMemo, useState } from "react";
 import ExportButton from "@/components/ui/ExportButton";
 import EmptyState from "@/components/ui/EmptyState";
 import { toolsAPI } from "@/lib/api";
+import {
+  oneOf,
+  plainText,
+  useAdoptFromAddress,
+  useToolView,
+} from "@/lib/savedViews";
 
 interface Row {
   company_id: number;
@@ -34,6 +40,9 @@ interface Data {
   assumptions: { lookback_sessions: number; method: string; currency: string };
   bands: string[];
 }
+
+const POSITIONS = ["5000", "10000", "25000", "50000", "100000", "250000"];
+const DEFAULT_POSITION = "25000";
 
 const BAND_LABEL: Record<string, string> = {
   untradeable: "Untradeable",
@@ -69,9 +78,38 @@ export default function LiquidityScreenerClient() {
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [position, setPosition] = useState("25000");
+  const [position, setPosition] = useState(DEFAULT_POSITION);
   const [band, setBand] = useState("");
   const [search, setSearch] = useState("");
+
+  // The filters in the address, read once and written back, for "Save
+  // this view" (lib/savedViews.ts, 2026-12-02); defaults are left out.
+  const adopted = useAdoptFromAddress((p) => {
+    const pos = oneOf(p.get("position"), POSITIONS);
+    if (pos) setPosition(pos);
+    const b = oneOf(p.get("band"), Object.keys(BAND_LABEL));
+    if (b) setBand(b);
+    const q = plainText(p.get("q"));
+    if (q) setSearch(q);
+  });
+  const query = search.trim();
+  useToolView(
+    {
+      position: position !== DEFAULT_POSITION ? position : null,
+      band: band || null,
+      q: query || null,
+    },
+    [
+      position !== DEFAULT_POSITION
+        ? `$${Number(position).toLocaleString("en-CA")} position`
+        : "",
+      band ? BAND_LABEL[band] : "",
+      query ? `"${query}"` : "",
+    ]
+      .filter(Boolean)
+      .join(", ") || null,
+    adopted,
+  );
 
   // A filter change shows the spinner and clears the old error in the same
   // render; the effect below only starts the request for the new filters.
@@ -188,14 +226,7 @@ export default function LiquidityScreenerClient() {
                     onChange={(e) => setPosition(e.target.value)}
                     className="bg-slate-800/60 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-gold-500/50"
                   >
-                    {[
-                      "5000",
-                      "10000",
-                      "25000",
-                      "50000",
-                      "100000",
-                      "250000",
-                    ].map((v) => (
+                    {POSITIONS.map((v) => (
                       <option key={v} value={v}>
                         ${Number(v).toLocaleString()}
                       </option>

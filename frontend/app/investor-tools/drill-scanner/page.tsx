@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
+import SaveViewButton from "@/components/SaveViewButton";
 import DrillScannerClient from "./DrillScannerClient";
 import { toolBySlug } from "../tools";
 import {
@@ -116,6 +117,11 @@ export default function DrillScannerPage() {
           {socratesPrompt && (
             <ToolAskSocrates tool="drill-scanner" prompt={socratesPrompt} />
           )}
+          {/* The page as set up, kept on the dashboard, as on the tools
+              that use ToolPageLayout (2026-12-02). */}
+          <div className="mt-2 flex justify-center">
+            <SaveViewButton tool="drill-scanner" title="Drill Result Scanner" />
+          </div>
         </div>
       </section>
 

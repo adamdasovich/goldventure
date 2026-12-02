@@ -11,6 +11,11 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import ChipGroup from "@/components/ui/ChipGroup";
 import { toolsAPI } from "@/lib/api";
+import {
+  oneOf,
+  useAdoptFromAddress,
+  useToolView,
+} from "@/lib/savedViews";
 import { companyHref } from "@/lib/companyUrl";
 import { exchangeLabel } from "@/lib/companySeo";
 import {
@@ -79,6 +84,43 @@ export default function InsiderPlacementsClient() {
   const [days, setDays] = useState("365");
   const [exchange, setExchange] = useState("");
   const [minShare, setMinShare] = useState("0");
+
+  // The filters in the address, read once and written back, for "Save
+  // this view" (lib/savedViews.ts, 2026-12-02); defaults are left out.
+  const adopted = useAdoptFromAddress((p) => {
+    const d = oneOf(
+      p.get("days"),
+      WINDOWS.map((w) => w.key),
+    );
+    if (d) setDays(d);
+    const x = oneOf(
+      p.get("exchange"),
+      EXCHANGES.map((e) => e.key),
+    );
+    if (x) setExchange(x);
+    const s = oneOf(
+      p.get("min_share"),
+      SHARES.map((o) => o.key),
+    );
+    if (s) setMinShare(s);
+  });
+  const labelOf = (list: { key: string; label: string }[], key: string) =>
+    list.find((o) => o.key === key)?.label ?? "";
+  useToolView(
+    {
+      days: days !== "365" ? days : null,
+      exchange: exchange || null,
+      min_share: minShare !== "0" ? minShare : null,
+    },
+    [
+      days !== "365" ? labelOf(WINDOWS, days) : "",
+      exchange ? labelOf(EXCHANGES, exchange) : "",
+      minShare !== "0" ? labelOf(SHARES, minShare) : "",
+    ]
+      .filter(Boolean)
+      .join(", ") || null,
+    adopted,
+  );
   const [data, setData] = useState<PlacementsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

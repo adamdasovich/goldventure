@@ -2,7 +2,7 @@
  * Saved tool views (backend core/views/saved_views.py, 2026-12-02): a tool
  * page as the member set it up, its filters in the address.
  */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 
 export interface SavedView {
@@ -79,6 +79,41 @@ export function publishView(
   viewLabel = label
     ? { path: window.location.pathname, label: label.slice(0, 120) }
     : null;
+}
+
+/**
+ * A filter tool's own state from the address, read once on mount (the
+ * pages are prerendered, so it cannot be the initial state: hydration would
+ * not match). Returns true once read, for useToolView's `ready`. `adopt`
+ * sets the tool's state from the parameters it recognises (oneOf /
+ * plainText below).
+ */
+export function useAdoptFromAddress(
+  adopt: (params: URLSearchParams) => void,
+): boolean {
+  const [read, setRead] = useState(false);
+  useEffect(() => {
+    if (read) return;
+    adopt(new URLSearchParams(window.location.search));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the address is read once, on mount
+    setRead(true);
+    // `adopt` runs once and only calls state setters, which never change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [read]);
+  return read;
+}
+
+/** `value` when it is one of `allowed`, else null: a parameter from the
+ *  address is only ever one of the tool's own options. */
+export function oneOf(value: string | null, allowed: readonly string[]) {
+  return value !== null && allowed.includes(value) ? value : null;
+}
+
+/** A free-text filter from the address (a search, a commodity or country
+ *  the tool lists from its data), or null when it does not look like one. */
+export function plainText(value: string | null, max = 60): string | null {
+  const v = (value || "").trim();
+  return v && v.length <= max && /^[\p{L}\p{N} .,&'()/-]+$/u.test(v) ? v : null;
 }
 
 /**

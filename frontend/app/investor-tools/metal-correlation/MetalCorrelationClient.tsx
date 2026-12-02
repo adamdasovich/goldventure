@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Badge } from "@/components/ui/Badge";
 import ExportButton from "@/components/ui/ExportButton";
 import { toolsAPI } from "@/lib/api";
+import { useToolView } from "@/lib/savedViews";
 import Link from "next/link";
 import { companyHref } from "@/lib/companyUrl";
 import { Button } from "@/components/ui/Button";
@@ -417,6 +418,13 @@ export default function MetalCorrelationClient() {
   const [days, setDays] = useState<number>(180);
 
   const [data, setData] = useState<ToolData | null>(null);
+  /* The analysis on screen, for the address and "Save this view": the
+     picker may have changed since it ran. */
+  const [shown, setShown] = useState<{
+    picks: AvailableCompany[];
+    metal: string;
+    days: number;
+  } | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -424,7 +432,10 @@ export default function MetalCorrelationClient() {
   useEffect(() => {
     (async () => {
       try {
-        const res = (await toolsAPI.metalCorrelation({}, { count: false })) as ToolData;
+        const res = (await toolsAPI.metalCorrelation(
+          {},
+          { count: false },
+        )) as ToolData;
         setAvailable(res.available_companies || []);
         setMetals(res.available_metals || []);
         // Prefer gold if present, else first available metal.
@@ -477,29 +488,96 @@ export default function MetalCorrelationClient() {
   // the result of a later change; only the newest request writes state.
   const fetchSeq = useRef(0);
 
-  const runAnalysis = useCallback(async () => {
-    if (selected.length < 1) {
-      setError("Add at least one company to analyze.");
+  // The arguments let the address below run with the values it is setting,
+  // before the state holding them has re-rendered.
+  const runAnalysis = useCallback(
+    async (
+      picks: AvailableCompany[] = selected,
+      withMetal: string = metal,
+      windowDays: number = days,
+    ) => {
+      if (picks.length < 1) {
+        setError("Add at least one company to analyze.");
+        return;
+      }
+      const seq = ++fetchSeq.current;
+      setLoading(true);
+      setError(null);
+      try {
+        const res = (await toolsAPI.metalCorrelation({
+          metal: withMetal,
+          company_ids: picks.map((c) => c.id).join(","),
+          days: String(windowDays),
+        })) as ToolData;
+        if (seq !== fetchSeq.current) return; // stale response
+        setData(res);
+        setShown({ picks, metal: withMetal, days: windowDays });
+      } catch (e) {
+        if (seq !== fetchSeq.current) return;
+        setError(
+          (e as { message?: string } | undefined)?.message ||
+            "Failed to run the analysis.",
+        );
+      } finally {
+        if (seq === fetchSeq.current) setLoading(false);
+      }
+    },
+    [selected, days, metal],
+  );
+
+  // ?company_ids=1,2&metal=XAU&days=365, written back below (a saved view,
+  // lib/savedViews.ts, 2026-12-02): put them in the picker and run the
+  // analysis once the lists have loaded to name them. Read once.
+  const adoptedIds = useRef(false);
+  useEffect(() => {
+    if (adoptedIds.current || available.length === 0 || metals.length === 0)
       return;
-    }
-    const seq = ++fetchSeq.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = (await toolsAPI.metalCorrelation({
-        metal,
-        company_ids: selected.map((c) => c.id).join(","),
-        days: String(days),
-      })) as ToolData;
-      if (seq !== fetchSeq.current) return; // stale response
-      setData(res);
-    } catch (e) {
-      if (seq !== fetchSeq.current) return;
-      setError((e as { message?: string } | undefined)?.message || "Failed to run the analysis.");
-    } finally {
-      if (seq === fetchSeq.current) setLoading(false);
-    }
-  }, [selected, days, metal]);
+    adoptedIds.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get("company_ids");
+    if (!raw) return;
+    const byId = new Map(available.map((c) => [c.id, c]));
+    const picks = Array.from(
+      new Set(
+        raw
+          .split(",")
+          .filter((s) => /^\d+$/.test(s.trim()))
+          .map(Number),
+      ),
+    )
+      .map((id) => byId.get(id))
+      .filter((c): c is AvailableCompany => Boolean(c))
+      .slice(0, MAX_COMPANIES);
+    if (picks.length === 0) return;
+    const asked = params.get("metal");
+    const withMetal =
+      asked && metals.some((m) => m.symbol === asked) ? asked : metal;
+    const askedDays = Number(params.get("days"));
+    const windowDays = DAYS_OPTIONS.some((o) => o.value === askedDays)
+      ? askedDays
+      : days;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- adopts the address once the lists have loaded; the picker owns the same state
+    setSelected(picks);
+    setMetal(withMetal);
+    setDays(windowDays);
+    runAnalysis(picks, withMetal, windowDays);
+  }, [available, metals, metal, days, runAnalysis]);
+
+  // The analysis on screen in the address and named; nothing is written
+  // until one has run.
+  useToolView(
+    {
+      company_ids: shown ? shown.picks.map((c) => c.id).join(",") : null,
+      metal: shown ? shown.metal : null,
+      days: shown ? String(shown.days) : null,
+    },
+    shown
+      ? `${shown.picks.map((c) => c.ticker || c.name).join(", ")} vs ${
+          metals.find((m) => m.symbol === shown.metal)?.name ?? shown.metal
+        }, ${DAYS_OPTIONS.find((o) => o.value === shown.days)?.label ?? `${shown.days} days`}`
+      : null,
+    shown !== null,
+  );
 
   // Stable color per company across chart, legend, and table.
   const colorOf = useMemo(() => {
@@ -510,7 +588,6 @@ export default function MetalCorrelationClient() {
 
   return (
     <>
-
       {/* Builder */}
       <section className="px-4 sm:px-6 lg:px-8 py-6">
         <div className="max-w-7xl mx-auto">
@@ -615,7 +692,7 @@ export default function MetalCorrelationClient() {
               </div>
               <Button
                 variant="primary"
-                onClick={runAnalysis}
+                onClick={() => runAnalysis()}
                 disabled={loading || selected.length < 1}
               >
                 {loading ? "Analyzing…" : "Analyze"}
@@ -750,13 +827,19 @@ export default function MetalCorrelationClient() {
                         label: "Metal volatility %",
                         value: (c) => c.metal_volatility_pct,
                       },
-                      { label: "Leverage ratio", value: (c) => c.leverage_ratio },
+                      {
+                        label: "Leverage ratio",
+                        value: (c) => c.leverage_ratio,
+                      },
                       { label: "t-stat", value: (c) => c.t_stat },
                       {
                         label: "Significant",
                         value: (c) => (c.significant ? "yes" : "no"),
                       },
-                      { label: "Stock change %", value: (c) => c.stock_pct_change },
+                      {
+                        label: "Stock change %",
+                        value: (c) => c.stock_pct_change,
+                      },
                       { label: "Data points", value: (c) => c.data_points },
                     ]}
                   />

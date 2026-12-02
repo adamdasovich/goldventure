@@ -4,6 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 import ExportButton from "@/components/ui/ExportButton";
 import EmptyState from "@/components/ui/EmptyState";
 import { toolsAPI } from "@/lib/api";
+import {
+  oneOf,
+  plainText,
+  useAdoptFromAddress,
+  useToolView,
+} from "@/lib/savedViews";
 
 interface Row {
   company_id: number;
@@ -32,6 +38,8 @@ interface Data {
   assumptions: { hard_news_types: string[]; method: string; caveat: string };
 }
 
+const MIN_RELEASES = ["5", "10", "20", "50"];
+
 export default function SignalToNoiseClient() {
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(true);
@@ -39,6 +47,33 @@ export default function SignalToNoiseClient() {
   const [minReleases, setMinReleases] = useState("10");
   const [months, setMonths] = useState("0");
   const [search, setSearch] = useState("");
+
+  // The filters in the address, read once and written back, for "Save
+  // this view" (lib/savedViews.ts, 2026-12-02); defaults are left out.
+  const adopted = useAdoptFromAddress((p) => {
+    const min = oneOf(p.get("min_releases"), MIN_RELEASES);
+    if (min) setMinReleases(min);
+    const m = oneOf(p.get("months"), ["0", "12", "24"]);
+    if (m) setMonths(m);
+    const q = plainText(p.get("q"));
+    if (q) setSearch(q);
+  });
+  const query = search.trim();
+  useToolView(
+    {
+      min_releases: minReleases !== "10" ? minReleases : null,
+      months: months !== "0" ? months : null,
+      q: query || null,
+    },
+    [
+      minReleases !== "10" ? `${minReleases}+ releases` : "",
+      months !== "0" ? `last ${months} months` : "",
+      query ? `"${query}"` : "",
+    ]
+      .filter(Boolean)
+      .join(", ") || null,
+    adopted,
+  );
 
   // A filter change shows the spinner and clears the old error in the same
   // render; the effect below only starts the request for the new filters.
@@ -147,7 +182,7 @@ export default function SignalToNoiseClient() {
                     onChange={(e) => setMinReleases(e.target.value)}
                     className="bg-slate-800/60 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-gold-500/50"
                   >
-                    {["5", "10", "20", "50"].map((v) => (
+                    {MIN_RELEASES.map((v) => (
                       <option key={v} value={v}>
                         {v}+
                       </option>
