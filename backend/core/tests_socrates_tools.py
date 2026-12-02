@@ -187,11 +187,15 @@ class ScreenerTests(_Base):
         # The most advanced matching project, though "Ammolite" sorts first.
         self.assertEqual(dsv["project"], "Cordero")
         self.assertEqual(r["total_matching_projects"], 4)
+        # Exempt from the chat client's 400-character cut; the note is not.
+        self.assertIn("total_matching_projects", r["hint"])
+        self.assertLess(len(r["note"]), 400)
 
     def test_no_project_counts_without_a_project_filter(self):
         r = self.tool("screen_companies", exchange="tsx")
         self.assertNotIn("matching_projects", r["rows"][0])
         self.assertNotIn("total_matching_projects", r)
+        self.assertNotIn("hint", r)
 
 
 class MarketCapCurrencyTests(TestCase):

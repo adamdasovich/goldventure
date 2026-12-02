@@ -630,18 +630,22 @@ class SocratesToolsServer(BaseMCPServer):
                     'the price feed, so no Canadian-dollar figure is given'
                     + (' and the market-cap bounds were compared with the US-dollar figures.' if bounded else '.'))
         note = caps + ' A stage filter matches any project of the company.'
-        if pq:
-            note += (' With a project filter (commodity, country, province, stage, study), each row is one company:'
-                     ' matching_projects counts its projects that match, most_advanced_stage is the furthest'
-                     ' along of them, and project is its flagship or else that most advanced one.'
-                     ' total_matching_projects counts the matching projects across every company that matches,'
-                     ' not only the rows returned: answer "how many projects" from it, not from the row count.')
         result = {
             'found': bool(rows), 'total_matches': total, 'returned': len(rows),
             'filters': applied, 'sort': sort, 'rows': rows, 'note': note,
         }
         if pq:
             result['total_matching_projects'] = total_projects
+            # In `hint`, not `note`: past about 3,000 tokens the chat client
+            # cuts every string to 400 characters except the exempt keys
+            # (data_filter.DEFAULT_EXEMPT_KEYS), and the sentence this exists
+            # for came last in a 751-character note (2026-12-02).
+            result['hint'] = (
+                'With a project filter (commodity, country, province, stage, study), each row is one company:'
+                ' matching_projects counts its projects that match, most_advanced_stage is the furthest'
+                ' along of them, and project is its flagship or else that most advanced one.'
+                ' total_matching_projects counts the matching projects across every company that matches,'
+                ' not only the rows returned: answer "how many projects" from it, not from the row count.')
         return result
 
     # ------------------------------------------------------------ news
