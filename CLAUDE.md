@@ -1388,7 +1388,12 @@ in `claude_integration/client_optimized.py` streams it.
   pages in `tool_gates.RULES`), all sent on every message.
   `mcp_servers/socrates_tools.py` holds the seven that replaced 29 overlapping
   ones (`ToolRegistry.RETIRED_TOOLS`): `company_dossier` (one call per
-  company), `screen_companies` (the screener), `news_search` (keyword via the
+  company), `screen_companies` (the screener: one row per company; since
+  2026-12-02, with a project filter, each row counts the company's matching
+  projects and gives the most advanced stage among them, its project is the
+  flagship or else that one, and `total_matching_projects` counts them across
+  every match: "how many gold projects in Saskatchewan" had been answered from
+  the row count), `news_search` (keyword via the
   full-text index, or semantic; fetches bodies for the top text-less rows on
   the spot), `news_read_release` (full text, fetched on demand),
   `documents_search` / `documents_list`, `industry_news`. `people_tools.py`

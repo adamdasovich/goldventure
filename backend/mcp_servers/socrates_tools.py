@@ -180,7 +180,10 @@ class SocratesToolsServer(BaseMCPServer):
             "The screener: list and rank companies by stage, commodity, country, exchange, market-cap "
             "band, completed study stage and insider net buying. Use for 'which juniors are producing', "
             "'copper companies in BC under C$50M', 'largest gold names on the CSE', 'who has a feasibility "
-            "study', 'where are insiders buying'. Returns one row per company with its flagship project.",
+            "study', 'where are insiders buying'. Returns one row per company with its flagship project; "
+            "with a project filter (commodity, place, stage, study) each row also counts the company's "
+            "matching projects and gives the most advanced stage among them, and total_matching_projects "
+            "counts matching projects across all matching companies ('how many gold projects in X').",
             {'type': 'object',
              'properties': {
                  'stage': {'type': 'string', 'enum': stages,
@@ -568,14 +571,30 @@ class SocratesToolsServer(BaseMCPServer):
         flagships = {}
         for p in Project.objects.filter(company__in=companies, is_active=True).order_by('-is_flagship', 'name'):
             flagships.setdefault(p.company_id, p)
-        matching = {}
+        # With a project filter, every matching project of each company, not
+        # the first by name only (2026-12-02): "how many gold projects are in
+        # Saskatchewan" was answered "3" from three rows when 8 were on file,
+        # and "none has a resource" from Trident's first project by name while
+        # two of its deposits are at the resource stage.
+        stage_rank = {k: i for i, (k, _) in enumerate(Project.PROJECT_STAGES)}
+        stage_rank['care_maintenance'] = stage_rank.get('production', 9) - 0.5
+        stage_rank['closed'] = -1
+
+        def rank(proj):
+            return stage_rank.get(proj.project_stage, -1)
+
+        matching: Dict[int, list] = {}
+        total_projects = None
         if pq:
-            for p in projects.filter(pq, company__in=companies).order_by('-is_flagship', 'name'):
-                matching.setdefault(p.company_id, p)
+            for p in projects.filter(pq, company__in=companies).distinct().order_by('-is_flagship', 'name'):
+                matching.setdefault(p.company_id, []).append(p)
+            total_projects = projects.filter(pq, company__in=qs).distinct().count()
 
         rows = []
         for c in companies:
-            p = matching.get(c.id) or flagships.get(c.id)
+            found = matching.get(c.id) or []
+            best = max(found, key=rank, default=None)
+            p = next((x for x in found if x.is_flagship), None) or best or flagships.get(c.id)
             row = {
                 **self._company_row(c),
                 'market_cap_cad': (round(float(c.market_cap_usd) / rate)
@@ -586,6 +605,10 @@ class SocratesToolsServer(BaseMCPServer):
                 'commodity': p.get_primary_commodity_display() if p else None,
                 'location': ', '.join(x for x in ((p.province_state, p.country) if p else ()) if x) or None,
             }
+            if pq:
+                row['matching_projects'] = len(found)
+                row['matching_project_names'] = [x.name for x in found[:8]]
+                row['most_advanced_stage'] = best.get_project_stage_display() if best else None
             if net.get(c.id):
                 n = net[c.id]
                 row['insider_net_value'] = _f(n.get('net_value'))
@@ -606,11 +629,20 @@ class SocratesToolsServer(BaseMCPServer):
             caps = ('market_cap_usd is the stored daily figure in US dollars. No exchange rate could be read from '
                     'the price feed, so no Canadian-dollar figure is given'
                     + (' and the market-cap bounds were compared with the US-dollar figures.' if bounded else '.'))
-        return {
+        note = caps + ' A stage filter matches any project of the company.'
+        if pq:
+            note += (' With a project filter (commodity, country, province, stage, study), each row is one company:'
+                     ' matching_projects counts its projects that match, most_advanced_stage is the furthest'
+                     ' along of them, and project is its flagship or else that most advanced one.'
+                     ' total_matching_projects counts the matching projects across every company that matches,'
+                     ' not only the rows returned: answer "how many projects" from it, not from the row count.')
+        result = {
             'found': bool(rows), 'total_matches': total, 'returned': len(rows),
-            'filters': applied, 'sort': sort, 'rows': rows,
-            'note': caps + ' A stage filter matches any project of the company.',
+            'filters': applied, 'sort': sort, 'rows': rows, 'note': note,
         }
+        if pq:
+            result['total_matching_projects'] = total_projects
+        return result
 
     # ------------------------------------------------------------ news
     def _news_search(self, company: str = None, keyword: str = None, mode: str = 'keyword',

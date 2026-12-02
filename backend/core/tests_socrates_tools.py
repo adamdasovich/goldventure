@@ -173,6 +173,26 @@ class ScreenerTests(_Base):
         r = self.tool("screen_companies", max_market_cap=100_000_000)
         self.assertEqual([x["ticker"] for x in r["rows"]], ["YGT"])
 
+    def test_a_project_filter_counts_every_matching_project(self):
+        # 2026-12-02: "how many gold projects in Saskatchewan" was answered
+        # from the row count, one row per company.
+        Project.objects.create(company=self.dsv, name="Ammolite", project_stage="early_exploration",
+                               primary_commodity="silver")
+        Project.objects.create(company=self.dsv, name="Bravo", project_stage="advanced_exploration",
+                               primary_commodity="silver")
+        r = self.tool("screen_companies", commodity="silver")
+        dsv = next(x for x in r["rows"] if x["ticker"] == "DSV")
+        self.assertEqual(dsv["matching_projects"], 3)
+        self.assertEqual(dsv["most_advanced_stage"], "Feasibility Study")
+        # The most advanced matching project, though "Ammolite" sorts first.
+        self.assertEqual(dsv["project"], "Cordero")
+        self.assertEqual(r["total_matching_projects"], 4)
+
+    def test_no_project_counts_without_a_project_filter(self):
+        r = self.tool("screen_companies", exchange="tsx")
+        self.assertNotIn("matching_projects", r["rows"][0])
+        self.assertNotIn("total_matching_projects", r)
+
 
 class MarketCapCurrencyTests(TestCase):
     """A market cap is handed under its own currency (2026-11-27). The stored
