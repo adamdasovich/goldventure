@@ -719,7 +719,10 @@ annual meeting a year plus the odd special meeting. Same GPU / Chroma path.
   cover three to four years of pay). Finalize at :15 and :45 (off the
   financial finalize's :00 / :30; both import the embedding stack): a text
   that does not call itself a circular is **held** (rejected, Document and
-  job kept), the meeting, record and circular dates and the meeting type
+  job kept; the audit reads the first 20,000 characters however many
+  chunks they take, since 2026-12-02: Altius's circular opens with an
+  image marker, a heading and its notice in short chunks and names itself
+  in the eighth), the meeting, record and circular dates and the meeting type
   are read from the opening pages, sections classified by heading (a
   sub-heading stays in its section), special business read from the
   **notice of meeting only** (every circular describes its option plan),
@@ -1704,7 +1707,7 @@ in `claude_integration/client_optimized.py` streams it.
       took a phone four rows (about 200px) and a 640px screen as much. A
       pick does what a chip did (`lib/chipAsk.ts`): a member's fills the
       box, a signed-out visitor's is asked in the pop-up, GA4 `via:
-      home_hero_menu` (the chips' `home_hero` no longer fires). A closed
+home_hero_menu` (the chips' `home_hero` no longer fires). A closed
       select on Windows takes an arrow key or a typed letter as a pick with
       no list shown, and Tab then ArrowDown asked the first question at
       once: those keys (`PICK_KEYS`) call `showPicker()` instead. The hero

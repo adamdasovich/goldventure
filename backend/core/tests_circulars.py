@@ -305,6 +305,21 @@ class SectionTests(SimpleTestCase):
         self.assertFalse(ok)
         self.assertIn('news release', reason)
 
+    def test_audit_reads_characters_not_a_count_of_chunks(self):
+        # Altius's 2026 circular (circular 55, 2026-12-02): an image marker, a heading and the notice of meeting in
+        # short chunks, and the circular named in the eighth, 2,056 characters in.
+        notice = ('NOTICE OF ANNUAL AND SPECIAL MEETING OF SHAREHOLDERS. The annual and special meeting of the '
+                  'holders of common shares will be held on Wednesday, May 13, 2026.')
+        texts = ['<!-- image -->', '## ALTIUS MINERALS CORPORATION', notice, 'short', 'short', 'short', 'short',
+                 "The foregoing matters are set forth in the accompanying Corporation's management information "
+                 "circular. " + FILLER]
+        self.assertEqual(audit_circular(texts), (True, ''))
+        # Past the first 20,000 characters it is still not read.
+        late = [notice + ' ' + FILLER * 15, 'the management information circular. ' + FILLER]
+        ok, reason = audit_circular(late)
+        self.assertFalse(ok)
+        self.assertIn('does not call itself', reason)
+
 
 class PayloadTests(SimpleTestCase):
 

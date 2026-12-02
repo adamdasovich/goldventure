@@ -158,10 +158,31 @@ def section_map(ranges: Iterable[Dict]) -> Dict[int, str]:
 # --------------------------------------------------------------------------
 
 # How much of the opening is read: a circular names itself on its cover or
-# in the notice of meeting, both on the first pages.
+# in the notice of meeting, both on the first pages. The meeting facts read
+# the first OPENING_CHUNKS chunks; the audit reads the first OPENING_CHARS
+# characters, however many chunks they take (_opening_text, 2026-12-02).
 OPENING_CHUNKS = 6
 OPENING_CHARS = 20000
 MIN_TEXT_CHARS = 1500
+
+
+def _opening_text(texts: Sequence[str], limit: int = OPENING_CHARS) -> str:
+    """The text's first `limit` characters, across as many chunks as that takes.
+
+    A chunk can be a few characters: Altius's 2026 circular (circular 55,
+    held on 2026-12-02) opens with an image marker (14 characters), its name
+    as a heading (30), the notice of meeting in five pieces, and names
+    itself ("the accompanying Corporation's management information
+    circular") in its eighth chunk, 2,056 characters in. The first six
+    chunks held 1,842 characters, so a count of chunks never reached it."""
+    parts, size = [], 0
+    for text in texts:
+        if size >= limit:
+            break
+        text = text or ''
+        parts.append(text)
+        size += len(text) + 1
+    return ' '.join(parts)[:limit]
 
 _NAMES_ITSELF = re.compile(
     r'information\s+circular|proxy\s+circular|management\s+circular|proxy\s+statement|'
@@ -188,7 +209,7 @@ def audit_circular(texts: Sequence[str]) -> Tuple[bool, str]:
     total = sum(len(t or '') for t in texts)
     if total < MIN_TEXT_CHARS:
         return False, f'has {total} characters of text (image-only, or not a circular)'
-    opening = ' '.join(t or '' for t in texts[:OPENING_CHUNKS])[:OPENING_CHARS]
+    opening = _opening_text(texts)
     if not _NAMES_ITSELF.search(opening):
         return False, 'does not call itself an information circular in its opening pages'
     if not _PROXY_BUSINESS.search(opening):
