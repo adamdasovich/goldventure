@@ -318,6 +318,102 @@ export async function FinancingFlowFindings() {
   );
 }
 
+interface DilutionTeaser {
+  sector?: {
+    companies: number;
+    rounds: number;
+    median_pct: number;
+    over_25_pct: number;
+    over_50_pct: number;
+    window_days: number;
+  } | null;
+}
+
+/** The Dilution Tracker's sector line (tools/dilution-tracker/ with no
+ *  company: core/tool_sector.py). */
+export async function DilutionFindings() {
+  const data = await fetchTool<DilutionTeaser>("/tools/dilution-tracker/");
+  const s = data?.sector;
+  if (!s || !s.companies) return null;
+  const median = `${Number(s.median_pct).toFixed(1)}%`;
+  return (
+    <Block
+      heading="How much the juniors issued in the past year"
+      stats={[
+        { label: "Companies", value: s.companies.toLocaleString("en-CA") },
+        { label: "Median issued", value: median },
+        {
+          label: "A quarter or more",
+          value: s.over_25_pct.toLocaleString("en-CA"),
+        },
+        { label: "Half or more", value: s.over_50_pct.toLocaleString("en-CA") },
+      ]}
+    >
+      <p>
+        {s.companies.toLocaleString("en-CA")} companies on file closed{" "}
+        {s.rounds.toLocaleString("en-CA")} financings in the last{" "}
+        {Math.round(s.window_days / 30.4)} months. The median company sold
+        shares equal to {median} of its share count today in those rounds;{" "}
+        {s.over_25_pct.toLocaleString("en-CA")} sold a quarter or more, and{" "}
+        {s.over_50_pct.toLocaleString("en-CA")} half or more. Shares are counted
+        in today&apos;s terms across any consolidation, and only those sold in
+        recorded financings: warrant and option exercises and shares issued for
+        acquisitions are not in it. Pick a company below for its own history.
+      </p>
+    </Block>
+  );
+}
+
+interface ResourceTeaser {
+  sector?: {
+    projects: number;
+    companies: number;
+    gold_projects_compared: number;
+    grew?: number;
+    shrank?: number;
+    median_change_pct?: number;
+    median_years?: number;
+  } | null;
+}
+
+/** The Resource Growth Tracker's sector line (tools/resource-growth/ with
+ *  no company: core/tool_sector.py). */
+export async function ResourceGrowthFindings() {
+  const data = await fetchTool<ResourceTeaser>("/tools/resource-growth/");
+  const s = data?.sector;
+  if (!s || !s.projects) return null;
+  const compared = s.gold_projects_compared;
+  const change =
+    s.median_change_pct != null
+      ? `${s.median_change_pct > 0 ? "+" : ""}${Number(s.median_change_pct).toFixed(1)}%`
+      : null;
+  return (
+    <Block
+      heading="How resource estimates have moved"
+      stats={[
+        { label: "Projects", value: s.projects.toLocaleString("en-CA") },
+        { label: "Gold, compared", value: compared.toLocaleString("en-CA") },
+        {
+          label: "Grew / fell",
+          value: compared ? `${s.grew ?? 0} / ${s.shrank ?? 0}` : "—",
+        },
+        { label: "Median change", value: change ?? "—" },
+      ]}
+    >
+      <p>
+        {s.projects.toLocaleString("en-CA")} projects at{" "}
+        {s.companies.toLocaleString("en-CA")} companies have resource estimates
+        on file.
+        {compared && change
+          ? ` ${compared} gold projects have two or more to compare: from the first on file to the latest, contained gold grew at ${s.grew ?? 0} and fell at ${s.shrank ?? 0}, a median change of ${change} over ${s.median_years} years.`
+          : ""}{" "}
+        Contained gold is Inferred, Indicated and Measured together, as the
+        tracker charts it. Pick a company below for each estimate.
+      </p>
+    </Block>
+  );
+}
+
 interface WarrantTeaser {
   summary?: {
     live_tranches: number;

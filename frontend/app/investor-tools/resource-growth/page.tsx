@@ -1,5 +1,6 @@
 import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
+import { ResourceGrowthFindings } from "../ToolFindings";
 import ResourceGrowthClient from "./ResourceGrowthClient";
 
 export const revalidate = 3600;
@@ -18,6 +19,7 @@ export default function ResourceGrowthPage() {
       title="Resource Growth Tracker"
       intro="Watch how a company's mineral resource has changed across successive NI 43-101 reports — contained ounces, grade and tonnage — so genuine discovery can be told apart from reclassification and cut-off changes."
       tool={<ResourceGrowthClient />}
+      findings={<ResourceGrowthFindings />}
       related={["peer-comparison", "dilution-tracker", "grade-ranker"]}
       relatedNote={
         <>

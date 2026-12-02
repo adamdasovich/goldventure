@@ -397,3 +397,31 @@ class ClaimOutreachRoundTests(SimpleTestCase):
         self.assertTrue(stale(self._r(closing_date=date(2026, 11, 4)), today))
         self.assertFalse(stale(self._r(announced_date=date(2026, 10, 28)), today))
         self.assertTrue(stale(self._r(announced_date=date(2026, 9, 11)), today))
+
+
+class ToolSectorTests(SimpleTestCase):
+    """The sector lines of the Dilution and Resource Growth trackers
+    (core/tool_sector.py, 2026-12-02)."""
+
+    def test_dilution_summary(self):
+        from core.tool_sector import dilution_summary
+        self.assertIsNone(dilution_summary([]))
+        s = dilution_summary([0.05, 0.10, 0.30, 0.60])
+        self.assertEqual(s['companies'], 4)
+        self.assertEqual(s['median_pct'], 20.0)
+        self.assertEqual(s['over_25_pct'], 2)
+        self.assertEqual(s['over_50_pct'], 1)
+
+    def test_resource_changes_first_to_latest(self):
+        from core.tool_sector import resource_changes
+        by_project = {
+            1: {date(2022, 1, 1): 1_000_000.0, date(2024, 1, 1): 1_500_000.0},  # +50%
+            2: {date(2023, 6, 1): 800_000.0, date(2025, 6, 1): 600_000.0},  # -25%
+            3: {date(2024, 1, 1): 500_000.0},  # one estimate: not compared
+            4: {date(2021, 1, 1): 0.0, date(2024, 1, 1): 900_000.0},  # no gold at first: one point
+            5: {date(2020, 1, 1): 1_000.0, date(2024, 1, 1): 1_000_000.0},  # 1000x: a unit slip
+        }
+        changes, years, inconsistent = resource_changes(by_project)
+        self.assertEqual(sorted(round(c, 2) for c in changes), [-0.25, 0.5])
+        self.assertEqual(inconsistent, 1)
+        self.assertEqual(len(years), 2)

@@ -1258,7 +1258,11 @@ def resource_growth(request):
 
     company_id_raw = request.GET.get('company_id', '').strip()
     if not company_id_raw.isdigit():
-        return Response({'available_companies': available_companies, 'projects': []})
+        # With no company: the sector line too, so the page can state what
+        # the data shows before one is picked (core/tool_sector.py).
+        from ..tool_sector import resource_sector
+        return Response({'available_companies': available_companies, 'projects': [],
+                         'sector': resource_sector()})
 
     company = Company.objects.filter(id=int(company_id_raw), is_active=True).first()
     if not company:
@@ -1379,7 +1383,11 @@ def dilution_tracker(request):
 
     company_id_raw = request.GET.get('company_id', '').strip()
     if not company_id_raw.isdigit():
-        return Response({'available_companies': available_companies, 'financings': []})
+        # With no company: the sector line too, so the page can state what
+        # the data shows before one is picked (core/tool_sector.py).
+        from ..tool_sector import dilution_sector
+        return Response({'available_companies': available_companies, 'financings': [],
+                         'sector': dilution_sector()})
 
     company = Company.objects.filter(id=int(company_id_raw), is_active=True).first()
     if not company:

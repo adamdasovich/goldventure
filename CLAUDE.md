@@ -2755,8 +2755,15 @@ watched a company, 6 of 179 accounts had the Saturday email on.
   later that day. Financing flow states equity rounds and loan facilities
   apart: 12 loans (C$2.8B) outweighed 187 equity rounds (C$2.5B) in six
   months, so one total would read as money raised from investors. The
-  dilution tracker and resource growth are per-company tools whose visitor
-  response holds no aggregate, so they have no block. The liquidity page's prose was rewritten that day: it
+  dilution tracker and resource growth answer one company at a time; since
+  2026-12-02 their no-company response carries a `sector` line
+  (`core/tool_sector.py`, cached per Toronto day) that their blocks read:
+  the median share of today's count sold in rounds closed in 12 months
+  (the tracker's own reading, consolidations restated), and each gold
+  project's first estimate on file against its latest (Inferred +
+  Indicated + Measured). A ratio that cannot be right (more shares sold in
+  a year than exist today; a resource moved more than 20x) is left out and
+  counted (`left_out_inconsistent`). The liquidity page's prose was rewritten that day: it
   said the median listing turns over "a few thousand dollars a day" when the
   data said C$42,114 (404 listings, 17% under $5,000). Prose states the
   shape, the block states the figures.

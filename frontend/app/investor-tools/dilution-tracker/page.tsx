@@ -1,5 +1,6 @@
 import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
+import { DilutionFindings } from "../ToolFindings";
 import DilutionTrackerClient from "./DilutionTrackerClient";
 
 export const revalidate = 3600;
@@ -18,6 +19,7 @@ export default function DilutionTrackerPage() {
       title="Dilution Tracker"
       intro="Follow a company's share count through its entire financing history — how many shares each raise issued, what it cost per share, and how much of your ownership has been quietly transferred to later investors."
       tool={<DilutionTrackerClient />}
+      findings={<DilutionFindings />}
       related={[
         "warrant-radar",
         "insider-placements",
