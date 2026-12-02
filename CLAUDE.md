@@ -2720,7 +2720,11 @@ watched a company, 6 of 179 accounts had the Saturday email on.
   metal) also opens as `WatchlistNudge` when the first-question pop-up
   closes (`FIRST_OFFER_CLOSED_EVENT`) for a member with nothing watched,
   once per browser, not on /dashboard. The first-Watch email offer has an
-  unticked box for the evening alerts digest.
+  unticked box for the evening alerts digest, and is not drawn while a
+  dialog is open (`useAnyDialogOpen` in `components/ui/Modal.tsx`, the
+  owner's choice that day): from the Socrates pop-up or the watchlist
+  picker it had sat blurred under their overlay; it now appears, on top,
+  the moment they close.
 - **Return channel.** The alerts digest has a `documents` kind
   (`tasks_alerts.DOCUMENT_LABELS`: NI 43-101 / PEA / technical report,
   statements, MD&A, annual report; dated within 120 days, or a technical

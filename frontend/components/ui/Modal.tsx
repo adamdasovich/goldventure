@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { lockPageScroll, unlockPageScroll } from "@/lib/scrollLock";
 
 const SIZE_CLASSES = {
@@ -26,6 +32,31 @@ const FOCUSABLE = [
    question is sent), the focus falls to <body>, and the overlay's own
    onKeyDown never hears Esc again (2026-11-26, fixed 2026-11-28). */
 const openDialogs: object[] = [];
+
+/* Who wants to know when the first dialog opens or the last one closes. */
+const dialogListeners = new Set<() => void>();
+function notifyDialogs() {
+  for (const listener of dialogListeners) listener();
+}
+
+/**
+ * True while any dialog built on useDialog / Modal is open (2026-12-02).
+ * The first-Watch email offer (components/WatchEmailPrompt.tsx) waits for
+ * it: drawn while the Socrates pop-up or the watchlist picker was open, it
+ * sat blurred under their overlay until they closed.
+ */
+export function useAnyDialogOpen(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      dialogListeners.add(listener);
+      return () => {
+        dialogListeners.delete(listener);
+      };
+    },
+    () => openDialogs.length > 0,
+    () => false,
+  );
+}
 
 export interface UseDialogOptions {
   /** Called on Esc (when dismissible). */
@@ -59,9 +90,11 @@ export function useDialog({
   useEffect(() => {
     if (!active) return;
     openDialogs.push(token);
+    notifyDialogs();
     return () => {
       const at = openDialogs.lastIndexOf(token);
       if (at !== -1) openDialogs.splice(at, 1);
+      notifyDialogs();
     };
   }, [active, token]);
 

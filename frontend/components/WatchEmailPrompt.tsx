@@ -7,6 +7,7 @@ import { dashboardAPI } from "@/lib/api";
 import { notificationsAPI } from "@/lib/accountApi";
 import { trackWatch } from "@/lib/analytics";
 import { WATCH_ADDED_EVENT, type WatchAddedDetail } from "@/hooks/useWatch";
+import { useAnyDialogOpen } from "@/components/ui/Modal";
 
 const DISMISSED_KEY = "jmi-watch-email-prompt";
 
@@ -33,6 +34,7 @@ export default function WatchEmailPrompt() {
      CASL consent is a box the reader ticks, never one ticked for them. */
   const [alertsToo, setAlertsToo] = useState(false);
   const [alertsAlreadyOn, setAlertsAlreadyOn] = useState(false);
+  const dialogOpen = useAnyDialogOpen();
 
   useEffect(() => {
     const onAdded = (e: Event) => {
@@ -68,7 +70,10 @@ export default function WatchEmailPrompt() {
     return () => window.removeEventListener(WATCH_ADDED_EVENT, onAdded);
   }, [accessToken, user?.email_briefing_enabled, enabledHere]);
 
-  if (!company) return null;
+  // Held while a dialog is open (the Socrates pop-up, the watchlist picker):
+  // drawn under its overlay it showed blurred and could not be used, so it
+  // appears the moment the dialog closes instead (owner, 2026-12-02).
+  if (!company || dialogOpen) return null;
 
   const remember = () => {
     try {
