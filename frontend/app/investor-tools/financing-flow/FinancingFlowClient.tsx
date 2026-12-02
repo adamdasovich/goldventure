@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import ExportButton from "@/components/ui/ExportButton";
 import { toolsAPI } from "@/lib/api";
+import { useToolView } from "@/lib/savedViews";
 
 /* ---------- types ---------- */
 
@@ -203,21 +204,43 @@ export default function FinancingFlowClient() {
   // the window and commodity it read): adopted once, on mount. Read off
   // window.location rather than useSearchParams: the page is prerendered.
   // The default fetch below may start first; fetchSeq drops its response.
-  const adoptedParams = useRef(false);
+  const [adoptedParams, setAdoptedParams] = useState(false);
   useEffect(() => {
-    if (adoptedParams.current) return;
-    adoptedParams.current = true;
+    if (adoptedParams) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the address is read once, on mount
+    setAdoptedParams(true);
     const params = new URLSearchParams(window.location.search);
     const m = Number(params.get("months"));
     if ((MONTH_OPTIONS as readonly number[]).includes(m)) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- adopts the URL's filters once; the controls own the same state
       setMonths(m);
     }
     const commodity = (params.get("commodity") || "").trim().toLowerCase();
     if (/^[a-z_ -]{1,40}$/.test(commodity)) setCommodityFilter(commodity);
     const type = (params.get("type") || "").trim();
     if (/^[a-z_]{1,40}$/.test(type)) setTypeFilter(type);
-  }, []);
+  }, [adoptedParams]);
+
+  // The filters in the address and named, for "Save this view"
+  // (lib/savedViews.ts, 2026-12-02), once the address has been read.
+  const viewLabel = [
+    commodityFilter
+      ? commodityFilter.charAt(0).toUpperCase() +
+        commodityFilter.slice(1).replace(/_/g, " ")
+      : "",
+    typeFilter ? typeFilter.replace(/_/g, " ") : "",
+    `${months} months`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  useToolView(
+    {
+      months: String(months),
+      commodity: commodityFilter || null,
+      type: typeFilter || null,
+    },
+    viewLabel,
+    adoptedParams,
+  );
 
   useEffect(() => {
     fetchData();

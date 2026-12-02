@@ -2771,7 +2771,21 @@ watched a company, 6 of 179 accounts had the Saturday email on.
   (`views/saved_views.clean_path`: our tool, insider, financing, company,
   index and news paths only, never a full address), "Save this view" on
   every tool page (kept through sign-up: pending kind `save_view`), listed
-  on the dashboard.
+  on the dashboard. A view is the address, so a tool's state has to be in
+  it: the ten tools that read their state from the address on arrival
+  (`company_id`: catalyst impact, dilution tracker, due diligence, peer
+  comparison, resource growth, unusual activity, warrant radar; financing
+  flow `months`/`commodity`/`type`; stock comparator `company_ids`/`days`;
+  Portfolio X-Ray `company_ids`) write it back with `useToolView`
+  (`lib/savedViews.ts`: history.replaceState, other parameters kept, only
+  once the tool has read the address) and name it, so the saved title reads
+  "Dilution Tracker: New Found Gold Corp" or "Financing Flow Tracker: Gold,
+  12 months". The five company pickers read the address once (`adopted`):
+  re-read whenever the picker emptied, "Change" would bring the company
+  back. The eight filter-only tools (liquidity, signal-to-noise, insider
+  placements, grade ranker, drill scanner, catalyst calendar, metal
+  correlation, property valuation) keep their filters on the page, so their
+  saved view is the bare tool (BACKLOG).
 - **Issuer claim outreach:** `manage.py send_claim_outreach` (dry run by
   default; companies with a round announced in 120 days and not closed, no
   pending or approved access request, not mailed by the IR campaign in 30

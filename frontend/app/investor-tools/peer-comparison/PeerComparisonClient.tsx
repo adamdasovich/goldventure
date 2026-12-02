@@ -6,6 +6,7 @@ import CompanyMultiPicker from "@/components/ui/CompanyMultiPicker";
 import type { PickableCompany } from "@/components/ui/CompanyPicker";
 import ExportButton from "@/components/ui/ExportButton";
 import { toolsAPI } from "@/lib/api";
+import { useToolView } from "@/lib/savedViews";
 import { useCompanyList } from "@/lib/useCompanyList";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -231,6 +232,18 @@ export default function PeerComparisonClient() {
       cancelled = true;
     };
   }, [fetchComparison]);
+
+  // The comparison on screen, in the address and named, for "Save this
+  // view" (lib/savedViews.ts, 2026-12-02). Written only once one is shown,
+  // so the address's company is never erased before it is read.
+  const targetName =
+    data?.peers.find((p) => p.company_id === data.target_id)?.company_name ??
+    null;
+  useToolView(
+    { company_id: data ? String(data.target_id) : null },
+    targetName,
+    data !== null,
+  );
 
   const handleCompare = () => {
     const trimmed = searchInput.trim();

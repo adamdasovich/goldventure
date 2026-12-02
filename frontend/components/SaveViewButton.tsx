@@ -5,7 +5,7 @@ import { Bookmark, BookmarkCheck } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAuthModal } from "@/contexts/AuthModalContext";
 import { savePendingAction } from "@/lib/pendingAction";
-import { currentView, savedViewsAPI } from "@/lib/savedViews";
+import { currentView, currentViewLabel, savedViewsAPI } from "@/lib/savedViews";
 import { trackTool } from "@/lib/analytics";
 
 /**
@@ -40,8 +40,14 @@ export default function SaveViewButton({
 
   const save = async () => {
     const view = currentView();
-    // The query names the filters; the title says which tool it was.
-    const label = view.includes("?") ? `${title} (filtered)` : title;
+    // The title says which tool and, where the tool has named what it
+    // shows (a company, the filters), which view of it.
+    const named = currentViewLabel();
+    const label = named
+      ? `${title}: ${named}`
+      : view.includes("?")
+        ? `${title} (filtered)`
+        : title;
     if (!accessToken) {
       savePendingAction({ kind: "save_view", view, title: label, tool });
       trackTool("save_view", { tool, signed_in: 0 });

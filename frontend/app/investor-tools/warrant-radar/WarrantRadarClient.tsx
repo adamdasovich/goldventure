@@ -8,6 +8,7 @@ import {
 } from "@/lib/insiders";
 import ExportButton from "@/components/ui/ExportButton";
 import { toolsAPI } from "@/lib/api";
+import { useToolView } from "@/lib/savedViews";
 
 /* ---------- types ---------- */
 
@@ -208,6 +209,15 @@ export default function WarrantRadarClient() {
     ? (data?.companies.find((c) => String(c.company_id) === scopeId)
         ?.company_name ?? null)
     : null;
+
+  // The scope in the address and named, for "Save this view"
+  // (lib/savedViews.ts, 2026-12-02): "Show every company" takes
+  // ?company_id= off, so a saved view and a reload agree with the page.
+  useToolView(
+    { company_id: scopeId ?? null },
+    scopedName,
+    scopeId !== undefined,
+  );
 
   return (
     <>

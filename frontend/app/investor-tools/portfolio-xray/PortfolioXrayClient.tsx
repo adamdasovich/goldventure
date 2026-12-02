@@ -9,6 +9,7 @@ import CompanyMultiPicker from "@/components/ui/CompanyMultiPicker";
 import type { PickableCompany } from "@/components/ui/CompanyPicker";
 import ExportButton from "@/components/ui/ExportButton";
 import { toolsAPI } from "@/lib/api";
+import { useToolView } from "@/lib/savedViews";
 import { useCompanyList } from "@/lib/useCompanyList";
 
 /* ---------- types ---------- */
@@ -161,6 +162,9 @@ export default function PortfolioXrayClient() {
   const { companies, loading: companiesLoading } = useCompanyList();
   const [selected, setSelected] = useState<PickableCompany[]>([]);
   const [data, setData] = useState<XrayData | null>(null);
+  /* The holdings analyzed, for the address and "Save this view": the
+     picker may have changed since. */
+  const [shown, setShown] = useState<PickableCompany[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -176,6 +180,7 @@ export default function PortfolioXrayClient() {
     try {
       const res = await toolsAPI.portfolioXray({ company_ids: cleaned });
       setData(res as XrayData);
+      setShown(holdings);
     } catch (e) {
       setError(
         (e as { message?: string } | undefined)?.message ||
@@ -218,6 +223,18 @@ export default function PortfolioXrayClient() {
     setSelected(picks);
     analyze(picks);
   }, [companies, analyze]);
+
+  // The analyzed holdings in the address and named (lib/savedViews.ts,
+  // 2026-12-02); nothing is written until one has run.
+  useToolView(
+    { company_ids: shown ? shown.map((c) => c.id).join(",") : null },
+    shown
+      ? shown.length <= 3
+        ? shown.map((c) => c.ticker || c.name).join(", ")
+        : `${shown.length} companies`
+      : null,
+    shown !== null,
+  );
 
   const dilutionCount = data?.dilution_risks?.length ?? 0;
 

@@ -11,6 +11,7 @@ import {
 } from "@/lib/insiders";
 import CompanyActions from "@/components/ui/CompanyActions";
 import ExportButton from "@/components/ui/ExportButton";
+import { useToolView } from "@/lib/savedViews";
 
 /* ---------- types ---------- */
 
@@ -161,16 +162,29 @@ export default function DilutionTrackerClient() {
   // instead of an empty picker. Read straight off window.location rather than
   // useSearchParams: this page is statically prerendered, and that hook forces
   // the whole client tree into a Suspense boundary to satisfy the build.
+  // Read once: once the choice is written back (below), an effect that
+  // re-read the address whenever the picker emptied would bring the
+  // cleared company straight back.
+  const [adopted, setAdopted] = useState(false);
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (adopted || available.length === 0) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the address is read once, when the list has loaded
+    setAdopted(true);
     const requested = new URLSearchParams(window.location.search).get(
       "company_id",
     );
-    if (!requested || selected || available.length === 0) return;
+    if (!requested) return;
     const match = available.find((c) => String(c.id) === requested);
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- adopts ?company_id= once the list has loaded; the picker owns the same state
     if (match) selectCompany(match);
-  }, [available, selected, selectCompany]);
+  }, [available, adopted, selectCompany]);
+
+  // The choice in the address and named, for "Save this view"
+  // (lib/savedViews.ts, 2026-12-02).
+  useToolView(
+    { company_id: selected ? String(selected.id) : null },
+    selected?.name ?? null,
+    adopted,
+  );
 
   const maxCumulative = useMemo(() => {
     if (!data?.financings?.length) return 1;

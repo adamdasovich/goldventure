@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import ExportButton from "@/components/ui/ExportButton";
 import { Button } from "@/components/ui/Button";
 import { toolsAPI } from "@/lib/api";
+import { useToolView } from "@/lib/savedViews";
 
 /* ---------- types ---------- */
 
@@ -246,6 +247,12 @@ export default function StockComparatorClient() {
   const [days, setDays] = useState<number>(90);
 
   const [data, setData] = useState<ComparisonData | null>(null);
+  /* The comparison on screen, for the address and "Save this view": the
+     picker may have changed since it ran. */
+  const [shown, setShown] = useState<{
+    picks: AvailableCompany[];
+    days: number;
+  } | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -317,6 +324,7 @@ export default function StockComparatorClient() {
         })) as ComparisonData;
         if (seq !== fetchSeq.current) return; // stale response
         setData(res);
+        setShown({ picks, days: windowDays });
       } catch (e) {
         if (seq !== fetchSeq.current) return;
         setError(
@@ -364,6 +372,19 @@ export default function StockComparatorClient() {
     setDays(windowDays);
     runComparison(picks, windowDays);
   }, [available, runComparison, days]);
+
+  // The comparison on screen in the address and named (lib/savedViews.ts,
+  // 2026-12-02); nothing is written until one has run.
+  useToolView(
+    {
+      company_ids: shown ? shown.picks.map((c) => c.id).join(",") : null,
+      days: shown ? String(shown.days) : null,
+    },
+    shown
+      ? `${shown.picks.map((c) => c.ticker || c.name).join(", ")}, ${shown.days} days`
+      : null,
+    shown !== null,
+  );
 
   // Stable color per company, assigned in series order.
   const colorOf = useMemo(() => {
