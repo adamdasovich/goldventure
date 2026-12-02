@@ -43,12 +43,25 @@ SYDNEY = ZoneInfo("Australia/Sydney")
 # Cross Gold's five were all "Change in substantial holding"; its full list
 # (irm_newsroom.py) carried a dozen such forms in a week. The announcement of
 # a placement, its closing and a meeting's results are not forms and stay.
+#
+# Since 2026-12-02 (the owner's word) also the register's distribution
+# schedule and its top-20 holders statement, lodged together ("SX2 - Updated
+# Distribution Schedule", "SX2 - Updated Statement of Top 20 Holders of CDI",
+# Mithril's "Top 20 Listed Option Holders and Distribution Summary"), and the
+# company's constitution ("Updated Articles of Incorporation - SX2",
+# "Replacement Constitution"; not "Constitutional Court"). An IRM list puts
+# the ASX code before a headline ("SX2 - "), which until then hid a form.
 FORM_TITLE_RE = re.compile(
-    r"^\s*(?:change in substantial holding|becoming a substantial holder|ceasing to be a substantial holder"
+    r"^\s*(?:[a-z0-9]{2,5}\s*[-–—:]\s*)?"
+    r"(?:change in substantial holding|becoming a substantial holder|ceasing to be a substantial holder"
     r"|(?:change of |initial |final )?directors?(?:['’]s|['’])? interest notices?"
     r"|notification (?:regarding unquoted securities|of cessation of securities|of buy-back)"
     r"|application for quotation of securities|proposed issue of securities|statement of cdis on issue"
-    r"|cleansing (?:notice|statement)|appendix (?:2a|3b|3c|3g|3h|3x|3y|3z|4g)\b)",
+    r"|cleansing (?:notice|statement)|appendix (?:2a|3b|3c|3g|3h|3x|3y|3z|4g)\b"
+    r"|(?:updated |revised )?distribution (?:schedule|summary)"
+    r"|(?:updated |revised )?(?:statement of )?top (?:20|twenty)\b[^|]{0,40}?\bholders"
+    r"|(?:updated |replacement |amended |new |adoption of (?:a |the )?(?:new )?)?"
+    r"(?:constitution\b|articles of (?:incorporation|association|continuance)))",
     re.IGNORECASE)
 # The feed's type for the holder and director notices; every one is a form.
 FORM_TYPES = frozenset({"SECURITY HOLDER DETAILS"})

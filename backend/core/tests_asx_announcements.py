@@ -47,6 +47,18 @@ class AsxFormTests(SimpleTestCase):
                       "Cleansing Notice", "Appendix 3Y - J Smith", "Appendix 4G", "Statement of CDIs on issue - SX2"):
             self.assertTrue(asx.is_form(title), title)
 
+    def test_the_register_and_the_constitution(self):
+        # The owner's word, 2026-12-02: Southern Cross Gold's IRM list (SX2 before the headline), Mithril, Waratah.
+        for title in ("SX2 - Updated Distribution Schedule", "SX2 - Updated Statement of Top 20 Holders of CDI",
+                      "Top 20 Listed Option Holders and Distribution Summary", "Distribution Schedule",
+                      "Updated Articles of Incorporation - SX2", "Replacement Constitution",
+                      "Constitution approved at Annual General Meeting", "SX2 - Change in substantial holding"):
+            self.assertTrue(asx.is_form(title), title)
+        for title in ("Silvercorp Announces Ecuador Constitutional Court Decision Upholding Environmental License",
+                      "Distribution of Spin-out Shares to Shareholders", "SX2 - Sunday Creek Drilling Update",
+                      "Top 20 Intercepts at Sunday Creek", "Notice of Articles Amendment Approved by Shareholders"):
+            self.assertFalse(asx.is_form(title), title)
+
     def test_not_forms(self):
         for title in ("Results of Meeting", "Maiden Drilling at Diaguili High Grade Copper Gold Project",
                       "Successful $5m Placement to Fund Drilling", "Completion of Placement",
