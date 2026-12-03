@@ -1650,6 +1650,16 @@ in `claude_integration/client_optimized.py` streams it.
     contact line, and Andina's R31505 (posted again under a new stamp, the
     old address 302 to `/`) stored the home page's 6,548 characters. Such a
     page's link under the headline is now followed and the row repointed.
+    A move onto an address another row of the company holds is not made
+    (2026-12-03, `set_release_url` returns False, `address_holder`): that
+    row is the release and this one its copy. The fetch records `duplicate`,
+    a paste is refused ('the address of release N'), `repair_release_urls`
+    and `resync_company_releases` report and skip (a swap inside one resync
+    batch still goes, `vacating`). That day seven addresses each held two
+    rows (Honey Badger twice, Highland Copper, Red Metal, and three Scout
+    PDFs a repair script had moved rows onto; all merged that evening); the
+    store matches an exact address first, so a move is the one path to such
+    a pair. Tests: `core/tests_release_address_holder.py`.
   - **A text that is not this row's (2026-12-03, `another_releases_text`,
     `pdf_is_the_release`).** Two refusals in the walk, both found by
     scanning the texts on file for rows that name other headlines or share

@@ -1323,21 +1323,52 @@ def listing_urls(release, proxy_url: str = '', allow_browser: bool = False) -> L
     return headline_links(html, base, release.title, release.url, pdfs=True, limit=MAX_HEADLINE_LINKS)
 
 
-def set_release_url(release, url: str) -> None:
+def address_holder(release, url: str, vacating=()) -> Optional[int]:
+    """The id of another row of the release's company stored at `url`
+    exactly, or None. Two rows at one address are one release stored twice;
+    see set_release_url. `vacating`: ids of rows the caller is moving off
+    their addresses in the same operation (resync_company_releases swaps two
+    flagged rows that hold each other's documents), which do not count."""
+    from core.models import NewsRelease
+    if not url or url == release.url:
+        return None
+    return (NewsRelease.objects.filter(company_id=release.company_id, url=url)
+            .exclude(id=release.id).exclude(id__in=list(vacating)).values_list('id', flat=True).first())
+
+
+def set_release_url(release, url: str, vacating=()) -> bool:
     """Point a release at a new URL. A summariser verdict on the row
     (BODY_REJECTED_MARKS) judged the old URL's page, so it goes with the old
     URL and the new page gets its own reading. Until 2026-11-14 the verdict
     stayed, and fetch_and_store_body refused a repointed row for good: eight
     Aztec releases moved to their live /news/<slug> pages had to be cleared
-    by hand (2026-11-08)."""
+    by hand (2026-11-08).
+
+    Returns False, and leaves the row where it is, when another row of the
+    company already holds `url` (address_holder): that row is the release,
+    and this one a second copy of it. Until 2026-12-03 the move was made
+    anyway. That day seven addresses each held two rows of one company:
+    Honey Badger's germanium release and its closing of April 2026, Highland
+    Copper's Michigan grant, Red Metal's Farellon sampling, and three Scout
+    PDFs a repair script had moved rows onto beside the PDF rows a history
+    crawl made. The store matches an exact address first, so a move is the
+    one path to such a pair; a row moved beside another is then refused its
+    text as that row's ('same body as a different release') and sits there
+    with none."""
     from core.models import NewsRelease
     from core.news_summaries import BODY_REJECTED_MARKS
+    holder = address_holder(release, url, vacating)
+    if holder:
+        logger.info('[NEWS BODY] %s %s: not moved to %s, the address of release %s',
+                    release.company_id, release.id, url, holder)
+        return False
     fields = {'url': url}
     if release.summary_model in BODY_REJECTED_MARKS and url != release.url:
         fields['summary_model'] = ''
         release.summary_model = ''
     NewsRelease.objects.filter(id=release.id).update(**fields)
     release.url = url
+    return True
 
 
 def _clear_verdict(release) -> None:
@@ -1561,9 +1592,13 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
                        guesses=(chosen is None and status == 'not_found'),
                        landed=walk.landed if elsewhere else '', links=walk.links,
                        strong_only=walk.browser_left_out)
-        if found[0] is not None:
+        if found[0] is not None and not set_release_url(release, found[1]):
+            # Another row of the company is already at that address: it is
+            # the release, and this row a copy of it, kept off its address.
+            notes.append(f'elsewhere: {found[1]} is release {address_holder(release, found[1])}\'s address')
+            chosen, status = None, 'duplicate'
+        elif found[0] is not None:
             moved_chosen, new_url, moved_note = found
-            set_release_url(release, new_url)
             marked = False   # the verdict went with the old address
             chosen = (moved_chosen[0], moved_chosen[1], f'{moved_chosen[2]}; {moved_note}', moved_chosen[3])
         elif found[2]:
@@ -1638,6 +1673,9 @@ def store_pasted_body(release, text: str, url: str = '') -> str:
     if other:
         return f'the text of release {other}, datelined on its day'
     from core.models import NewsRelease
+    holder = address_holder(release, url)
+    if holder:
+        return f'the address of release {holder}'
     if url and url != release.url:
         set_release_url(release, url)
     stored = False

@@ -133,7 +133,12 @@ class Command(BaseCommand):
                     continue
                 matched_total += 1
                 if apply:
-                    set_release_url(r, hit)  # a verdict on the old URL's page goes with it
+                    # A verdict on the old URL's page goes with it. Another
+                    # row already at that address is the release: not moved.
+                    if not set_release_url(r, hit):
+                        self.stdout.write(f"    not moved: {hit} is another row's address")
+                        outcomes['address held'] += 1
+                        continue
                     moved.append(r.id)
                     outcomes[fetch_and_store_body(r, allow_browser=allow_browser, count_attempt=False)] += 1
         if apply:

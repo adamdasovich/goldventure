@@ -392,9 +392,25 @@ class Command(BaseCommand):
         }, opts['backup_dir'])
         w(f"Backup written: {path}")
         with transaction.atomic():
-            from core.news_bodies import set_release_url
+            from core.news_bodies import address_holder, set_release_url
+            # Another row already at an address is the release, and the row
+            # stays, unless that row moves off it in this batch (a swap). A
+            # row that cannot move does not vacate its own address, so the
+            # set of moves is settled before any is written.
+            moving = {nr.id for nr, _, _ in moves}
+            while True:
+                refused = {nr.id for nr, new_url, _ in moves
+                           if nr.id in moving and address_holder(nr, new_url, vacating=moving)}
+                if not refused:
+                    break
+                moving -= refused
+            held = [(nr, new_url) for nr, new_url, _ in moves if nr.id not in moving]
             for nr, new_url, _ in moves:
-                set_release_url(nr, new_url)  # a verdict on the old URL's page goes with it
+                if nr.id in moving:
+                    set_release_url(nr, new_url, vacating=moving)  # a verdict on the old URL's page goes with it
+        for nr, new_url in held:
+            w(self.style.WARNING(f"  not moved: release {nr.id} -> {new_url} (another row's address)"))
+        moves = [m for m in moves if m[0].id in moving]
         w(self.style.SUCCESS(f"Moved {len(moves)} flagged releases to their own document."))
         w(summary(revalidate_companies({company.id})))
         # Their chunks carry the old address: rebuilt from the stored text
