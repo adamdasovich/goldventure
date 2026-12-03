@@ -182,3 +182,71 @@ class AnnouncementTableTests(SimpleTestCase):
             'https://www.nexmetals.com/documents/asx/2026-09-30-annual-report.pdf',
             'https://www.nexmetals.com/documents/asx/2026-09-02-nme-wtac-jv-expands-east-scotia-gold-project.pdf'])
         self.assertTrue(wc._is_named_non_release('https://www.nexmetals.com/documents/asx/2026-09-30-appendix-4g.pdf'))
+
+
+def numbered(number, title, stamp):
+    """A row of Copper Fox's list (2026-12-03): a number, no address."""
+    return {'id': number, 'title': title, 'publish_date': stamp, 'summary': title + ' Calgary, Alberta ...'}
+
+
+CONGRATS = numbered(166167, 'Copper Fox Congratulates BC Conservative Party', '2026-10-28T10:00:00+00:00')
+RESULTS = numbered(140465, 'Copper Fox Announces 2026 Q2 Financial Results &amp; Project Activities',
+                   '2026-06-26T02:46:00+00:00')
+VAN_DYKE = numbered(140557, 'Copper Fox Announces 2023 First Quarter Operating and Financial Results',
+                    '2023-03-23T00:14:00+00:00')
+SCHAFT = numbered(140646, 'Copper Fox Announces Significant Increases in Soluble Copper Concentrations',
+                  '2019-02-19T11:01:25+00:00')
+NUMBERED_ROW = '2b:["$","$L2b",null,{"releases":' + compact([CONGRATS, RESULTS, VAN_DYKE, SCHAFT]) + '}]'
+
+
+def cards(*numbers, prefix='/news/'):
+    return ''.join(f'<a class="group block card-hover" href="{prefix}{n}"><h3>Card {n}</h3></a>' for n in numbers)
+
+
+def numbered_page(markup, row=NUMBERED_ROW):
+    return page(row).replace('<nav>', markup + '<nav>')
+
+
+class NumberedRecordTests(SimpleTestCase):
+    def test_a_number_becomes_the_address_the_pages_own_links_show(self):
+        records = next_flight.news_records(numbered_page(cards(166167, 140465, 140557)))
+        self.assertEqual([r['href'] for r in records],
+                         ['/news/166167', '/news/140465', '/news/140557', '/news/140646'])
+        self.assertTrue(all(r['is_release'] for r in records))
+        self.assertEqual(records[1]['title'], 'Copper Fox Announces 2026 Q2 Financial Results & Project Activities')
+
+    def test_an_instant_is_read_as_its_toronto_day(self):
+        records = next_flight.news_records(numbered_page(cards(166167, 140465, 140557)))
+        # 10:00 UTC is the same morning; 02:46 and 00:14 UTC are the evening before.
+        self.assertEqual([r['date'] for r in records], ['2026-10-28', '2026-06-25', '2023-03-22', '2019-02-19'])
+        self.assertEqual(next_flight._record_day('2026-06-26'), '2026-06-26')
+        self.assertEqual(next_flight._record_day('2026-06-26T02:46:00Z'), '2026-06-25')
+        self.assertEqual(next_flight._record_day('2026-06-26T02:46:00'), '2026-06-26')      # no offset: as written
+
+    def test_too_few_links_or_two_prefixes_give_nothing(self):
+        self.assertEqual(next_flight.news_records(numbered_page('')), [])
+        self.assertEqual(next_flight.news_records(numbered_page(cards(166167, 140465))), [])
+        mixed = cards(166167, 140465, 140557) + cards(140646, prefix='/media/')
+        self.assertEqual(next_flight.news_records(numbered_page(mixed)), [])
+        # A link to another number is no evidence.
+        self.assertEqual(next_flight.news_records(numbered_page(cards(1, 2, 3))), [])
+
+    def test_a_record_with_an_address_or_a_slug_is_not_a_numbered_record(self):
+        slugged = dict(CONGRATS, slug='copper-fox-congratulates')
+        addressed = dict(RESULTS, url='/files/q2.pdf')
+        row = '2b:' + compact({'releases': [slugged, addressed, VAN_DYKE, SCHAFT]})
+        records = next_flight.news_records(numbered_page(cards(166167, 140465, 140557, 140646), row))
+        # Too few numbered records are left (two), so none is read that way;
+        # the addressed one is read by the `url` pass only if it has a date key it knows.
+        self.assertEqual([r['href'] for r in records if r['href'].startswith('/news/')], [])
+
+    def test_the_crawler_makes_items_at_the_listing_host(self):
+        wc._non_release_urls.set(set())
+        items = wc._next_flight_items(numbered_page(cards(166167, 140465, 140557)),
+                                      'https://www.copperfoxmetals.com/news')
+        self.assertEqual([(i['url'], i['date']) for i in items], [
+            ('https://www.copperfoxmetals.com/news/166167', '2026-10-28'),
+            ('https://www.copperfoxmetals.com/news/140465', '2026-06-25'),
+            ('https://www.copperfoxmetals.com/news/140557', '2023-03-22'),
+            ('https://www.copperfoxmetals.com/news/140646', '2019-02-19')])
+        self.assertEqual(items[1]['title'], 'Copper Fox Announces 2026 Q2 Financial Results & Project Activities')

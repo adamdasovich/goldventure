@@ -10,9 +10,12 @@ The crawler read 2026 alone and 27 of the company's releases had no body.
 
 No Django, no network: text in, records and text out.
 """
+import html as html_entities
 import json
 import re
+from datetime import datetime
 from typing import Dict, List
+from zoneinfo import ZoneInfo
 
 from mcp_servers import asx_announcements
 
@@ -31,6 +34,12 @@ _ADDRESS_RE = re.compile(r'^(?:/[^/]|https?://)', re.IGNORECASE)
 _IMAGE_RE = re.compile(r'\.(?:jpe?g|png|gif|webp|svg|avif|ico)(?:[?#]|$)', re.IGNORECASE)
 MAX_RECORD_CHARS = 4000
 MIN_ARTICLE_PARAGRAPHS = 3
+# Records that carry a number and no address (Copper Fox): how many of the
+# page's own links must show the address a number makes before it is trusted.
+ID_RECORD_MIN_LINKS = 3
+_ID_LINK_RE = re.compile(r'''href=["']([^"'#?\s]*/)(\d{1,12})/?["']''')
+_INSTANT_RE = re.compile(r'T\d\d:\d\d.*(?:Z|[+-]\d\d:?\d\d)$')
+_RELEASE_TZ = ZoneInfo('America/Toronto')
 
 
 def flight_text(html) -> str:
@@ -73,13 +82,16 @@ def news_records(html) -> List[Dict]:
     video, an article, an interview), and for one of ASX's forms in a list
     of ASX announcements.
 
-    Two shapes: Nicola's records name a `slug` and give their address as
+    Three shapes: Nicola's records name a `slug` and give their address as
     `href`; Nex Metals' (2026-11-29, an "AnnouncementTable" of 80 ASX
     announcements, each a PDF) give it as `url` and have no slug, their type
-    as `category`."""
+    as `category`; Copper Fox's (2026-12-03) carry a number and no address
+    at all (see `_id_records`)."""
     text = flight_text(html)
     if not text:
         return []
+    if isinstance(html, bytes):
+        html = html.decode('utf-8', 'replace')
     decoder = json.JSONDecoder()
     found, seen = [], set()
     for anchor, address_key in (('slug', 'href'), ('url', 'url')):
@@ -108,7 +120,71 @@ def news_records(html) -> List[Dict]:
             form = 'asx' in kind and asx_announcements.is_form(title)
             found.append({'title': title.strip(), 'href': href.strip(), 'date': day, 'type': kind,
                           'is_release': kind not in NON_RELEASE_TYPES and not form})
+    for record in _id_records(text, html, decoder):
+        if record['href'] not in seen:
+            seen.add(record['href'])
+            found.append(record)
     return found
+
+
+def _record_day(value: str) -> str:
+    """The day a record's date names: the Toronto day of an instant with an
+    offset ('2026-06-26T02:46:00+00:00' is the evening of June 25 there, the
+    day in the release's own dateline), the date itself otherwise."""
+    if _INSTANT_RE.search(value):
+        try:
+            instant = datetime.fromisoformat(value.replace('Z', '+00:00'))
+            return instant.astimezone(_RELEASE_TZ).date().isoformat()
+        except ValueError:
+            pass
+    return value[:10]
+
+
+def _id_records(text: str, html: str, decoder: json.JSONDecoder) -> List[Dict]:
+    """Records that carry a number, a headline and a `publish_date`, and no
+    address: `{"id": 166167, "title": ..., "publish_date":
+    "2026-10-28T10:00:00+00:00", "summary": ...}`.
+
+    Copper Fox's rebuilt site (2026-12-03) hands its list component every
+    release since 2019 this way, 193 records; the markup shows the current
+    year's cards, each linked `/news/<id>`, and the other years sit behind
+    buttons. The crawl read the markup, so nothing of 2023 or early 2024
+    was on file. A number becomes an address the way the page's own links
+    show: ID_RECORD_MIN_LINKS or more of the records must be linked in the
+    markup as one prefix followed by their number, and no linked record
+    under another prefix. The site's cards print the instant's UTC day;
+    the Toronto day is the dateline's (190 of the 191 summaries that give
+    one)."""
+    if '"publish_date"' not in text or not html:
+        return []
+    records, order = {}, []
+    for match in re.finditer(r'"publish_date"\s*:\s*"', text):
+        record = _record_around(text, match.start(), decoder)
+        if not record or 'slug' in record:
+            continue
+        number, title, stamp = record.get('id'), record.get('title'), record.get('publish_date')
+        if isinstance(number, bool) or not isinstance(number, (int, str)) or not re.fullmatch(r'\d{1,12}', str(number)):
+            continue
+        if any(isinstance(record.get(key), str) and record[key].strip() for key in ('href', 'url')):
+            continue                   # it has an address of its own: the other shapes
+        if not (isinstance(title, str) and title.strip() and isinstance(stamp, str) and _DATE_RE.match(stamp)):
+            continue
+        if str(number) not in records:
+            records[str(number)] = (html_entities.unescape(title).strip(), _record_day(stamp))
+            order.append(str(number))
+    if len(records) < ID_RECORD_MIN_LINKS:
+        return []
+    prefixes: Dict[str, set] = {}
+    for prefix, number in _ID_LINK_RE.findall(html):
+        if number in records:
+            prefixes.setdefault(prefix, set()).add(number)
+    if len(prefixes) != 1:
+        return []                      # no link shows the address, or two ways to make one
+    (prefix, linked), = prefixes.items()
+    if len(linked) < ID_RECORD_MIN_LINKS:
+        return []
+    return [{'title': records[number][0], 'href': prefix + number, 'date': records[number][1], 'type': '',
+             'is_release': True} for number in order]
 
 
 def article_html(html) -> str:
