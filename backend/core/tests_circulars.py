@@ -388,6 +388,24 @@ class RecordDateTests(SimpleTestCase):
         self.assertIsNone(facts['meeting_date'])
         self.assertEqual(facts['record_date'], date(2026, 8, 28))
 
+    def test_meeting_past_the_sixth_chunk(self):
+        # Scorpio's notice sits past the sixth chunk (2026-12-02).
+        texts = ['short'] * 8 + [FILLER * 4, 'NOTICE IS HEREBY GIVEN that the annual general meeting of '
+                                             'shareholders will be held on June 9, 2026 at 10:00 a.m.']
+        self.assertEqual(read_meeting_facts(texts)['meeting_date'], date(2026, 6, 9))
+
+    def test_meeting_to_take_place(self):
+        # Solstice: "is currently scheduled to take place in person at ... on December 17, 2026".
+        facts = read_meeting_facts(['The annual general and special meeting (the "Meeting") of the shareholders '
+                                    'is currently scheduled to take place in person at 2nd Floor, 510 Burrard '
+                                    'Street, Vancouver, British Columbia on December 17, 2026 at 09:00 a.m.'])
+        self.assertEqual(facts['meeting_date'], date(2026, 12, 17))
+
+    def test_meeting_in_the_opening_wins(self):
+        texts = ['The Meeting will be held on June 18, 2026.'] + ['short'] * 8 + \
+                [FILLER * 4, 'The next annual meeting will be held on June 17, 2027.']
+        self.assertEqual(read_meeting_facts(texts)['meeting_date'], date(2026, 6, 18))
+
 
 class PayloadTests(SimpleTestCase):
 

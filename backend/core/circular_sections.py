@@ -223,7 +223,10 @@ def audit_circular(texts: Sequence[str]) -> Tuple[bool, str]:
 # Meeting facts
 # --------------------------------------------------------------------------
 
-_HELD = re.compile(r'(?:to\s+be|will\s+be|is\s+being|being)\s+held\b|se\s+tiendra|aura\s+lieu',
+# "is currently scheduled to take place in person at ... on December 17,
+# 2026" (Solstice, 2026-12-02) and "shall be held" say it as well.
+_HELD = re.compile(r'(?:to\s+be|will\s+be|shall\s+be|is\s+being|being)\s+held\b|'
+                   r'(?:to|will|shall)\s+take\s+place\b|se\s+tiendra|aura\s+lieu',
                    re.IGNORECASE)
 _CIRCULAR_DATED = re.compile(
     r'(?:this\s+(?:management\s+)?(?:information\s+|proxy\s+)?circular\s+is\s+dated|'
@@ -350,6 +353,12 @@ def read_meeting_facts(texts: Sequence[str]) -> Dict:
     elif _KIND_SPECIAL.search(opening):
         kind = 'special'
     meeting_date = _date_after(_HELD, opening, _HELD_WINDOW, skip=_PERIOD_ENDED)
+    if meeting_date is None:
+        # The notice can sit past the sixth chunk, as the record date's does:
+        # Scorpio's, Solstice's and Sranan's circulars had no meeting date
+        # until it was read over the first RECORD_CHARS (2026-12-02).
+        wider = ' '.join(_opening_text(texts, RECORD_CHARS).split())
+        meeting_date = _date_after(_HELD, wider, _HELD_WINDOW, skip=_PERIOD_ENDED)
     return {
         'meeting_date': meeting_date,
         'record_date': read_record_date(texts, meeting_date),
