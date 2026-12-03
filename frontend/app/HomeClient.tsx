@@ -561,7 +561,9 @@ export default function HomeClient({
           <div className="section-divider mb-6"></div>
 
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-            <p className="text-sm text-slate-500">
+            {/* The year is the reader's clock: an ISR page built on Dec 31
+                hydrates on Jan 1 with another year. The server's text stays. */}
+            <p className="text-sm text-slate-500" suppressHydrationWarning>
               &copy; {new Date().getFullYear()} Junior Mining Intelligence. All
               rights reserved.
             </p>

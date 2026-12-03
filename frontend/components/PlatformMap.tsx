@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useHydrated } from "@/hooks/useHydrated";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { openAskEditor } from "@/components/AskEditorWidget";
@@ -85,6 +86,9 @@ interface MapNode {
   /** Shown only to a signed-in member. The server's HTML has no session, so
    *  such a card appears once the page knows who is reading. */
   membersOnly?: boolean;
+  /** Hidden from a signed-in member: the Daily Briefing card, whose member
+   *  destination is the Dashboard card's (2026-12-02). */
+  visitorsOnly?: boolean;
 }
 
 /* Keys are the analytics `key`; the ones that predate the 2026-11-03 re-cut
@@ -197,6 +201,7 @@ const NODES: MapNode[] = [
     // to someone without an account.
     href: "/daily-briefing",
     signedInHref: "/dashboard",
+    visitorsOnly: true,
   },
   {
     key: "news",
@@ -339,6 +344,9 @@ export default function PlatformMap({
   const [expanded, setExpanded] = useState(false);
   const pathname = usePathname();
   const { user } = useAuth();
+  // "Today" / "Yesterday" are the reader's clock: the server's HTML and the
+  // render that hydrates it carry the date, so they agree at midnight.
+  const hydrated = useHydrated();
 
   return (
     /* data-editor-launcher-avoid: the Message the Editor launcher hides
@@ -405,10 +413,14 @@ export default function PlatformMap({
             <p className="mt-3 font-mono text-[11px] text-slate-500">
               {fmtCount(s.companies)} companies
               {s.last_release_added && (
-                <> · latest release filed {fmtRefresh(s.last_release_added)}</>
+                <>
+                  {" "}
+                  · latest release filed{" "}
+                  {fmtRefresh(s.last_release_added, hydrated)}
+                </>
               )}
               {s.last_price_date && (
-                <> · prices to {fmtRefresh(s.last_price_date)}</>
+                <> · prices to {fmtRefresh(s.last_price_date, hydrated)}</>
               )}
             </p>
 
@@ -499,7 +511,10 @@ export default function PlatformMap({
               {cluster}
             </p>
             {NODES.filter(
-              (n) => n.cluster === cluster && (!n.membersOnly || user),
+              (n) =>
+                n.cluster === cluster &&
+                (!n.membersOnly || user) &&
+                (!n.visitorsOnly || !user),
             ).map((n) => {
               const className = `block rounded-xl border px-3 py-2.5 text-left text-sm font-medium text-slate-100 transition-all hover:-translate-y-px ${
                 n.flagship

@@ -62,9 +62,12 @@ export function fmtCount(n: number): string {
 /**
  * "Today, 7:04 AM ET" / "Yesterday, 4:31 PM ET" / "Sep 12, 4:31 PM ET".
  * Eastern because that is the timezone every schedule on the site is
- * stated in. Date-only inputs (price closes) render without a time.
+ * stated in. Date-only inputs (price closes) render without a time. With
+ * `relative` false the day is always the date ("Dec 2"): text a client
+ * component renders before hydration must not read the clock, or the
+ * server's HTML and the hydrating render disagree around midnight.
  */
-export function fmtRefresh(iso: string | null): string {
+export function fmtRefresh(iso: string | null, relative = true): string {
   if (!iso) return "";
   const dateOnly = iso.length === 10;
   const d = new Date(dateOnly ? `${iso}T12:00:00Z` : iso);
@@ -85,7 +88,13 @@ export function fmtRefresh(iso: string | null): string {
     month: "short",
     day: "numeric",
   }).format(new Date(Date.now() - 86_400_000));
-  const label = day === today ? "Today" : day === yesterday ? "Yesterday" : day;
+  const label = !relative
+    ? day
+    : day === today
+      ? "Today"
+      : day === yesterday
+        ? "Yesterday"
+        : day;
   if (dateOnly) return label;
   const time = new Intl.DateTimeFormat("en-US", {
     timeZone: tz,
