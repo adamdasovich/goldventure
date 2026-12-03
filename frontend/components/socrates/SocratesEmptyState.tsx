@@ -338,63 +338,69 @@ export default function SocratesEmptyState({
           {companyName ? chipRow : canList}
         </DisclosureRow>
 
-        <DisclosureRow
-          id="socrates-agora"
-          label="The Agora · what others asked"
-          hint={agoraLoaded ? String(agora.length) : undefined}
-          open={agoraOpen}
-          onToggle={toggleAgoraRow}
-        >
-          {agoraError ? (
-            <p className="px-2 py-2 text-sm text-slate-500">
-              The Agora could not be loaded.{" "}
-              <button
-                type="button"
-                onClick={() => setAgoraError(false)}
-                className="text-gold-400 underline-offset-2 hover:underline"
-              >
-                Try again
-              </button>
-            </p>
-          ) : !agoraLoaded ? (
-            <p className="px-2 py-2 text-sm text-slate-500">Loading…</p>
-          ) : agora.length === 0 ? (
-            <p className="px-2 py-2 text-sm text-slate-500">
-              Nothing asked yet today.
-            </p>
-          ) : (
-            <>
-              <ul className="divide-y divide-slate-800/80 rounded-xl border border-slate-800">
-                {agora.slice(0, 8).map((row, i) => (
-                  <li key={`${row.asked_at}-${i}`}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (sends) {
-                          trackSocrates("chip_ask", { via: "page_agora" });
-                        } else trackSocrates("agora_prefill");
-                        onAsk(row.question);
-                      }}
-                      className="flex w-full items-baseline justify-between gap-3 px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:bg-slate-800/60 hover:text-gold-300"
-                    >
-                      <span className="min-w-0 flex-1 truncate">
-                        {row.question}
-                      </span>
-                      <span className="shrink-0 text-[11px] text-slate-600">
-                        {row.company ? `${row.company} · ` : ""}
-                        {ago(row.asked_at)}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-1.5 text-[11px] text-slate-600">
-                Questions only, never who asked. Any dialogue can be kept out of
-                the Agora from its menu.
+        {/* Hidden while it has nothing to show: listing a dialogue is opt-in
+            (`listed_in_agora`, off by default since 2026-10-24) and the feed
+            sat empty for days, a row that said "Nothing asked yet today"
+            (2026-12-02). It returns by itself once a question is listed. */}
+        {!(agoraLoaded && !agoraError && agora.length === 0) && (
+          <DisclosureRow
+            id="socrates-agora"
+            label="The Agora · what others asked"
+            hint={agoraLoaded ? String(agora.length) : undefined}
+            open={agoraOpen}
+            onToggle={toggleAgoraRow}
+          >
+            {agoraError ? (
+              <p className="px-2 py-2 text-sm text-slate-500">
+                The Agora could not be loaded.{" "}
+                <button
+                  type="button"
+                  onClick={() => setAgoraError(false)}
+                  className="text-gold-400 underline-offset-2 hover:underline"
+                >
+                  Try again
+                </button>
               </p>
-            </>
-          )}
-        </DisclosureRow>
+            ) : !agoraLoaded ? (
+              <p className="px-2 py-2 text-sm text-slate-500">Loading…</p>
+            ) : agora.length === 0 ? (
+              <p className="px-2 py-2 text-sm text-slate-500">
+                Nothing asked yet today.
+              </p>
+            ) : (
+              <>
+                <ul className="divide-y divide-slate-800/80 rounded-xl border border-slate-800">
+                  {agora.slice(0, 8).map((row, i) => (
+                    <li key={`${row.asked_at}-${i}`}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (sends) {
+                            trackSocrates("chip_ask", { via: "page_agora" });
+                          } else trackSocrates("agora_prefill");
+                          onAsk(row.question);
+                        }}
+                        className="flex w-full items-baseline justify-between gap-3 px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:bg-slate-800/60 hover:text-gold-300"
+                      >
+                        <span className="min-w-0 flex-1 truncate">
+                          {row.question}
+                        </span>
+                        <span className="shrink-0 text-[11px] text-slate-600">
+                          {row.company ? `${row.company} · ` : ""}
+                          {ago(row.asked_at)}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1.5 text-[11px] text-slate-600">
+                  Questions only, never who asked. Any dialogue can be kept out
+                  of the Agora from its menu.
+                </p>
+              </>
+            )}
+          </DisclosureRow>
+        )}
 
         {/* Answers staff published, readable without an account: what an
             answer looks like, with its sources, before spending a question. */}
