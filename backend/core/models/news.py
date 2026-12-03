@@ -1,3 +1,4 @@
+import html
 import re
 from datetime import date, timedelta
 from functools import lru_cache
@@ -82,6 +83,20 @@ def news_url_identity(url):
         last = f'{segments[-2]}/{last}'
 
     return f'{last}?{id_part}' if id_part else last
+
+
+# An entity written out in a headline ("Anz&aacute;", "d&rsquo;exploration",
+# "Radius Gold&#039;s"): a listing that escapes twice, or a feed's title read
+# raw. Only a whole entity with its semicolon: "R&D" and "Q&A" are words.
+_HEADLINE_ENTITY = re.compile(r'&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,9});')
+
+
+def unescape_headline(title):
+    """`title` with any written-out HTML entity turned into its character
+    (16 stored headlines at 7 companies carried one on 2026-12-02)."""
+    if not title or '&' not in title:
+        return title
+    return _HEADLINE_ENTITY.sub(lambda m: html.unescape(m.group(0)), title)
 
 
 def news_title_key(title, listing_date=None):
@@ -343,7 +358,11 @@ class ScrapedNewsMixin:
         SAME_HEADLINE_DAYS under another URL, is that stored row: it is
         returned unchanged, not created (see match_same_headline).
         """
-        create_defaults = create_defaults or {}
+        create_defaults = dict(create_defaults or {})
+        defaults = dict(defaults)
+        for d in (defaults, create_defaults):
+            if isinstance(d.get(cls.TITLE_FIELD), str):
+                d[cls.TITLE_FIELD] = unescape_headline(d[cls.TITLE_FIELD])
         published_on = defaults.get(cls.DATE_FIELD, create_defaults.get(cls.DATE_FIELD))
         existing = cls.match_scraped(company, url, published_on)
 
