@@ -27,7 +27,7 @@ from core.security_utils import check_url_safety as is_safe_url
 # extract_url_slug so the slug and the URL normaliser agree on them.
 from core.api_utils import extract_url_slug, is_script_slug, ID_PARAM_WORDS
 from mcp_servers.egress_proxy import aiohttp_proxy, crawl4ai_proxy_config
-from mcp_servers import (asx_announcements, duda_collection, irm_newsroom, next_flight, q4_press_releases,
+from mcp_servers import (asx_announcements, duda_collection, irm_newsroom, irtools_rns, next_flight, q4_press_releases,
                          quotemedia_news, webapi_news)
 
 try:
@@ -3192,8 +3192,47 @@ _irm_read: contextvars.ContextVar = contextvars.ContextVar('_irm_read', default=
 # announcements again, three a page).
 _irm_requests: contextvars.ContextVar = contextvars.ContextVar('_irm_requests', default=None)
 _webapi_read: contextvars.ContextVar = contextvars.ContextVar('_webapi_read', default=None)
+# The irtools RNS lists this crawl has read (irtools_rns.py): once a crawl each.
+_irtools_read: contextvars.ContextVar = contextvars.ContextVar('_irtools_read', default=None)
 _BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                "Chrome/131.0.0.0 Safari/537.36")
+
+
+async def _irtools_items(http_session, page_html, page_url: str) -> List[Dict]:
+    """Announcements from the irtools RNS list a page embeds (irtools_rns.py),
+    one plain request for the whole list. The regulator's forms are not
+    returned; their addresses are named as not releases."""
+    lists = irtools_rns.list_urls(page_html)
+    asked = _irtools_read.get()
+    if asked is not None:
+        lists = [u for u in lists if u not in asked]
+        asked.update(lists)
+    if not lists:
+        return []
+    named = _non_release_urls.get()
+    if named is None:
+        named = set()
+        _non_release_urls.set(named)
+    items, forms = [], 0
+    for address in lists:
+        if not is_safe_url(address):
+            continue
+        headers = {"User-Agent": _BROWSER_UA, "Referer": address.replace('/tools/rns/', '/tools/news/'),
+                   "Accept": "application/json", "X-Requested-With": "XMLHttpRequest"}
+        async with http_session.get(address, headers=headers) as response:
+            if response.status != 200:
+                logger.info(f"[IRTOOLS-RNS] {address}: HTTP {response.status}, not read")
+                continue
+            payload = await _read_json_capped(response)
+        for row in irtools_rns.items(payload):
+            if row['is_form']:
+                forms += 1
+                named.add(row['href'].split('#', 1)[0].rstrip('/'))
+                continue
+            items.append({'title': clean_news_title(row['title'], row['href']), 'url': row['href'],
+                          'date': row['date'], 'document_type': 'news_release', 'year': row['date'][:4]})
+    logger.info(f"[IRTOOLS-RNS] {len(items)} announcements, {forms} regulatory forms left out ({page_url})")
+    return items
 
 
 async def _irm_items(http_session, page_html, page_url: str, cutoff_date: datetime) -> List[Dict]:
@@ -4002,6 +4041,82 @@ def _card_date(el) -> Optional[str]:
     return None
 
 
+_NUMERIC_DATE_RE = re.compile(r'^\s*(\d{1,2})[./-](\d{1,2})[./-](\d{4})\s*$')
+
+
+def _wix_date_link_rows(soup, base_url: str) -> List[Dict]:
+    """News items from Wix rich-text blocks that hold a link whose whole text is
+    a date and, after it, the headline linked to the company's own copy.
+    Goldera's /news (2026-12-02):
+
+        <div class="wixui-rich-text" data-testid="richTextElement">
+          <p><a href="https://www.globenewswire.com/news-release/...">26.10.2026</a></p>
+          <p><a href="https://www.golderaexploration.com/_files/ugd/...pdf">Goldera Identifies ...</a></p></div>
+
+    WIX-RICHTEXT wants the date and the headline linked to the same address, so
+    nothing was read and the company had no release on file after August. The
+    item is the headline's link on the company's own host (the wire's address
+    is the date's). Numeric dates take their order from the page: day first
+    when a row's first number is over 12 or none of its second numbers is,
+    month first when a second number is over 12. Three rows a page."""
+    host = urlparse(base_url).netloc.lower().removeprefix('www.')
+    rows = []
+    for block in soup.find_all(attrs={'data-testid': 'richTextElement'}):
+        links = block.find_all('a', href=True)
+        if len(links) < 2:
+            continue
+        date_text, title_link = None, None
+        for a in links:
+            text = ' '.join(a.get_text(' ', strip=True).split())
+            if date_text is None and (_NUMERIC_DATE_RE.match(text) or (len(text) <= ARTICLE_DATE_MAX
+                                                                      and parse_date_standalone(text))):
+                date_text = text
+            elif date_text is not None and len(text) >= 15:
+                href = _safe_urljoin(base_url, a['href'].strip())
+                if href and urlparse(href).netloc.lower().removeprefix('www.') == host:
+                    title_link = (text, href)
+                    break
+        if date_text and title_link:
+            rows.append((date_text, title_link))
+    if len(rows) < ARTICLE_MIN_ITEMS:
+        return []
+    numeric = [tuple(int(x) for x in m.groups()[:2]) for m in (_NUMERIC_DATE_RE.match(d) for d, _ in rows) if m]
+    day_first = any(a > 12 for a, _b in numeric) or not any(b > 12 for _a, b in numeric)
+    items, seen = [], set()
+    for date_text, (title, href) in rows:
+        m = _NUMERIC_DATE_RE.match(date_text)
+        if m:
+            first, second, year = (int(x) for x in m.groups())
+            day, month = (first, second) if day_first else (second, first)
+            try:
+                date_str = datetime(year, month, day).strftime('%Y-%m-%d')
+            except ValueError:
+                continue
+        else:
+            date_str = parse_date_standalone(date_text)
+        if not date_str or href in seen or not is_valid_news_url(href):
+            continue
+        seen.add(href)
+        items.append({'title': clean_news_title(title, href), 'url': href, 'date': date_str,
+                      'document_type': 'news_release', 'year': date_str[:4]})
+    return items if len(items) >= ARTICLE_MIN_ITEMS else []
+
+
+CARD_DATE_CLIMB = 2
+
+
+def _card_dates(card) -> set:
+    """The dates that stand alone in a card, outside its heading and its links."""
+    dates = set()
+    for el in card.find_all(['time', 'p', 'span', 'div']):
+        if el.find(CARD_HEADINGS + ['a']) or el.find_parent('a'):
+            continue
+        found = _card_date(el)
+        if found:
+            dates.add(found)
+    return dates
+
+
 def _button_card_items(soup, news_url: str) -> List[Dict]:
     """News items from cards of a date, an unlinked heading and one button to
     the release, set in plain <div>s with no class that names them. Rocky
@@ -4017,6 +4132,12 @@ def _button_card_items(soup, news_url: str) -> List[Dict]:
     the smallest block around the button that holds a heading and no other
     release button; it must hold exactly one heading (no link in or around
     it, 15 characters or more) and one date, which may carry a time of day.
+    The date may sit beside the block that holds the heading (Homeland
+    Nickel, 2026-12-02: <span class="post_date"> next to <div class="post_content">
+    holding the <h2> and a "Read article" button to the PDF): the card then
+    grows by up to CARD_DATE_CLIMB levels while it still holds this one
+    button and this one heading. Until then the link pass read each row with
+    "Read article" for its headline and stored nothing.
     Three cards a page; items still pass _add_news_item's gates."""
     buttons = [a for a in soup.find_all('a', href=True)
                if RELEASE_BUTTON_RE.search(a.get_text(' ', strip=True))]
@@ -4045,13 +4166,19 @@ def _button_card_items(soup, news_url: str) -> List[Dict]:
         title = re.sub(r'\s+', ' ', headings[0].get_text(' ', strip=True))
         if len(title) < 15:
             continue
-        dates = set()
-        for el in card.find_all(['time', 'p', 'span', 'div']):
-            if el.find(CARD_HEADINGS + ['a']) or el.find_parent('a'):
-                continue
-            found = _card_date(el)
-            if found:
-                dates.add(found)
+        dates = _card_dates(card)
+        node = card
+        for _ in range(CARD_DATE_CLIMB):
+            if dates:
+                break
+            node = node.parent
+            if node is None or node.name in ('body', 'html', 'main'):
+                break
+            if sum(1 for a in node.find_all('a', href=True) if id(a) in button_ids) != 1:
+                break
+            if len(node.find_all(CARD_HEADINGS)) != 1 or len(node.get_text(' ', strip=True)) > CARD_MAX_CHARS:
+                break
+            dates = _card_dates(node)
         if len(dates) != 1:
             continue
         date_str = dates.pop()
@@ -5683,6 +5810,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
     _irm_read.set(set())
     _irm_requests.set([0])
     _webapi_read.set(set())
+    _irtools_read.set(set())
     _dated_seen.set([0, 0])
     _dated_read.set([0])
 
@@ -6448,6 +6576,12 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                     if wix_rt_items > 0:
                         logger.info(f"[WIX-RICHTEXT] Found {wix_rt_items} news items from Wix rich text links")
 
+                    # WIX-DATELINK: a rich-text block of a date-only link (to a
+                    # wire) and the headline linked to the company's own copy
+                    # (Goldera, 2026-12-02).
+                    for news in _wix_date_link_rows(wix_soup, base_url):
+                        _add_news_item(news_by_url, news, cutoff_date, "WIX-DATELINK")
+
         except Exception as e:
             logger.debug(f"Wix HTML extraction failed: {e}")
 
@@ -6918,6 +7052,21 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                     f"{added} inside the window: {news_url}")
                 except Exception as e:
                     logger.debug(f"IRM list read failed ({news_url}): {e}")
+
+                # ============================================================
+                # SPECIAL CASE: a page that embeds irtools' RNS news widget
+                # (Orosur Mining, 2026-12-02): the widget's JSON list is read
+                # itself, every announcement in one answer.
+                # ============================================================
+                try:
+                    irtools_items = await _irtools_items(http_session, result.html, news_url)
+                    if irtools_items:
+                        added = sum(1 for item in irtools_items
+                                    if _add_news_item(news_by_url, item, cutoff_date, "IRTOOLS-RNS"))
+                        logger.info(f"[IRTOOLS-RNS] {len(irtools_items)} announcements in the page's irtools list, "
+                                    f"{added} inside the window: {news_url}")
+                except Exception as e:
+                    logger.debug(f"irtools list read failed ({news_url}): {e}")
 
                 # ============================================================
                 # SPECIAL CASE: a page whose `<news-list>` component draws

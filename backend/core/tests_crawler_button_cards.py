@@ -114,6 +114,27 @@ class ButtonCardTests(SimpleTestCase):
             el = BeautifulSoup(f'<time>{text}</time>', 'html.parser').time
             self.assertEqual(wc._card_date(el), expected, text)
 
+    def test_a_date_beside_the_block_that_holds_the_heading(self):
+        # Homeland Nickel's /news (2026-12-02): the date is a sibling of the block with the
+        # heading and the "Read article" button; the link pass read "Read article" as each title.
+        rows = [(TODAY - timedelta(days=d), t, f) for d, t, f in (
+            (22, 'Homeland Nickel Marketing Agreement', 'PR-Homeland-Nickel-Marketing-Agreement.pdf'),
+            (28, 'Homeland Nickel &#8211; Appointment of Advisory Chair', 'APPOINTMENT-OF-ADVISORY-CHAIR.pdf'),
+            (62, 'HOMELAND AND WESTWIN SIGN BINDING OFFTAKE AGREEMENT AT RED FLAT', 'Offtake-Red-Flat.pdf'))]
+        html = ('<html><body><section class="news_list_block"><div class="news_list"><div class="row">'
+                + ''.join(f'<div class="col-lg-12 news_col"><div class="text_list_item">'
+                          f'<span class="post_date">{d:%B} {d:%d}, {d:%Y}</span><div class="post_content">'
+                          f'<div class="title_col"><h2>{t}</h2></div><div class="links_col">'
+                          f'<a class="icon_link" href="{SITE}/wp-content/uploads/{d:%Y}/{d:%m}/{f}" target="_blank">'
+                          f'<span class="icon"><i class="fa-regular fa-file-pdf"></i></span>'
+                          f'<span class="text">Read article</span></a></div></div></div></div>'
+                          for d, t, f in rows)
+                + '</div></div></section></body></html>')
+        items = self.items(html)
+        self.assertEqual([i['date'] for i in items], [f'{d:%Y-%m-%d}' for d, _t, _f in rows])
+        self.assertEqual(items[1]['title'], 'Homeland Nickel – Appointment of Advisory Chair')
+        self.assertTrue(items[0]['url'].endswith('/PR-Homeland-Nickel-Marketing-Agreement.pdf'))
+
     def test_a_sentence_with_a_date_in_it_is_not_a_date(self):
         el = BeautifulSoup('<p>Brisbane, Australia--(Newsfile Corp. - November 24, 2026) - Adyton</p>',
                            'html.parser').p
