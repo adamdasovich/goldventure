@@ -227,3 +227,9 @@ class FrenchTitles2026_11_24(SimpleTestCase):
             'Gold Royalty Corp. Third Quarter 2026',
         ):
             self.assertFalse(is_french_title(title), title)
+
+    def test_an_intercept_in_french(self):
+        """Niobay's twin of 2026-12-03, stored beside its English release:
+        'intercepte', 'mètre' and 'jusqu’à' were not French words to the rule."""
+        self.assertTrue(is_french_title('NioBay intercepte jusqu’à 1,03 % sur 1 mètre en Nb2O5 et de 0,16 % en Ta2O5'))
+        self.assertFalse(is_french_title('NioBay Intercepts up to 1.03% Nb2O5 Over 1 Metre and 0.16% Ta2O5'))

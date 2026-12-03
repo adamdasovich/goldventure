@@ -33,7 +33,7 @@ plusieurs intervalles auprès compte tenu deuxième première premier tranche
 identifie identifient découvre découvrent recommence recommencent complète
 complètent optionne octroi conseil travaux minéralisations accréditives
 intersecte débutent commencent entreprend augmente élection administrateurs
-stratégique
+stratégique intercepte interceptent mètre jusqu
 """.split()) - {'tranche'}
 
 # French words that also turn up in English headlines as names.
