@@ -1641,6 +1641,30 @@ in `claude_integration/client_optimized.py` streams it.
     contact line, and Andina's R31505 (posted again under a new stamp, the
     old address 302 to `/`) stored the home page's 6,548 characters. Such a
     page's link under the headline is now followed and the row repointed.
+  - **A text that is not this row's (2026-12-03, `another_releases_text`,
+    `pdf_is_the_release`).** Two refusals in the walk, both found by
+    scanning the texts on file for rows that name other headlines or share
+    a text. (1) A text another row of the company already holds under the
+    same headline, datelined on that row's day and not on this one's (3
+    days either way), is refused as 'same body as a different release'
+    (`duplicate`, final): a release the site posted again weeks later
+    (NexGold's copies beyond the store's 3-day same-headline match), a
+    day/month-swapped twin from a history crawl (Renegade, Tiernan), or an
+    address that serves another release of the same name (Starcore's
+    `/news/2025/starcore-reports-q3-results/` gives the 2026 release).
+    Compared from the headline on, 1,500 normalised characters; two rows of
+    one day (a page and its PDF) and a text with no dateline are left
+    alone. Replayed over the 1,936 rows with a repeated headline: 21
+    refused, each one of those three kinds. The row stays, text-less, for a
+    person: a copy is deleted, a real release of the same name kept. (2) A
+    linked PDF that calls itself a corporate / investor presentation or a
+    fact sheet in its first 1,500 characters is not the release unless the
+    headline names one or the PDF states the headline's first 25
+    characters: the word test alone passed the company deck most release
+    pages link (three years of "Latin Metals Reports AGM Results", Cassiar,
+    Nobel, Wallbridge, Osisko Development's Q1 results: 10 of 515 texts
+    taken from a linked PDF). `c:/tmp/decisions/same_text_pairs_scan_2026_12_03.py`
+    and `listing_bodies_scan_2026_12_03.py` are the scans.
   - **Retries:** daily up to `MAX_ATTEMPTS` (3), weekly to 6, monthly to 9
     (`retry_due`); `not_found` on the weekly and monthly steps only. A read
     made without its browser slot, and a chat tool's quick read, is not an

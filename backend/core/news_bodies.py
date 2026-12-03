@@ -493,17 +493,43 @@ def linked_pdf_urls(html, page_url: str, title: str = '') -> List[str]:
     return out
 
 
+# A PDF that says in its opening that it is a presentation or a fact sheet,
+# under a headline that does not name one and that the PDF does not state.
+_PRESENTATION_OPENING_CHARS = 1500
+_PRESENTATION_HEADLINE_PROBE = 25
+_PRESENTATION_OPENING = re.compile(
+    r'\b(?:corporate|investor|company)\s+presentation\b|\bthis\s+presentation\b|\bfact\s*sheet\b|'
+    r'\bcompany\s+overview\s+capital\s+structure\b', re.I)
+_PRESENTATION_TITLE = re.compile(r'presentation|fact\s*sheet|briefing|\bdeck\b|webinar|webcast|overview', re.I)
+
+
 def pdf_is_the_release(title: str, pdf_text: str) -> bool:
     """The PDF opens with the release's headline: at least
     LINKED_PDF_TITLE_MATCH of the title's words (4+ characters) are among the
     first words of the PDF. A title with fewer than four such words proves
-    nothing either way and is refused."""
+    nothing either way and is refused, and so is a PDF that calls itself a
+    presentation or a fact sheet under a headline that names neither and
+    that its opening does not state."""
     from urllib.parse import unquote
     words = {w for w in re.findall(r'[a-z0-9]+', unquote(title or '').lower()) if len(w) >= 4}
     if len(words) < 4:
         return False
     head = set(re.findall(r'[a-z0-9]+', (pdf_text or '')[:_LINKED_PDF_HEAD_CHARS].lower()))
-    return len(words & head) / len(words) >= LINKED_PDF_TITLE_MATCH
+    if len(words & head) / len(words) < LINKED_PDF_TITLE_MATCH:
+        return False
+    # The words of a headline are also scattered over the first pages of the
+    # company's presentation, which most release pages link beside the
+    # release: "Latin Metals Reports AGM Results" (three years' rows), Cassiar
+    # Gold's "Provides Corporate Update" and nine more held a deck or a fact
+    # sheet as their text (2026-12-03, of 515 texts taken from a linked PDF).
+    # A release that mentions its presentation states its own headline too
+    # (NMG's "PRESS RELEASE For immediate release NMG Provides Commercial
+    # Update ..."); a deck does not.
+    opening = ' '.join((pdf_text or '')[:_PRESENTATION_OPENING_CHARS].split())
+    if _PRESENTATION_OPENING.search(opening) and not _PRESENTATION_TITLE.search(title or ''):
+        probe = _norm(title)[:_PRESENTATION_HEADLINE_PROBE].strip()
+        return len(probe) >= _ANCHOR_MIN_CHARS and probe in _norm((pdf_text or '')[:_LINKED_PDF_HEAD_CHARS])
+    return True
 
 
 def _pdf_text(url: str, proxy_url: str, allow_browser: bool) -> Tuple[str, str]:
@@ -768,6 +794,55 @@ def template_stub(title: str, company_name: str, text: str) -> bool:
     return len(' '.join(own)) < STUB_MIN_OWN_CHARS
 
 
+COPY_COMPARE_CHARS = 1500
+COPY_MIN_CHARS = 600
+
+
+def _from_headline(title: str, text: str) -> str:
+    """The text from its headline on, normalised: what two copies of one
+    release share, whatever menu or news list their pages put above it."""
+    body = _norm((text or '')[:_LINKED_PDF_HEAD_CHARS * 4])
+    head = _norm(title)[:40].strip()
+    at = body.find(head) if head else -1
+    return body[max(at, 0):][:COPY_COMPARE_CHARS]
+
+
+def another_releases_text(release, text: str) -> Optional[int]:
+    """The id of the release this text belongs to, when that is not
+    `release`: another row of the company under the same headline that
+    already holds this text, and the text is datelined on that row's day and
+    not on this one's (SAME_DAY_DAYS either way).
+
+    Two ways such a row comes about (23 pairs on file on 2026-12-03, every
+    one with its text and chunks twice): a site posts a release again weeks
+    later and the daily crawl stores the copy under the posting day
+    (NexGold's sixteen); or an address serves another release of the same
+    name (Starcore's /news/2025/starcore-reports-q3-results/ gives the 2026
+    release, Sun Peak's 2023 option grant the 2026 one). Either way the
+    text is not this row's. Two rows of one day (a release's page and its
+    PDF) share a text and are left alone, as is a text with no dateline."""
+    from datetime import timedelta
+    from core.models import NewsRelease
+    if not release.company_id or not release.release_date or not (release.title or '').strip():
+        return None
+    stated = text_dateline(release.title, text)
+    if stated is None or abs((stated - release.release_date).days) <= SAME_DAY_DAYS:
+        return None
+    mine = _from_headline(release.title, text)
+    if len(mine) < COPY_MIN_CHARS:
+        return None
+    slack = timedelta(days=SAME_DAY_DAYS)
+    others = (NewsRelease.objects
+              .filter(company_id=release.company_id, title__iexact=release.title.strip(),
+                      release_date__range=(stated - slack, stated + slack))
+              .exclude(id=release.id).exclude(full_text='')
+              .only('id', 'title', 'full_text').order_by('-id')[:3])
+    for other in others:
+        if _from_headline(other.title, other.full_text) == mine:
+            return other.id
+    return None
+
+
 def _weak_refusal(release, text: str) -> str:
     """Why a text that does not read like a release is not even worth
     keeping as a fallback, or ''. Westhaven's empty release pages rendered
@@ -797,6 +872,11 @@ def _walk(release, url: str, processor, proxy_url: str, allow_browser: bool, sou
     weak, reasons = None, []
     for source, text, note, verified in walk.candidates():
         reason = processor._body_rejection('news_release', release.id, release.company, release.title, text)
+        if not reason:
+            other = another_releases_text(release, text)
+            if other:
+                reason = 'same body as a different release'
+                walk.notes.append(f'{source}: the text of release {other}, datelined on its day')
         if reason:
             reasons.append(reason)
             walk.notes.append(f'{source}: {reason}')

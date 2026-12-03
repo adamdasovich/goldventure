@@ -301,6 +301,75 @@ class FetchAndStoreTests(TestCase):
         self.assertEqual(process.call_args.kwargs["existing_text"], pdf_text)
 
 
+class AnotherReleasesTextTests(TestCase):
+    """A text that belongs to another row of the company under the same
+    headline (2026-12-03: 23 such pairs on file, each text and its chunks
+    twice): a release posted again weeks later, or an address that serves
+    another release of the same name."""
+    TEXT = ("Gold Terra Announces Closing\nToronto, Ontario, June 25, 2026 - Gold Terra Resource Corp. (TSXV: YGT) "
+            '("Gold Terra" or the "Company") is pleased to announce the closing of its offering. ' + LONG)
+
+    def setUp(self):
+        self.company = Company.objects.create(name="Gold Terra Resource Corp.", is_active=True, status="public")
+        self.original = _release(self.company, day=date(2026, 6, 25), full_text=self.TEXT, body_status="stored")
+
+    def _fetch(self, release, text):
+        with mock.patch("core.news_bodies._plain", side_effect=page(text)), \
+             mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item",
+                        return_value=1) as process:
+            status = fetch_and_store_body(release, allow_browser=False)
+        release.refresh_from_db()
+        return status, process
+
+    def test_a_release_posted_again_weeks_later_is_not_stored_twice(self):
+        # NexGold: the same post under a -2 slug, three weeks on, behind
+        # another page top.
+        copy = _release(self.company, day=date(2026, 7, 17))
+        status, process = self._fetch(copy, "Menu Projects Investors News " + self.TEXT)
+        self.assertEqual(status, "duplicate")
+        self.assertEqual(copy.body_status, "duplicate")
+        self.assertEqual(copy.full_text, "")
+        self.assertFalse(process.called)
+
+    def test_an_address_that_serves_a_later_release_of_the_same_name(self):
+        # Starcore: /news/2025/<slug>/ gives the 2026 release.
+        older = _release(self.company, day=date(2025, 6, 20))
+        status, process = self._fetch(older, self.TEXT)
+        self.assertEqual(status, "duplicate")
+        self.assertEqual(older.full_text, "")
+        self.assertFalse(process.called)
+
+    def test_a_second_row_of_the_same_day_keeps_the_text(self):
+        # The release's page and its PDF: two rows, one day, one text.
+        twin = _release(self.company, day=date(2026, 6, 26))
+        status, process = self._fetch(twin, self.TEXT)
+        self.assertEqual(status, "stored")
+        self.assertTrue(process.called)
+
+    def test_another_text_under_the_same_headline_is_stored(self):
+        later = _release(self.company, day=date(2026, 9, 30))
+        text = self.TEXT.replace("June 25, 2026", "September 30, 2026").replace("the closing", "the final closing")
+        status, process = self._fetch(later, text)
+        self.assertEqual(status, "stored")
+        self.assertTrue(process.called)
+
+    def test_the_same_text_with_no_row_at_its_dateline_is_stored(self):
+        # The only other row is itself far from the dateline: nothing says
+        # whose text it is.
+        self.original.release_date = date(2026, 3, 1)
+        self.original.save(update_fields=["release_date"])
+        other = _release(self.company, day=date(2026, 7, 17))
+        status, _ = self._fetch(other, self.TEXT)
+        self.assertEqual(status, "stored")
+
+    def test_another_headline_is_another_matter(self):
+        from core.news_bodies import another_releases_text
+        other = _release(self.company, title="Gold Terra Announces Drill Results", day=date(2026, 7, 17))
+        self.assertIsNone(another_releases_text(other, self.TEXT))
+        copy = _release(self.company, day=date(2026, 7, 18))
+        self.assertEqual(another_releases_text(copy, self.TEXT), self.original.id)
+
+
 class VerdictTests(TestCase):
     """The summariser's "not a release" is a verdict on the text it read."""
 
@@ -443,6 +512,39 @@ class SourceHelperTests(TestCase):
         self.assertFalse(_anchor_is_headline(other, title))
         self.assertTrue(carries_headline(title, "News\n" + title + "\nVancouver, B.C."))
         self.assertFalse(carries_headline(title, other + " and more about the South Zone results program"))
+
+    def test_a_presentation_is_not_the_release(self):
+        # 2026-12-03: three years of "Latin Metals Reports AGM Results" held
+        # the corporate presentation each release page links; its first
+        # pages have every word of the headline.
+        from core.news_bodies import pdf_is_the_release
+        title = "Latin Metals Reports AGM Results"
+        deck = ("TSX.V: LMS OTCQB: LMSQF Prospect Generator Focused on Precious and Base Metals in South America "
+                "Q4 2026 CORPORATE PRESENTATION Forward-Looking and Cautionary Statements. Latin Metals reports "
+                "exploration results from its partners on each project. " * 3)
+        release = ("Latin Metals Reports AGM Results. Vancouver, B.C., July 11, 2025 - Latin Metals Inc. (TSXV: LMS) "
+                   "reports the results of its annual general meeting of shareholders held today. " * 3)
+        self.assertFalse(pdf_is_the_release(title, deck))
+        self.assertTrue(pdf_is_the_release(title, release))
+        # A fact sheet's opening under a drill-result headline.
+        sheet = ("TSX.V: STND Company Overview Capital Structure Shares Issued and Outstanding 160,225,607. Standard "
+                 "Uranium is a Canadian explorer: drilling confirms high-grade uranium mineralization at surface "
+                 "on its Davidson River project. " * 3)
+        self.assertFalse(pdf_is_the_release(
+            "Standard Uranium Confirms High-Grade Uranium Mineralization at Surface", sheet))
+        # A headline that names the presentation gets it.
+        self.assertTrue(pdf_is_the_release("Latin Metals Posts Updated Corporate Presentation and AGM Results",
+                                           "Latin Metals updated " + deck + " posts"))
+        # "This presentation" far into a release is not its opening.
+        late = release + ("x " * 900) + "as shown in this presentation of results"
+        self.assertTrue(pdf_is_the_release(title, late))
+        # A release that points to its presentation in its first lines
+        # states its own headline (NMG, 2023-06-19): the release.
+        nmg = "NMG Provides Commercial Update & Discloses Annual General and Special Meeting Voting Results"
+        text = ("PRESS RELEASE For immediate release NMG Provides Commercial Update and Discloses Annual General & "
+                "Special Meeting Voting Results MONTREAL, June 19, 2023 - Nouveau Monde Graphite. The corporate "
+                "presentation shown at the meeting is on the website. " * 2)
+        self.assertTrue(pdf_is_the_release(nmg, text))
 
     def test_landed_elsewhere(self):
         from core.news_bodies import landed_elsewhere
