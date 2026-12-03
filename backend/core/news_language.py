@@ -62,3 +62,38 @@ def is_french_title(title: str) -> bool:
     strong = sum(1 for w in words if w in _STRONG)
     weak = sum(1 for w in words if w in _WEAK) + len(_ELISION.findall(lowered))
     return strong >= 1 and strong + weak >= 3
+
+
+# German (2026-12-02, the owner: "do as much as you can"). First Mining posts
+# German versions of some releases on its English listing ("First Mining gibt
+# Finanzergebnisse ... bekannt", "First Mining erhält die Genehmigung der
+# Umweltverträglichkeitsprüfung"), each stored as a release of its own. Same
+# shape as the French rule: a word that is German and nothing else, three
+# German words in all, and not one common English headline word.
+_DE_STRONG = frozenset("""
+gibt bekannt erhält erhalt genehmigung finanzergebnisse ergebnisse ergebnis bohrungen
+bohrprogramm bohrergebnisse schließt schliesst ernennt meldet abschluss privatplatzierung
+unternehmen aktionäre hauptversammlung über für mit beginnt entdeckt erweitert liefert
+veröffentlicht berichtet quartal geschäftsjahr jahres umweltverträglichkeitsprüfung
+explorationsprogramm mineralressourcenschätzung durchschnittlich gehalte meter
+""".split()) - {'meter'}
+_DE_WEAK = frozenset('der die das und von im zu zur zum auf aus bei des den dem ein eine einer'.split())
+_DE_LETTERS = 'a-zäöüß'
+_DE_WORD = re.compile(rf"[{_DE_LETTERS}]+")
+
+
+def is_german_title(title: str) -> bool:
+    lowered = (title or '').lower()
+    words = _DE_WORD.findall(lowered)
+    if len(words) < 4:
+        return False
+    if any(w in _ENGLISH for w in words):
+        return False
+    strong = sum(1 for w in words if w in _DE_STRONG)
+    weak = sum(1 for w in words if w in _DE_WEAK)
+    return strong >= 1 and strong + weak >= 3
+
+
+def is_not_english_title(title: str) -> bool:
+    """A French or German twin of a release: not stored (the platform is English)."""
+    return is_french_title(title) or is_german_title(title)

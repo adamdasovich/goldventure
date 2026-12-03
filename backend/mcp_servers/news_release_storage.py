@@ -97,8 +97,8 @@ def store_news_releases(company_name: str, news_releases: List[Dict], overwrite_
             date_str = news_item.get('date')
 
             # The platform is English: a French twin is not stored.
-            from core.news_language import is_french_title
-            if is_french_title(title):
+            from core.news_language import is_not_english_title
+            if is_not_english_title(title):
                 stats['skipped'] += 1
                 continue
 

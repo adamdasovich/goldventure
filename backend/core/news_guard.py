@@ -264,8 +264,8 @@ def _storable(item) -> bool:
     without a date and a French headline (a crawl returns dozens of undated
     links), so those pass unjudged: holding them would fill the list a
     person reads with what was never going to be stored."""
-    from core.news_language import is_french_title
-    return bool(_item_date(item)) and not is_french_title((item.get('title') or '').strip())
+    from core.news_language import is_not_english_title
+    return bool(_item_date(item)) and not is_not_english_title((item.get('title') or '').strip())
 
 
 def settled_urls(company) -> Dict[str, str]:
