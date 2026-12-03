@@ -457,6 +457,9 @@ class TrancheTests(LifecycleBase):
         self.assertTrue(closed.is_closed)
         self.assertEqual(closed.amount_raised_usd, Decimal('2900000'))
         self.assertEqual(comparison['announced']['amount_closed_to_date'], '2000000.00')
+        # Closed, the whole amount has closed (the export's "Closed To Date").
+        closed.refresh_from_db()
+        self.assertEqual(closed.amount_closed_to_date, Decimal('2900000'))
         self.assertEqual([a.kind for a in closed.amendments.all()], ['tranche', 'tranche', 'close'])
 
     def test_tranche_rejected_on_closed_round(self):

@@ -601,6 +601,12 @@ def close(financing: Optional[Financing], company, fields: dict,
             financing.notes = merge_notes(round_notes, fields['notes'])
         amount = fields.get('amount_raised_usd') or previous
         financing.amount_raised_usd = amount
+        if financing.amount_closed_to_date is not None:
+            # The final closing closes the rest: what has closed is now the
+            # whole amount. Kept at the earlier tranches' sum, the data
+            # export's "Closed To Date" read short on 32 closed rounds
+            # (2026-12-03); the announced snapshot above keeps the sum.
+            financing.amount_closed_to_date = amount
 
         if structures is None:
             structures = refit_structures(structures_as_inputs(financing), amount)
