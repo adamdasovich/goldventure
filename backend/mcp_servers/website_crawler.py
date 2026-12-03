@@ -7,6 +7,7 @@ Updated: Comprehensive date parsing, external news wire support, title cleaning
 
 import asyncio
 import contextvars
+import hashlib
 import html
 import ipaddress
 import json
@@ -6025,6 +6026,45 @@ def _only_commentary(post, commentary: Dict[int, str]) -> bool:
     return bool(commentary) and bool(categories) and all(c in commentary for c in categories)
 
 
+# A post's body below this many characters of text says too little to call
+# two posts the same (page-builder sites give an empty `content`).
+WP_REPOST_MIN_CHARS = 200
+
+
+def _wp_post_text(post, field: str) -> str:
+    raw = post.get(field)
+    raw = raw.get('rendered', '') if isinstance(raw, dict) else str(raw or '')
+    return ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', raw)).split()).lower()
+
+
+def _wp_repost_copies(posts) -> Set[str]:
+    """Links of posts that repeat an earlier post of the same list: the same
+    headline and the same body. NexGold's site republished two posts of July
+    2026 (equity grants, Goldboro drill results) 30 times under slugs -5 to
+    -18, dated July 17 to August 6, and a C$10M closing and three other
+    releases the same way; its posts endpoint lists every copy, and the
+    store's same-headline match spans three days, so a history crawl stored
+    them as releases (deleted 2026-12-03). The earliest post of each group
+    is the release. A reused headline over another body (Grizzly's five
+    "Announces Private Placement") is another release and stays."""
+    groups: Dict[tuple, list] = {}
+    for post in posts or []:
+        if not isinstance(post, dict) or not post.get('link'):
+            continue
+        body = _wp_post_text(post, 'content')
+        if len(body) < WP_REPOST_MIN_CHARS:
+            continue
+        key = (_wp_post_text(post, 'title'), hashlib.sha1(body.encode('utf-8')).hexdigest())
+        groups.setdefault(key, []).append(post)
+    copies: Set[str] = set()
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        group.sort(key=lambda p: (str(p.get('date') or ''), str(p.get('link'))))
+        copies.update(str(p['link']) for p in group[1:])
+    return copies
+
+
 def _news_browser_config(proxy_url: str = '') -> BrowserConfig:
     """The browser for one company's news crawl. crawl_html_news_pages starts
     and closes it, no other company shares the process, so the company's
@@ -6424,8 +6464,14 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         named = set()
                         _non_release_urls.set(named)
                     commentary_count = 0
+                    # The same post published again under a -N slug: the
+                    # earliest is the release (_wp_repost_copies).
+                    reposts = _wp_repost_copies(data)
                     for post in data:
                         try:
+                            if post.get('link') and str(post['link']) in reposts:
+                                named.add(str(post['link']).split('#', 1)[0].rstrip('/'))
+                                continue
                             # A post filed only under a podcast, briefing or
                             # interview category is not a release, and no
                             # other strategy of this crawl stores its address.
@@ -6474,6 +6520,9 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             logger.debug(f"Skipping malformed WordPress post: {e}")
                             continue
 
+                    if reposts:
+                        logger.info(f"[WP-REPOST] {len(reposts)} posts repeating an earlier post's headline "
+                                    f"and text left out: {wp_api_url}")
                     if commentary_count:
                         logger.info(f"[WP-COMMENTARY] {commentary_count} posts filed only under "
                                     f"{', '.join(sorted(set(commentary.values())))} left out: {wp_api_url}")
