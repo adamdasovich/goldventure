@@ -108,6 +108,16 @@ const TRANCHE_RE = /\btranche\b/i;
 // the act, not the last step: Midland's "Completes a First Tranche" (flag
 // 1150) opened pre-set to the final closing when it matched here.
 const FINAL_RE = /\bfinal\b/i;
+// The notes box opens on this line for a flag. Left as the first line when
+// the form closes a round already on file, it becomes CLOSED_NOTE_PREFIX.
+const CREATED_NOTE_PREFIX = "Created from news flag: ";
+const CLOSED_NOTE_PREFIX = "Closed from news flag: ";
+
+function closingNote(notes: string): string {
+  return notes.startsWith(CREATED_NOTE_PREFIX)
+    ? CLOSED_NOTE_PREFIX + notes.slice(CREATED_NOTE_PREFIX.length)
+    : notes || "";
+}
 
 export function FinancingWizard({
   mode,
@@ -164,7 +174,7 @@ export function FinancingWizard({
     () => flag?.news_url || "",
   );
   const [notes, setNotes] = useState(() =>
-    flag ? `Created from news flag: "${flag.news_title}"` : "",
+    flag ? `${CREATED_NOTE_PREFIX}"${flag.news_title}"` : "",
   );
 
   // Related open rounds of this company: the upsize target (announce) or
@@ -657,6 +667,10 @@ export function FinancingWizard({
           url = `/closed-financings/create/`;
           body = {
             ...common,
+            // Closing a round on file adds this note under the round's own
+            // "Created from news flag" line, where a second "Created" reads
+            // as a second creation.
+            notes: target ? closingNote(notes) : notes || "",
             company_id: companyId,
             closes_financing_id: target?.id ?? null,
             supersede_ids: Array.from(supersedeIds).filter(
