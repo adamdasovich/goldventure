@@ -550,7 +550,7 @@ def get_material_releases(week_ending: date) -> list[dict[str, Any]]:
     start, end = get_week_window(week_ending)
     releases = (
         NewsRelease.objects
-        .filter(release_date__gt=start, release_date__lte=end, is_material=True)
+        .filter(NewsRelease.shown_q(), release_date__gt=start, release_date__lte=end, is_material=True)
         .select_related('company', 'project')
         .order_by('-release_date')
     )
@@ -619,7 +619,7 @@ def get_mover_releases(week_ending: date, company_ids: list[int]) -> dict[int, l
     start, end = get_week_window(week_ending)
     rows = (
         NewsRelease.objects
-        .filter(company_id__in=company_ids, release_date__gte=start, release_date__lte=end)
+        .filter(NewsRelease.shown_q(), company_id__in=company_ids, release_date__gte=start, release_date__lte=end)
         .order_by('company_id', '-release_date', 'id')
         .values('id', 'company_id', 'title', 'release_type', 'release_date', 'url', 'is_material')
     )

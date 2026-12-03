@@ -406,9 +406,10 @@ class SocratesToolsServer(BaseMCPServer):
         except Exception as exc:  # a resource table in an odd state must not sink the dossier
             out['resources'] = {'error': str(exc)[:120]}
 
-        rows = list(NewsRelease.objects.filter(company=c).select_related('company').order_by('-release_date', '-id')[:releases])
+        shown = NewsRelease.objects.filter(NewsRelease.shown_q(), company=c)
+        rows = list(shown.select_related('company').order_by('-release_date', '-id')[:releases])
         out['latest_releases'] = [self._release_row(nr) for nr in rows]
-        out['releases_on_file'] = NewsRelease.objects.filter(company=c).count()
+        out['releases_on_file'] = shown.count()
 
         fins = list(Financing.objects.filter(company=c, is_deleted=False)
                     .prefetch_related('structures').order_by('-announced_date')[:8])
@@ -674,7 +675,8 @@ class SocratesToolsServer(BaseMCPServer):
                 res['hint'] = 'Each result has a source.url; news_read_release reads the whole release.'
             return res
 
-        qs = NewsRelease.objects.select_related('company')
+        # A row judged not a release is not offered as one (NewsRelease.shown_q).
+        qs = NewsRelease.objects.select_related('company').filter(NewsRelease.shown_q())
         if c:
             qs = qs.filter(company=c)
         if start:

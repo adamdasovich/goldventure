@@ -74,3 +74,52 @@ class ShownReleasesTests(TestCase):
         counted = Company.objects.filter(id=self.company.id).annotate(
             n=Count('news_releases', filter=NewsRelease.shown_q('news_releases__'), distinct=True))
         self.assertEqual(counted.get().n, 2)
+
+
+@override_settings(CACHES=LOCMEM)
+class ShownBeyondTheListsTests(ShownReleasesTests):
+    """The same rule where readers see releases outside the public lists
+    (2026-12-03): the dashboard briefing and its 'since last visit' count, the
+    alerts digest (and so the Friday Snapshot's watchlist block), the weekly
+    report's release lists, and Socrates' keyword search and dossier."""
+
+    def setUp(self):
+        super().setUp()
+        NewsRelease.objects.filter(company=self.company).update(is_material=True)
+        self.shown_titles = {self.real.title, self.closing.title}
+
+    def test_the_briefing(self):
+        from core.views.dashboard import build_briefing
+        data = build_briefing(None, companies=[self.company], watchlist_name='Sample', use_ai=False)
+        titles = {n['title'] for block in data['companies'] for n in block['news']}
+        self.assertEqual(titles, self.shown_titles)
+
+    def test_the_alerts_digest(self):
+        from django.contrib.auth import get_user_model
+        from django.utils import timezone
+
+        from core.models import Watchlist
+        from core.tasks_alerts import collect_alerts
+        user = get_user_model().objects.create_user(username='reader', email='r@x.test', password='x' * 14)
+        Watchlist.objects.create(user=user, name='Mine', is_default=True).companies.add(self.company)
+        now = timezone.now()
+        digest = collect_alerts(user, now - timedelta(hours=24), now + timedelta(minutes=1), today_et(),
+                                prefs={'news': True, 'financings': False, 'insiders': False, 'documents': False,
+                                       'price_move_pct': None})
+        self.assertEqual({n['title'] for n in digest['companies'][0]['news']}, self.shown_titles)
+
+    def test_the_weekly_report(self):
+        from core.reports.weekly_industry import get_material_releases
+        rows = get_material_releases(today_et() + timedelta(days=1))
+        self.assertEqual({r['release_id'] for r in rows}, {self.real.id, self.closing.id})
+
+    def test_socrates_keyword_search_and_dossier(self):
+        from mcp_servers.socrates_tools import SocratesToolsServer
+        srv = SocratesToolsServer()
+        found = srv.execute_tool('news_search', {'company': 'Test Uranium', 'keyword': 'Uranium',
+                                                 'mode': 'keyword', 'fetch_missing': False})
+        self.assertNotIn('Uranium Spotlight Briefing', str(found))
+        self.assertIn('Intersects 12.1% U3O8', str(found))
+        dossier = srv.execute_tool('company_dossier', {'company': 'Test Uranium'})
+        self.assertEqual({r['title'] for r in dossier['latest_releases']}, self.shown_titles)
+        self.assertEqual(dossier['releases_on_file'], 2)

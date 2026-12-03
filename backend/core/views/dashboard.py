@@ -669,8 +669,10 @@ def build_briefing(user, weekly=False, companies=None, watchlist_name=None, use_
         price = price_block(window)
 
         # --- news / financings / documents in the window ---
+        # A row judged not a release stays off the briefing, as off the
+        # public lists (NewsRelease.shown_q).
         news = NewsRelease.objects.filter(
-            company=company, release_date__gte=cutoff,
+            NewsRelease.shown_q(), company=company, release_date__gte=cutoff,
         ).order_by('-release_date')[:4]
         financings = Financing.objects.filter(
             company=company, is_deleted=False, announced_date__gte=cutoff,
@@ -1249,6 +1251,7 @@ def since_last_visit(request):
     if ids:
         since_day = timezone.localtime(since).date()
         count += NewsRelease.objects.filter(
+            NewsRelease.shown_q(),
             company_id__in=ids,
             release_date__gte=since_day - timedelta(days=SINCE_NEWS_RELEASE_DAYS),
             created_at__gt=since,

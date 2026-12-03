@@ -177,7 +177,7 @@ def collect_alerts(user, since, until, today, prefs: Optional[Dict] = None) -> O
 
     if prefs['news']:
         releases = (NewsRelease.objects
-                    .filter(company_id__in=ids,
+                    .filter(NewsRelease.shown_q(), company_id__in=ids,
                             release_date__gte=today - timedelta(days=NEWS_RELEASE_MAX_AGE_DAYS),
                             **window)
                     .only('id', 'company_id', 'title', 'summary', 'url', 'release_date')
