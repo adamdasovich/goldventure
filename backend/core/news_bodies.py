@@ -796,6 +796,13 @@ def template_stub(title: str, company_name: str, text: str) -> bool:
 
 COPY_COMPARE_CHARS = 1500
 COPY_MIN_CHARS = 600
+# A headline another row must have for its presence in a text to mean
+# anything ("Corporate Update" is in many), where in the text it must
+# stand (a release opens with its headline; a half-year report mentions
+# one on page nine), and how many rows near the dateline are looked at.
+OTHER_HEADLINE_MIN_CHARS = 40
+OTHER_HEADLINE_TOP_CHARS = 3000
+OTHER_HEADLINE_CANDIDATES = 20
 
 
 def _from_headline(title: str, text: str) -> str:
@@ -820,7 +827,11 @@ def another_releases_text(release, text: str) -> Optional[int]:
     name (Starcore's /news/2025/starcore-reports-q3-results/ gives the 2026
     release, Sun Peak's 2023 option grant the 2026 one). Either way the
     text is not this row's. Two rows of one day (a release's page and its
-    PDF) share a text and are left alone, as is a text with no dateline."""
+    PDF) share a text and are left alone, as is a text with no dateline.
+
+    The other row may also carry another headline: a text that does not
+    state this row's headline, and states the headline of a row dated on
+    the text's dateline, is that row's."""
     from datetime import timedelta
     from core.models import NewsRelease
     if not release.company_id or not release.release_date or not (release.title or '').strip():
@@ -839,6 +850,26 @@ def another_releases_text(release, text: str) -> Optional[int]:
               .only('id', 'title', 'full_text').order_by('-id')[:3])
     for other in others:
         if _from_headline(other.title, other.full_text) == mine:
+            return other.id
+    # Under another headline: the text does not state this row's headline,
+    # and states that of a row dated on the text's dateline. Greenheart's
+    # seven addresses of 2024-25 serve its releases of 2026, Intrepid's
+    # August rows hold July's releases, a PDF named by its file holds the
+    # release filed under its headline a week earlier (2026-12-03: found by
+    # scanning for texts that open with another row's headline).
+    # Not for ASX documents: a form's own title ("Change of Director's
+    # Interest Notice") is on every such form and its dates are not a
+    # dateline (seven of the 21 rows the first replay named).
+    exchange = (getattr(release.company, 'exchange', '') or '').lower()
+    if exchange in DATELINE_SKIP_EXCHANGES or carries_headline(release.title, text):
+        return None
+    top = _norm((text or '')[:OTHER_HEADLINE_TOP_CHARS * 2])[:OTHER_HEADLINE_TOP_CHARS]
+    near = (NewsRelease.objects
+            .filter(company_id=release.company_id, release_date__range=(stated - slack, stated + slack))
+            .exclude(id=release.id).only('id', 'title').order_by('-id')[:OTHER_HEADLINE_CANDIDATES])
+    for other in near:
+        theirs = _norm(other.title)[:_HEADLINE_PROBE_CHARS].strip()
+        if len(theirs) >= OTHER_HEADLINE_MIN_CHARS and theirs in top:
             return other.id
     return None
 

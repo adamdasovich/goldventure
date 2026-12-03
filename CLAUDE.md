@@ -1656,7 +1656,16 @@ in `claude_integration/client_optimized.py` streams it.
     one day (a page and its PDF) and a text with no dateline are left
     alone. Replayed over the 1,936 rows with a repeated headline: 21
     refused, each one of those three kinds. The row stays, text-less, for a
-    person: a copy is deleted, a real release of the same name kept. (2) A
+    person: a copy is deleted, a real release of the same name kept. Once
+    an address has given another release's text the walk ends there: the
+    PDF that page links is the same release in another layout (e2c06958).
+    The other row may also carry another headline: a text that does not
+    state this row's headline, and states near its top (3,000 characters)
+    the headline (40 characters or more) of a row dated on the text's
+    dateline, is that row's. Greenheart's seven addresses of 2024-25 serve
+    its releases of 2026; replayed over 26,018 texts, 14 named, all wrong
+    texts. Not for ASX companies: a form's own title is on every such form
+    and its dates are no dateline (7 false hits before that guard). (2) A
     linked PDF that calls itself a corporate / investor presentation or a
     fact sheet in its first 1,500 characters is not the release unless the
     headline names one or the PDF states the headline's first 25

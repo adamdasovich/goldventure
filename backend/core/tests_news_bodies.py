@@ -379,6 +379,46 @@ class AnotherReleasesTextTests(TestCase):
         status, _ = self._fetch(other, self.TEXT)
         self.assertEqual(status, "stored")
 
+    UPDATE = "Gold Terra Announces Corporate Update and Outlook for the Year"
+    UPDATE_TEXT = ("Home Projects Investors News\n" + UPDATE + "\nToronto, Ontario, April 22, 2026 - Gold Terra "
+                   'Resource Corp. (TSXV: YGT) ("Gold Terra" or the "Company") is pleased to announce its plans. '
+                   + LONG)
+
+    def test_a_text_under_another_rows_headline_is_that_rows(self):
+        # Greenheart: the addresses of its 2024 releases serve those of 2026.
+        _release(self.company, title=self.UPDATE, day=date(2026, 4, 22))
+        old = _release(self.company, title="Gold Terra Announces Closing of C$36 Million Bought Deal",
+                       day=date(2024, 10, 17))
+        status, process = self._fetch(old, self.UPDATE_TEXT)
+        self.assertEqual(status, "duplicate")
+        self.assertEqual(old.full_text, "")
+        self.assertFalse(process.called)
+
+    def test_a_text_that_states_this_rows_headline_is_kept(self):
+        # The other headline is there too (a "latest news" box above the
+        # release) and the first date read is that box's.
+        _release(self.company, title=self.UPDATE, day=date(2026, 4, 22))
+        mine = "Gold Terra Announces Closing of C$36 Million Bought Deal"
+        row = _release(self.company, title=mine, day=date(2024, 10, 17))
+        status, _ = self._fetch(row, self.UPDATE_TEXT + "\n" + mine + "\nOctober 17, 2024 - the offering closed.")
+        self.assertEqual(status, "stored")
+
+    def test_a_short_headline_in_a_text_proves_nothing(self):
+        _release(self.company, title="Gold Terra Corporate Update", day=date(2026, 4, 22))
+        row = _release(self.company, title="Gold Terra Files Its Annual Report on Form 40-F", day=date(2024, 10, 17))
+        text = self.UPDATE_TEXT.replace(self.UPDATE, "Gold Terra Corporate Update")
+        status, _ = self._fetch(row, text)
+        self.assertEqual(status, "stored")
+
+    def test_an_asx_document_is_left_alone(self):
+        # A form's title is on every such form and its dates are no dateline.
+        self.company.exchange = "asx"
+        self.company.save(update_fields=["exchange"])
+        _release(self.company, title=self.UPDATE, day=date(2026, 4, 22))
+        row = _release(self.company, title="Change of Director's Interest Notices x 4", day=date(2026, 9, 5))
+        status, _ = self._fetch(row, self.UPDATE_TEXT)
+        self.assertEqual(status, "stored")
+
     def test_another_headline_is_another_matter(self):
         from core.news_bodies import another_releases_text
         other = _release(self.company, title="Gold Terra Announces Drill Results", day=date(2026, 7, 17))
