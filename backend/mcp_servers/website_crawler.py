@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import aiohttp
 from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig
-from bs4 import BeautifulSoup, Comment, NavigableString
+from bs4 import BeautifulSoup, CData, Comment, NavigableString
 from core.security_utils import check_url_safety as is_safe_url
 # ID_PARAM_WORDS (the query-param tokens that identify an article) lives with
 # extract_url_slug so the slug and the URL normaliser agree on them.
@@ -992,6 +992,10 @@ def _month_day_year(month: str, day: str, year: str) -> Optional[str]:
 # Class fragments a theme gives the badge it prints inside a list row's link:
 # Scottie's <span class="n-chip static">Milestone</span> before the <h3>.
 _CHIP_CLASS_RE = re.compile(r'chip|badge|pill|tag\b|label|category|kicker', re.IGNORECASE)
+# Elements inside an anchor whose strings are not words a reader sees: a
+# stylesheet, a script, a template, and an inline icon (its <style>, and the
+# <title> / <desc> that name it for a screen reader).
+_NOT_HEADLINE_TAGS = ('style', 'script', 'template', 'svg')
 
 
 def link_headline(link) -> str:
@@ -1003,6 +1007,13 @@ def link_headline(link) -> str:
     eight twins of releases already on file under their old URLs on
     2026-10-16. Prefer a heading inside the anchor; failing that, the anchor's
     text with any chip / badge / tag span left out.
+
+    Only the strings get_text() itself counts are taken: a comment, and the
+    text of a <style> or <script>, are not the link's words. Copper Quest's
+    "Download News Release" buttons hold an SVG icon with a <style> in it,
+    and each PDF was stored as a second row of its release under
+    ".cls-1 { fill: #fff; } .cls-2 { fill: #322d33; } Download News Release"
+    (five rows, deleted 2026-12-03). Nothing inside an <svg> is taken.
     """
     heading = link.find(['h1', 'h2', 'h3', 'h4', 'h5'])
     if heading is not None:
@@ -1012,9 +1023,14 @@ def link_headline(link) -> str:
     parts = []
     for node in link.descendants:
         if isinstance(node, str):
+            if type(node) not in (NavigableString, CData):
+                continue                # a comment, a stylesheet, a script
             parent = node.parent
             skip = False
             while parent is not None and parent is not link:
+                if getattr(parent, 'name', None) in _NOT_HEADLINE_TAGS:
+                    skip = True
+                    break
                 classes = parent.get('class') if hasattr(parent, 'get') else None
                 if classes and _CHIP_CLASS_RE.search(' '.join(classes)):
                     skip = True
