@@ -626,6 +626,7 @@ class _Walk:
         self.landed = ''                # where the last source that loaded ended up
         self.links: List[str] = []      # pages this one links under the headline
         self.read_something = False     # a source gave a text that passed the body checks
+        self.verified = False           # the chosen text's source vouches for it (set by _walk)
         self._pdfs_tried: set = set()
 
     def _wants(self, source: str) -> bool:
@@ -802,6 +803,7 @@ def _walk(release, url: str, processor, proxy_url: str, allow_browser: bool, sou
             continue
         walk.read_something = True
         if verified or reads_like_release(text):
+            walk.verified = bool(verified)
             return (source, text, note, True), walk, reasons
         refusal = _weak_refusal(release, text)
         if refusal:
@@ -827,6 +829,26 @@ def landed_elsewhere(url: str, landed: str) -> bool:
         return False
     slug = unquote(max(segments, key=len)).lower()
     return slug not in unquote(urlparse(landed).path).lower()
+
+
+def landed_on_the_release(release, walk, text: str) -> bool:
+    """The page a redirect ended on is this release's own page under
+    another slug, not a page that lists it. `text` reads like a release,
+    which a home page or a listing does too: its news list holds headlines
+    with "Announces", the header the symbol in brackets, the footer
+    "Investor Relations". Andina re-posted a release under a new posting
+    stamp and the old address went to the home page, whose 6,500 characters
+    were stored as the release's text (R31505, 2026-12-03).
+
+    Not the release: the site's root; a page that links this headline to
+    another page (it is a list of it, and `_moved` follows the link); a
+    page that does not state the headline near its top."""
+    from urllib.parse import urlparse
+    if not urlparse(walk.landed or '').path.strip('/'):
+        return False
+    if walk.links:
+        return False
+    return carries_headline(release.title, text)
 
 
 # Listing paths a theme serves releases under when the crawl stored the slug
@@ -1369,9 +1391,14 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
     notes = list(walk.notes)
     status = _failure_status(reasons, notes, walk.unsafe)
     elsewhere = landed_elsewhere(release.url, walk.landed)
-    if elsewhere and not (chosen and chosen[3]):
+    if elsewhere and not (chosen and chosen[3]
+                          and (walk.verified or landed_on_the_release(release, walk, chosen[1]))):
         # The address redirects to some other page (the home page, the
-        # listing): whatever that page says, it is not this release.
+        # listing): whatever that page says, it is not this release. Kept:
+        # a text its source vouches for (the PDF under the headline, the
+        # site's own record of the post), and the release's own page under
+        # another slug. Until 2026-12-03 any text that read like a release
+        # was kept, a home page's among them.
         notes.append(f'redirects to {walk.landed}')
         chosen, status = None, 'not_found'
 

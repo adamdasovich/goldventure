@@ -201,6 +201,68 @@ class FetchAndStoreTests(TestCase):
         self.assertEqual(self.release.url, new)
         self.assertEqual(process.call_args.kwargs["existing_text"], STRONG)
 
+    def _moved_release(self):
+        old = "https://x.com/news/news-2026/gold-terra-announces-closing-2026-10-10-050003"
+        self.release.url = old
+        self.release.save(update_fields=["url"])
+        return old
+
+    def test_a_home_page_that_reads_like_a_release_is_not_the_release(self):
+        # Andina R31505 (2026-12-03): the release was posted again under a
+        # new stamp and the old address redirects to the home page, whose
+        # news list names the symbol, "Announces" and a contact line.
+        old = self._moved_release()
+        new = "https://x.com/news/news-2026/gold-terra-announces-closing-2026-10-10-051924"
+        home_html = (f'<html><body><h2>Latest News</h2><a href="{new}">Gold Terra Announces Closing</a>'
+                     '</body></html>').encode()
+        home = "Latest News Gold Terra Announces Closing " + STRONG
+        release_text = "Gold Terra Announces Closing\n" + STRONG
+        plain = by_url({old: page(home, html=home_html, final_url="https://x.com/"),
+                        new: page(release_text)})
+        status, _, process = self._run(plain)
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.url, new)
+        self.assertEqual(process.call_args.kwargs["existing_text"], release_text)
+
+    def test_a_home_page_with_no_link_to_the_release_stores_nothing(self):
+        old = self._moved_release()
+        home = "Latest News Gold Terra Announces Closing " + STRONG
+        status, _, process = self._run(by_url({old: page(home, final_url="https://x.com/")}))
+        self.assertEqual(status, "not_found")
+        self.assertFalse(process.called)
+        self.assertEqual(self.release.url, old)
+        self.assertEqual(self.release.full_text, "")
+
+    def test_a_listing_that_links_the_headline_is_followed_not_stored(self):
+        old = self._moved_release()
+        new = "https://x.com/press/gold-terra-closing"
+        listing_html = f'<html><body><a href="{new}">Gold Terra Announces Closing</a></body></html>'.encode()
+        listing = "News Releases Gold Terra Announces Closing " + STRONG
+        release_text = "Gold Terra Announces Closing\n" + STRONG
+        plain = by_url({old: page(listing, html=listing_html, final_url="https://x.com/news/"),
+                        new: page(release_text)})
+        status, _, process = self._run(plain)
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.url, new)
+        self.assertEqual(process.call_args.kwargs["existing_text"], release_text)
+
+    def test_the_release_under_another_slug_is_still_read(self):
+        # A redirect to the release's own page: not the root, the headline
+        # stated, and no link under the headline to anywhere else.
+        old = self._moved_release()
+        renamed = "https://x.com/news/2026/closing-of-offering"
+        release_text = "Gold Terra Announces Closing\n" + STRONG
+        status, _, process = self._run(by_url({old: page(release_text, final_url=renamed)}))
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.url, old)
+        self.assertEqual(process.call_args.kwargs["existing_text"], release_text)
+
+    def test_a_redirect_to_a_page_without_the_headline_is_not_the_release(self):
+        old = self._moved_release()
+        status, _, process = self._run(by_url({old: page(STRONG, final_url="https://x.com/news/another-release")}))
+        self.assertEqual(status, "not_found")
+        self.assertFalse(process.called)
+
     def test_without_the_browser_a_text_not_like_a_release_waits(self):
         status, _, process = self._run(page(LONG), allow_browser=False)
         self.assertEqual(status, "short")
