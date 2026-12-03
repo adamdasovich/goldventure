@@ -339,6 +339,23 @@ class AnotherReleasesTextTests(TestCase):
         self.assertEqual(older.full_text, "")
         self.assertFalse(process.called)
 
+    def test_the_pdf_that_page_links_is_not_taken_either(self):
+        # Sun Peak, Strikepoint: the page gave the other release and the
+        # PDF it links, the same release in another layout, was stored.
+        older = _release(self.company, day=date(2025, 6, 20))
+        html = b'<html><body><a href="/files/closing.pdf">Gold Terra Announces Closing</a></body></html>'
+        pdf_text = "NEWS RELEASE NR 2026-07 For immediate release " + self.TEXT
+        plain = by_url({older.url: page(self.TEXT, html=html),
+                        "https://x.com/files/closing.pdf": page(pdf_text, kind="pdf")})
+        with mock.patch("core.news_bodies._plain", side_effect=plain), \
+             mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item",
+                        return_value=1) as process:
+            status = fetch_and_store_body(older, allow_browser=False)
+        older.refresh_from_db()
+        self.assertEqual(status, "duplicate")
+        self.assertEqual(older.full_text, "")
+        self.assertFalse(process.called)
+
     def test_a_second_row_of_the_same_day_keeps_the_text(self):
         # The release's page and its PDF: two rows, one day, one text.
         twin = _release(self.company, day=date(2026, 6, 26))

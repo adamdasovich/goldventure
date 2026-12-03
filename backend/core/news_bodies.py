@@ -875,8 +875,14 @@ def _walk(release, url: str, processor, proxy_url: str, allow_browser: bool, sou
         if not reason:
             other = another_releases_text(release, text)
             if other:
-                reason = 'same body as a different release'
+                # The address serves another release of this name, so
+                # nothing else it gives is this row's either: the PDF that
+                # page links is the same release in another layout, and
+                # came back as Sun Peak's and Strikepoint's text on the
+                # first repair (2026-12-03). The walk ends here.
+                reasons.append('same body as a different release')
                 walk.notes.append(f'{source}: the text of release {other}, datelined on its day')
+                return None, walk, reasons
         if reason:
             reasons.append(reason)
             walk.notes.append(f'{source}: {reason}')
