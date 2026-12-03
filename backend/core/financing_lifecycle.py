@@ -527,6 +527,30 @@ def record_tranche(financing: Financing, amount, effective_date, user,
 # close
 # ---------------------------------------------------------------------------
 
+def merge_notes(existing, added) -> str:
+    """The round's notes with the closing note added to them, never in their
+    place.
+
+    The closing form opens its notes box on a line of its own ("Created from
+    news flag: ..."), not on the round's notes, and close() wrote that over
+    them: a round announced with its terms, exchange rate and agents in the
+    notes lost them when it closed (four rounds recorded by script on
+    2026-12-03). The closing note stays on the 'close' amendment by itself.
+
+    A blank closing note keeps the round's notes. A note that already holds
+    the round's notes (a caller that read them and sent them back with its
+    addition) is taken as it is, and one the notes already hold is not
+    written twice.
+    """
+    existing = (existing or '').strip()
+    added = (added or '').strip()
+    if not added or added in existing:
+        return existing
+    if not existing or existing in added:
+        return added
+    return f'{existing}\n\n{added}'
+
+
 @transaction.atomic
 def close(financing: Optional[Financing], company, fields: dict,
           structures: Optional[list[StructureInput]], user,
@@ -538,6 +562,8 @@ def close(financing: Optional[Financing], company, fields: dict,
     `structures`, if not None) overwrites the announced terms, because the
     closing release is the record of what was actually sold; the announced
     terms are kept on the 'close' amendment and returned as `comparison`.
+    `notes` is the exception: a closing note is added to the round's notes
+    (merge_notes), which hold what no column does.
 
     `financing` None: the round was never tracked while open; create it
     already closed (the "historical" case).
@@ -567,9 +593,12 @@ def close(financing: Optional[Financing], company, fields: dict,
         if financing.original_amount is None:
             financing.original_amount = previous
 
+        round_notes = financing.notes
         for name in FINANCING_FIELDS:
             if name in fields:
                 setattr(financing, name, fields[name])
+        if 'notes' in fields:
+            financing.notes = merge_notes(round_notes, fields['notes'])
         amount = fields.get('amount_raised_usd') or previous
         financing.amount_raised_usd = amount
 

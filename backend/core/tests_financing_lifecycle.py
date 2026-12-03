@@ -219,6 +219,58 @@ class CloseTests(LifecycleBase):
         self.assertEqual(closed.structures.count(), 2)
         self.assertEqual(closed.amount_raised_usd, Decimal('1000000'))
 
+    def test_close_note_is_added_to_the_rounds_notes(self):
+        """2026-12-03: four rounds announced with their terms and exchange rate in the notes lost them when
+        closed with a note. The closing form's box opens on its own line, not on the round's notes."""
+        terms = 'US$1,200,000 at the Bank of Canada rate of 2026-09-01 (1.3768). Finder: Haywood.'
+        f = self.announce('1000000', notes=terms)
+        closing = 'Created from news flag: "Test Corp Closes Private Placement"'
+        closed, amendment, _ = lifecycle.close(
+            f, self.company, {'closing_date': date(2026, 9, 20), 'notes': closing}, None, self.user)
+        closed.refresh_from_db()
+        self.assertEqual(closed.notes, f'{terms}\n\n{closing}')
+        # The amendment keeps the closing note by itself.
+        self.assertEqual(amendment.notes, closing)
+
+    def test_close_with_a_blank_note_keeps_the_rounds_notes(self):
+        f = self.announce('1000000', notes='Terms from the announcement.')
+        closed, amendment, _ = lifecycle.close(
+            f, self.company, {'closing_date': date(2026, 9, 20), 'notes': ''}, None, self.user)
+        closed.refresh_from_db()
+        self.assertEqual(closed.notes, 'Terms from the announcement.')
+        self.assertEqual(amendment.notes, '')
+
+    def test_close_note_on_a_round_without_notes(self):
+        f = self.announce('1000000')
+        closed, _, _ = lifecycle.close(
+            f, self.company, {'closing_date': date(2026, 9, 20), 'notes': '  Closed in one tranche. '},
+            None, self.user)
+        closed.refresh_from_db()
+        self.assertEqual(closed.notes, 'Closed in one tranche.')
+
+    def test_close_note_that_holds_the_rounds_notes_is_taken_whole(self):
+        """A script that read the round's notes and sends them back with its addition must not double them."""
+        f = self.announce('1000000', notes='Terms from the announcement.')
+        whole = 'Terms from the announcement.\nClosed 2026-09-20: 10,000,000 units.'
+        closed, _, _ = lifecycle.close(
+            f, self.company, {'closing_date': date(2026, 9, 20), 'notes': whole}, None, self.user)
+        closed.refresh_from_db()
+        self.assertEqual(closed.notes, whole)
+
+    def test_close_note_the_round_already_holds_is_not_repeated(self):
+        f = self.announce('1000000', notes='Terms.\n\nClosed in one tranche.')
+        closed, _, _ = lifecycle.close(
+            f, self.company, {'closing_date': date(2026, 9, 20), 'notes': 'Closed in one tranche.'},
+            None, self.user)
+        closed.refresh_from_db()
+        self.assertEqual(closed.notes, 'Terms.\n\nClosed in one tranche.')
+
+    def test_merge_notes(self):
+        self.assertEqual(lifecycle.merge_notes(None, None), '')
+        self.assertEqual(lifecycle.merge_notes('', 'b'), 'b')
+        self.assertEqual(lifecycle.merge_notes('a', None), 'a')
+        self.assertEqual(lifecycle.merge_notes('a', 'b'), 'a\n\nb')
+
     def test_close_untracked_round_creates_closed_row(self):
         f, amendment, comparison = lifecycle.close(
             None, self.company,
@@ -344,6 +396,20 @@ class EndpointTests(LifecycleBase):
         self.assertEqual(r.data['financing']['id'], f.id)
         self.assertEqual(r.data['comparison']['announced']['amount'], '1000000.00')
         self.assertEqual(Financing.objects.count(), 1)
+
+    def test_closing_form_note_does_not_replace_the_rounds_notes(self):
+        """The wizard in close mode sends its own note with every close."""
+        f = self.announce('1000000', notes='Announced at US$0.08 a unit; C$ at 1.3959.')
+        flag = self.flag('Test Corp Closes Private Placement')
+        note = 'Created from news flag: "Test Corp Closes Private Placement"'
+        r = self.client.post('/api/closed-financings/create/', {
+            'company_id': self.company.id, 'closes_financing_id': f.id, 'source_news_flag_id': flag.id,
+            'closing_date': '2026-09-24', 'notes': note,
+        }, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        f.refresh_from_db()
+        self.assertEqual(f.notes, f'Announced at US$0.08 a unit; C$ at 1.3959.\n\n{note}')
+        self.assertEqual(f.amendments.get(kind='close').notes, note)
 
     def test_reviewed_tab_hides_superseded(self):
         flag = self.flag('Test Corp Announces Private Placement')
