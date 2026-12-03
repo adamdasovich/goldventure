@@ -22,7 +22,7 @@ from .models import (
     CompanyResource, SpeakingEvent, CompanySubscription, SubscriptionInvoice,
     CompanyAccessRequest,
     # Company Onboarding models
-    CompanyPerson, CompanyDocument, CompanyNews, ScrapingJob, FailedCompanyDiscovery,
+    CompanyPerson, CompanyDocument, ScrapingJob, FailedCompanyDiscovery,
     ManagementScrapeState,
     # Glossary
     GlossaryTerm, GlossaryTermSubmission,
@@ -1057,25 +1057,6 @@ class CompanyDocumentAdmin(admin.ModelAdmin):
     list_filter = ['document_type', 'company', 'year']
     search_fields = ['title', 'company__name']
     readonly_fields = ['extracted_at']
-
-
-@admin.register(CompanyNews)
-class CompanyNewsAdmin(admin.ModelAdmin):
-    """Read-only: the table is retired (2026-11-26) and kept only until it is
-    dropped. Releases live in NewsRelease."""
-    list_display = ['title', 'company', 'publication_date', 'is_pdf', 'extracted_at']
-    list_select_related = ['company']
-    list_filter = ['company', 'is_pdf', 'publication_date']
-    search_fields = ['title', 'company__name']
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
 
 
 @admin.register(ScrapingJob)

@@ -46,7 +46,6 @@ from .news import (  # noqa: F401
     DismissedNewsURL,
     CompanyPerson,
     CompanyDocument,
-    CompanyNews,
     ScrapingJob,
     FailedCompanyDiscovery,
     CompanyVerificationLog,

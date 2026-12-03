@@ -24,7 +24,7 @@ from django.test import TestCase, RequestFactory, override_settings
 from django.core.cache import cache
 from django.utils import timezone
 
-from core.models import Company, NewsRelease, CompanyNews
+from core.models import Company, NewsRelease
 from core.views import (
     company_news_releases,
     check_prompt_injection,
@@ -657,28 +657,6 @@ class CompanyNewsReleasesViewTests(TestCase):
         self.assertEqual(response.data['non_financial_count'], 1)
         self.assertEqual(response.data['non_financial'][0]['title'], "Feb 10 PEA Results")
         self.assertEqual(response.data['non_financial'][0]['release_date'], "2026-02-10")
-
-    def test_newsrelease_takes_priority_over_companynews(self):
-        """Even if CompanyNews has data, NewsRelease should be used."""
-        CompanyNews.objects.create(
-            company=self.company,
-            title="Old Onboarding News",
-            source_url="https://testgoldcorp.com/news/old",
-            publication_date="2025-12-01",
-            news_type="corporate",
-        )
-        NewsRelease.objects.create(
-            company=self.company,
-            title="Recent Daily Scrape News",
-            url="https://testgoldcorp.com/news/recent",
-            release_date="2026-02-10",
-            release_type="news_release",
-        )
-        request = self.factory.get(f'/api/companies/{self.company.id}/news-releases/')
-        response = company_news_releases(request, self.company.id)
-
-        self.assertEqual(response.data['non_financial_count'], 1)
-        self.assertEqual(response.data['non_financial'][0]['title'], "Recent Daily Scrape News")
 
     def test_news_ordered_by_date_desc(self):
         """News should be ordered newest first."""

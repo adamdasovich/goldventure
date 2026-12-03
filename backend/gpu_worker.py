@@ -1379,27 +1379,18 @@ class GPUWorker:
                         continue
 
                     try:
-                        # Use INSERT ON CONFLICT to prevent race conditions
-                        # This is atomic and avoids the check-then-create pattern
-                        cur.execute("""
-                            INSERT INTO company_news (company_id, title, content, summary, source_url,
-                                is_pdf, publication_date, news_type, is_material, is_processed,
-                                extracted_at, created_at, updated_at)
-                            VALUES (%s, %s, '', '', %s, %s, %s, 'corporate', false, false, NOW(), NOW(), NOW())
-                            ON CONFLICT (source_url) DO NOTHING
-                            RETURNING id
-                        """, (company_id, title, url, url.lower().endswith('.pdf'), date_str))
-                        result = cur.fetchone()
-                        if result:  # Only count if actually inserted
-                            created_count += 1
-
-                        # Also insert into news_releases for backwards compatibility
+                        # INSERT ON CONFLICT: atomic, no check-then-create race.
+                        # The company_news table this also wrote is gone
+                        # (retired 2026-11-26, dropped 2026-12-03).
                         cur.execute("""
                             INSERT INTO news_releases (company_id, url, title, release_type,
                                 release_date, summary, is_material, full_text, created_at, updated_at)
                             VALUES (%s, %s, %s, %s, %s, '', false, '', NOW(), NOW())
                             ON CONFLICT DO NOTHING
+                            RETURNING id
                         """, (company_id, url, title, release_type, date_str))
+                        if cur.fetchone():  # Only count if actually inserted
+                            created_count += 1
 
                         # Create document processing job for PDF news releases
                         if url.lower().endswith('.pdf'):

@@ -216,8 +216,7 @@ class Command(BaseCommand):
     def _news_source_id(chunk):
         """The originating row id, whichever news table the chunk came from."""
         return (
-            chunk.company_news_id
-            or chunk.news_release_id
+            chunk.news_release_id
             or chunk.news_article_id
             or ''
         )

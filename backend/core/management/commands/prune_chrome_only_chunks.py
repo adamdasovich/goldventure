@@ -183,8 +183,6 @@ class Command(BaseCommand):
         """Other chunks from the same news item."""
         if chunk.news_release_id:
             field, value = 'news_release_id', chunk.news_release_id
-        elif chunk.company_news_id:
-            field, value = 'company_news_id', chunk.company_news_id
         elif chunk.news_article_id:
             field, value = 'news_article_id', chunk.news_article_id
         else:

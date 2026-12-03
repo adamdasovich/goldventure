@@ -321,14 +321,11 @@ class ScrapeTaskTests(TestCase):
         self._check_second_run_keeps_fields(scrape_single_company_news_task)
 
     def test_onboarding_task(self):
-        from core.models import CompanyNews
         from core.tasks import scrape_company_news_task
         self._run(scrape_company_news_task, self.items)
         self.assertEqual(self.chroma_calls, 1)  # patched: a new company's first scrape
         self._check_first_run()
         self._check_second_run_keeps_fields(scrape_company_news_task)
-        # No CompanyNews copy: the table is retired (2026-11-26).
-        self.assertFalse(CompanyNews.objects.exists())
 
     def test_onboarding_task_passes_the_cached_listing_for_a_thorough_crawl(self):
         # The page the daily crawl reads, so its older pages are read; only

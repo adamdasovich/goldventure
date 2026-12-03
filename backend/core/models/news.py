@@ -705,14 +705,6 @@ class NewsChunk(models.Model):
         null=True,
         blank=True
     )
-    company_news = models.ForeignKey(
-        'CompanyNews',
-        on_delete=models.CASCADE,
-        related_name='chunks',
-        null=True,
-        blank=True
-    )
-
     # Company reference for filtering
     company = models.ForeignKey(
         Company,
@@ -1697,115 +1689,6 @@ class CompanyDocument(models.Model):
 
     def __str__(self):
         return f"{self.title} ({self.company.name})"
-
-
-
-
-class CompanyNews(ScrapedNewsMixin, models.Model):
-    """
-    RETIRED 2026-11-26: nothing writes or reads this table; it stays only until
-    it is dropped. Releases live in NewsRelease.
-
-    It repeated NewsRelease: onboarding and the history scrape wrote both, the
-    daily crawl only NewsRelease, no page read it, and the news embedder
-    chunked both, so 9,935 releases were embedded twice. The releases found
-    only here (onboarding's own scraper) were moved into NewsRelease.
-    """
-    # This model names its URL and date columns differently to NewsRelease.
-    URL_FIELD = "source_url"
-    DATE_FIELD = "publication_date"
-
-    NEWS_TYPE_CHOICES = [
-        ('general', 'General News'),
-        ('drill_results', 'Drill Results'),
-        ('resource_estimate', 'Resource Estimate'),
-        ('financing', 'Financing'),
-        ('acquisition', 'Acquisition/Merger'),
-        ('management', 'Management Change'),
-        ('exploration', 'Exploration Update'),
-        ('production', 'Production Update'),
-        ('regulatory', 'Regulatory/Permitting'),
-        ('corporate', 'Corporate Update'),
-    ]
-
-    FINANCING_TYPE_CHOICES = [
-        ('none', 'No Financing'),
-        ('private_placement', 'Private Placement'),
-        ('bought_deal', 'Bought Deal'),
-        ('flow_through', 'Flow-Through'),
-        ('rights_offering', 'Rights Offering'),
-        ('debt', 'Debt Financing'),
-        ('warrant_exercise', 'Warrant Exercise'),
-        ('other', 'Other Financing'),
-    ]
-
-    company = models.ForeignKey(
-        Company,
-        on_delete=models.CASCADE,
-        related_name='scraped_news'
-    )
-    title = models.CharField(max_length=500)
-    content = models.TextField(blank=True, help_text="Full text content of news release")
-    summary = models.TextField(blank=True, help_text="AI-generated summary")
-
-    # Source
-    source_url = models.URLField(max_length=500, help_text="URL of the news release")
-    is_pdf = models.BooleanField(default=False, help_text="Is the source a PDF file?")
-
-    # Dates
-    publication_date = models.DateField(null=True, blank=True)
-    publication_datetime = models.DateTimeField(null=True, blank=True)
-
-    # News classification
-    news_type = models.CharField(max_length=30, choices=NEWS_TYPE_CHOICES, default='general')
-    is_material = models.BooleanField(default=False, help_text="Material news (drill results, resource estimates, financings)")
-
-    # Financing detection
-    financing_type = models.CharField(max_length=30, choices=FINANCING_TYPE_CHOICES, default='none')
-    financing_amount = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True,
-                                           help_text="Financing amount in CAD")
-    financing_price_per_unit = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True,
-                                                   help_text="Price per unit/share")
-
-    # Drill results detection
-    has_drill_results = models.BooleanField(default=False)
-    best_intercept = models.CharField(max_length=200, blank=True, help_text="Best drill intercept mentioned")
-
-    # Processing status
-    is_processed = models.BooleanField(default=False, help_text="Has been processed by document processor")
-    processing_job = models.ForeignKey('DocumentProcessingJob', on_delete=models.SET_NULL,
-                                       null=True, blank=True, related_name='news_items')
-
-    # Categorization
-    categories = models.JSONField(default=list, blank=True, help_text="Auto-detected categories")
-    keywords = models.JSONField(default=list, blank=True, help_text="Extracted keywords")
-
-    # Extraction metadata
-    extracted_at = models.DateTimeField(auto_now_add=True)
-
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = 'company_news'
-        ordering = ['-publication_date', '-created_at']
-        verbose_name_plural = 'Company News'
-        indexes = [
-            models.Index(fields=['company', 'publication_date']),
-            models.Index(fields=['company', '-publication_date']),
-        ]
-
-    def __str__(self):
-        return f"{self.title} ({self.company.name})"
-
-    def release_twin(self):
-        """The NewsRelease stored for this row's release, or None. Matched as
-        the scrape matches: the address, the same release at another address
-        on its day, or the same headline within SAME_HEADLINE_DAYS. Used by
-        the retirement's data move (2026-11-26) to tell the rows already in
-        NewsRelease from the ones found only here."""
-        return (NewsRelease.match_scraped(self.company_id, self.source_url, self.publication_date)
-                or NewsRelease.match_same_headline(self.company_id, self.title, self.publication_date))
 
 
 

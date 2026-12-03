@@ -385,8 +385,7 @@ class RAGManager:
                 # source_id mirrors the vector leg's metadata so RRF can
                 # deduplicate the SAME chunk found by both legs — without it
                 # the two legs never shared a key and duplicates survived
-                'source_id': (chunk.news_release_id or chunk.news_article_id
-                              or chunk.company_news_id),
+                'source_id': (chunk.news_release_id or chunk.news_article_id),
                 'title': (chunk.source_title or '')[:100],
                 'url': chunk.source_url or '',
                 'date': str(chunk.source_date) if chunk.source_date else '',
