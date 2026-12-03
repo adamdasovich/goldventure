@@ -1,5 +1,6 @@
 import re
 from datetime import date, timedelta
+from functools import lru_cache
 from urllib.parse import urlparse
 
 from django.db import models
@@ -96,6 +97,10 @@ def news_title_key(title, listing_date=None):
     emits today does not. merge_duplicate_releases groups on this key, so a
     copy it merged away is recognised when a crawl emits that URL again.
     """
+    return _fold_title(_without_furniture(title, listing_date))
+
+
+def _without_furniture(title, listing_date=None):
     # Imported here, not at the top: the crawler pulls in crawl4ai, which
     # every model import would then pay for. Any process that scrapes has
     # already loaded it (core.tasks imports it at module level). Where it
@@ -108,8 +113,94 @@ def news_title_key(title, listing_date=None):
     title = title or ''
     if strip_title_furniture is not None:
         title = strip_title_furniture(title, listing_date)[0]
-    key = re.sub(r'[^a-z0-9]+', ' ', title.lower()).strip()
+    return title
+
+
+def _fold_title(text):
+    key = re.sub(r'[^a-z0-9]+', ' ', (text or '').lower()).strip()
     return key if len(key) >= 20 else ''
+
+
+# Legal forms that may close a company's name where a headline opens with it
+# ("Orosur Mining Inc. - Full Year 2026 Results").
+_PREFIX_LEGAL_FORMS = (
+    'inc', 'incorporated', 'corp', 'corporation', 'ltd', 'limited', 'ltée', 'ltee',
+    'plc', 'llc', 'lp', 'co', 'company', 'sa', 'ag', 'nl', 'pty',
+)
+# What sets the name off from the headline: a colon or a bar, or a dash with
+# a space on at least one side ("Gold X-Ray" is not "Gold X" and a headline).
+_PREFIX_SEPARATOR = r'\s*(?:[:|]|(?<=\s)[-–—]|[-–—](?=\s))\s*'
+
+
+@lru_cache(maxsize=512)
+def _company_prefix_re(names):
+    """A pattern matching one of `names` at the start of a headline, with any
+    legal forms after it, then a separator; None when no name has a word
+    left once its own legal forms are taken off the end."""
+    cores = []
+    for name in names:
+        words = re.findall(r'\w+', (name or '').casefold())
+        while words and words[-1] in _PREFIX_LEGAL_FORMS:
+            words.pop()
+        if words:
+            core = r"[\s.,&'’\-]+".join(map(re.escape, words))
+            if core not in cores:
+                cores.append(core)
+    if not cores:
+        return None
+    # Longest first, so "Orosur Mining" is tried before a former "Orosur".
+    cores.sort(key=len, reverse=True)
+    forms = '|'.join(map(re.escape, _PREFIX_LEGAL_FORMS))
+    return re.compile(
+        r'^\s*(?:' + '|'.join(cores) + r')'
+        r'(?:[\s,]+(?:' + forms + r')\b\.?)*' + _PREFIX_SEPARATOR,
+        re.IGNORECASE,
+    )
+
+
+def strip_company_prefix(title, company_names):
+    """
+    `title` without the company's own name in front of it, or the title as
+    it was. Only one of `company_names` (the company's name, legal name and
+    former names) at the very start counts, with any legal form after it
+    (Inc, Corp., Ltd ...) and then a separator (" - ", " – ", ":", "|"); a
+    name that runs into the headline without one is left in place. Taken
+    off at most three times: BrighterIR wrote "Orosur Mining Inc - Orosur
+    Mining Inc. - Directors purchase of shares".
+
+    An RNS service names the issuer before every headline ("Orosur Mining
+    Inc - Pepas West Expanding" on BrighterIR) and another does not (irtools,
+    from 2026-05): Orosur's releases are stored both ways.
+    """
+    pattern = _company_prefix_re(tuple(n for n in company_names if n))
+    if pattern is None or not title:
+        return title or ''
+    text = title
+    for _ in range(3):
+        m = pattern.match(text)
+        if not m:
+            break
+        text = text[m.end():]
+    return text.strip()
+
+
+def news_title_keys(title, listing_date=None, company_names=()):
+    """
+    The keys a headline is matched on for the same release: news_title_key,
+    and, given the company's names, the key of the headline with the
+    company's own name taken off its front (strip_company_prefix). Two
+    headlines are one release when their key sets meet, so every pair the
+    plain key matched still matches, and a prefixed headline also matches
+    the same words without the prefix. A prefix-less key too short to trust
+    (under 20 characters: "Colombia update") is not one of them, so a
+    headline that is only the company's name never matches another.
+    """
+    text = _without_furniture(title, listing_date)
+    keys = {_fold_title(text)}
+    if company_names:
+        keys.add(_fold_title(strip_company_prefix(text, company_names)))
+    keys.discard('')
+    return frozenset(keys)
 
 
 class ScrapedNewsMixin:
@@ -149,13 +240,19 @@ class ScrapedNewsMixin:
         flagged and summarised twice. merge_duplicate_releases removes one
         copy; this stops the next crawl that emits the removed URL from
         storing, and flagging, it again.
+
+        A headline opening with the company's own name matches the same
+        words without it (news_title_keys): Orosur's BrighterIR rows read
+        "Orosur Mining Inc - Pepas West Expanding", its irtools rows of the
+        same releases "Pepas West Expanding".
         """
         if not published_on:
             return None
         if isinstance(published_on, str):
             published_on = date.fromisoformat(published_on[:10])
-        key = news_title_key(title, published_on)
-        if not key:
+        names = cls._company_names(company)
+        keys = news_title_keys(title, published_on, names)
+        if not keys:
             return None
         window = timedelta(days=cls.SAME_HEADLINE_DAYS)
         candidates = cls.objects.filter(
@@ -163,11 +260,24 @@ class ScrapedNewsMixin:
             **{f'{cls.DATE_FIELD}__range': (published_on - window, published_on + window)},
         ).only('pk', cls.TITLE_FIELD, cls.URL_FIELD, cls.DATE_FIELD).order_by(cls.DATE_FIELD, 'pk')
         for candidate in candidates:
-            stored_key = news_title_key(getattr(candidate, cls.TITLE_FIELD),
-                                        getattr(candidate, cls.DATE_FIELD))
-            if stored_key == key:
+            stored_keys = news_title_keys(getattr(candidate, cls.TITLE_FIELD),
+                                          getattr(candidate, cls.DATE_FIELD), names)
+            if stored_keys & keys:
                 return candidate
         return None
+
+    @staticmethod
+    def _company_names(company):
+        """The name, legal name and former names of `company` (an instance
+        or a primary key), for strip_company_prefix; () when not found."""
+        if isinstance(company, Company):
+            return (company.name, company.legal_name, *company.former_names_list)
+        row = (Company.objects.filter(pk=company)
+               .values_list('name', 'legal_name', 'former_names').first())
+        if row is None:
+            return ()
+        name, legal_name, former = row
+        return (name, legal_name, *[n.strip() for n in (former or '').splitlines() if n.strip()])
 
     @classmethod
     def match_scraped(cls, company, url, published_on):
