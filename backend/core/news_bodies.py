@@ -860,8 +860,7 @@ def another_releases_text(release, text: str) -> Optional[int]:
     # Not for ASX documents: a form's own title ("Change of Director's
     # Interest Notice") is on every such form and its dates are not a
     # dateline (seven of the 21 rows the first replay named).
-    exchange = (getattr(release.company, 'exchange', '') or '').lower()
-    if exchange in DATELINE_SKIP_EXCHANGES or carries_headline(release.title, text):
+    if files_exchange_forms(release.company) or carries_headline(release.title, text):
         return None
     top = _norm((text or '')[:OTHER_HEADLINE_TOP_CHARS * 2])[:OTHER_HEADLINE_TOP_CHARS]
     near = (NewsRelease.objects
@@ -1164,6 +1163,18 @@ DATELINE_MAX_DAYS = 7
 DATELINE_SKIP_EXCHANGES = ('asx',)
 
 
+def files_exchange_forms(company) -> bool:
+    """An issuer whose announcements are an exchange's as well as its own:
+    stored as ASX-listed, or marked `Company.files_exchange_forms` (a
+    dual-listed issuer stored under its Canadian exchange, an AIM issuer).
+    Until 2026-12-03 the guards asked the exchange alone, and Mithril,
+    Resouro, AuMEGA, Southern Cross and Orosur were not covered."""
+    if company is None:
+        return False
+    return ((getattr(company, 'exchange', '') or '').lower() in DATELINE_SKIP_EXCHANGES
+            or bool(getattr(company, 'files_exchange_forms', False)))
+
+
 def dateline_correction(release, text: str, now=None):
     """The dateline to store in place of `release`'s listing date, or None
     (see the comment above)."""
@@ -1176,8 +1187,7 @@ def dateline_correction(release, text: str, now=None):
     made = timezone.localtime(release.created_at).date()
     if not 0 <= (made - release.release_date).days <= DATELINE_LISTING_DAYS:
         return None
-    company = getattr(release, 'company', None)
-    if company is not None and (company.exchange or '').lower() in DATELINE_SKIP_EXCHANGES:
+    if files_exchange_forms(getattr(release, 'company', None)):
         return None
     day = set_off_dateline(release.title, text, posted=release.release_date)
     if day is None or not 1 <= (release.release_date - day).days <= DATELINE_MAX_DAYS:
@@ -1334,9 +1344,10 @@ def _clear_verdict(release) -> None:
     """A usable body is now stored: a verdict given to an earlier page no
     longer stands, and the summariser reads the row again."""
     from core.models import NewsRelease
-    from core.news_summaries import BODY_REJECTED_MARKS
-    if release.summary_model in BODY_REJECTED_MARKS:
-        NewsRelease.objects.filter(id=release.id, summary_model__in=BODY_REJECTED_MARKS).update(summary_model='')
+    from core.news_summaries import BODY_REJECTED_MARKS, EDITOR_REJECTED_MARK
+    marks = BODY_REJECTED_MARKS + (EDITOR_REJECTED_MARK,)   # a person's too: the admin retried or pasted
+    if release.summary_model in marks:
+        NewsRelease.objects.filter(id=release.id, summary_model__in=marks).update(summary_model='')
         release.summary_model = ''
 
 
@@ -1483,9 +1494,16 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
 
     ``count_attempt`` False: not an attempt, and no trace on the row unless
     a body is stored (`_record`'s ``keep_row``)."""
-    from core.news_summaries import BODY_REJECTED_MARKS
+    from core.news_summaries import BODY_REJECTED_MARKS, EDITOR_REJECTED_MARK
     from mcp_servers.news_content_processor import NewsContentProcessor
 
+    if release.summary_model == EDITOR_REJECTED_MARK and not override_verdict:
+        # A person took this row off the lists (reject_by_hand): nothing is
+        # read and nothing on the row changes. Until 2026-12-03 such a row
+        # carried the status alone, and a forced fetch (a company's retry on
+        # the admin board, --include-final, a chat tool's quick read) read
+        # its page again and put it back with whatever the page gave.
+        return 'rejected'
     keep_row = not count_attempt
     marked = release.summary_model in BODY_REJECTED_MARKS and not override_verdict
     sources = sources_left(release) if marked else SOURCES
@@ -1614,6 +1632,11 @@ def store_pasted_body(release, text: str, url: str = '') -> str:
     reason = processor._body_rejection('news_release', release.id, release.company, release.title, text)
     if reason:
         return reason
+    # The same test a fetched text meets: a wire's page for another release
+    # of the same name is pasted as easily as an address serves it.
+    other = another_releases_text(release, text)
+    if other:
+        return f'the text of release {other}, datelined on its day'
     from core.models import NewsRelease
     if url and url != release.url:
         set_release_url(release, url)
@@ -1632,6 +1655,32 @@ def store_pasted_body(release, text: str, url: str = '') -> str:
     _record(release, 'stored', f'{len(text)} chars pasted by an admin' + ('' if stored else ', not embedded'),
             count_attempt=False, source='pasted')
     return ''
+
+
+def reject_by_hand(release) -> int:
+    """A person's verdict that a stored row is not a release (a deck link, a
+    newsletter, a paid media feature in the company's own news list): its
+    text, summary and chunks go, `body_status` becomes 'rejected', which
+    NewsRelease.shown_q keeps off every public list, the briefing, the
+    alerts and Socrates' searches, and `summary_model` takes the editor's
+    mark, which fetch_and_store_body does not read over. The row stays, so
+    its address remains known to the crawl and is not stored again.
+    Returns the number of chunks removed. The caller backs the row up first
+    and drops the company's cached pages after
+    (frontend_cache.revalidate_companies)."""
+    from django.utils import timezone
+    from core.models import NewsChunk, NewsRelease
+    from core.news_summaries import EDITOR_REJECTED_MARK
+    from mcp_servers.news_content_processor import NewsContentProcessor
+    chunks = NewsChunk.objects.filter(news_release_id=release.id)
+    removed = NewsContentProcessor()._delete_chunks(chunks) if chunks.exists() else 0
+    now = timezone.now()
+    NewsRelease.objects.filter(id=release.id).update(
+        full_text='', summary='', summary_model=EDITOR_REJECTED_MARK, summary_generated_at=None,
+        body_status='rejected', body_checked_at=now)
+    release.full_text, release.summary, release.summary_model = '', '', EDITOR_REJECTED_MARK
+    release.body_status, release.body_checked_at = 'rejected', now
+    return removed
 
 
 # Texts stored with no chunks (2026-11-30). Two paths store a body and leave

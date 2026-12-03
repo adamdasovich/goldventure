@@ -55,6 +55,13 @@ WRONG_BODY_MARK = "wrong_body"
 # Rows whose page we have judged unusable: the embed path must not fetch it
 # back (mcp_servers/news_content_processor.py) and candidates() skips them.
 BODY_REJECTED_MARKS = (NOT_A_RELEASE_MARK, WRONG_BODY_MARK)
+# Written by a person's verdict (news_bodies.reject_by_hand): the row is not
+# a release whatever its page says (a deck link, a newsletter, a paid media
+# feature in the company's news list). Not one of BODY_REJECTED_MARKS on
+# purpose: those judge a text and leave the sources after it to be read;
+# this one judges the row, and no fetch reads over it except the admin's
+# retry of that one release.
+EDITOR_REJECTED_MARK = "editor_not_a_release"
 # core.tasks.embed_recent_news_for_rag_task counts a company as pending when
 # any of its releases dated inside its window (beat: days=7) has no NewsChunk,
 # and that query does not read summary_model. The summariser marks releases

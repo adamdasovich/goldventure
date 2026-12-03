@@ -228,6 +228,21 @@ class Company(models.Model):
                    "SiteGround's sg-captcha stub, a host that never opens 443 to us. "
                    "Does nothing until the proxy URL is configured."),
     )
+    # An issuer whose announcements are an exchange's as well as its own:
+    # ASX-listed (also when the exchange stored here is its TSX-V or TSX
+    # listing: Mithril, Resouro, AuMEGA, Southern Cross) or on AIM (Orosur).
+    # Its list holds forms and periodic documents whose titles repeat
+    # ("Change of Director's Interest Notice", "Total Voting Rights") and
+    # whose dates are no dateline, so the release-text rules that compare
+    # headlines and datelines across a company's rows leave it alone
+    # (news_bodies.files_exchange_forms). A company stored with exchange
+    # 'asx' counts without the tick.
+    files_exchange_forms = models.BooleanField(
+        default=False, db_default=False,
+        help_text=("Its announcements include an exchange's forms and periodic documents (ASX, AIM), "
+                   "whose titles repeat and whose dates are not a dateline. Tick for a dual-listed "
+                   "issuer stored under its Canadian exchange; a company stored as ASX counts already."),
+    )
     # When the weekly document-discovery crawl last visited this company's
     # site. The discovery task orders by this (nulls first) and stamps it after
     # every visit — including failed crawls, so a broken site cannot pin itself

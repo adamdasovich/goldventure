@@ -356,6 +356,21 @@ class AnotherReleasesTextTests(TestCase):
         self.assertEqual(older.full_text, "")
         self.assertFalse(process.called)
 
+    def test_a_pasted_text_meets_the_same_test(self):
+        from core.news_bodies import store_pasted_body
+        older = _release(self.company, day=date(2025, 6, 20))
+        with mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item",
+                        return_value=1) as process:
+            reason = store_pasted_body(older, self.TEXT)
+            self.assertEqual(reason, f"the text of release {self.original.id}, datelined on its day")
+            self.assertFalse(process.called)
+            older.refresh_from_db()
+            self.assertEqual(older.full_text, "")
+            # The row's own text, datelined on its day, is stored.
+            own = self.TEXT.replace("June 25, 2026", "June 20, 2025")
+            self.assertEqual(store_pasted_body(older, own), "")
+            self.assertTrue(process.called)
+
     def test_a_second_row_of_the_same_day_keeps_the_text(self):
         # The release's page and its PDF: two rows, one day, one text.
         twin = _release(self.company, day=date(2026, 6, 26))
@@ -419,12 +434,88 @@ class AnotherReleasesTextTests(TestCase):
         status, _ = self._fetch(row, self.UPDATE_TEXT)
         self.assertEqual(status, "stored")
 
+    def test_a_dual_listed_issuers_document_is_left_alone(self):
+        # Stored under its TSX-V listing and marked as filing exchange forms.
+        from core.news_bodies import files_exchange_forms
+        self.assertFalse(files_exchange_forms(self.company))
+        self.assertFalse(files_exchange_forms(None))
+        self.company.files_exchange_forms = True
+        self.company.save(update_fields=["files_exchange_forms"])
+        self.assertTrue(files_exchange_forms(self.company))
+        _release(self.company, title=self.UPDATE, day=date(2026, 4, 22))
+        row = _release(self.company, title="Change of Director's Interest Notices x 4", day=date(2026, 9, 5))
+        status, _ = self._fetch(row, self.UPDATE_TEXT)
+        self.assertEqual(status, "stored")
+
     def test_another_headline_is_another_matter(self):
         from core.news_bodies import another_releases_text
         other = _release(self.company, title="Gold Terra Announces Drill Results", day=date(2026, 7, 17))
         self.assertIsNone(another_releases_text(other, self.TEXT))
         copy = _release(self.company, day=date(2026, 7, 18))
         self.assertEqual(another_releases_text(copy, self.TEXT), self.original.id)
+
+
+class RejectedByHandTests(TestCase):
+    """A row a person took off the lists (a deck link, a newsletter) is not
+    read again by a forced fetch; only the admin's retry of that one release
+    reads over the mark (2026-12-03)."""
+    TEXT = ("Gold Terra Corporate Presentation\nYellowknife, October 10, 2026 - Gold Terra Resource Corp. (TSXV: YGT) "
+            '("Gold Terra" or the "Company") is pleased to announce the closing of its offering. ' + LONG)
+
+    def setUp(self):
+        from core.models import NewsChunk
+        from core.news_bodies import reject_by_hand
+        self.company = Company.objects.create(name="Gold Terra Resource Corp.", is_active=True, status="public")
+        self.row = _release(self.company, full_text=self.TEXT, body_status="stored", body_source="pdf",
+                            summary="A deck.", summary_model="claude-haiku-5-5")
+        NewsChunk.objects.create(news_release=self.row, company=self.company, content_type="news_release",
+                                 chunk_index=0, text=self.TEXT[:200], token_count=40, chroma_id="c-1")
+        with mock.patch("mcp_servers.news_content_processor.NewsContentProcessor.__init__", return_value=None), \
+             mock.patch("mcp_servers.news_content_processor.NewsContentProcessor.collection", create=True) as col:
+            self.removed = reject_by_hand(self.row)
+            self.deleted_vectors = col.delete.call_args
+        self.row.refresh_from_db()
+
+    def _fetch(self, **kw):
+        with mock.patch("core.news_bodies._plain", side_effect=page(self.TEXT)) as plain, \
+             mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item",
+                        return_value=1):
+            status = fetch_and_store_body(self.row, allow_browser=False, **kw)
+        self.row.refresh_from_db()
+        return status, plain
+
+    def test_the_row_is_cleared_marked_and_off_the_lists(self):
+        from core.models import NewsChunk, NewsRelease
+        from core.news_summaries import BODY_REJECTED_MARKS, EDITOR_REJECTED_MARK
+        self.assertEqual(self.removed, 1)
+        self.assertEqual(self.deleted_vectors.kwargs["ids"], ["c-1"])
+        self.assertEqual((self.row.full_text, self.row.summary, self.row.body_status, self.row.summary_model),
+                         ("", "", "rejected", EDITOR_REJECTED_MARK))
+        self.assertNotIn(EDITOR_REJECTED_MARK, BODY_REJECTED_MARKS)
+        self.assertFalse(NewsChunk.objects.filter(news_release=self.row).exists())
+        self.assertFalse(NewsRelease.objects.filter(NewsRelease.shown_q(), id=self.row.id).exists())
+
+    def test_a_forced_fetch_reads_nothing_and_changes_nothing(self):
+        checked = self.row.body_checked_at
+        for kw in ({}, {"count_attempt": False, "quick": True, "embed": False}):
+            status, plain = self._fetch(**kw)
+            self.assertEqual(status, "rejected")
+            self.assertFalse(plain.called)
+        self.assertEqual((self.row.full_text, self.row.body_status, self.row.body_attempts, self.row.body_checked_at),
+                         ("", "rejected", 0, checked))
+
+    def test_the_admins_retry_of_that_release_reads_over_the_mark(self):
+        status, plain = self._fetch(override_verdict=True)
+        self.assertTrue(plain.called)
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.row.summary_model, "")       # the mark went with the verdict
+
+    def test_a_new_address_keeps_the_mark(self):
+        from core.news_bodies import set_release_url
+        from core.news_summaries import EDITOR_REJECTED_MARK
+        set_release_url(self.row, "https://x.com/news/another-address")
+        self.row.refresh_from_db()
+        self.assertEqual((self.row.summary_model, self.row.body_status), (EDITOR_REJECTED_MARK, "rejected"))
 
 
 class VerdictTests(TestCase):

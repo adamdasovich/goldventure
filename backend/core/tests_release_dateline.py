@@ -111,6 +111,15 @@ class AlignToDatelineTests(TestCase):
         self.rel = NewsRelease.objects.select_related('company').get(id=self.rel.id)
         self.assertIsNone(dateline_correction(self.rel, NEXGOLD, now=self.now(0)))
 
+    def test_a_dual_listed_issuer_marked_as_filing_exchange_forms_keeps_its_day(self):
+        # Mithril, Resouro and AuMEGA are stored under their TSX-V listing.
+        Company.objects.filter(id=self.co.id).update(exchange='tsxv', files_exchange_forms=True)
+        self.rel = NewsRelease.objects.select_related('company').get(id=self.rel.id)
+        self.assertIsNone(dateline_correction(self.rel, NEXGOLD, now=self.now(0)))
+        Company.objects.filter(id=self.co.id).update(files_exchange_forms=False)
+        self.rel = NewsRelease.objects.select_related('company').get(id=self.rel.id)
+        self.assertEqual(dateline_correction(self.rel, NEXGOLD, now=self.now(0)), date(2026, 3, 25))
+
     def test_a_twin_on_the_dateline_keeps_the_date(self):
         NewsRelease.objects.create(company=self.co, title=self.rel.title, url='https://nexgold.com/news/infill.pdf',
                                    release_date=date(2026, 3, 25))
