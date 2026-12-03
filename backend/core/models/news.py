@@ -91,11 +91,20 @@ def news_url_identity(url):
 _HEADLINE_ENTITY = re.compile(r'&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,9});')
 
 
+# A tag left in a headline ("<strong>DLP Resources Announces ...</strong>",
+# "<br><br>Sranan Gold Reports ..."): 8 stored on 2026-12-02. A tag starts
+# with a letter or "/", so "grades <0.5 g/t" is not one.
+_HEADLINE_TAG = re.compile(r'</?[A-Za-z][^<>]*>')
+
+
 def unescape_headline(title):
-    """`title` with any written-out HTML entity turned into its character
-    (16 stored headlines at 7 companies carried one on 2026-12-02)."""
-    if not title or '&' not in title:
+    """`title` without HTML tags and with any written-out HTML entity turned
+    into its character (16 stored headlines at 7 companies carried an entity
+    on 2026-12-02, 8 a tag)."""
+    if not title or ('&' not in title and '<' not in title):
         return title
+    if '<' in title:
+        title = ' '.join(_HEADLINE_TAG.sub(' ', title).split())
     return _HEADLINE_ENTITY.sub(lambda m: html.unescape(m.group(0)), title)
 
 

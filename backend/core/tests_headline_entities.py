@@ -29,6 +29,13 @@ class UnescapeHeadlineTests(SimpleTestCase):
                       'Gold & Silver Results', 'R&D;'):
             self.assertEqual(unescape_headline(title), title)
 
+    def test_tags_come_off(self):
+        self.assertEqual(unescape_headline('<strong>DLP Resources Announces Upsizing</strong>'),
+                         'DLP Resources Announces Upsizing')
+        self.assertEqual(unescape_headline('<br><br>Sranan Gold Reports Tapanahony Drill Results'),
+                         'Sranan Gold Reports Tapanahony Drill Results')
+        self.assertEqual(unescape_headline('Grades <0.5 g/t Excluded'), 'Grades <0.5 g/t Excluded')
+
     def test_empty(self):
         self.assertEqual(unescape_headline(''), '')
         self.assertIsNone(unescape_headline(None))
