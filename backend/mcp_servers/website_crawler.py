@@ -1133,6 +1133,18 @@ JUNK_TITLE_PATTERNS = [
 _TICKER_STRING_RE = re.compile(r'^(?:[A-Z]{2,6}\s*:\s*[A-Z0-9.]{1,8}[\s|,/•-]*)+$')
 
 
+# A company's own video post in its news list: "Video: Trinity Silver: High Potential
+# Precious Metals Projects in Chile", "Video - CEO Clips: Copper Fox Metals Advances ...",
+# "VIDEO – Sitka Gold: Unveiling ...". Not a release (the owner's rule of 2026-11-28/29 for
+# media interviews). Four were on file and Trinity's list held four more on 2026-12-02; no
+# stored headline had "video" anywhere else.
+_VIDEO_TITLE_RE = re.compile(r'^\s*video\s*[:\-–—|]', re.IGNORECASE)
+
+
+def is_video_title(title) -> bool:
+    return bool(_VIDEO_TITLE_RE.match(title or ''))
+
+
 def is_valid_news_title(title):
     """Reject navigation and link furniture, but not real headlines.
 
@@ -5510,6 +5522,9 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
         news["title"], title_date = strip_title_furniture(news["title"], news.get("date"))
     if not is_valid_news_title(news.get("title")):
         logger.debug("Rejected news item, bad title: %r", news.get("title"))
+        return False
+    if is_video_title(news.get("title")):
+        logger.debug("Rejected news item, a video post: %r", news.get("title"))
         return False
     if not is_valid_news_url(news.get("url")):
         logger.debug("Rejected news item, listing-page URL: %r", news.get("url"))
