@@ -3,6 +3,9 @@ API Views for GoldVenture Platform
 """
 
 import logging
+import re
+from urllib.parse import urlparse
+
 from django.utils import timezone
 
 from rest_framework import viewsets, status, permissions
@@ -92,7 +95,49 @@ from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Q
 
 
+_SCHEME = re.compile(r'^[a-zA-Z][a-zA-Z0-9+.\-]*://')
 
+
+def normalize_site_url(url) -> str:
+    """The site address typed into the onboarding form, with a scheme.
+
+    'karusmining.ca' and 'www.karusmining.ca' became jobs (694, 695 on
+    2026-12-02) that the scraper could not fetch, and the task's fallback
+    then took the host of an address with no scheme as '', which matched
+    every company on file: both jobs were linked to 1911 Gold."""
+    url = (url or '').strip() if isinstance(url, str) else ''
+    if url and not _SCHEME.match(url):
+        url = 'https://' + url.lstrip('/')
+    return url
+
+
+def site_host(url) -> str:
+    """The host of a site address, lower case, without a leading 'www.';
+    '' when there is none."""
+    host = (urlparse(normalize_site_url(url)).hostname or '').lower()
+    return host[4:] if host.startswith('www.') else host
+
+
+class CompanyIdentityConflict(Exception):
+    """The ticker read from a site is already on file for a company that is
+    not the one the site describes (another name and another website).
+
+    Raised instead of returning that company: the saver would attach the
+    site's documents, projects and people to it and report success, as
+    three onboardings of Karus Mining did to Vizsla Copper (2026-12-02/03),
+    whose ticker the scraper had read from the Karus CEO's biography."""
+
+
+def _same_issuer(company, name: str, source_url: str) -> bool:
+    """Whether a company on file that holds the scraped ticker is the one the
+    site describes: the same website host, or a name that agrees with one
+    of its names (display, legal or former; names_agree, the share count
+    refresh's issuer test)."""
+    from core.tasks_share_counts import company_names, names_agree
+    host = site_host(source_url)
+    if host and host in {site_host(company.website), site_host(company.source_website_url)}:
+        return True
+    return any(names_agree(known, name) for known in company_names(company))
 
 
 # ============================================================================
@@ -117,7 +162,7 @@ def scrape_company_preview(request):
     - status: 'pending' initially
     """
 
-    url = request.data.get('url')
+    url = normalize_site_url(request.data.get('url'))
     if not url:
         return Response(
             {'error': 'URL is required'},
@@ -189,7 +234,7 @@ def scrape_company_save(request):
     to check status.
     """
 
-    url = request.data.get('url')
+    url = normalize_site_url(request.data.get('url'))
     if not url:
         return Response(
             {'error': 'URL is required'},
@@ -671,6 +716,15 @@ def _queue_management_read(company):
         logger.warning(f"Could not queue the management read for company {company.id}: {e}")
 
 
+_EXCHANGE_MAP = {
+    'TSX': 'tsx', 'TSXV': 'tsxv', 'TSX-V': 'tsxv',
+    'CSE': 'cse', 'OTC': 'otc', 'ASX': 'asx', 'AIM': 'aim',
+    'NYSE': 'nyse', 'NYSE AMERICAN': 'nyse_american',
+    'NYSE-AMERICAN': 'nyse_american', 'NYSE MKT': 'nyse_american',
+    'NASDAQ': 'nasdaq',
+}
+
+
 def _create_or_update_company(data: dict, source_url: str, update_existing: bool):
     """Find or create company from scraped data."""
     from core.models import Company
@@ -694,10 +748,27 @@ def _create_or_update_company(data: dict, source_url: str, update_existing: bool
         )
         company_data['name'] = cleaned_name
 
-    # Check for existing company
+    # Check for existing company. A company holding the scraped ticker is
+    # this one only when its website or one of its names agrees with what
+    # the site says: a ticker read off the page can be another issuer's (a
+    # bio's "Past CEO of Vizsla Copper Corp. (TSXV: VCU)"). A holder listed
+    # on another exchange is another listing, not a clash.
     existing = None
-    if company_data.get('ticker_symbol'):
-        existing = Company.objects.filter(ticker_symbol__iexact=company_data['ticker_symbol']).first()
+    ticker = (company_data.get('ticker_symbol') or '').strip()
+    if ticker:
+        exchange = _EXCHANGE_MAP.get((company_data.get('exchange') or '').strip().upper())
+        holders = [c for c in Company.objects.filter(ticker_symbol__iexact=ticker)
+                   if not (exchange and c.exchange and c.exchange != exchange)]
+        existing = next((c for c in holders if _same_issuer(c, company_data['name'], source_url)), None)
+        if holders and not existing:
+            holder = holders[0]
+            raise CompanyIdentityConflict(
+                f"The ticker read from the site, {ticker}, is already on file for "
+                f"{holder.name} (company {holder.id}, {holder.website or 'no website'}), "
+                f"but the site names itself {company_data['name']}. Nothing was saved. "
+                f"If {holder.name} was renamed, rename it first; otherwise the ticker "
+                f"read from the site is wrong."
+            )
     if not existing:
         existing = Company.find_by_exact_name(company_data['name'])
     if existing and not update_existing:
@@ -729,15 +800,8 @@ def _create_or_update_company(data: dict, source_url: str, update_existing: bool
         'youtube_url': (company_data.get('youtube_url') or '')[:200],
     }
 
-    exchange_map = {
-        'TSX': 'tsx', 'TSXV': 'tsxv', 'TSX-V': 'tsxv',
-        'CSE': 'cse', 'OTC': 'otc', 'ASX': 'asx', 'AIM': 'aim',
-        'NYSE': 'nyse', 'NYSE AMERICAN': 'nyse_american',
-        'NYSE-AMERICAN': 'nyse_american', 'NYSE MKT': 'nyse_american',
-        'NASDAQ': 'nasdaq',
-    }
     if company_data.get('exchange'):
-        fields['exchange'] = exchange_map.get(company_data['exchange'].upper(), 'other')
+        fields['exchange'] = _EXCHANGE_MAP.get(company_data['exchange'].upper(), 'other')
     if company_data.get('market_cap_usd'):
         fields['market_cap_usd'] = company_data['market_cap_usd']
     if company_data.get('shares_outstanding'):

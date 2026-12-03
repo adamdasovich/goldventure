@@ -3065,6 +3065,24 @@ doubleclick pixel and a cookie "revisit" icon; the 13 were cleared that
 day (backup `/root/gdpr_logos_backup_2026_12_01.json`). Tests:
 `core/tests_scraper_logo.py`.
 
+**Ticker and identity** (2026-12-03): Karus Mining (karusmining.ca, CSE:
+KARU) onboarded three times as Vizsla Copper. Its CEO's bio reads "Past CEO
+of Vizsla Copper Corp. (TSXV: VCU)", the whole-page ticker search tried TSXV
+before CSE, and `_create_or_update_company` returned the company holding VCU,
+so Karus's 23 filings, its processed deck and a project landed on Vizsla
+(removed that day, backup `vizsla_karus_cleanup-20261203-104306-643008.json`,
+with the verifier's two duplicate Vizsla projects). The homepage now reads
+the ticker from the page's `<title>` / og:title first, and every page-text
+search passes over a listing written right after another issuer's name
+(`listing_owner` / `other_issuers_listing` in `company_scraper.py`, judged by
+`tasks_share_counts.names_agree`). A company holding the scraped ticker on the
+same exchange is returned only when its website host or one of its names
+agrees; otherwise the job fails with `CompanyIdentityConflict` naming the
+holder, and no fallback stub is made. The form's address gets `https://` when
+typed without one (`normalize_site_url`): two such tries had a fallback host of
+'', which matched every company and linked the jobs to 1911 Gold. Tests:
+`core/tests_onboarding_identity.py`.
+
 **Backfill** (`core/tasks_onboarding.py`, since 2026-10-24): two minutes
 after the save, `backfill_company_task` runs every other per-company
 pipeline, waiting for the news crawl first: share count (TMX), Yahoo price

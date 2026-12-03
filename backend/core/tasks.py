@@ -2045,6 +2045,7 @@ def scrape_and_save_company_task(self, job_id: int, update_existing: bool = Fals
     """
     from mcp_servers.company_scraper import scrape_company_website
     from .models import ScrapingJob, Company, FailedCompanyDiscovery
+    from .views.onboarding import CompanyIdentityConflict, normalize_site_url
     from django.contrib.auth import get_user_model
     from celery.exceptions import SoftTimeLimitExceeded
 
@@ -2185,6 +2186,19 @@ def scrape_and_save_company_task(self, job_id: int, update_existing: bool = Fals
             'message': 'Scrape and save timed out after 10 minutes'
         }
 
+    except CompanyIdentityConflict as e:
+        # The site was read; what it says clashes with a company on file. No
+        # fallback company: that would hide the clash under a stub record.
+        logger.warning(f"[ASYNC SCRAPE+SAVE] Job {job_id} not saved: {e}")
+        ScrapingJob.objects.filter(id=job_id).update(
+            status='failed', completed_at=timezone.now(), error_messages=[str(e)])
+        return {
+            'status': 'error',
+            'job_id': job_id,
+            'error': str(e),
+            'message': str(e),
+        }
+
     except Exception as e:
         logger.exception(f"[ASYNC SCRAPE+SAVE] Job {job_id} failed: {str(e)}")
 
@@ -2202,13 +2216,16 @@ def scrape_and_save_company_task(self, job_id: int, update_existing: bool = Fals
             # company and let Claude verification populate it with data.
             # This handles cases where the scraper couldn't extract company name
             # but the website is valid and contains useful information.
-            if job.website_url:
-                from urllib.parse import urlparse
+            # The host of an address typed without a scheme was '' and
+            # `website__icontains=''` matches every company: jobs 694 and 695
+            # ('karusmining.ca') were linked to 1911 Gold and re-ran its
+            # verification. No host, no fallback.
+            from .views.onboarding import site_host
+            domain = site_host(job.website_url)
+            if domain:
                 from .models import Company
 
                 # Extract a fallback name from the domain (e.g., "libertygold.ca" -> "Libertygold")
-                parsed_url = urlparse(job.website_url)
-                domain = parsed_url.netloc.replace('www.', '')
                 fallback_name = domain.split('.')[0].title()  # "libertygold" -> "Libertygold"
 
                 # Check if company already exists with this URL
@@ -2221,7 +2238,7 @@ def scrape_and_save_company_task(self, job_id: int, update_existing: bool = Fals
                     logger.info(f"[FALLBACK] Creating minimal company record for {job.website_url}")
                     fallback_company = Company.objects.create(
                         name=f"{fallback_name} (pending verification)",
-                        website=job.website_url,
+                        website=normalize_site_url(job.website_url),
                         headquarters_country='Canada',  # Default for junior mining
                         description='Company data pending verification - scraped data incomplete.',
                     )

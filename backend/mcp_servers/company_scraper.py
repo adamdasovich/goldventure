@@ -698,6 +698,58 @@ def clean_company_name(raw: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Whose listing a ticker is
+# ---------------------------------------------------------------------------
+
+# A listing written right after an issuer's name is that issuer's: a bio
+# ("Past CEO of Vizsla Copper Corp. (TSXV: VCU)"), a peer table, a partner.
+# Karus Mining's homepage (2026-12-03) gives its own listing in its title and
+# footer (CSE: KARU) and five other issuers' in its management bios; the
+# whole-page search tried TSXV before CSE, took Vizsla Copper's, and the
+# onboarding then answered with Vizsla Copper, the company holding VCU. The
+# name is the run of capitalised words just before the listing (an opening
+# bracket between them is fine), and it must end in a word an issuer's name
+# ends in, so "Listed (TSXV: ABC)" names nobody.
+_LISTING_OWNER = re.compile(
+    r"((?:[A-Z0-9][^\s(),;:|\[\]]*\s+){0,5}[A-Z0-9][^\s(),;:|\[\]]*)[\s(\[]*$"
+)
+_ISSUER_NAME_ENDINGS = frozenset({
+    'corp', 'corporation', 'inc', 'incorporated', 'ltd', 'limited', 'llc', 'plc',
+    'co', 'company', 'group', 'holdings', 'resources', 'resource', 'metals',
+    'metal', 'mining', 'mines', 'minerals', 'mineral', 'exploration',
+    'explorations', 'ventures', 'royalties', 'royalty', 'capital', 'energy',
+    'gold', 'silver', 'copper', 'uranium', 'lithium', 'nickel', 'zinc',
+    'cobalt', 'graphite', 'discoveries', 'developments', 'industries',
+})
+
+
+def listing_owner(text: str, start: int) -> str:
+    """The issuer name written right before the listing at text[start:]
+    ("Vizsla Copper Corp." before "(TSXV: VCU)"), or ''."""
+    tail = (text or '')[max(0, start - 150):start]
+    match = _LISTING_OWNER.search(tail)
+    if not match:
+        return ''
+    name = match.group(1).strip()
+    last = re.sub(r'[^a-z]', '', name.split()[-1].lower())
+    return name if last in _ISSUER_NAME_ENDINGS else ''
+
+
+def other_issuers_listing(text: str, start: int, company_name: str) -> str:
+    """The other issuer's name when the listing at text[start:] is written
+    right after a name that is not `company_name`'s (names_agree, the share
+    count refresh's issuer test); '' when the name before it is ours, when
+    no name is written there, and when our own name is not known."""
+    if not company_name:
+        return ''
+    owner = listing_owner(text, start)
+    if not owner:
+        return ''
+    from core.tasks_share_counts import names_agree
+    return '' if names_agree(company_name, owner) else owner
+
+
+# ---------------------------------------------------------------------------
 # Company description validation
 # ---------------------------------------------------------------------------
 
@@ -1172,10 +1224,30 @@ class CompanyDataScraper:
         if page_text is None:
             page_text = soup.get_text()
 
+        ticker, exchange = self._find_listing(page_text, page_name)
+        if ticker:
+            self.extracted_data['company']['ticker_symbol'] = ticker
+            self.extracted_data['company']['exchange'] = exchange
+            logger.info(f"[TICKER] Found on {page_name}: {exchange}:{ticker}")
+            return True
+        return False
+
+    def _find_listing(self, text: str, where: str = "page", check_owner: bool = True):
+        """
+        (ticker, exchange) of the first Canadian listing in `text`, trying the
+        patterns in order and each pattern's matches in page order, or
+        (None, None).
+
+        With `check_owner`, a listing written right after another issuer's
+        name is passed over (other_issuers_listing): an about page's bios
+        name the directors' other companies with their tickers. The page's
+        own <title> is read without it.
+        """
         # Clean the text - remove zero-width spaces and other invisible characters
         # that can break ticker pattern matching (e.g., North Peak uses TSXV:​NPR with &#8203;)
-        page_text = page_text.replace('\u200b', '').replace('\u200c', '').replace('\u200d', '')
+        page_text = (text or '').replace('\u200b', '').replace('\u200c', '').replace('\u200d', '')
         page_text = page_text.replace('\ufeff', '').replace('\xa0', ' ')
+        company_name = self.extracted_data['company'].get('name') or ''
 
         # Ticker patterns to look for (using [\s\u200b]* to match spaces and zero-width chars)
         ticker_patterns = [
@@ -1204,25 +1276,26 @@ class CompanyDataScraper:
 
         # Search page text for ticker patterns
         for pattern, extractor in ticker_patterns:
-            match = re.search(pattern, page_text, re.IGNORECASE)
-            if match:
+            for match in re.finditer(pattern, page_text, re.IGNORECASE):
                 try:
                     ticker, exchange = extractor(match)
-                    # Validate. The `ticker in match.group(0)` test requires the
-                    # ticker to appear UPPERCASE in the source text — the search
-                    # runs with IGNORECASE, so lowercase prose ("listed on the
-                    # TSX" -> "THE") would otherwise pass as a ticker.
-                    if ticker and len(ticker) >= 2 and len(ticker) <= 5 \
-                            and ticker in match.group(0) \
-                            and ticker.upper() not in invalid_tickers:
-                        self.extracted_data['company']['ticker_symbol'] = ticker
-                        self.extracted_data['company']['exchange'] = exchange
-                        logger.info(f"[TICKER] Found on {page_name}: {exchange}:{ticker}")
-                        return True
                 except (IndexError, AttributeError):
                     continue
+                # Validate. The `ticker in match.group(0)` test requires the
+                # ticker to appear UPPERCASE in the source text — the search
+                # runs with IGNORECASE, so lowercase prose ("listed on the
+                # TSX" -> "THE") would otherwise pass as a ticker.
+                if not (ticker and 2 <= len(ticker) <= 5
+                        and ticker in match.group(0)
+                        and ticker.upper() not in invalid_tickers):
+                    continue
+                other = other_issuers_listing(page_text, match.start(), company_name) if check_owner else ''
+                if other:
+                    logger.info(f"[TICKER] Passed over {exchange}:{ticker} on {where}: written after {other!r}")
+                    continue
+                return ticker, exchange
 
-        return False
+        return None, None
 
     def _find_potential_project_urls(self) -> List[str]:
         """
@@ -1981,67 +2054,80 @@ class CompanyDataScraper:
             # Reverse and parenthetical patterns (ticker first, then exchange)
             reverse_patterns = ticker_patterns[8:]
 
+            company_name = self.extracted_data['company'].get('name') or ''
+
+            def own_listing(patterns, text, index_of, where):
+                """The first listing `patterns` find in `text` (pattern order,
+                then page order) that is not written right after another
+                issuer's name (other_issuers_listing). `index_of` maps a
+                pattern's place in `patterns` to its place in ticker_patterns."""
+                for idx, pattern in enumerate(patterns):
+                    for match in re.finditer(pattern, text, re.IGNORECASE):
+                        ticker, exchange = extract_ticker_from_match(match, index_of(idx))
+                        if not (ticker and exchange):
+                            continue
+                        other = other_issuers_listing(text, match.start(), company_name)
+                        if other:
+                            logger.info(f"[TICKER] Passed over {exchange}:{ticker} in {where}: written after {other!r}")
+                            continue
+                        return ticker, exchange
+                return None, None
+
+            def take(found, how):
+                ticker, exchange = found
+                if not ticker:
+                    return False
+                self.extracted_data['company']['ticker_symbol'] = ticker
+                self.extracted_data['company']['exchange'] = exchange
+                logger.info(f"[TICKER] {how}: {exchange}:{ticker}")
+                return True
+
+            # Priority 0: the page's own <title> and og:title. A site names
+            # its own listing there ("Karus Mining Inc. (CSE: KARU) —
+            # Emerging Canadian Gold Explorer"); its body may name other
+            # issuers' (bios, peer tables), which a whole-page search reads
+            # TSXV before CSE.
+            page_titles = []
+            if soup.title:
+                page_titles.append(soup.title.get_text(' ', strip=True))
+            og_title = soup.find('meta', attrs={'property': 'og:title'})
+            if og_title and og_title.get('content'):
+                page_titles.append(og_title['content'])
+            ticker_found = bool(page_titles) and take(
+                self._find_listing(' | '.join(page_titles), 'page title', check_owner=False),
+                'Found in the page title')
+
             # Priority 1: Look for ANY Canadian pattern in targeted ticker elements FIRST
             # This includes both "TSX.V: SYH" and "SYH: TSX.V" formats
             # IMPORTANT: Check ticker elements with ALL patterns before searching full page
             # to avoid picking up other companies' tickers mentioned in body text
-            ticker_found = False
             all_canadian_with_reverse = canadian_patterns + reverse_patterns
-            for idx, pattern in enumerate(all_canadian_with_reverse):
-                match = re.search(pattern, ticker_text, re.IGNORECASE)
-                if match:
-                    # Determine correct pattern index for extract_ticker_from_match
-                    actual_idx = idx if idx < 6 else idx - 6 + 8
-                    ticker, exchange = extract_ticker_from_match(match, actual_idx)
-                    if ticker and exchange:  # Validate extraction succeeded
-                        self.extracted_data['company']['ticker_symbol'] = ticker
-                        self.extracted_data['company']['exchange'] = exchange
-                        ticker_found = True
-                        logger.info(f"[TICKER] Found Canadian exchange in ticker elements: {exchange}:{ticker}")
-                        break
+            if not ticker_found:
+                ticker_found = take(
+                    own_listing(all_canadian_with_reverse, ticker_text,
+                                lambda idx: idx if idx < 6 else idx - 6 + 8, 'ticker elements'),
+                    'Found Canadian exchange in ticker elements')
 
             # Priority 2: Look for OTC tickers in targeted ticker elements
             if not ticker_found:
-                for idx, pattern in enumerate(otc_patterns):
-                    match = re.search(pattern, ticker_text, re.IGNORECASE)
-                    if match:
-                        ticker, exchange = extract_ticker_from_match(match, idx + 6)
-                        if ticker and exchange:  # Validate extraction succeeded
-                            self.extracted_data['company']['ticker_symbol'] = ticker
-                            self.extracted_data['company']['exchange'] = exchange
-                            ticker_found = True
-                            logger.info(f"[TICKER] Found OTC in ticker elements: {exchange}:{ticker}")
-                            break
+                ticker_found = take(
+                    own_listing(otc_patterns, ticker_text, lambda idx: idx + 6, 'ticker elements'),
+                    'Found OTC in ticker elements')
 
             # Priority 3: Look for Canadian exchange tickers in full page text
             # WARNING: This can pick up other companies' tickers mentioned in body text
             # Only use this as a fallback when ticker elements don't have the info
             if not ticker_found:
                 full_page_text = soup.get_text()
-                for idx, pattern in enumerate(canadian_patterns):
-                    match = re.search(pattern, full_page_text, re.IGNORECASE)
-                    if match:
-                        ticker, exchange = extract_ticker_from_match(match, idx)
-                        if ticker and exchange:  # Validate extraction succeeded
-                            self.extracted_data['company']['ticker_symbol'] = ticker
-                            self.extracted_data['company']['exchange'] = exchange
-                            ticker_found = True
-                            logger.info(f"[TICKER] Found Canadian exchange in page text: {exchange}:{ticker}")
-                            break
+                ticker_found = take(
+                    own_listing(canadian_patterns, full_page_text, lambda idx: idx, 'page text'),
+                    'Found Canadian exchange in page text')
 
             # Priority 4: Other patterns (reverse patterns, parenthetical) in full page
             if not ticker_found:
-                full_page_text = soup.get_text() if 'full_page_text' not in dir() else full_page_text
-                for idx, pattern in enumerate(reverse_patterns):
-                    match = re.search(pattern, full_page_text, re.IGNORECASE)
-                    if match:
-                        ticker, exchange = extract_ticker_from_match(match, idx + 8)
-                        if ticker and exchange:  # Validate extraction succeeded
-                            self.extracted_data['company']['ticker_symbol'] = ticker
-                            self.extracted_data['company']['exchange'] = exchange
-                            ticker_found = True
-                            logger.info(f"[TICKER] Found via reverse pattern: {exchange}:{ticker}")
-                            break
+                ticker_found = take(
+                    own_listing(reverse_patterns, full_page_text, lambda idx: idx + 8, 'page text'),
+                    'Found via reverse pattern')
 
             if not ticker_found:
                 logger.info(f"[TICKER] No ticker found on page")
