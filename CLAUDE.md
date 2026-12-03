@@ -1631,7 +1631,16 @@ in `claude_integration/client_optimized.py` streams it.
     Placement", Lahontan's yearly drill-rig release). A move that keeps the
     stored slug (repaired url, same path on a new host) is not checked:
     Thunder Gold's rows carry the day each was posted, months after the
-    dateline.
+    dateline. The page a redirect lands on is taken for the release only
+    when its source vouches for the text (the PDF under the headline, the
+    site's own record of the post) or it is the release's own page under
+    another slug (`landed_on_the_release`, 2026-12-03: not the site's root,
+    the headline stated near the top, and no link under the headline to
+    another page). Until then any text that read like a release was kept: a
+    home page's news list has the symbol in brackets, "Announces" and a
+    contact line, and Andina's R31505 (posted again under a new stamp, the
+    old address 302 to `/`) stored the home page's 6,548 characters. Such a
+    page's link under the headline is now followed and the row repointed.
   - **Retries:** daily up to `MAX_ATTEMPTS` (3), weekly to 6, monthly to 9
     (`retry_due`); `not_found` on the weekly and monthly steps only. A read
     made without its browser slot, and a chat tool's quick read, is not an
