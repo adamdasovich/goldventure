@@ -264,13 +264,15 @@ def company_news_releases(request, company_id):
     # bucket carried any recent result (Discovery Silver's showed its drill
     # and award releases).
     financial_releases = NewsRelease.objects.filter(
+        NewsRelease.shown_q(),
         company=company,
         release_type='financing',
     ).order_by('-release_date')[:5]
     financial_data = NewsReleaseSerializer(financial_releases, many=True).data
 
     # Company news from NewsRelease, which the daily scraper writes.
-    news_releases = NewsRelease.objects.filter(company=company).order_by('-release_date')[:20]
+    # A row judged not a release (shown_q) stays out of every public list.
+    news_releases = NewsRelease.objects.filter(NewsRelease.shown_q(), company=company).order_by('-release_date')[:20]
     non_financial_data = []
     last_updated = None
 
@@ -354,7 +356,7 @@ def company_news_archive(request, company_id):
         return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
 
     rows = (
-        NewsRelease.objects.filter(company=company)
+        NewsRelease.objects.filter(NewsRelease.shown_q(), company=company)
         .order_by('-release_date', '-id')
         .values('id', 'title', 'release_date', 'release_type', 'url', 'is_material', 'full_text', 'summary')
     )
@@ -427,6 +429,7 @@ def news_release_feed(request):
 
     rows = (
         NewsRelease.objects.filter(
+            NewsRelease.shown_q(),
             release_date__gte=since,
             release_date__lte=until,
             company__is_active=True,

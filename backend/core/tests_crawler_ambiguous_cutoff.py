@@ -104,3 +104,19 @@ class TrailingReadMoreTests(SimpleTestCase):
     def test_a_headline_with_no_link_text_is_unchanged(self):
         title = 'Kuya Silver Reports Q3 2026 Financial Results, Updates Progress on Bethania Mine Ramp-Up'
         self.assertEqual(wc.strip_title_furniture(title, '2026-11-23')[0], title)
+
+    def test_a_bare_arrow_comes_off(self):
+        """Andina Copper's list ends every headline with a bare ">", after a
+        space or glued to the last word (57 rows on 2026-12-03)."""
+        for raw, want in (
+                ('Andina Copper Strengthens Board with Appointment of Letitia Wong as Non-Executive Director >',
+                 'Andina Copper Strengthens Board with Appointment of Letitia Wong as Non-Executive Director'),
+                ('Andina Copper Intersects 152m at 0.67% Cu from 54m, within 272m at 0.50% Cu>',
+                 'Andina Copper Intersects 152m at 0.67% Cu from 54m, within 272m at 0.50% Cu'),
+                ('Pampa Metals Closes Final Tranche of Private Placement>>',
+                 'Pampa Metals Closes Final Tranche of Private Placement')):
+            self.assertEqual(wc.strip_title_furniture(raw, '2026-12-03')[0], want, raw)
+
+    def test_a_greater_than_sign_inside_the_headline_stays(self):
+        title = 'Drilling Returns >30 g/t Gold Over 4 Metres at the North Zone'
+        self.assertEqual(wc.strip_title_furniture(title, '2026-12-03')[0], title)

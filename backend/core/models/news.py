@@ -576,6 +576,23 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
         from core.news_chunk_dates import queue_refresh
         queue_refresh(row.pk)
 
+    @staticmethod
+    def shown_q(prefix: str = ''):
+        """The rows a public list shows: every row but one the body fetch
+        judged not a release on every source (`body_status` 'rejected'),
+        unless a recorded financing came from it. `prefix` is the path to
+        the release from the queried model ('news_releases__' from Company).
+
+        A rejected row stays in the table: it is what keeps the address
+        known, so the daily crawl does not store it again. Until 2026-12-03
+        the lists showed them, text cleared (98 at active companies: Purepoint's
+        weekly uranium commentary, Rio Silver's blog, interviews, webcasts, a
+        LIFE offering document). A financing's own release whose text was
+        refused (Osisko Development's notes closing, 18577, behind #616)
+        still shows."""
+        return (~models.Q(**{f'{prefix}body_status': 'rejected'})
+                | models.Q(**{f'{prefix}financing_flag__status': 'reviewed_financing'}))
+
     class Meta:
         db_table = 'news_releases'
         ordering = ['-release_date']

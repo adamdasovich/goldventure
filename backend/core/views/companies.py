@@ -207,7 +207,9 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             # Same distinct=True rule as _project_count: this Count shares the
             # join with the project count, so without it the figure would be
             # projects x news_releases.
-            _news_count=Count('news_releases', distinct=True),
+            # Rows judged not a release are not on the archive page either
+            # (NewsRelease.shown_q), so its noindex bar counts without them.
+            _news_count=Count('news_releases', filter=NewsRelease.shown_q('news_releases__'), distinct=True),
         )
 
         # For list views, defer heavy text fields not needed in the list response

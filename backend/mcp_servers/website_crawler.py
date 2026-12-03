@@ -922,10 +922,13 @@ _MONTH_NAMES = (
 # "C$12MRead →", "200mRead More →", "DirectorREAD MORE", "NVRead more",
 # "Latest News ReleaseArrow Right".
 # The arrow may be doubled: Kuya's list glues "READ MORE >>" to each headline
-# (three releases stored so on 2026-11-26).
+# (three releases stored so on 2026-11-26). A bare ">" is an arrow too:
+# Andina Copper's list ends each headline with one, glued or after a space
+# ("... Non-Executive Director >", "... 0.76% Cu>"), and all 57 of its rows
+# carried it on 2026-12-03. No other stored headline ended in ">".
 _TRAILING_LINK_RE = re.compile(
     r'\s*(?:(?:read|learn|view)(?:\s*more)?\s*[→»›>]+|(?:read|learn|view)\s*more'
-    r'|arrow\s*right|[→»›]+)\s*$',
+    r'|arrow\s*right|[→»›>]+)\s*$',
     re.IGNORECASE,
 )
 # A date closing the headline. Glued to it ("SamplingSeptember 10, 2026") it
@@ -2517,7 +2520,104 @@ async def crawl_news_releases(url: str, months: int = 6, max_depth: int = 2, cus
     with_dates = sorted([n for n in unique_news if n.get('date')], key=lambda x: x['date'], reverse=True)
     without_dates = [n for n in unique_news if not n.get('date')]
 
+    await _retry_dead_links_under_listing(with_dates, (successful_url, custom_news_url, cached_news_url),
+                                          proxy_url)
     return with_dates + without_dates, successful_url
+
+
+# A link whose directory is a shorter tail of the listing's own path, checked
+# and, when dead, tried under the listing (DEAD-LINK). At most this many
+# items a crawl, newest first.
+DEAD_LINK_CHECKS_MAX = 6
+_DEAD_STATUSES = frozenset((404, 410))
+
+
+def _dropped_prefix_candidate(item_url: str, listing: str) -> Optional[str]:
+    """`<listing>/<slug>` for an item at `/<tail>/<slug>` on the listing's own
+    host, when `/<tail>/` is a shorter tail of the listing's path; else None.
+
+    Amerigo's /investors/news/ links its three newest releases twice, once as
+    /news/<slug> (404, in every form) and once relative to the page
+    (/investors/news/<slug>, the release). The slug de-duplication keeps the
+    first it meets, the dead one, and the store moved the rows back onto it
+    every morning (2026-12-03). An item at the site's root is left out: 89
+    companies keep their releases there, and a bare slug is the
+    FINAL-ADDRESS rule's case."""
+    try:
+        item = urlparse(item_url or '')
+        page = urlparse(listing or '')
+    except ValueError:
+        return None
+    if item.query or item.scheme not in ('http', 'https') or not page.netloc:
+        return None
+    if (item.netloc or '').lower().removeprefix('www.') != (page.netloc or '').lower().removeprefix('www.'):
+        return None
+    cut = item.path.rfind('/')
+    parent, slug = item.path[:cut + 1], item.path[cut + 1:]
+    base = page.path.rstrip('/') + '/'
+    if not slug or len(parent) <= 1 or base == parent or not base.endswith(parent):
+        return None
+    return f"{item.scheme}://{item.netloc}{base}{slug}"
+
+
+def _page_names_headline(html: str, title: str) -> bool:
+    """Four in five of the headline's words (three letters or more) are on
+    the page: a site that answers 200 for any address is not taken at its
+    word."""
+    words = set(re.findall(r'[a-z0-9]{3,}', (title or '').lower()))
+    if not words:
+        return False
+    text = BeautifulSoup(html or '', 'html.parser').get_text(' ').lower()
+    found = set(re.findall(r'[a-z0-9]{3,}', text))
+    return len(words & found) * 5 >= len(words) * 4
+
+
+async def _retry_dead_links_under_listing(items: List[Dict], listings, proxy_url: str = '') -> int:
+    """Move each item whose link is dead to the same slug under the listing
+    it was read from (_dropped_prefix_candidate), when that page answers and
+    names the headline. Returns how many moved."""
+    listings = [u for u in dict.fromkeys(listings) if u]
+    todo = []
+    for news in items:
+        for listing in listings:
+            candidate = _dropped_prefix_candidate(news.get('url'), listing)
+            if candidate:
+                todo.append((news, candidate))
+                break
+        if len(todo) >= DEAD_LINK_CHECKS_MAX:
+            break
+    if not todo:
+        return 0
+    proxy, proxy_auth = aiohttp_proxy(proxy_url)
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept": "text/html"}
+    taken = set(n.get('url') for n in items)
+    moved = 0
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+        async def status_and_html(url: str, read: bool):
+            if not is_safe_url(url):
+                return 0, ''
+            try:
+                async with session.get(url, headers=headers, proxy=proxy, proxy_auth=proxy_auth) as response:
+                    return response.status, (await _read_text_capped(response) if read else '')
+            except Exception as e:
+                logger.debug(f"[DEAD-LINK] {url}: {e}")
+                return 0, ''
+
+        for news, candidate in todo:
+            if candidate in taken:
+                continue
+            status, _ = await status_and_html(news['url'], False)
+            if status not in _DEAD_STATUSES:
+                continue
+            found, html = await status_and_html(candidate, True)
+            if found == 200 and _page_names_headline(html, news.get('title')):
+                logger.info(f"[DEAD-LINK] {news['url']} answers {status}; the release is at {candidate}")
+                taken.add(candidate)
+                news['url'] = candidate
+                moved += 1
+            else:
+                logger.info(f"[DEAD-LINK] {news['url']} answers {status}; {candidate} answers {found}, left")
+    return moved
 
 
 def _extract_news_from_element(element, source_url: str, base_url: str) -> Optional[Dict]:
@@ -4929,6 +5029,46 @@ def _name_q4_pdfs(soup, page_url: str) -> int:
     return count
 
 
+_WP_CATEGORY_CLASS_RE = re.compile(r'^category-(.+)$')
+_WP_ARCHIVE_PATH_RE = re.compile(r'/(?:category|tag|author)/', re.IGNORECASE)
+
+
+def _name_wp_commentary(soup, page_url: str) -> int:
+    """Name the links of each WordPress entry filed only under commentary
+    categories as not releases; returns how many.
+
+    WordPress writes a post's categories into its entry's classes
+    (`category-uranium-spotlight-podcast`). Purepoint's pages list its weekly
+    podcast, its briefings and reposted interviews beside its releases, and
+    the WP-ENTRY reader stored them (18 rows judged not a release by
+    2026-12-03, the newest five not yet judged). An entry with any other
+    category (News, Corporate News, a project) is left alone; the category's
+    name is matched as _COMMENTARY_CATEGORY_RE matches the API's."""
+    named = _non_release_urls.get()
+    if named is None:
+        named = set()
+        _non_release_urls.set(named)
+    count = 0
+    for entry in soup.select('article[class*="category-"]'):
+        slugs = [m.group(1) for c in (entry.get('class') or []) for m in [_WP_CATEGORY_CLASS_RE.match(c)] if m]
+        if not slugs or not all(_COMMENTARY_CATEGORY_RE.search(unquote(s).replace('-', ' ')) for s in slugs):
+            continue
+        for a in entry.find_all('a', href=True):
+            full = _safe_urljoin(page_url, a['href'].strip())
+            if not full:
+                continue
+            try:
+                if _WP_ARCHIVE_PATH_RE.search(urlparse(full).path):
+                    continue
+            except ValueError:
+                continue
+            key = full.split('#', 1)[0].rstrip('/')
+            if key not in named:
+                named.add(key)
+                count += 1
+    return count
+
+
 def _visible_text(el) -> str:
     """An element's text without its screen-reader-only parts ("(opens in new
     window)", a button's headline again)."""
@@ -5828,6 +5968,55 @@ async def _wp_api_posts(http_session, api_url: str, base_url: str, language: str
     return posts, 200, api_url
 
 
+# A WordPress category that holds commentary, interviews or media, never the
+# company's releases: Purepoint files a weekly "Uranium Spotlight Podcast"
+# (47 of its newest 100 posts), "Uranium Spotlight Briefing", and the
+# interviews it reposts under "Proactive Investors" and "Crux Investor"
+# beside its releases ("News", "Corporate News" or a project's name), and
+# its posts endpoint lists them all. Neither "Media" nor "Blog" is here:
+# some companies file their releases under such a name. Nor "Video": on the
+# 2026-12-03 survey of the 93 WordPress APIs the crawl reads, Peruvian
+# Metals' 2022 production releases, a Waratah acquisition and an Appia drill
+# programme sat under "Videos" alone; the matches kept were Orosur's
+# interviews and webinars, the "In the News" of Brunswick, Camino, Nuvau and
+# FC Graphite, all interviews or press articles.
+_COMMENTARY_CATEGORY_RE = re.compile(
+    r'podcast|briefing|interview|webinar|webcast|proactive|crux|in the news|media coverage|commentary',
+    re.IGNORECASE)
+
+
+async def _wp_commentary_categories(http_session, api_url: str, posts) -> Dict[int, str]:
+    """{id: name} of the categories the posts are filed under whose name is
+    commentary (_COMMENTARY_CATEGORY_RE); {} when the posts name fewer than
+    two categories, or the names cannot be had. One request a crawl."""
+    ids = sorted({c for p in posts if isinstance(p, dict) for c in (p.get('categories') or [])
+                  if isinstance(c, int)})
+    if len(ids) < 2:
+        return {}
+    root = api_url.split('/wp-json/', 1)[0]
+    names_url = f"{root}/wp-json/wp/v2/categories?include={','.join(map(str, ids[:100]))}&per_page=100"
+    try:
+        async with http_session.get(names_url, headers={"Accept": "application/json",
+                                                        "User-Agent": "Mozilla/5.0 (compatible; NewsBot/1.0)"}) as response:
+            if response.status != 200 or 'json' not in response.headers.get('Content-Type', ''):
+                return {}
+            data = await _read_json_capped(response)
+    except Exception as e:
+        logger.debug(f"WordPress categories read failed ({names_url}): {e}")
+        return {}
+    if not isinstance(data, list):
+        return {}
+    return {c['id']: str(c.get('name') or '') for c in data
+            if isinstance(c, dict) and isinstance(c.get('id'), int)
+            and _COMMENTARY_CATEGORY_RE.search(html.unescape(str(c.get('name') or '')))}
+
+
+def _only_commentary(post, commentary: Dict[int, str]) -> bool:
+    """The post is filed under commentary categories and nothing else."""
+    categories = [c for c in (post.get('categories') or []) if isinstance(c, int)]
+    return bool(commentary) and bool(categories) and all(c in commentary for c in categories)
+
+
 def _news_browser_config(proxy_url: str = '') -> BrowserConfig:
     """The browser for one company's news crawl. crawl_html_news_pages starts
     and closes it, no other company shares the process, so the company's
@@ -6221,8 +6410,22 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
                     items_found = 0
                     spam_count = 0
+                    commentary = await _wp_commentary_categories(http_session, wp_api_url, data)
+                    named = _non_release_urls.get()
+                    if named is None:
+                        named = set()
+                        _non_release_urls.set(named)
+                    commentary_count = 0
                     for post in data:
                         try:
+                            # A post filed only under a podcast, briefing or
+                            # interview category is not a release, and no
+                            # other strategy of this crawl stores its address.
+                            if _only_commentary(post, commentary):
+                                commentary_count += 1
+                                if post.get('link'):
+                                    named.add(str(post['link']).split('#', 1)[0].rstrip('/'))
+                                continue
                             # Extract title (may contain HTML entities)
                             title_obj = post.get('title', {})
                             title = title_obj.get('rendered', '') if isinstance(title_obj, dict) else str(title_obj)
@@ -6263,6 +6466,9 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             logger.debug(f"Skipping malformed WordPress post: {e}")
                             continue
 
+                    if commentary_count:
+                        logger.info(f"[WP-COMMENTARY] {commentary_count} posts filed only under "
+                                    f"{', '.join(sorted(set(commentary.values())))} left out: {wp_api_url}")
                     if items_found > 0:
                         if spam_count > 0:
                             logger.info(f"[WORDPRESS] Filtered {spam_count} spam posts")
@@ -7038,6 +7244,10 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 if q4_pdfs_named:
                     logger.info(f"[Q4-PDF] {q4_pdfs_named} PDFs beside their release's own page are not stored: "
                                 f"{news_url}")
+                wp_named = _name_wp_commentary(soup, news_url)
+                if wp_named:
+                    logger.info(f"[WP-COMMENTARY] {wp_named} links of posts filed only under commentary categories "
+                                f"are not stored: {news_url}")
 
                 # ============================================================
                 # SPECIAL CASE: a Next.js page whose list is in its flight
