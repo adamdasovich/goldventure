@@ -5030,6 +5030,7 @@ def _name_q4_pdfs(soup, page_url: str) -> int:
 
 
 _WP_CATEGORY_CLASS_RE = re.compile(r'^category-(.+)$')
+_WP_CATEGORY_LINK_RE = re.compile(r'/category/(?:[^/?#]+/)*([^/?#]+)/?(?:[?#]|$)')
 _WP_ARCHIVE_PATH_RE = re.compile(r'/(?:category|tag|author)/', re.IGNORECASE)
 
 
@@ -5049,8 +5050,15 @@ def _name_wp_commentary(soup, page_url: str) -> int:
         named = set()
         _non_release_urls.set(named)
     count = 0
-    for entry in soup.select('article[class*="category-"]'):
+    for entry in soup.find_all('article'):
         slugs = [m.group(1) for c in (entry.get('class') or []) for m in [_WP_CATEGORY_CLASS_RE.match(c)] if m]
+        # A theme that leaves the classes off still links the categories
+        # (the_category(): rel="category tag" to /category/<slug>/): Purepoint's
+        # Penci archive pages, `<article class="item hentry">`.
+        for a in entry.select('a[rel~="category"][href]'):
+            m = _WP_CATEGORY_LINK_RE.search(a['href'])
+            if m:
+                slugs.append(m.group(1))
         if not slugs or not all(_COMMENTARY_CATEGORY_RE.search(unquote(s).replace('-', ' ')) for s in slugs):
             continue
         for a in entry.find_all('a', href=True):

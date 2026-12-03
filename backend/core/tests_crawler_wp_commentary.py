@@ -83,6 +83,25 @@ class NamedEntriesTests(SimpleTestCase):
         self.assertFalse(added)
         self.assertTrue(kept)
 
+    def test_an_entry_whose_categories_are_links(self):
+        """Purepoint's year archive (/2026, a Penci theme) leaves the category
+        classes off its entries and links the category instead; that page gave
+        the daily crawl its podcast rows (WP-ENTRY)."""
+        def penci(post_id, cat_slug, cat_name, slug, title):
+            return (f'<article id="post-{post_id}" class="item hentry"><div class="header-list-style">'
+                    f'<span class="cat"><a class="penci-cat-name" href="{SITE}/category/{cat_slug}/" '
+                    f'rel="category tag"><span>{cat_name}</span></a></span>'
+                    f'<h2 class="entry-title"><a href="{SITE}/{slug}/">{title}</a></h2>'
+                    f'<time class="entry-date published" datetime="2026-12-01T09:32:59-04:00">December 1, 2026</time>'
+                    f'</div></article>')
+        page = (penci(25057, 'uranium-spotlight-podcast', 'Uranium Spotlight Podcast', 'uraniums-price-floor-rises',
+                      'Uranium’s Price Floor Rises As Utilities Drive Long-Term Demand')
+                + penci(24982, 'dorado', 'Dorado', 'purepoint-and-isoenergy-approve-drill-program',
+                        'Purepoint and IsoEnergy Approve 7,700 Metre Drill Program'))
+        self.assertEqual(wc._name_wp_commentary(BeautifulSoup(page, 'html.parser'), f'{SITE}/2026'), 1)
+        self.assertTrue(wc._is_named_non_release(f'{SITE}/uraniums-price-floor-rises/'))
+        self.assertFalse(wc._is_named_non_release(f'{SITE}/purepoint-and-isoenergy-approve-drill-program/'))
+
     def test_a_video_or_media_category_is_not_commentary(self):
         page = entry(1, ['videos'], 'peruvian-metals-record-throughput', 'Peruvian Metals Achieves Record Throughput')
         page += entry(2, ['media'], 'company-closes-placement', 'Company Closes Private Placement of Units')
