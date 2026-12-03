@@ -902,6 +902,11 @@ CELERY_BEAT_SCHEDULE = {
     'scrape-mining-news-morning': {
         'task': 'core.tasks.scrape_mining_news_task',
         'schedule': crontab(hour=8, minute=0),  # 8 AM ET
+        # On the interactive queue: on `scrape` it waited behind the 7 AM
+        # company crawl's ~400 tasks (2026-11-30: started 08:56). Interactive
+        # is idle at that hour and already runs browser crawls (onboarding)
+        # within its memory cap. The 1 PM and 6 PM runs stay on `scrape`.
+        'options': {'queue': 'interactive'},
     },
     'scrape-mining-news-afternoon': {
         'task': 'core.tasks.scrape_mining_news_task',
