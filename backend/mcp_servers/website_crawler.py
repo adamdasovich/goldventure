@@ -1026,6 +1026,68 @@ def link_headline(link) -> str:
     return re.sub(r'\s+', ' ', text).strip() or link.get_text(strip=True)
 
 
+CARD_HEADLINE_MIN_CHARS = 25
+CARD_SIDE_MAX_CHARS = 40
+CARD_DEPTH = 3
+_CARD_SKIP_TAGS = ('svg', 'img', 'picture', 'script', 'style')
+
+
+def _card_parts(node):
+    """(the node has words of its own, [(text, child), ...] of its child
+    elements that hold text)."""
+    own, blocks = False, []
+    for child in node.children:
+        if isinstance(child, str):
+            own = own or bool(re.search(r'[A-Za-z0-9]', child))
+            continue
+        if getattr(child, 'name', None) in _CARD_SKIP_TAGS:
+            continue
+        text = re.sub(r'\s+', ' ', child.get_text(' ', strip=True)).strip()
+        if text:
+            blocks.append((text, child))
+    return own, blocks
+
+
+def _card_pick(node, depth=0):
+    """The headline block of a card-shaped node, or None."""
+    own, blocks = _card_parts(node)
+    if own or not blocks or depth > CARD_DEPTH:
+        return None                    # running text, or nothing to choose between
+    if len(blocks) == 1:
+        return _card_pick(blocks[0][1], depth + 1)       # a wrapper: the card may be inside it
+    text, child = max(blocks, key=lambda b: len(b[0]))
+    if len(text) < CARD_HEADLINE_MIN_CHARS or len(text) > 300:
+        return None
+    for other, other_child in blocks:
+        if other_child is not child and (len(other) > CARD_SIDE_MAX_CHARS or len(other) * 2 > len(text)):
+            return None                # a second long block: a headline and its excerpt
+    inner_own, inner_blocks = _card_parts(child)
+    if inner_own or len(inner_blocks) <= 1:
+        return text                    # the block is the headline itself
+    # The long block is built of blocks too (Strikepoint: the headline and
+    # "Read the release" in one div): its own long block, or nothing.
+    return _card_pick(child, depth + 1)
+
+
+def card_headline(link) -> str:
+    """The headline of an anchor built as a card with no heading tag: one
+    long block beside short ones, or ''.
+
+    Karus Mining's featured card (2026-12-03) is one <a> holding a label
+    span ("Latest · December 2, 2026"), the headline in a <p> and a button
+    span ("Read release"); link_headline joins all three, and the release
+    was stored as "Latest · December 2, 2026Karus Hits ... ProjectRead
+    release". Taken only when the anchor has no heading and no words of its
+    own outside its children, and exactly one block is a headline's length
+    while every other is a label's: at most CARD_SIDE_MAX_CHARS and under
+    half the long one. A long block that is itself built of blocks is
+    looked into the same way. A card with an excerpt beside its headline
+    has two long blocks and is left to link_headline."""
+    if link.find(['h1', 'h2', 'h3', 'h4', 'h5']) is not None:
+        return ''
+    return _card_pick(link) or ''
+
+
 _NEWS_LINK_DATE_RE = re.compile(r'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},\s+\d{4}')
 
 
@@ -10452,6 +10514,12 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
                     # Use cleaned title or original
                     title = cleaned_title if cleaned_title and len(cleaned_title) > 15 else text
+                    # A card with no heading tag: its one long block is the
+                    # headline, not the label, date and button around it
+                    # (the date above was still read from the whole text).
+                    card_title = card_headline(link)
+                    if card_title and is_valid_news_title(clean_news_title(card_title, full_url)):
+                        title = card_title
                     title = clean_news_title(title, full_url)
 
                     if not is_valid_news_title(title):
