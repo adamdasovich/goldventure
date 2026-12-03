@@ -130,6 +130,21 @@ class HomepageTickerTests(SimpleTestCase):
         company = self.scrape(homepage("Karus Mining Inc.", KARUS_BIOS))
         self.assertEqual((company.get('ticker_symbol'), company.get('exchange')), ('KARU', 'CSE'))
 
+    WIDGET = ('<iframe src="https://s.tradingview.com/embed-widget/single-quote/?locale=en#'
+              '%7B%22symbol%22%3A%22TSXV%3AMFG%22%2C%22width%22%3A350%7D"></iframe>')
+
+    def test_the_sites_quote_widget_is_kept_over_the_page_text(self):
+        # No listing in the title; the body names a partner's listing.
+        html = homepage("Mayfair Gold", "Our drilling partner trades as CSE: ABC on the exchange.") \
+            .replace("<main>", "<main>" + self.WIDGET)
+        company = self.scrape(html)
+        self.assertEqual((company.get('ticker_symbol'), company.get('exchange')), ('MFG', 'TSXV'))
+
+    def test_the_title_is_read_before_the_widget(self):
+        html = homepage("Karus Mining Inc. (CSE: KARU)", KARUS_BIOS).replace("<main>", "<main>" + self.WIDGET)
+        company = self.scrape(html)
+        self.assertEqual((company.get('ticker_symbol'), company.get('exchange')), ('KARU', 'CSE'))
+
 
 class SiteAddressTests(SimpleTestCase):
     def test_a_scheme_is_added(self):
@@ -262,3 +277,36 @@ class OnboardingFormTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         job = ScrapingJob.objects.get(id=response.json()['job_id'])
         self.assertEqual(job.website_url, 'https://karusmining.ca')
+
+
+class DocumentJobTests(TestCase):
+    """A GPU job at the same address counts only when it is this company's
+    (2026-12-03): Karus Mining's deck had been processed as Vizsla Copper's,
+    and Karus's own onboarding then queued nothing."""
+    URL = 'https://www.karusmining.ca/karus-corporate-presentation.pdf'
+
+    def docs(self):
+        return [{'document_type': 'presentation', 'source_url': self.URL, 'title': 'Corporate Presentation',
+                 'year': 2026}]
+
+    def test_another_companys_job_at_the_address_does_not_block(self):
+        from core.models import DocumentProcessingJob
+        from core.views.onboarding import _save_documents
+        karus = Company.objects.create(name='Karus Mining Inc.', is_active=True, status='public')
+        DocumentProcessingJob.objects.create(url=self.URL, document_type='presentation',
+                                             company_name='Vizsla Copper Corp.', status='completed')
+        jobs = _save_documents(karus, self.docs(), None)
+        self.assertEqual([j['url'] for j in jobs], [self.URL])
+        self.assertEqual(DocumentProcessingJob.objects.filter(url=self.URL, company_name='Karus Mining Inc.').count(), 1)
+        # The company's own job stands, whatever the case of its name.
+        DocumentProcessingJob.objects.filter(company_name='Karus Mining Inc.').update(company_name='KARUS MINING INC.')
+        self.assertEqual(_save_documents(karus, self.docs(), None), [])
+        self.assertEqual(DocumentProcessingJob.objects.filter(url=self.URL).count(), 2)
+
+    def test_a_job_with_no_company_named_stands(self):
+        from core.models import DocumentProcessingJob
+        from core.views.onboarding import _save_documents
+        karus = Company.objects.create(name='Karus Mining Inc.', is_active=True, status='public')
+        DocumentProcessingJob.objects.create(url=self.URL, document_type='presentation', company_name='',
+                                             status='pending')
+        self.assertEqual(_save_documents(karus, self.docs(), None), [])

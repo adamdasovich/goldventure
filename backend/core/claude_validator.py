@@ -1142,6 +1142,41 @@ def _named_in_text(folded_text: str, name: str) -> bool:
     return re.search(r'(?<![a-z0-9])' + re.escape(stem) + r'(?![a-z0-9])', folded_text) is not None
 
 
+# A deposit type (and the metals after it) written between a project's name
+# and its closing "Project" describes the project; it does not name another.
+_DEPOSIT_TYPE_TAIL = re.compile(
+    r'\s+(?:vms|vhms|porphyry|epithermal|skarn|iocg|orogenic|crd|sedex)'
+    r'(?:\s+(?:copper|gold|silver|zinc|cu|au|ag)(?:[-\s]+(?:copper|gold|silver|zinc|cu|au|ag))*)?'
+    r'(?=\s+(?:project|property|properties|deposit|mine|claims?|prospect)$|$)',
+    re.IGNORECASE,
+)
+
+
+def _without_deposit_type(name: str) -> str:
+    return _DEPOSIT_TYPE_TAIL.sub('', (name or '').strip())
+
+
+def find_project_under_deposit_type(company, name: str):
+    """The company's project that `name` repeats with a deposit type added
+    or dropped, or None: "Palmer VMS Project" beside Palmer Project, "Poplar
+    Porphyry Project" beside Poplar (both added to Vizsla Copper by the
+    verifier on 2026-12-02 and removed the next day). Only a type standing
+    last, or just before the closing "Project" / "Property" / "Deposit", is
+    read as one: "Porphyry Ridge" keeps its name. For the verifier's
+    auto-add alone; find_existing_project stays exact, because two deposits
+    of one property can differ by exactly this word."""
+    from core.models import Project
+    plain = _without_deposit_type(name)
+    target = _identity(plain)
+    if not target:
+        return None
+    for project in Project.objects.filter(company=company).order_by('-is_active', 'id'):
+        other = _without_deposit_type(project.name)
+        if (plain != (name or '').strip() or other != project.name.strip()) and _identity(other) == target:
+            return project
+    return None
+
+
 def _auto_add_missing_projects(company, entries, page_text: str):
     """Create the verifier's missing projects that pass the save-time rules.
 
@@ -1185,6 +1220,14 @@ def _auto_add_missing_projects(company, entries, page_text: str):
             })
             continue
         if find_existing_project(company, name):
+            continue
+        twin = find_project_under_deposit_type(company, name)
+        if twin is not None:
+            issues.append({
+                'field': 'projects', 'severity': 'info',
+                'message': (f"Possible project not auto-added: {raw!r} (reads as {twin.name!r}, on file, "
+                            f"with a deposit type added or dropped)"),
+            })
             continue
 
         Project.objects.create(

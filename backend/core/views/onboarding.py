@@ -913,7 +913,14 @@ def _save_documents(company, documents: list, user) -> list:
         )
 
         if doc_type in processing_job_types and doc_url and '.pdf' in doc_url.lower():
-            if not DocumentProcessingJob.objects.filter(url=doc_url).exists():
+            # A job this company (or nobody in particular) already has at
+            # the address stands; another company's does not. Until
+            # 2026-12-03 any job at the address did: Karus Mining's deck had
+            # been processed as Vizsla Copper's (the misidentified
+            # onboarding of that week), that Document was removed, and
+            # Karus's own onboarding then queued nothing.
+            same_file = DocumentProcessingJob.objects.filter(url=doc_url)
+            if not same_file.filter(Q(company_name__iexact=company.name) | Q(company_name='')).exists():
                 job = DocumentProcessingJob.objects.create(
                     url=doc_url, document_type=doc_type, company_name=company.name,
                     status='pending', created_by=user,

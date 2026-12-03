@@ -374,6 +374,33 @@ class VerifierAutoAddTests(TestCase):
         self.assertEqual(fixes, [])
         self.assertEqual(Project.objects.filter(company=company).count(), 1)
 
+    def test_a_project_on_file_under_its_deposit_type_is_not_added_again(self):
+        # Vizsla Copper, 2026-12-02: "Palmer VMS Project" beside Palmer
+        # Project, "Poplar Porphyry Project" beside Poplar.
+        from core.claude_validator import find_project_under_deposit_type
+        company = _company('Vizsla Copper')
+        palmer = Project.objects.create(company=company, name='Palmer Project', project_stage='',
+                                        primary_commodity='', country='')
+        poplar = Project.objects.create(company=company, name='Poplar', project_stage='',
+                                        primary_commodity='', country='')
+        thorn = Project.objects.create(company=company, name='Thorn Porphyry Copper-Gold Project', project_stage='',
+                                       primary_commodity='', country='')
+        page = ('Palmer VMS Project in Alaska, the Poplar Porphyry Project and the Thorn Project in British '
+                'Columbia. Porphyry Ridge Project is new, as is the Redgold Project.')
+        fixes, issues = _auto_add_missing_projects(company, [
+            'Palmer VMS Project', 'Poplar Porphyry Project', 'Thorn Project', 'Porphyry Ridge Project',
+            'Redgold Project'], page)
+        self.assertEqual(fixes, ['Added project: Porphyry Ridge Project', 'Added project: Redgold Project'])
+        self.assertEqual(len(issues), 3)
+        self.assertIn("reads as 'Palmer Project'", issues[0]['message'])
+        self.assertEqual(Project.objects.filter(company=company).count(), 5)
+        self.assertEqual(find_project_under_deposit_type(company, 'Palmer VMS Project'), palmer)
+        self.assertEqual(find_project_under_deposit_type(company, 'Poplar Porphyry'), poplar)
+        self.assertEqual(find_project_under_deposit_type(company, 'Thorn'), thorn)
+        # Not a deposit type standing last: no match, and an exact name is find_existing_project's.
+        self.assertIsNone(find_project_under_deposit_type(company, 'Porphyry Creek Project'))
+        self.assertIsNone(find_project_under_deposit_type(company, 'Palmer Project'))
+
     def test_add_limit(self):
         company = _company('Many Co')
         names = [f'Lake {c} Project' for c in 'ABCDEFG']

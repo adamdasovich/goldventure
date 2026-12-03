@@ -3138,7 +3138,17 @@ agrees; otherwise the job fails with `CompanyIdentityConflict` naming the
 holder, and no fallback stub is made. The form's address gets `https://` when
 typed without one (`normalize_site_url`): two such tries had a fallback host of
 '', which matched every company and linked the jobs to 1911 Gold. Tests:
-`core/tests_onboarding_identity.py`.
+`core/tests_onboarding_identity.py`. Three follow-ups the same afternoon:
+the homepage's ticker is read from the page title, then the site's own
+TradingView widget, then the rest (the widget's symbol had been stored and
+then overwritten by whatever the page text gave); `_save_documents` counts a
+GPU job at a document's address only when it is this company's or names no
+company (Karus's deck, processed as Vizsla Copper's, had blocked its own
+job); and the verifier's auto-add leaves out a project that repeats one on
+file with a deposit type added or dropped (`find_project_under_deposit_type`:
+"Palmer VMS Project" beside Palmer Project; a type standing last or just
+before the closing "Project" only, and `find_existing_project` stays exact).
+Tests: `VerifierAutoAddTests` in `core/tests_fix_g1.py`.
 
 **Backfill** (`core/tasks_onboarding.py`, since 2026-10-24): two minutes
 after the save, `backfill_company_task` runs every other per-company

@@ -1887,6 +1887,7 @@ class CompanyDataScraper:
             tradingview_pattern = r'tradingview[^"]*%22symbol%22%3A%22([A-Z]+)%3A([A-Z]+)%22'
             raw_html = str(soup)
             tv_matches = re.findall(tradingview_pattern, raw_html, re.IGNORECASE)
+            widget_listing = None
             if tv_matches:
                 for exchange_code, ticker_code in tv_matches:
                     exchange_code = exchange_code.upper()
@@ -1896,8 +1897,10 @@ class CompanyDataScraper:
                     if exchange_code in exchange_map and len(ticker_code) >= 2 and len(ticker_code) <= 5:
                         self.extracted_data['company']['ticker_symbol'] = ticker_code
                         self.extracted_data['company']['exchange'] = exchange_map[exchange_code]
+                        widget_listing = (ticker_code, exchange_map[exchange_code])
                         logger.info(f"[TICKER] Found TradingView widget: {exchange_code}:{ticker_code}")
-                        # Don't continue searching - TradingView is authoritative
+                        # The site's own quote widget: only the page title
+                        # is read before it (below).
                         break
 
             # If TradingView didn't find ticker, use pattern matching
@@ -2096,6 +2099,13 @@ class CompanyDataScraper:
             ticker_found = bool(page_titles) and take(
                 self._find_listing(' | '.join(page_titles), 'page title', check_owner=False),
                 'Found in the page title')
+
+            # Priority 0b: the site's own TradingView quote widget, when the
+            # title names no listing. Until 2026-12-03 the widget's symbol
+            # was stored above and then overwritten by whatever the ticker
+            # elements or the page text gave, another issuer's included.
+            if not ticker_found and widget_listing:
+                ticker_found = take(widget_listing, 'Kept from the TradingView widget')
 
             # Priority 1: Look for ANY Canadian pattern in targeted ticker elements FIRST
             # This includes both "TSX.V: SYH" and "SYH: TSX.V" formats
