@@ -954,6 +954,124 @@ def text_dateline(title: str, text: str):
     return None
 
 
+# A date set off as a dateline: a dash, a slash or a bar after it ("Toronto,
+# Ontario, April 11, 2025 – Bold", "Nov. 3, 2022 /CNW/"), a wire's name
+# ("MONTREAL, May 26, 2026 (GLOBE NEWSWIRE)", "October 7, 2025 - TheNewswire"),
+# or brackets round it ("Ottawa, Ontario (February 27, 2026) –"). A bare "("
+# after a date opens a definition ('news releases dated ... August 28, 2026
+# (the "Transaction")') and does not count.
+_SET_OFF_AFTER = re.compile(
+    r'\s*(?:[-–—/|]|\(?\s*(?:the\s*newswire|newsfile|globe\s*newswire|/?\s*cnw\b|prnewswire|accesswire'
+    r'|business\s*wire|marketwired))', re.I)
+# Inside a wire's brackets: "Vancouver, British Columbia--(Newsfile Corp. -
+# December 2, 2026) - Andina Copper".
+_SET_OFF_BRACKET_OPEN = re.compile(r'\((?:\s*(?:newsfile\s+corp\.?|the\s*newswire)\s*[-–—]?)?\s*$', re.I)
+
+
+def set_off_dateline(title: str, text: str, posted=None):
+    """The release's dateline when the opening writes it as one, or None.
+
+    Stricter than `text_dateline`, for changing a stored date rather than
+    flagging it: the first full date past the headline (a date the release
+    refers back to aside) must be set off as a dateline (`_SET_OFF_AFTER`, or
+    in brackets). A first date equal to `posted` (the stored date: a site's
+    posting stamp printed over the release, "July 21, 2026 View PDF",
+    "Posted on March 6, 2026") lets the next date be read instead; any other
+    first date that is not set off ends the search, so a date further down
+    the text (a quarter end, a meeting day, an earlier release) is never
+    taken for the dateline."""
+    from datetime import date
+    text_dateline('', '')   # builds _TEXT_DATES
+    from core.document_dates import BACKWARD_LOOKING, HEAD_SCAN_CHARS, MONTHS
+    flat = ' '.join((text or '')[:_LINKED_PDF_HEAD_CHARS * 2].split())
+    head = ' '.join((title or '').split())
+    at = flat.lower().find(head.lower()) if head else -1
+    opening = (flat[at + len(head):] if at >= 0 else flat)[:HEAD_SCAN_CHARS]
+    seen = 0
+    for match in _TEXT_DATES.finditer(opening):
+        before = opening[max(0, match.start() - 30):match.start()]
+        if BACKWARD_LOOKING.search(before.rstrip()) or _REFERS_BACK.search(before):
+            continue
+        n = '1' if match.group('m1') else '2'
+        try:
+            day = date(int(match.group('y' + n)), MONTHS[match.group('m' + n).lower()], int(match.group('d' + n)))
+        except ValueError:
+            return None
+        seen += 1
+        bracketed = bool(_SET_OFF_BRACKET_OPEN.search(before)) and opening[match.end():].lstrip().startswith(')')
+        if _SET_OFF_AFTER.match(opening, match.end()) or bracketed:
+            return day
+        if seen == 1 and posted is not None and day == posted:
+            continue
+        return None
+    return None
+
+
+# A row the crawl has just made carries its listing's date, and a listing
+# dates a release by the day the site posted it: Andina Copper's addresses
+# end in the posting time ('...-2026-02-17-030002' for a release datelined
+# February 16), NexGold's site posted GlobeNewswire's release of March 25,
+# 2026 on the 31st, Wolfden's of August 19 on the 25th (2026-12-03). A stored
+# date is create-only, so the first stored text corrects it: when the row was
+# made in the last DATELINE_FRESH_DAYS, dated by its listing (created within
+# DATELINE_LISTING_DAYS of its date), and the text's set-off dateline is 1 to
+# DATELINE_MAX_DAYS days earlier. ASX announcements keep Sydney's day (the
+# store's rule for them, and a presentation's cover is dated the day before).
+# Measured over the 26,060 texts on file that day: 80 rows made by a daily
+# crawl were 1 to 7 days after such a dateline (57 by one day).
+DATELINE_FRESH_DAYS = 7
+DATELINE_LISTING_DAYS = 3
+DATELINE_MAX_DAYS = 7
+DATELINE_SKIP_EXCHANGES = ('asx',)
+
+
+def dateline_correction(release, text: str, now=None):
+    """The dateline to store in place of `release`'s listing date, or None
+    (see the comment above)."""
+    from django.utils import timezone
+    if not release.release_date or not getattr(release, 'created_at', None):
+        return None
+    now = now or timezone.now()
+    if (now - release.created_at).days >= DATELINE_FRESH_DAYS:
+        return None
+    made = timezone.localtime(release.created_at).date()
+    if not 0 <= (made - release.release_date).days <= DATELINE_LISTING_DAYS:
+        return None
+    company = getattr(release, 'company', None)
+    if company is not None and (company.exchange or '').lower() in DATELINE_SKIP_EXCHANGES:
+        return None
+    day = set_off_dateline(release.title, text, posted=release.release_date)
+    if day is None or not 1 <= (release.release_date - day).days <= DATELINE_MAX_DAYS:
+        return None
+    return day
+
+
+def align_to_dateline(release, text: str) -> bool:
+    """Move a fresh row's listing date to its dateline (dateline_correction),
+    unless the company already has a release of that headline on that day.
+    Called before the text is chunked, so the chunks carry the new date.
+    Never raises."""
+    try:
+        day = dateline_correction(release, text)
+        if day is None:
+            return False
+        from core.models import NewsRelease
+        from core.models.news import news_title_key
+        key = news_title_key(release.title)
+        twins = NewsRelease.objects.filter(company_id=release.company_id, release_date=day).exclude(id=release.id)
+        if any(news_title_key(t) == key for t in twins.values_list('title', flat=True)):
+            logger.info('[DATELINE] release %s: dateline %s has the same headline on file, date kept at %s',
+                        release.id, day, release.release_date)
+            return False
+        NewsRelease.objects.filter(id=release.id).update(release_date=day)
+        logger.info('[DATELINE] release %s: listing date %s -> dateline %s', release.id, release.release_date, day)
+        release.release_date = day
+        return True
+    except Exception as exc:  # noqa: BLE001 -- a date is never worth failing a fetch over
+        logger.warning('[DATELINE] check failed for release %s: %s', getattr(release, 'id', None), exc)
+        return False
+
+
 # A page within this many days of the row's date is the row's (a listing's
 # day and the dateline differ by a day or two); one further off but inside
 # MOVED_DAY_TOLERANCE_DAYS is held while the other links are tried. Goldgroup
@@ -1303,6 +1421,10 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
         return status
 
     source, text, note, strong = chosen
+    if strong:
+        # A row just made by a listing that dates releases by their posting
+        # day takes its dateline, before the chunks are made with the date.
+        align_to_dateline(release, text)
     stored_by_processor = False
     if embed:
         try:

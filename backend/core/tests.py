@@ -165,7 +165,12 @@ class ParseDateComprehensiveTests(TestCase):
     def test_ddmon_title_pattern(self):
         """DDMon pattern like '22DecKuya Silver Reports...'"""
         date, text = parse_date_comprehensive("22DecKuya Silver Reports Results")
-        self.assertEqual(date[:5], str(datetime.now().year)[:4] + "-" if datetime.now().month >= 12 else str(datetime.now().year - 1)[:4] + "-")
+        # The latest 22 December on or before today: last year's until the
+        # 22nd of December (the parser compares month AND day, see
+        # infer_year_for_month_day). Comparing the month alone failed from
+        # December 1 to 21 every year.
+        from mcp_servers.website_crawler import infer_year_for_month_day
+        self.assertEqual(date, f"{infer_year_for_month_day(12, 22)}-12-22")
         self.assertIn("Kuya Silver", text)
 
     def test_no_date_returns_none(self):
