@@ -848,6 +848,12 @@ def _parse_date_standalone_raw(text: str) -> Optional[str]:
     return None
 
 
+def _looks_like_path(title: str) -> bool:
+    """A word of the title with three slashes or more: "/wp-content/uploads/
+    2024/05/nr-final", not "g/t" three times over."""
+    return any(word.count('/') > 2 for word in title.split())
+
+
 def clean_news_title(title: str, url: str = '') -> str:
     """Clean up news title - remove dates, PDF artifacts, URL fragments."""
     if not title:
@@ -889,8 +895,13 @@ def clean_news_title(title: str, url: str = '') -> str:
     # Clean whitespace
     title = re.sub(r'\s+', ' ', title).strip()
 
-    # If title looks like a URL, extract filename
-    if title.startswith('http') or (title.count('/') > 2):
+    # If title looks like a URL, extract filename. A path keeps its slashes
+    # in one word; a headline's are spread over several. Counted over the
+    # whole title until 2026-12-02, three grades ("5.61 g/t Au Over 41.15 m,
+    # Including 12.94 g/t Au ... Within 2.86 g/t Au") read as a URL and the
+    # headline became the title-cased slug, its decimals and slashes lost
+    # (Tectonic #22628: "Intersects 561 Gt Au Over 4115 M ...").
+    if title.startswith('http') or _looks_like_path(title):
         if url:
             filename = url.split('/')[-1].split('?')[0]
             if filename.endswith('.pdf'):
@@ -4401,6 +4412,44 @@ def _links_its_own_page(row) -> bool:
         if is_valid_news_title(a.get_text(' ', strip=True)):
             return True
     return False
+
+
+_PDF_ROW_DATE_RE = re.compile(r'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s*\d{4}',
+                              re.IGNORECASE)
+
+
+def _pdf_row_title(li, pdf_link) -> str:
+    """The headline of a list row (strategy 4i, PDF-LIST) whose first link
+    to its PDF says nothing: an icon, "PDF", "Download". Dates are left out.
+
+    Another link of the row to the same file, one with words, comes first:
+    SEGO's "Recent News" sidebar (2026-12-02) gives each <li> a thumbnail
+    link, a headline link and a date link to one PDF. Failing that, the
+    text of the link's nearest <div> or <td> inside the row, else the row's
+    own. Until then the nearest <div> was taken wherever it was: SEGO's
+    thumbnail sits in spans straight under the <li>, the nearest <div> was
+    the page's content row, and both of the widget's releases were stored
+    under the search box, the widget's first card and the rest of the
+    sidebar run together ("Search for:Search15 Oct, 26Sego Resources
+    Selects ...", #22185 and #21729)."""
+    href = (pdf_link.get('href') or '').strip()
+    best = ''
+    for a in li.find_all('a', href=True):
+        if a is pdf_link or a['href'].strip() != href:
+            continue
+        words = _PDF_ROW_DATE_RE.sub('', a.get_text(strip=True)).strip()
+        if len(words) > len(best):
+            best = words
+    if len(best) >= 15:
+        return best
+    container = li
+    for ancestor in pdf_link.parents:
+        if ancestor is li:
+            break
+        if ancestor.name in ('div', 'td'):
+            container = ancestor
+            break
+    return _PDF_ROW_DATE_RE.sub('', container.get_text(strip=True)).strip()
 
 
 def _reads_as_headline(words: str) -> bool:
@@ -9196,12 +9245,8 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         # Get title from link text (should be descriptive, not "PDF" or "Download")
                         title = pdf_link.get_text(strip=True)
                         if not title or len(title) < 15 or title.lower() in ['pdf', 'download', 'view', 'view pdf']:
-                            # Try parent text minus any date patterns
-                            parent = pdf_link.find_parent(['div', 'td'])
-                            if parent:
-                                parent_text = parent.get_text(strip=True)
-                                # Remove date patterns from text
-                                title = re.sub(r'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s*\d{4}', '', parent_text, flags=re.IGNORECASE).strip()
+                            # The row's other words for the file, minus dates
+                            title = _pdf_row_title(li, pdf_link)
                             if not title or len(title) < 15:
                                 continue
 
