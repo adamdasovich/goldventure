@@ -3169,6 +3169,12 @@ item. Shipped that day: rollouts 1 and 2.
     embed's 1200x630 frame, ten minutes per pm2 instance, the last picture
     when the API fails, 404 with no card. It only draws what the endpoint
     gives. A ticker over five letters is set smaller; a footnote wraps.
+  - Neither the picture's API call nor the page goes through a Next cache
+    (`cache: "no-store"`, the page `force-dynamic`; 56fbf9bc): an ISR page
+    and a time-cached fetch are each served stale once and refreshed behind
+    that request, and the first reader after a new close is often a preview
+    fetcher (X's, for the Monday post), which would get the close before.
+    The API's own ten-minute cache is bumped by every index run.
   - `/indexes/<code>/moved` is the card's page (noindex, out of the
     sitemap: the same figures are on /indexes/<code>): its share picture is
     the card, the figures stand as text, a share row sends GA4
