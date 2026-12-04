@@ -3102,7 +3102,31 @@ cohorts are compared in sequence and a move of 15 points is noise.
   units. `manage.py post_index_week_to_x` prints the text (`--post` sends
   it, about US$0.20). With the Friday post that is two billed posts a week
   from X's prepaid credit, which does not reload itself. Tests:
-  `core/tests_index_post.py`.
+  `core/tests_index_post.py`. The link carries the close it covers
+  (`utm_content=<close>`, `index_url`, 2026-12-04): X keeps a link's card
+  about a week by its address, and the same address every Monday could
+  show the week before's chart. /indexes' own share picture has `?d=` too.
+- **The year in review** (week 3, 2026-12-04; `core/index_year_review.py`,
+  `IndexYearReview`, migration 0162): /indexes/<year> (a static folder,
+  `app/indexes/2026/`, which wins over `[code]`) shows a frozen snapshot,
+  never the live tables: the five indexes' levels with the change live
+  since `live_from` and the stretch from the base reconstructed and given
+  apart; the members that moved the master since it went live (since the
+  base the members' points explained -443.81 of -396.97, so not given);
+  rounds closed in the year by the index's metal rule, equity apart from
+  debt, streams and warrant exercises (`status` closed only: an open
+  round's `closing_date` is its expected close); NI 43-101 reports by the
+  date they carry, a copy (same company and date, chunk counts within 2)
+  counted once. `manage.py index_year_review --year Y` is the dry run
+  (`--checks F` writes each figure recomputed another way, the 15 largest
+  rounds and every report); `--apply` stores it (refused over a published
+  one without `--force`); `--publish` / `--unpublish` is the owner's
+  switch: until then the page is noindex, unlinked and out of the sitemap,
+  with a draft line; publishing adds the /indexes link and the sitemap
+  entry. Each write drops the cached pages. The 2026 draft is stored
+  through 2026-12-03; publication is planned for Dec 30 on the owner's
+  word, rebuilt through Dec 29's close. Tests:
+  `core/tests_index_year_review.py`.
 
 ---
 
