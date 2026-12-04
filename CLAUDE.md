@@ -3064,6 +3064,28 @@ cohorts are compared in sequence and a move of 15 points is noise.
   renderer behind `next/og`) wants `display: flex` on any element with two
   children and draws a marker cut at the SVG's edge: the plot stops 14px
   short of it. Tests: `tests/unit/indexEmbed.test.mjs`.
+- **The chart on the site's own pages** (2026-12-04, the owner: "wherever
+  you think the chart would be helpful to users, it should be tried").
+  `IndexContextCard` draws its first index over the past year under its
+  table, with the metal rebased beside a sub-index (`IndexChart`, a link to
+  the index's page; `chart={false}` leaves it out). That put it on the four
+  guides and the commodity pages that had the card, and the card went onto
+  the homepage (under the Platform Map, master index, GA4 placement `home`)
+  and /metals (under the price chart, following the metal picked: gold,
+  silver, copper and lithium show their sub-index, any other metal the
+  master; placement `metals`). `IndexChart` takes `width` (its viewBox, in
+  the units its 11-unit words are sized in) and `svgClassName`: the card
+  shows a 420x260 drawing below 640px and the 800x300 one above, because
+  the wide drawing on a 316px card put the axis words at 4px (8px now).
+  The index pages' own chart is unchanged and has the same small words on
+  a phone (BACKLOG). The index pages' share picture (`og:image`,
+  `twitter:image`) is the embed, `/embed/chart/<code>?d=<the close>` on
+  /indexes/<code> and `/embed/chart/jmi` on /indexes: a link posted
+  anywhere, the Monday post's among them, shows the level and the line.
+  Not placed, by judgement: the dashboard and the Weekly Snapshot page
+  (their own index rows and sparklines), a member's profile (the index's
+  line without the company's says little there), and the emails (held
+  until the 2026-12-04 send's deliverability is read).
 - **The Monday post** (`core/social/index_post.py`,
   `tasks_indexes.post_index_week_to_x_task`, Mondays 8:30 AM ET): what moved
   the master index over the seven days to its last close, on X: the level

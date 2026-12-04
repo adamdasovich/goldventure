@@ -12,6 +12,15 @@ import { Button } from "@/components/ui/Button";
 import { metalsAPI, type MetalPrice } from "@/lib/api";
 import MetalChart from "@/components/MetalChart";
 import SiteHeader from "@/components/SiteHeader";
+import IndexContextCard from "@/components/indexes/IndexContextCard";
+
+/** The JMI sub-index of a metal's juniors, where there is one. */
+const METAL_INDEX: Record<string, string> = {
+  XAU: "jmi-gold",
+  XAG: "jmi-silver",
+  CU: "jmi-copper",
+  LI: "jmi-lithium",
+};
 
 interface MetalsClientProps {
   initialMetals?: MetalPrice[];
@@ -29,6 +38,7 @@ export default function MetalsClient({
   const [lastUpdated, setLastUpdated] = useState<string>("");
   const [selectedMetal, setSelectedMetal] = useState<string>("XAU");
   const [selectedTimeRange, setSelectedTimeRange] = useState<number>(30);
+  const selectedName = metals.find((m) => m.symbol === selectedMetal)?.metal;
 
   const fetchMetalPrices = async ({
     silent = false,
@@ -309,6 +319,23 @@ export default function MetalsClient({
               </div>
             </CardContent>
           </Card>
+
+          {/* The juniors beside the metal picked above (2026-12-04, the
+              owner: the index chart wherever it helps a reader). Gold,
+              silver, copper and lithium have a JMI sub-index, drawn with
+              the metal rebased beside it; any other metal shows the master
+              index. */}
+          <div className="max-w-6xl mx-auto mt-8">
+            <IndexContextCard
+              codes={[METAL_INDEX[selectedMetal] ?? "jmi"]}
+              placement="metals"
+              heading={
+                METAL_INDEX[selectedMetal] && selectedName
+                  ? `How ${selectedName.toLowerCase()} juniors are doing`
+                  : "How the junior sector is doing"
+              }
+            />
+          </div>
         </div>
       </section>
     </div>

@@ -65,10 +65,40 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const list = await getJson<{ indexes: IndexSummary[] }>("/indexes/");
   const idx = list?.indexes.find((i) => i.code === code);
   if (!idx) return { title: "Index not found" };
+  const title = `${idx.name}: members, weights and daily level`;
+  const description = `${idx.name}: a market-cap-weighted index of Canadian-listed junior mining companies, calculated every trading day. Current members, weights, changes and methodology.`;
+  // The index's own chart as the share picture (app/embed/chart, 2026-12-04):
+  // a link posted to X, the Monday "what moved the JMI" post among them,
+  // shows the level and the year's line. The close's date rides in the
+  // address so a network that keeps a picture by its address fetches the
+  // new one after each close; the route ignores it.
+  const card = `/embed/chart/${idx.code}${idx.latest ? `?d=${idx.latest.date}` : ""}`;
   return {
-    title: `${idx.name}: members, weights and daily level`,
-    description: `${idx.name}: a market-cap-weighted index of Canadian-listed junior mining companies, calculated every trading day. Current members, weights, changes and methodology.`,
+    title,
+    description,
     alternates: { canonical: `${BASE}/indexes/${idx.code}` },
+    openGraph: {
+      title,
+      description,
+      url: `${BASE}/indexes/${idx.code}`,
+      type: "website",
+      images: [
+        {
+          url: card,
+          width: 1200,
+          height: 630,
+          alt: `${idx.name}: level and one-year chart`,
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      // A page's `twitter` replaces the root's whole, so the handle too.
+      site: "@JuniorMini82636",
+      title,
+      description,
+      images: [card],
+    },
   };
 }
 

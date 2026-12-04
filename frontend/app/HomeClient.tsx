@@ -19,6 +19,7 @@ import { FreeAccountCTA } from "@/components/FreeAccountCTA";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
 import IndexTicker from "@/components/indexes/IndexTicker";
+import IndexContextCard from "@/components/indexes/IndexContextCard";
 import MemberBriefingLine from "@/components/home/MemberBriefingLine";
 import PlatformMap from "@/components/PlatformMap";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
@@ -403,6 +404,22 @@ export default function HomeClient({
                 Read published answers &rarr;
               </Link>
             </div>
+          </div>
+        </section>
+
+        {/* ════════ The Junior Mining Index, with its chart ════════ */}
+        {/* 2026-12-04, the owner: the chart wherever it helps a reader. The
+          strip at the top of the page gives five levels and no shape; this
+          is the master index's table row and its past year, below the map
+          so the hero's measured heights are untouched. The card draws
+          nothing until its numbers arrive (GA4 placement "home"). */}
+        <section className="pb-10 md:pb-14 px-4 sm:px-6 lg:px-8">
+          <div className="max-w-4xl mx-auto">
+            <IndexContextCard
+              codes={["jmi"]}
+              placement="home"
+              heading="How the junior sector is doing"
+            />
           </div>
         </section>
       </div>

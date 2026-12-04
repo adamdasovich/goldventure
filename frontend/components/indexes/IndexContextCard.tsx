@@ -7,9 +7,11 @@ import {
   fmtLevel,
   fmtPct,
   indexesAPI,
+  type IndexHistory,
   type IndexSummary,
 } from "@/lib/indexes";
 import { trackIndexes } from "@/lib/analytics";
+import IndexChart from "@/components/indexes/IndexChart";
 
 interface IndexContextCardProps {
   /** Which indexes to show, in order. The master is "jmi". */
@@ -20,6 +22,8 @@ interface IndexContextCardProps {
   /** One sentence tying the numbers to the page. */
   intro?: string;
   className?: string;
+  /** The first index's chart under the table (default on). */
+  chart?: boolean;
 }
 
 /**
@@ -31,6 +35,13 @@ interface IndexContextCardProps {
  *
  * Fetched client-side like the ticker and the company benchmark: the
  * levels change daily and the pages this sits on are static.
+ *
+ * Since 2026-12-04 the card also draws its first index over the past year
+ * (the index page's own chart, its metal beside it where it has one): the
+ * table said where the group stands and nothing of how it got there. The
+ * owner asked for the chart wherever it helps a reader; the homepage and
+ * /metals got the card that day. The chart is a link to the index's page,
+ * and its room is held before the history arrives so nothing below jumps.
  */
 export default function IndexContextCard({
   codes,
@@ -38,9 +49,31 @@ export default function IndexContextCard({
   heading = "Where the sector stands",
   intro,
   className = "",
+  chart = true,
 }: IndexContextCardProps) {
   const [rows, setRows] = useState<IndexSummary[]>([]);
+  // Held with the code it answers, so a card whose codes change (the
+  // /metals card follows the metal picked) never shows another index's line.
+  const [history, setHistory] = useState<{
+    code: string;
+    data: IndexHistory;
+  } | null>(null);
   const key = codes.join(",");
+  const firstCode = rows[0]?.code;
+
+  useEffect(() => {
+    if (!chart || !firstCode) return;
+    let cancelled = false;
+    indexesAPI
+      .history(firstCode)
+      .then((data) => {
+        if (!cancelled) setHistory({ code: firstCode, data });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [chart, firstCode]);
 
   useEffect(() => {
     const wanted = key.split(",");
@@ -147,6 +180,52 @@ export default function IndexContextCard({
           </tbody>
         </table>
       </div>
+      {chart && (
+        <div className="mt-5">
+          <p className="mb-2 text-sm font-semibold text-slate-200">
+            {rows[0].name}: the past year
+          </p>
+          <Link
+            href={`/indexes/${rows[0].code}`}
+            onClick={() =>
+              trackIndexes("card_click", {
+                placement,
+                code: `${rows[0].code}-chart`,
+              })
+            }
+            aria-label={`${rows[0].name}: chart, members and changes`}
+            className="block"
+          >
+            {history && history.code === rows[0].code ? (
+              <>
+                {/* Two drawings, one shown: a phone's is narrower and
+                    taller in its own units, so its axis words stay legible
+                    where the wide one's would be a third of their size. */}
+                <div className="sm:hidden">
+                  <IndexChart
+                    history={history.data}
+                    width={420}
+                    height={260}
+                    svgClassName="h-auto w-full"
+                  />
+                </div>
+                <div className="hidden sm:block">
+                  <IndexChart
+                    history={history.data}
+                    height={300}
+                    svgClassName="h-auto w-full"
+                  />
+                </div>
+              </>
+            ) : (
+              <div
+                aria-hidden
+                className="mb-6 aspect-[21/13] w-full rounded bg-slate-900/40 sm:aspect-[8/3]"
+              />
+            )}
+          </Link>
+        </div>
+      )}
       <p className="mt-3 text-xs text-slate-500">
         To {rows[0].latest!.date}, in Canadian dollars.{" "}
         <Link

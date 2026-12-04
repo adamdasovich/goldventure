@@ -14,12 +14,21 @@ export default function IndexChart({
   history,
   showMetal = true,
   height = 320,
+  width = 800,
+  svgClassName = "h-72 w-full sm:h-80",
 }: {
   history: IndexHistory;
   showMetal?: boolean;
   height?: number;
+  /** The drawing's own width, in the units its words are sized in (11). A
+   *  narrow column passes a smaller one, so the words are not shrunk with
+   *  the drawing: at 800 on a 316px card the axis read at 4px. */
+  width?: number;
+  /** The drawing's box. The index pages keep a fixed height; a card passes
+   *  "h-auto w-full" so the drawing is as tall as its width makes it. */
+  svgClassName?: string;
 }) {
-  const W = 800;
+  const W = width;
   const H = height;
   const left = 56;
   const right = 16;
@@ -99,11 +108,13 @@ export default function IndexChart({
       .filter((e) => e.kind === "reconstitution" && dateIndex.has(e.date))
       .map((e) => ({ x: xOf(dateIndex.get(e.date)!), date: e.date }));
 
-    const labels = Array.from(new Set([0, Math.floor((n - 1) / 2), n - 1])).map((i) => ({
-      x: xOf(i),
-      text: values[i].date,
-      anchor: i === 0 ? "start" : i === n - 1 ? "end" : "middle",
-    }));
+    const labels = Array.from(new Set([0, Math.floor((n - 1) / 2), n - 1])).map(
+      (i) => ({
+        x: xOf(i),
+        text: values[i].date,
+        anchor: i === 0 ? "start" : i === n - 1 ? "end" : "middle",
+      }),
+    );
 
     const baseY =
       history.base_value >= lo - pad && history.base_value <= hi + pad
@@ -120,7 +131,7 @@ export default function IndexChart({
       labels,
       baseY,
     };
-  }, [history, showMetal, H]);
+  }, [history, showMetal, H, W]);
 
   if (!model) {
     return (
@@ -138,7 +149,7 @@ export default function IndexChart({
     <div className="w-full">
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="h-72 w-full sm:h-80"
+        className={svgClassName}
         role="img"
         aria-label={`${history.name}: ${fmtLevel(first.level)} on ${first.date} to ${fmtLevel(last.level)} on ${last.date}`}
       >
