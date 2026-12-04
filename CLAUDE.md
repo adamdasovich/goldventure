@@ -3445,6 +3445,15 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
 - Test performance impact before deploying scheduled task changes
 - Never use sed hacks on server files — use proper tools
 - For optional string fields: use `blank=True, default=''` (NOT `null=True`)
+- The sticky header's containing block is its parent element. A client
+  component that renders `SiteHeader` inside its own outer `<div>`, on a
+  route that renders more after that component (a server-rendered index or
+  facts block, a layout's list), loses the header from the screen where the
+  div ends: on 2026-12-03 /companies (6,229px of 8,734), the company profile,
+  /open-financings, /closed-financings, /properties and the glossary's three
+  routes. Those wrappers are `className="contents"` now; keep a new one the
+  same, or put the header straight under the page's fragment as /news does.
+  The tab bar on the profile is meant to leave with its tab section.
 - What a financing issued is `Financing.securities_issued` (every class of
   security the round sold) and the units that carry its warrants are
   `Financing.warrant_units` (unit classes only), never the flat

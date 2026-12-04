@@ -403,8 +403,13 @@ export default function OpenFinancingsClient({
     ...(data?.financing_types || []),
   ];
 
+  // `contents`, not a box: the route renders server content after this
+  // component (a directory index, the profile's facts, the glossary's term
+  // list), and a sticky header's containing block is its parent, so a
+  // wrapper that ended there took the header off the screen below it
+  // (2026-12-03). <body> paints the slate-900 background.
   return (
-    <div className="min-h-screen bg-slate-900">
+    <div className="contents">
       <SiteHeader
         onLoginClick={() => setShowLogin(true)}
         onRegisterClick={() => setShowRegister(true)}
