@@ -11,7 +11,7 @@ The Monday task itself posts only while X_INDEX_AUTOPOST_ENABLED is on.
 from django.core.management.base import BaseCommand, CommandError
 
 from core.models import XPost
-from core.social.index_post import KIND, compose_index_post, index_url, visible_length, week_data
+from core.social.index_post import KIND, compose_index_post, post_url, visible_length, week_data
 from core.social.x_client import is_configured
 
 
@@ -35,7 +35,7 @@ class Command(BaseCommand):
         self.stdout.write("---")
         self.stdout.write(text)
         self.stdout.write("---")
-        self.stdout.write(f"{visible_length(text, index_url(data['code'], data['to']))} characters as X counts them")
+        self.stdout.write(f"{visible_length(text, post_url(data))} characters as X counts them")
 
         if not opts["post"]:
             self.stdout.write("dry run; add --post to publish")

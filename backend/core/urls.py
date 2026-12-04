@@ -268,6 +268,7 @@ urlpatterns = [
     path('indexes/<slug:code>/events/', views.index_events, name='index_events'),
     path('indexes/<slug:code>/composition/', views.index_composition, name='index_composition'),
     path('indexes/<slug:code>/movers/', views.index_movers, name='index_movers'),
+    path('indexes/<slug:code>/moved/', views.index_moved, name='index_moved'),
     path('companies/<int:company_id>/benchmark/', views.company_benchmark, name='company_benchmark'),
     path('admin/indexes/review/', views.admin_index_review, name='admin_index_review'),
 

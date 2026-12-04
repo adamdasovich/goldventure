@@ -11,7 +11,9 @@ from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
-from core.social.index_post import DISCLAIMER, compose_index_post, index_url, visible_length, week_data
+from core.social.index_post import (
+    DISCLAIMER, compose_index_post, index_url, post_url, visible_length, week_data,
+)
 
 BARE = "https://jmi.rocks/indexes/jmi?utm_source=x&utm_medium=social&utm_campaign=jmi_week"
 # The close covered rides in the link (utm_content), so each week's address is its own.
@@ -37,6 +39,16 @@ class ComposeTests(SimpleTestCase):
             f"What moved it, members and rules: {URL}",
             "Data only, not investment advice.",
         ]))
+
+    def test_a_week_with_a_card_links_the_card_page(self):
+        # The page whose share picture is the "What moved the JMI" card.
+        card = "https://jmi.rocks/indexes/jmi/moved?utm_source=x&utm_medium=social&utm_campaign=jmi_week"
+        self.assertEqual(index_url("jmi", "2026-12-04", card=True), card + "&utm_content=2026-12-04")
+        self.assertEqual(index_url("jmi", card=True), card)
+        text = compose_index_post({**DATA, "card": True})
+        self.assertEqual(text.split("\n")[-2], f"What moved it, members and rules: {card}&utm_content=2026-12-04")
+        self.assertLessEqual(visible_length(text, post_url({**DATA, "card": True})), 280)
+        self.assertEqual(post_url(DATA), URL)
 
     def test_a_falling_week_with_nothing_beside_it(self):
         text = compose_index_post({**DATA, "change_pct": -3.21, "metal_change_pct": None, "up": [], "down": []})
@@ -112,11 +124,25 @@ class WeekTests(TestCase):
         self.assertAlmostEqual(data["metal_change_pct"], 5.0)
         self.assertEqual(data["up"], [{"ticker": "AAA", "points": 50.0}])
         self.assertEqual(data["down"], [{"ticker": "BBB", "points": -25.0}])
+        # The week has a card for this close, so the post links its page.
+        self.assertIs(data["card"], True)
+        self.assertIn("/indexes/jmi/moved?", compose_index_post(data))
         self.assertEqual(compose_index_post(data).split("\n")[:3], [
             "Junior Mining Index, week to Dec 4: 1,025.00 (+2.5%). Gold +5.0%.",
             "Most points added: AAA +50.0.",
             "Most taken: BBB -25.0.",
         ])
+
+    def test_a_card_that_cannot_be_made_leaves_the_link_on_the_index_page(self):
+        with mock.patch("core.index_card.card_data", side_effect=RuntimeError("boom")):
+            data = week_data(today=self.MONDAY)
+        self.assertIs(data["card"], False)
+        self.assertIn("https://jmi.rocks/indexes/jmi?utm_source=x", compose_index_post(data))
+        with mock.patch("core.index_card.card_data", return_value={"reason": "no_rows"}):
+            self.assertIs(week_data(today=self.MONDAY)["card"], False)
+        # A card for another close is not this week's card.
+        with mock.patch("core.index_card.card_data", return_value={"to": "2026-11-27", "rows": [{}]}):
+            self.assertIs(week_data(today=self.MONDAY)["card"], False)
 
     def test_no_metal_price_near_the_window_is_no_metal(self):
         self._gold(date(2026, 11, 20), "2000")

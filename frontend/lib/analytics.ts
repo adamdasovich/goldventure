@@ -203,6 +203,14 @@ export function trackIndexes(
   track(`indexes_${name}`, params);
 }
 
+/** A share of the "What moved the JMI" card from its page
+ *  (/indexes/<code>/moved, 2026-12-04): `jmi_card_share` with `method`
+ *  (copy_link, x, native) and `code`, the name the personality layer's
+ *  measures read. */
+export function trackCardShare(method: string, code: string): void {
+  track("jmi_card_share", { method, code });
+}
+
 /** The Core Shack (the paid featured-company card): `core_shack_<name>`. */
 export type CoreShackEvent =
   | "impression"

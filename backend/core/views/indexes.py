@@ -6,6 +6,8 @@ Public (cached 10 minutes):
   GET /api/indexes/<code>/history/          levels for the chart (?days=365, ?overlay=1 adds the metal)
   GET /api/indexes/<code>/constituents/     the current basket with weights
   GET /api/indexes/<code>/events/           reconstitutions, deletions, restatements
+  GET /api/indexes/<code>/movers/           what moved it over a day or 7 days (?span=day|week)
+  GET /api/indexes/<code>/moved/            the "What moved the JMI" card (core/index_card.py)
   GET /api/companies/<id>/benchmark/        the company's return against its index
   GET /api/indexes/methodology/             the rule thresholds, from index_calc's constants
   GET /api/indexes/year/<year>/             the year in review (core/index_year_review.py): the
@@ -28,6 +30,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from .. import index_calc as ic
+from ..index_card import card_data
 from ..index_calc import (
     accept_count, accept_price, benchmark, build_candidates, bump_index_cache, cache_version,
     composition, constituents_on, ensure_definitions, incumbents_by_index, index_summary,
@@ -216,6 +219,24 @@ def index_movers(request, code):
                 since = prev.date if prev else latest.date
             result = ic.contributions(idx, since, latest.date)
         data = {'code': idx.code, 'name': idx.name, 'span': span, **(result or {'up': [], 'down': []})}
+        cache.set(key, data, CACHE_TTL)
+    return Response(data)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def index_moved(request, code):
+    """
+    GET /api/indexes/<code>/moved/   (2026-12-04)
+    The "What moved the JMI" card (core/index_card.py): the seven days to
+    the last published close, the three members by absolute index points,
+    one note. `reason` in place of the figures when there is no card.
+    """
+    idx = _index_or_404(code)
+    key = f'indexes:{cache_version()}:moved:{code}'
+    data = cache.get(key)
+    if data is None:
+        data = card_data(idx.code)
         cache.set(key, data, CACHE_TTL)
     return Response(data)
 

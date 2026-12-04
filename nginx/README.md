@@ -88,6 +88,17 @@ awk -F'"' '$2 ~ /GET \/embed\// {print $4}' /var/log/jmi-embed.access.log \
 The country and bot-range blocks apply to these requests as to any other:
 a reader in a blocked country sees a broken picture on the embedding site.
 
+Since 2026-12-04 the same log has the "What moved the JMI" card,
+`/embed/moved/<code>`: it is the share picture of `/indexes/<code>/moved`,
+so a line whose user agent is a preview fetcher (Twitterbot, Slackbot,
+Discordbot, WhatsApp, facebookexternalhit) is one share of the card's link
+being unfurled:
+
+```bash
+grep 'GET /embed/moved/' /var/log/jmi-embed.access.log \
+  | grep -o -i -E 'twitterbot|slackbot|discordbot|whatsapp|facebookexternalhit' | sort | uniq -c
+```
+
 ## Making a change
 
 Edit here first, commit, then apply:

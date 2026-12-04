@@ -9,8 +9,11 @@ figures, never a reason for them, and no member whose price is held for
 review. Kept apart from the client, as weekly_post.py is, so the text can be
 previewed (manage.py post_index_week_to_x) and tested without the network.
 """
+import logging
 from datetime import date, timedelta
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 # Through jmi.rocks, tagged, as the weekly report's post (weekly_post.py).
 SITE = "https://jmi.rocks"
@@ -29,12 +32,30 @@ MIN_POINTS = 0.05
 DISCLAIMER = "Data only, not investment advice."
 
 
-def index_url(code: str = "jmi", close: Optional[str] = None) -> str:
+def index_url(code: str = "jmi", close: Optional[str] = None, card: bool = False) -> str:
     """The post's link. X keeps a link's card about a week by its address,
     so the same address every Monday could show last week's chart: the close
-    covered (`utm_content`, ISO date) makes each week's address its own."""
-    url = f"{SITE}/indexes/{code}?{UTM}"
+    covered (`utm_content`, ISO date) makes each week's address its own.
+    With `card` the link is the week's card page (/indexes/<code>/moved,
+    2026-12-04), whose share picture is the "What moved the JMI" card: the
+    three members, their points and the note travel with the post as a
+    picture. Without it, the index's own page and its chart."""
+    path = f"/indexes/{code}/moved" if card else f"/indexes/{code}"
+    url = f"{SITE}{path}?{UTM}"
     return f"{url}&utm_content={close}" if close else url
+
+
+def has_card(code: str, close: str) -> bool:
+    """Whether the card page has a card for this close (core/index_card.py).
+    Never raises: a post is not held up by its picture, it links the index's
+    page instead."""
+    try:
+        from core.index_card import card_data
+        card = card_data(code)
+        return not card.get('reason') and card.get('to') == close
+    except Exception:  # noqa: BLE001
+        logger.exception("Index week post: the card check failed for %s", code)
+        return False
 
 
 def _label(day: date) -> str:
@@ -124,14 +145,21 @@ def week_data(code: str = "jmi", today: Optional[date] = None) -> dict:
         'metal_change_pct': _metal_change(symbol, since, until),
         'up': members(moved['up']),
         'down': members(moved['down']),
+        # Link the week's card page when it has this close's card.
+        'card': has_card(idx.code, moved['to']),
     }
+
+
+def post_url(data: dict) -> str:
+    """The link of the post `week_data` describes."""
+    return index_url(data['code'], data['to'], card=bool(data.get('card')))
 
 
 def compose_index_post(data: dict) -> str:
     """One post, under 280 characters as X counts them (a link is 23), ending
     with the disclaimer. When it runs long the metal goes first, then each
     list's second name, then the lists."""
-    url = index_url(data['code'], data['to'])
+    url = post_url(data)
     until = date.fromisoformat(data['to'])
 
     def build(metal: bool, names: int) -> str:

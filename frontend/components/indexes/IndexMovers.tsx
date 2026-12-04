@@ -142,9 +142,12 @@ function SpanBlock({ data, label }: { data: IndexMoversData; label: string }) {
 export default function IndexMovers({
   day,
   week,
+  cardHref,
 }: {
   day: IndexMoversData | null;
   week: IndexMoversData | null;
+  /** /indexes/<code>/moved, when the week has a card (2026-12-04). */
+  cardHref?: string | null;
 }) {
   const hasDay = day && day.from && (day.up.length || day.down.length);
   const hasWeek = week && week.from && (week.up.length || week.down.length);
@@ -166,6 +169,16 @@ export default function IndexMovers({
         {hasDay && day && <SpanBlock data={day} label="Latest day" />}
         {hasWeek && week && <SpanBlock data={week} label="Past 7 days" />}
       </div>
+      {hasWeek && cardHref && (
+        <p className="mt-3 text-sm">
+          <Link
+            href={cardHref}
+            className="inline-flex min-h-11 items-center text-gold-400 hover:underline md:min-h-9"
+          >
+            The past 7 days as a card to share
+          </Link>
+        </p>
+      )}
     </section>
   );
 }

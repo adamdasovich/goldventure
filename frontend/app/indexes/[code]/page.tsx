@@ -25,7 +25,7 @@ import {
   type IndexHistory,
   type IndexSummary,
 } from "@/lib/indexes";
-import { chartSnippet } from "@/lib/indexEmbed";
+import { chartSnippet, type MovedCard } from "@/lib/indexEmbed";
 
 const BASE = "https://juniorminingintelligence.com";
 const API_BASE_URL =
@@ -157,16 +157,26 @@ function eventLine(e: IndexEventRow): string {
 export default async function IndexDetailPage({ params }: Params) {
   const { code } = await params;
   if (!INDEX_CODES.includes(code as (typeof INDEX_CODES)[number])) notFound();
-  const [list, history, members, events, composition, moversDay, moversWeek] =
-    await Promise.all([
-      getJson<{ indexes: IndexSummary[] }>("/indexes/"),
-      getJson<IndexHistory>(`/indexes/${code}/history/?days=365&overlay=1`),
-      getJson<IndexConstituents>(`/indexes/${code}/constituents/`),
-      getJson<{ events: IndexEventRow[] }>(`/indexes/${code}/events/`),
-      getJson<IndexComposition>(`/indexes/${code}/composition/`),
-      getOptional<IndexMoversData>(`/indexes/${code}/movers/?span=day`),
-      getOptional<IndexMoversData>(`/indexes/${code}/movers/?span=week`),
-    ]);
+  const [
+    list,
+    history,
+    members,
+    events,
+    composition,
+    moversDay,
+    moversWeek,
+    moved,
+  ] = await Promise.all([
+    getJson<{ indexes: IndexSummary[] }>("/indexes/"),
+    getJson<IndexHistory>(`/indexes/${code}/history/?days=365&overlay=1`),
+    getJson<IndexConstituents>(`/indexes/${code}/constituents/`),
+    getJson<{ events: IndexEventRow[] }>(`/indexes/${code}/events/`),
+    getJson<IndexComposition>(`/indexes/${code}/composition/`),
+    getOptional<IndexMoversData>(`/indexes/${code}/movers/?span=day`),
+    getOptional<IndexMoversData>(`/indexes/${code}/movers/?span=week`),
+    // Only to know whether the week has a card to link (2026-12-04).
+    getOptional<MovedCard>(`/indexes/${code}/moved/`),
+  ]);
   if (!list) throw new ApiUnavailable("indexes list unavailable");
   const idx = list.indexes.find((i) => i.code === code);
   if (!idx) notFound();
@@ -268,7 +278,15 @@ export default async function IndexDetailPage({ params }: Params) {
           />
         )}
 
-        <IndexMovers day={moversDay} week={moversWeek} />
+        <IndexMovers
+          day={moversDay}
+          week={moversWeek}
+          cardHref={
+            moved && !moved.reason && moved.rows?.length
+              ? `/indexes/${idx.code}/moved`
+              : null
+          }
+        />
 
         {composition && composition.members > 0 && (
           <section className="mt-10">

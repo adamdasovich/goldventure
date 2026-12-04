@@ -58,6 +58,9 @@ export const PUBLIC_ROUTES = [
   "/daily-briefing",
   "/indexes/jmi",
   "/ask-socrates/answers",
+  // 2026-12-04: the "What moved the JMI" card's page (the picture, its
+  // share row, the figures as text, the embed box).
+  "/indexes/jmi/moved",
 ];
 
 /**

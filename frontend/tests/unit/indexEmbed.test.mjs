@@ -132,3 +132,68 @@ test("the badge snippet names the company and escapes its name", () => {
   assert.ok(html.includes("utm_campaign=jmi_badge"));
   assert.ok(html.includes('width="240" height="80"'));
 });
+
+// The "What moved the JMI" card (2026-12-04): signs as the site prints
+// them, the window named as a period, names cut to their column, and a
+// snippet that links the card's own page.
+test("a signed figure rounds first, so a rounded zero has no sign", () => {
+  assert.equal(lib.fmtSigned(2.14), "+2.1");
+  assert.equal(lib.fmtSigned(-2.16), "−2.2");
+  assert.equal(lib.fmtSigned(-0.04), "0.0");
+  assert.equal(lib.fmtSigned(0), "0.0");
+  assert.equal(lib.fmtSigned(7.504, 2), "+7.50");
+});
+
+test("the card names its window and its caption gives no reason", () => {
+  assert.equal(
+    lib.movedPeriod({ days: 7, to: "2026-12-04" }),
+    "past 7 days to Dec 4, 2026",
+  );
+  assert.equal(
+    lib.movedCaption({ label: "JMI", days: 7 }),
+    "What moved the junior miners over the past 7 days.",
+  );
+  assert.equal(
+    lib.movedCaption({ label: "JMI Gold", days: 7 }),
+    "What moved JMI Gold over the past 7 days.",
+  );
+});
+
+test("a long name is cut on a word, a short one left alone", () => {
+  assert.equal(
+    lib.clipName("Aldebaran Resources Inc.", 34),
+    "Aldebaran Resources Inc.",
+  );
+  const cut = lib.clipName(
+    "Radisson Mining Resources and Exploration Inc.",
+    34,
+  );
+  assert.ok(cut.length <= 34);
+  assert.equal(cut, "Radisson Mining Resources and…");
+  // No space near the end: cut inside the word.
+  assert.equal(lib.clipName("ABCDEFGHIJ", 7), "ABCDEF…");
+});
+
+test("the card snippet links the card's page with its own tags", () => {
+  const html = lib.movedSnippet("jmi", 'JMI "Junior" Mining Index');
+  assert.ok(
+    html.startsWith(
+      '<a href="https://juniorminingintelligence.com/indexes/jmi/moved?utm_source=embed&amp;utm_medium=referral&amp;utm_campaign=jmi_moved"',
+    ),
+  );
+  assert.ok(
+    html.includes('src="https://juniorminingintelligence.com/embed/moved/jmi"'),
+  );
+  assert.ok(
+    html.includes("JMI &quot;Junior&quot; Mining Index: what moved it"),
+  );
+  assert.ok(html.includes('width="600" height="315"'));
+  assert.equal(
+    lib.movedPageUrl("jmi-gold"),
+    "https://juniorminingintelligence.com/indexes/jmi-gold/moved",
+  );
+  assert.equal(
+    lib.movedImageUrl("jmi-gold"),
+    "https://juniorminingintelligence.com/embed/moved/jmi-gold",
+  );
+});
