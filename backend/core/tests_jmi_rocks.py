@@ -10,8 +10,24 @@ class WeeklyPostLinkTests(SimpleTestCase):
     def test_the_weekly_post_links_through_jmi_rocks(self):
         from core.social.weekly_post import compose_weekly_post
         text = compose_weekly_post(date(2026, 11, 27), {'financings': {'count': 13, 'total_amount_usd': 292100000}})
-        self.assertTrue(text.endswith(' Full report: https://jmi.rocks/reports/weekly/2026-11-27'), text)
+        self.assertTrue(text.endswith(
+            ' Full report: https://jmi.rocks/reports/weekly/2026-11-27'
+            '?utm_source=x&utm_medium=social&utm_campaign=weekly_report'), text)
         self.assertNotIn('juniorminingintelligence.com', text)
+
+    def test_the_tag_does_not_count_against_the_post(self):
+        """X counts any link as 23 characters: a post that fitted with the bare
+        address keeps every clause with the tagged one."""
+        from core.social.weekly_post import compose_weekly_post
+        snapshot = {
+            'financings': {'count': 13, 'total_amount_usd': 292100000,
+                           'by_commodity': [{'commodity': 'Gold', 'amount_usd': 200000000, 'count': 9}]},
+            'insider_activity': {'buyers': [{'ticker': 'NFG'}], 'buyer_count': 14},
+            'metals': [{'metal': 'XAU', 'label': 'Gold', 'wow_change_pct': 1.2}],
+        }
+        text = compose_weekly_post(date(2026, 11, 27), snapshot)
+        self.assertIn('insiders net buyers at 14 companies, NFG led', text)
+        self.assertIn('spot gold +1.2% on the week', text)
 
 
 class FooterTests(SimpleTestCase):

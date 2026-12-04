@@ -11,10 +11,15 @@ from datetime import date
 # "jmi.rocks/reports/weekly/..." and one 301 keeps the path to the report.
 SITE = "https://jmi.rocks"
 MAX_POST_CHARS = 280
+# Tagged so a visit from the post is credited to X (2026-12-04): X's app
+# opens a link with no referrer, and such a visit reached GA4 as "direct".
+# X counts any link as 23 characters, so the tag costs the post nothing, and
+# the alias's 301 keeps the query.
+UTM = "utm_source=x&utm_medium=social&utm_campaign=weekly_report"
 
 
 def report_url(week_ending: date) -> str:
-    return f"{SITE}/reports/weekly/{week_ending.isoformat()}"
+    return f"{SITE}/reports/weekly/{week_ending.isoformat()}?{UTM}"
 
 
 def _money(amount) -> str:

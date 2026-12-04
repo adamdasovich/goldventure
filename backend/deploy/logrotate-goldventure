@@ -56,3 +56,22 @@
     su root root
     create 0644 goldventure goldventure
 }
+
+# 2026-12-04: nginx's own log of the jmi.rocks alias (the two server blocks at
+# the end of nginx/goldventure-redirect.conf). It sits outside /var/log/nginx
+# so that directory's 14-day rule does not apply: the file exists to count the
+# short address's visits over months. copytruncate because nginx holds the
+# descriptor; the copies keep the file's owner and mode (www-data:adm 640,
+# set when the file is first made: it holds visitors' addresses).
+/var/log/jmi-rocks.access.log
+{
+    monthly
+    rotate 12
+    maxsize 50M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su root root
+}

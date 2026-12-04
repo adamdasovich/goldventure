@@ -322,7 +322,9 @@ class PostToXTests(TestCase):
     def test_text(self):
         from core.views.socrates_answers import X_HEADING_MAX, x_post_text
         text = x_post_text(self.d)
-        self.assertTrue(text.endswith("\nhttps://jmi.rocks/ask-socrates/q/what-did-the-pfs-say-1"))
+        self.assertTrue(text.endswith(
+            "\nhttps://jmi.rocks/ask-socrates/q/what-did-the-pfs-say-1"
+            "?utm_source=x&utm_medium=social&utm_campaign=socrates_answer"), text)
         long = SimpleNamespace(title="word " * 100, public_title="", public_slug="s")
         with mock.patch("core.views.socrates_answers.publishing.heading", return_value="word " * 100):
             self.assertLessEqual(len(x_post_text(long).split("\n")[0]), X_HEADING_MAX)

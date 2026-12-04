@@ -250,7 +250,10 @@ def socrates_answers_publish(request, dialogue_id):
 X_HEADING_MAX = 250
 # Through jmi.rocks, the short address (2026-12-04): the post shows
 # "jmi.rocks/ask-socrates/q/..." and one 301 keeps the path to the page.
-PUBLIC_ANSWER_URL = 'https://jmi.rocks/ask-socrates/q/{slug}'
+# Tagged since that afternoon so a visit from the post is credited to X: its
+# app opens a link with no referrer (GA4 "direct"). The 301 keeps the query.
+PUBLIC_ANSWER_URL = ('https://jmi.rocks/ask-socrates/q/{slug}'
+                     '?utm_source=x&utm_medium=social&utm_campaign=socrates_answer')
 
 
 def x_post_text(d) -> str:

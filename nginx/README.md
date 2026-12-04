@@ -49,10 +49,23 @@ ports 80 and 443. The two server blocks are the last ones in
   only a warning before the redirect.
 - The port-80 block carries no bot or country snippet, like the other
   hosts' port-80 blocks, so Let's Encrypt can validate from anywhere.
-- Nothing counts the alias's visits: they reach the site, and GA4, as
-  direct traffic. The domain sends no mail (no MX, no SPF; GoDaddy's
-  default DMARC record): see BACKLOG.md for the records that would close
-  it to spoofing.
+- **Its visits are counted in `/var/log/jmi-rocks.access.log`** (since
+  2026-12-04; they still reach GA4 as direct traffic unless the link
+  carries UTM tags, as the X posts' links do). Both server blocks write
+  there and to the shared `access.log`. The file is outside
+  `/var/log/nginx` so that directory's 14-day rule does not apply;
+  `backend/deploy/logrotate-goldventure` keeps it a year (monthly,
+  `copytruncate`). It is made once by hand as `www-data:adm` 640. The
+  count includes crawlers and X's own card fetch (Twitterbot), so read it
+  by path with the bots left out:
+
+  ```bash
+  grep -v -i -E 'bot|crawl|spider|curl|python|scan|preview|monitor' /var/log/jmi-rocks.access.log \
+    | awk '{print substr($4,2,11), $7}' | sed 's/?.*//' | sort | uniq -c | sort -k2,2 -k1,1nr
+  ```
+
+- The domain sends no mail: no MX, SPF `v=spf1 -all` and DMARC `p=reject`
+  since 2026-12-04.
 
 ## Making a change
 
