@@ -198,11 +198,11 @@ def claude_chat(request):
 
     except anthropic.APIStatusError as e:
         msg, http_status = _provider_error('claude_chat', request.user.id, e)
-        return Response({'error': msg}, status=http_status)
+        return Response({'error': msg, 'counted': False}, status=http_status)
     except Exception as e:
         logger.error(f"Claude chat error for user {request.user.id}: {str(e)}")
         return Response(
-            {'error': 'An error occurred processing your request. Please try again.'},
+            {'error': GENERIC_ERROR, 'counted': isinstance(e, AnsweredButNotSaved)},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
 
@@ -282,6 +282,9 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
         _log_assistant_turn(log_tag, user.id, tools_called, result.get('usage', {}))
 
         result['usage_remaining'] = _usage_remaining(usage)
+        # False when the question was given back: the page may then say
+        # "this one did not count" and be telling the truth.
+        result['counted'] = not unwritten
         result['first_question'] = not unwritten and _is_first_question(usage)
         saved = persist_turns(
             user, options, company, message, result.get('message', ''),
@@ -574,6 +577,18 @@ def _provider_error(tag, user_id, e):
 
 
 FALLBACK_TOKENS_PER_MESSAGE = 31_000
+GENERIC_ERROR = 'An error occurred processing your request. Please try again.'
+
+
+def _stream_error(msg: str, code: int, answer_parts, tools_called) -> dict:
+    """The stream's error event. `counted` says whether the question is
+    charged: only when answer text had been delivered (the stream's finally
+    gives it back otherwise), so the page can say "this one did not count"
+    and be telling the truth. `after_tools` when a tool round had been
+    announced before the failure."""
+    return {'type': 'error', 'error': msg, 'code': code,
+            'counted': bool(''.join(answer_parts).strip()),
+            'after_tools': bool(tools_called)}
 
 
 def _turn_stats(started: float, done: dict) -> dict:
@@ -681,6 +696,7 @@ def _sse_chat_response(client, usage, message, conversation_history,
                     _log_assistant_turn(log_tag, user_id, tools_called,
                                         event.get('usage', {}))
                     event['usage_remaining'] = _usage_remaining(usage)
+                    event['counted'] = not unwritten
                     event['first_question'] = not unwritten and _is_first_question(usage)
                     saved = persist(''.join(answer_parts), event) if persist else None
                     persisted = True
@@ -693,11 +709,11 @@ def _sse_chat_response(client, usage, message, conversation_history,
             # 'code' mirrors the status _provider_error chose so the client
             # can react without string-matching the message text.
             msg, code = _provider_error(log_tag, user_id, e)
-            yield f"data: {json.dumps({'type': 'error', 'error': msg, 'code': code})}\n\n"
+            yield f"data: {json.dumps(_stream_error(msg, code, answer_parts, tools_called))}\n\n"
         except Exception as e:
             failed = True
             logger.error(f"{log_tag} error for user {user_id}: {str(e)}")
-            yield f"data: {json.dumps({'type': 'error', 'error': 'An error occurred processing your request. Please try again.', 'code': 500})}\n\n"
+            yield f"data: {json.dumps(_stream_error(GENERIC_ERROR, 500, answer_parts, tools_called))}\n\n"
         finally:
             if delivered and failed and not ''.join(answer_parts).strip():
                 # A tool round was announced, then the stream failed before
@@ -869,11 +885,11 @@ def company_chat(request, company_id):
 
     except anthropic.APIStatusError as e:
         msg, http_status = _provider_error(f'company_chat[{company_id}]', request.user.id, e)
-        return Response({'error': msg}, status=http_status)
+        return Response({'error': msg, 'counted': False}, status=http_status)
     except Exception as e:
         logger.error(f"company_chat error for company {company_id}: {str(e)}")
         return Response(
-            {'error': 'An error occurred processing your request. Please try again.'},
+            {'error': GENERIC_ERROR, 'counted': isinstance(e, AnsweredButNotSaved)},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
 

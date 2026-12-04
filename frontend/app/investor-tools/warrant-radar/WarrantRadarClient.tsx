@@ -9,6 +9,7 @@ import {
 import ExportButton from "@/components/ui/ExportButton";
 import { toolsAPI } from "@/lib/api";
 import { useToolView } from "@/lib/savedViews";
+import { WARRANTS_NONE } from "@/lib/emptyStates";
 
 /* ---------- types ---------- */
 
@@ -626,7 +627,7 @@ export default function WarrantRadarClient() {
                 {companies.length === 0 && (
                   <div className="p-8 text-center text-slate-400 text-sm">
                     {scopeId && data.companies.length === 0
-                      ? "This company has no live warrants on record."
+                      ? WARRANTS_NONE
                       : "No companies match those filters."}
                   </div>
                 )}

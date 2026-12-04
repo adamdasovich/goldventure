@@ -52,6 +52,7 @@ import { stageLabel } from "@/lib/projectStages";
 import { listingPrefix, titleCase } from "@/lib/companyFormat";
 import { projectHref } from "@/lib/companyExtrasApi";
 import AskSocratesLink from "@/components/socrates/AskSocratesLink";
+import { financingsNoneLine, newsQuietLine } from "@/lib/emptyStates";
 import FinancingTimeline, {
   hasFinancingTimeline,
 } from "@/components/company/FinancingTimeline";
@@ -3006,6 +3007,23 @@ export default function CompanyDetailClient({
                     </Card>
                   ) : (
                     <div className="space-y-8">
+                      {/* Nothing on file in 90 days: said, with the next
+                          MD&A's due date where the year-end is known
+                          (lib/emptyStates.ts). */}
+                      {newsQuietLine({
+                        quietDays: newsData?.quiet_days,
+                        nextMdaDue: newsData?.next_mda_due,
+                      }) && (
+                        <p
+                          data-testid="news-quiet"
+                          className="text-sm text-slate-400"
+                        >
+                          {newsQuietLine({
+                            quietDays: newsData?.quiet_days,
+                            nextMdaDue: newsData?.next_mda_due,
+                          })}
+                        </p>
+                      )}
                       <div>
                         <h3 className="text-xl font-bold text-copper-400 mb-4 flex items-center gap-2">
                           <svg
@@ -3167,7 +3185,7 @@ export default function CompanyDetailClient({
                   {financings.length === 0 ? (
                     <Card variant="glass-card">
                       <CardContent className="p-8 text-center text-slate-400">
-                        No financing rounds recorded yet for this company.
+                        {financingsNoneLine(newsData?.first_release_date)}
                       </CardContent>
                     </Card>
                   ) : (

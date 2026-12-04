@@ -28,8 +28,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import {
   ASK_SOCRATES_PATH,
   CITES_NOT_RECOMMENDS,
-  ERROR_LINE,
-  RETRY_HINT,
+  errorLine,
+  notCountedNote,
   MEMBER_CARD_BODY,
   QUESTION_SAVED_LINE,
   QUESTION_SAVED_MEMBER_LINE,
@@ -1004,9 +1004,12 @@ export default function SocratesConversation({
                     >
                       {m.error ? (
                         <p className="text-sm text-red-200">
-                          {m.paused
-                            ? ERROR_LINE
-                            : `${ERROR_LINE} ${RETRY_HINT}`}
+                          {errorLine({
+                            paused: m.paused,
+                            counted: m.counted,
+                            afterTools: m.afterTools,
+                            limit: dailyLimit,
+                          })}
                           <span className="mt-1 block text-xs text-red-300/70">
                             {m.content}
                           </span>
@@ -1016,6 +1019,16 @@ export default function SocratesConversation({
                           text={m.content}
                           glossary={glossary}
                         />
+                      )}
+                      {/* An answer that was never written gave its
+                          question back: said here, to a reader with a cap. */}
+                      {!m.error && notCountedNote(m.counted, dailyLimit) && (
+                        <p
+                          data-testid="socrates-not-counted"
+                          className="mt-3 text-xs text-slate-400"
+                        >
+                          {notCountedNote(m.counted, dailyLimit)}
+                        </p>
                       )}
                       {m.toolsCalled && m.toolsCalled.length > 0 && (
                         <p className="mt-3 text-[11px] text-slate-500">

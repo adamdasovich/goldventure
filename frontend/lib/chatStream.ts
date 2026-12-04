@@ -45,6 +45,9 @@ export type ChatOutcome =
       dialogue: SocratesDialogueBrief | null;
       /** The server marked this answer as the account's first ever. */
       firstQuestion: boolean;
+      /** False when the server gave the question back (an answer that was
+       *  never written). True when it did not say. */
+      counted: boolean;
     }
   | { kind: "session-expired" }
   | {
@@ -63,6 +66,12 @@ export type ChatOutcome =
       usageRemaining?: UsageRemaining;
       /** True for the server's 402: the AI account is out of credit. */
       paused: boolean;
+      /** What the server said about the charge: false when the question
+       *  was given back. Undefined when it said nothing (a dropped
+       *  connection, an older server). */
+      counted?: boolean;
+      /** A tool round had been announced before the failure. */
+      afterTools?: boolean;
     };
 
 export interface SendChatOptions {
@@ -200,6 +209,7 @@ export async function sendChatMessage(
       dialogueId: response.dialogue_id ?? null,
       dialogue: response.dialogue ?? null,
       firstQuestion: response.first_question === true,
+      counted: response.counted !== false,
     };
   };
 
@@ -215,15 +225,20 @@ export async function sendChatMessage(
     dialogueId: result.dialogue_id ?? null,
     dialogue: result.dialogue ?? null,
     firstQuestion: result.first_question === true,
+    counted: result.counted !== false,
   });
 
   const aborted = (): ChatOutcome => ({ kind: "aborted", partialText: text });
 
   const failure = (error: unknown): ChatOutcome => {
     const limitReached = error instanceof ApiError && error.limitReached;
-    const body =
-      limitReached && error.body && typeof error.body === "object"
-        ? (error.body as { usage_remaining?: UsageRemaining })
+    const said =
+      error instanceof ApiError && error.body && typeof error.body === "object"
+        ? (error.body as {
+            usage_remaining?: UsageRemaining;
+            counted?: unknown;
+            after_tools?: unknown;
+          })
         : null;
     return {
       kind: "error",
@@ -231,8 +246,12 @@ export async function sendChatMessage(
         error instanceof Error ? error.message : "Failed to get response",
       partialText: text,
       limitReached,
-      usageRemaining: body?.usage_remaining,
+      usageRemaining: limitReached ? said?.usage_remaining : undefined,
       paused: error instanceof ApiError && error.status === 402,
+      // Only the server's own word: a failure it never reported (the
+      // connection dropped) says nothing about the charge.
+      counted: typeof said?.counted === "boolean" ? said.counted : undefined,
+      afterTools: said?.after_tools === true || undefined,
     };
   };
 

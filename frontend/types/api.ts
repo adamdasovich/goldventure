@@ -164,6 +164,9 @@ export interface ChatResponse {
   };
   /** The Socratic follow-up question, rendered as a chip. */
   follow_up?: string | null;
+  /** False when the question was given back (the answer was never
+   *  written). Absent from servers before 2026-12-04. */
+  counted?: boolean;
   sources?: SocratesSource[];
   /** The saved dialogue this exchange was appended to (null when not saved). */
   dialogue_id?: number | null;

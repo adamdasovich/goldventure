@@ -20,6 +20,7 @@ Expected improvements:
 
 import anthropic
 import logging
+import re
 import time
 from datetime import datetime
 from django.conf import settings
@@ -891,7 +892,7 @@ class OptimizedClaudeClient:
         if not blocks:
             return tool_results
         for block in blocks:
-            yield {"type": "status", "tool": block.name, "text": self._status_label(block.name)}
+            yield {"type": "status", "tool": block.name, "text": self._status_label(block.name, block.input)}
 
         def run(block):
             started = _time.monotonic()
@@ -913,7 +914,7 @@ class OptimizedClaudeClient:
             # panel. Streamed as their own event so the panel fills while the
             # model is still reading; chat() collects them from tool_calls.
             sources = extract_sources(tool_name, content_block.input, result)
-            trail = checked_row(tool_name, self._status_label(tool_name), result)
+            trail = checked_row(tool_name, self._status_label(tool_name, content_block.input), result)
             # Instruction-shaped wording inside a result (a scraped release
             # or report telling "you" to ignore rules) is flagged on the
             # Evidence row and in the result's metadata; nothing is dropped.
@@ -959,12 +960,18 @@ class OptimizedClaudeClient:
 
     # Friendly labels for the streaming status line. Fallback is the tool name
     # with underscores spaced out, so unknown tools still read acceptably.
-    # In Socrates' voice: the line sits in the typing bubble under his name.
+    # In Socrates' voice: the line sits in the typing bubble under his name
+    # (the page adds the ellipsis). Each label is tied to the tool that is
+    # running, so it is true of what is happening (2026-12-04, the
+    # personality layer's loading states): the insider label only on the
+    # three tools whose sums count a trade once (a person's own page lists
+    # every filing), and a document search by what it was asked to read
+    # (_DOCUMENT_SEARCH_LABELS below).
     _TOOL_STATUS_LABELS = {
-        "company_dossier": "Pulling the company's file",
+        "company_dossier": "Pulling the company file",
         "screen_companies": "Running the screen",
         "news_search": "Searching the releases",
-        "news_read_release": "Reading the release in full",
+        "news_read_release": "Reading the release, cautionary statement included",
         "documents_search": "Reading the reports and filings",
         "documents_list": "Listing the documents on file",
         "industry_news": "Checking the trade press",
@@ -990,13 +997,16 @@ class OptimizedClaudeClient:
         "search_news_all_companies": "Searching every company's releases",
         "industry_search_news": "Checking the trade press",
         "industry_get_metal_prices": "Checking the metal prices",
-        "insiders_company_summary": "Asking SEDI who bought what",
-        "insiders_recent_buying": "Asking SEDI who has been buying",
+        "insiders_company_summary": "Reading SEDI, each trade counted once",
+        "insiders_recent_buying": "Reading SEDI, each trade counted once",
         "insiders_search_insider": "Looking the insider up on SEDI",
-        "insiders_placement_takeup": "Matching insiders to the placements",
-        "insights_liquidity": "Measuring how the stocks trade",
+        "insiders_placement_takeup": "Reading SEDI, each trade counted once",
+        "insights_liquidity": "Measuring the way out",
+        "indexes_levels": "Doing the index arithmetic",
+        "indexes_constituents": "Doing the index arithmetic",
+        "indexes_company_benchmark": "Doing the index arithmetic",
         "financial_get_market_data": "Pulling the price history",
-        "financial_list_financings": "Reading the financing terms",
+        "financial_list_financings": "Counting the warrants",
         "financial_get_company_financings": "Reading the financing terms",
         "mining_get_company_details": "Looking the company up",
         "mining_find_companies_by_description": "Searching the directory by meaning",
@@ -1009,8 +1019,24 @@ class OptimizedClaudeClient:
         "web_fetch": "Reading a web page",
     }
 
+    # documents_search by its `kind`, and a technical search by its words: a
+    # question about a study's economics goes to the assumptions.
+    _DOCUMENT_SEARCH_LABELS = {
+        "technical": "Consulting the 43-101s",
+        "study": "Finding the assumptions table",
+        "financial": "Turning to the MD&A, where the cash is",
+    }
+    _STUDY_QUERY = re.compile(
+        r"\b(pea|pfs|dfs|feasibility|economic\w*|npv|irr|capex|payback|assumptions?)\b", re.IGNORECASE)
+
     @classmethod
-    def _status_label(cls, tool_name: str) -> str:
+    def _status_label(cls, tool_name: str, tool_input: Optional[Dict] = None) -> str:
+        if tool_name == "documents_search" and isinstance(tool_input, dict):
+            kind = str(tool_input.get("kind") or "all").lower()
+            if kind in ("technical", "all") and cls._STUDY_QUERY.search(str(tool_input.get("query") or "")):
+                return cls._DOCUMENT_SEARCH_LABELS["study"]
+            if kind in cls._DOCUMENT_SEARCH_LABELS:
+                return cls._DOCUMENT_SEARCH_LABELS[kind]
         return cls._TOOL_STATUS_LABELS.get(
             tool_name, tool_name.replace("_", " ").capitalize()
         )

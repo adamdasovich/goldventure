@@ -226,6 +226,65 @@ def check_scrape_status(request, task_id):
 
 
 
+# A company with no release on file in this many days gets the quiet line on
+# its news tab (2026-12-04, the personality layer's empty states).
+QUIET_DAYS = 90
+
+
+def next_mda_due(company, today):
+    """The regulatory deadline of the next MD&A still to come: the first
+    fiscal quarter-end whose deadline is today or later and whose filing is
+    not in the catalogue yet (an MD&A goes out with every interim and annual
+    statement: 60 / 120 days after the period for a venture issuer, 45 / 90
+    on the TSX). None when the company's year-end has not been learned.
+    The hunt's own `awaiting_deadline` is this date plus ten days of grace
+    for the website posting, so it is not the date to print."""
+    from datetime import timedelta
+
+    from mcp_servers.financial_hunter import (
+        FILING_GRACE_DAYS, filing_deadline, is_venture_issuer, month_end, next_period_end,
+    )
+
+    from ..models import FinancialDocument, FinancialHuntState
+
+    state = FinancialHuntState.objects.filter(company=company).first()
+    fye = state.fiscal_year_end_month if state else None
+    if not fye:
+        return None
+    venture = is_venture_issuer(company.exchange)
+    filed = set(FinancialDocument.objects.filter(company=company, period_end__isnull=False)
+                .values_list('period_end', flat=True))
+    period = month_end(today.year - 1, fye)
+    for _ in range(12):
+        due = filing_deadline(period, fye, venture) - timedelta(days=FILING_GRACE_DAYS)
+        if due >= today and period not in filed:
+            return due
+        period = next_period_end(period, fye)
+    return None
+
+
+def quiet_block(company, today=None) -> dict:
+    """What the profile's empty lines need, each a fact on file: the newest
+    and the oldest release dates, whether the newest is over QUIET_DAYS old
+    (or there is none), and then the next MD&A's due date."""
+    from django.db.models import Max, Min
+
+    from ..trading_calendar import today_et
+
+    today = today or today_et()
+    span = (NewsRelease.objects.filter(NewsRelease.shown_q(), company=company, release_date__isnull=False)
+            .aggregate(first=Min('release_date'), last=Max('release_date')))
+    first, last = span['first'], span['last']
+    quiet = last is None or (today - last).days > QUIET_DAYS
+    due = next_mda_due(company, today) if quiet else None
+    return {
+        'quiet_days': QUIET_DAYS if quiet else None,
+        'first_release_date': first.isoformat() if first else None,
+        'last_release_date': last.isoformat() if last else None,
+        'next_mda_due': due.isoformat() if due else None,
+    }
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def company_news_releases(request, company_id):
@@ -308,7 +367,8 @@ def company_news_releases(request, company_id):
         'non_financial': non_financial_data,
         'last_updated': last_updated,
         'financial_count': len(financial_data),
-        'non_financial_count': len(non_financial_data)
+        'non_financial_count': len(non_financial_data),
+        **quiet_block(company),
     })
 
 

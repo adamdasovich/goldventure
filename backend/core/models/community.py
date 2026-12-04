@@ -433,6 +433,9 @@ class GlossaryTerm(models.Model):
     why_it_matters = models.TextField(blank=True, default='')
     in_practice = models.TextField(blank=True, default='')
     pitfall = models.TextField(blank=True, default='')
+    # One dry sentence, shown set apart from the definition (2026-12-04, the
+    # personality layer): Socrates' aside, never part of the definition.
+    dry_line = models.TextField(blank=True, default='', db_default='')
     see_also = models.JSONField(default=list, blank=True, help_text='Related term anchors')
     # True when the frontend gives the term a page of its own (/glossary/<anchor>).
     has_page = models.BooleanField(default=False)

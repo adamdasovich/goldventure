@@ -3139,7 +3139,7 @@ everything: the personality goes in labels, frames and empty states, never
 inside a claim about an issuer; a data line with personality is a fixed
 template filled with verified numbers, never free text from a model; figures,
 never reasons; periods are named. BACKLOG.md has the rollout, one line an
-item. Shipped that day: rollouts 1, 2 and 3.
+item. Shipped that day: rollouts 1, 2, 3 and 4.
 
 - **The "What moved the JMI" card** (rollout 1, doc section 4;
   `core/index_card.py`, `GET indexes/<code>/moved/`): the seven days to the
@@ -3239,6 +3239,69 @@ item. Shipped that day: rollouts 1, 2 and 3.
     `tests/unit/dilutionReceipt.test.mjs`;
     `/investor-tools/dilution-tracker/receipt/1` is in the mobile suite's
     routes.
+- **Loading, empty and error states, and the glossary's dry lines**
+  (rollout 4, doc sections 5 and 8). A line with personality still has to
+  be true, so each one is shown only where its fact is known.
+  - Loading: `_TOOL_STATUS_LABELS` in `client_optimized.py`, picked by
+    `_status_label(name, tool_input)`; the page adds the ellipsis. A
+    document search is named by what it reads (`kind` financial: "Turning
+    to the MD&A, where the cash is"; technical: "Consulting the 43-101s",
+    or "Finding the assumptions table" when the query names a study's
+    economics). "Reading SEDI, each trade counted once" is on the three
+    insider tools whose sums count a trade once, not on
+    `insiders_search_insider` (a person's page lists every filing). The
+    same label is the subtitle of the Evidence panel's `checked` row.
+  - Errors: the chat stream's `done` and `error` events and the blocking
+    responses carry `counted` (false when the question was given back:
+    `_stream_error` in `core/views/ai_chat.py`), and an error event
+    `after_tools`. `errorLine()` in `frontend/lib/socrates.ts` says "This
+    one did not count against your three; ask again in a minute." only on
+    the server's word and only to a reader with a cap; it opens "Socrates
+    lost his train of thought." after a tool round and with the hemlock
+    line otherwise. A dropped connection says nothing about the charge and
+    keeps "Try again in a moment."; the billing pause gets no retry
+    advice. An answer that was never written shows the same note under it
+    (`notCountedNote`).
+  - "No company by that name on file. Try the ticker, or the name it had
+    before its last rename." is a line of Socrates' prompt (the look-up
+    matches tickers and former names, so the advice holds).
+  - `company_web_read` on a 401 / 403 / 406 / 429 / 451, or a bot check
+    where the text should be, returns `refused` and a `hint` with "The
+    company's website declined to show Socrates that page."; "The copy on
+    file is from {date}, and the answer uses it." is added only when a
+    processed copy exists at that address (a PDF: no HTML page is stored)
+    and is to be said only if the model then reads that copy.
+  - The briefing carries `closes_pending` (`core/views/dashboard.py`: a
+    trading day, 4 PM Toronto or later, the session read still before
+    today) and is cached five minutes while it is true; the dashboard then
+    prints "Today's closes are not in yet. Figures below are from
+    {day}'s close; the price fetch runs at 4:30 p.m. Toronto time."
+  - The 404 names the company list and its search box: the doc's line
+    ends "Try the search", and the site has no search page.
+  - Empty states: `frontend/lib/emptyStates.ts` holds the six lines and
+    their conditions. Insiders tab (SEDI coverage in place, the 90-day
+    window on the response, no open-market buy and no placement take-up
+    in it); empty watchlist (with "Pick your metals", which opens the
+    picker); a company's news tab with nothing on file in 90 days, plus
+    "The next MD&A is due by {date}" where the year-end is known
+    (`quiet_block` / `next_mda_due` in `core/views/company_news.py`: the
+    regulatory deadline, 60 / 120 days for a venture issuer and 45 / 90 on
+    the TSX, without the hunt's ten days of grace, and skipping a period
+    whose filing is already in the catalogue); no financings "since" the
+    first release on file; an empty forum; no live warrants.
+  - Glossary: `GlossaryTerm.dry_line` (migration 0163, which also seeds
+    Fully Funded, Up To (Placement) and Strategic Investor), written as
+    `dryLine` in `frontend/lib/glossaryTermExtras.ts`, copied by
+    `import_guides`, printed under the definition by
+    `components/glossary/DryLine.tsx` on the term's page, its category page
+    and the list, and handed to Socrates by `glossary_search` under its own
+    key. A dry line alone does not give a term a page. "Fully funded" has
+    the doc's Medium sentence only: the seed's "usually expires shortly"
+    was measured and does not hold (of 368 such releases in 2025, 69% were
+    followed by an equity round within 12 months, the rate of all releases
+    of the same days).
+  - Tests: `core/tests_personality_states.py` (24),
+    `core/tests_site_content.py`, `tests/unit/personalityStates.test.mjs`.
 - **Tool renames** (rollout 2, doc section 2;
   `frontend/app/investor-tools/tools.ts`): eight tools go by a question or
   a plain phrase the page answers, and keep the literal name they had as

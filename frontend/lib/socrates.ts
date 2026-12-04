@@ -27,6 +27,12 @@ export interface SocratesMessage {
   /** The server answered 402: the platform's AI account is out of credit.
    *  Rendered without the retry hint, since no retry can help. */
   paused?: boolean;
+  /** False when the server said the question was given back (an answer
+   *  that was never written, a failure before any text). Undefined when
+   *  nothing is known: a dropped connection, an older server. */
+  counted?: boolean;
+  /** The failure came after a tool round had been announced. */
+  afterTools?: boolean;
 }
 
 /** The message the Cross-examine button sends. Mirrors CROSS_EXAMINE_MESSAGE
@@ -154,6 +160,62 @@ export function questionsADay(limit: number): string {
 
 export const ERROR_LINE = "Socrates has been handed the hemlock.";
 export const RETRY_HINT = "Try again in a moment.";
+/** A failure after the tools ran: he had the material and no answer. */
+export const LOST_THREAD_LINE = "Socrates lost his train of thought.";
+
+const NUMBER_WORDS = [
+  "zero",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+];
+
+/** "This one did not count against your three" for a reader with a daily
+ *  cap of `limit`; "" for a reader with none (nothing to count against). */
+export function notCountedClause(limit: number): string {
+  if (!(limit > 0) || limit > 100) return "";
+  return `This one did not count against your ${NUMBER_WORDS[limit] ?? limit}`;
+}
+
+/**
+ * What the red bubble says (2026-12-04, the personality layer's error
+ * states): what went wrong and what to do next, and nothing it cannot
+ * know. "Did not count" is said only when the server said so (`counted`
+ * false: the question was given back); a dropped connection or an older
+ * server leaves it unknown and keeps the plain retry hint. The billing
+ * pause gets no retry advice, since no retry can help.
+ */
+export function errorLine(o: {
+  paused?: boolean;
+  counted?: boolean;
+  afterTools?: boolean;
+  limit: number;
+}): string {
+  if (o.counted !== false) {
+    return o.paused ? ERROR_LINE : `${ERROR_LINE} ${RETRY_HINT}`;
+  }
+  const free = notCountedClause(o.limit);
+  if (o.paused) return free ? `${ERROR_LINE} ${free}.` : ERROR_LINE;
+  const opening = o.afterTools ? LOST_THREAD_LINE : ERROR_LINE;
+  return free
+    ? `${opening} ${free}; ask again in a minute.`
+    : `${opening} Ask again in a minute.`;
+}
+
+/** Under an answer that was never written (he ran out of room, or put
+ *  nothing together): the question was given back, said only to a reader
+ *  with a cap. */
+export function notCountedNote(counted: boolean | undefined, limit: number) {
+  const free = counted === false ? notCountedClause(limit) : "";
+  return free ? `${free}.` : "";
+}
 
 export const SIGN_IN_LINE =
   "Socrates answers those he can recognise. Create a free account to get your answer.";

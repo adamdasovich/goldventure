@@ -614,6 +614,9 @@ export interface ChatStreamResult {
   dialogue?: SocratesDialogueBrief | null;
   /** True on the answer that was this account's first ever. */
   first_question?: boolean;
+  /** False when the question was given back (the answer was never
+   *  written). Absent from servers before 2026-12-04. */
+  counted?: boolean;
 }
 
 /** The saved dialogue's flags, returned with every answer. */
@@ -644,6 +647,8 @@ type ChatStreamEvent = ChatStreamResult & {
   tool?: string;
   error?: string;
   code?: number;
+  /** On an error event: a tool round had been announced before it. */
+  after_tools?: boolean;
 };
 
 async function streamChat(
@@ -720,10 +725,14 @@ async function streamChat(
           // `code` is the status the server chose for the failure (its
           // _provider_error): 429 provider rate limit, 529 overloaded, 402
           // the AI account is out of credit, 500 for anything else.
-          throw new ApiError(
+          const failed = new ApiError(
             event.error || "Streaming failed",
             typeof event.code === "number" ? event.code : 500,
           );
+          // `counted` and `after_tools` ride on the event (servers from
+          // 2026-12-04): lib/chatStream.ts reads them off the body.
+          failed.body = event;
+          throw failed;
         } else if (event.type === "done") {
           doneEvent = event;
         }
@@ -1161,6 +1170,15 @@ export interface NewsReleasesResponse {
   last_updated: string | null;
   financial_count: number;
   non_financial_count: number;
+  /** 90 when no release on file is that recent (or there is none); null
+   *  otherwise. Absent from servers before 2026-12-04, as the three below. */
+  quiet_days?: number | null;
+  /** Where the company's releases on file begin and end. */
+  first_release_date?: string | null;
+  last_release_date?: string | null;
+  /** The next MD&A's regulatory deadline, given with `quiet_days` where the
+   *  company's year-end is known. */
+  next_mda_due?: string | null;
 }
 
 export interface ScrapeNewsResponse {

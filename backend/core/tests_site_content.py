@@ -122,6 +122,7 @@ class GlossaryExtrasImportTests(TestCase):
         GlossaryTerm.objects.create(term='Stockwork', definition='d', category='geology', summary='old', has_page=True)
         payload = {'terms': {
             'mineral-resource': {'summary': 'S', 'whyItMatters': 'W', 'inPractice': 'P',
+                                 'dryLine': 'A dry aside.',
                                  'seeAlso': ['mineral-reserve'], 'hasPage': True},
             'ghost-term': {'summary': 'x'},
         }}
@@ -133,6 +134,8 @@ class GlossaryExtrasImportTests(TestCase):
         stats = ig.import_glossary_extras(self.session, 'https://x.test')
         mr = GlossaryTerm.objects.get(term='Mineral Resource')
         self.assertEqual((mr.summary, mr.why_it_matters, mr.in_practice, mr.pitfall), ('S', 'W', 'P', ''))
+        # The dry sentence is its own field, not part of any other.
+        self.assertEqual(mr.dry_line, 'A dry aside.')
         self.assertEqual(mr.see_also, ['mineral-reserve'])
         self.assertTrue(mr.has_page)
         sw = GlossaryTerm.objects.get(term='Stockwork')
@@ -165,6 +168,22 @@ class GlossaryAndGuideToolTests(TestCase):
         self.assertEqual(results[0]['summary'], 'A first look.')
         self.assertEqual(results[1]['url'], '/glossary/category/resource-reporting#feasibility-study')
         self.assertNotIn('summary', results[1])
+        # No dry sentence on file: no key; with one, under its own key.
+        self.assertNotIn('dry_line', results[0])
+        GlossaryTerm.objects.filter(term='PEA').update(dry_line='A question asked in the form of an answer.')
+        again = GlossaryServer()._search_glossary({'term': 'PEA'})['results'][0]
+        self.assertEqual(again['dry_line'], 'A question asked in the form of an answer.')
+        self.assertEqual(again['definition'], 'Preliminary economic assessment.')
+
+    def test_the_three_terms_the_dry_lines_needed_are_seeded(self):
+        from core.models import GlossaryTerm
+        rows = {t.term: t for t in GlossaryTerm.objects.filter(
+            term__in=['Fully Funded', 'Up To (Placement)', 'Strategic Investor'])}
+        self.assertEqual(sorted(rows), ['Fully Funded', 'Strategic Investor', 'Up To (Placement)'])
+        self.assertTrue(all(t.category == 'finance' and t.definition for t in rows.values()))
+        from core.glossary_links import term_anchor
+        self.assertEqual({term_anchor(t) for t in rows},
+                         {'fully-funded', 'up-to-placement', 'strategic-investor'})
 
     def test_guide_search_carries_and_filters_the_kind(self):
         from core.models import Guide

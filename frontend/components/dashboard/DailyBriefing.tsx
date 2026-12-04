@@ -11,6 +11,8 @@ import { discussHref } from "@/lib/forums";
 import { whyLine } from "@/lib/briefingWhy";
 import AskSocratesLink from "@/components/socrates/AskSocratesLink";
 import EmailSwitch from "@/components/dashboard/EmailSwitch";
+import { WatchlistPickerModal } from "@/components/socrates/WatchlistNudge";
+import { WATCHLIST_EMPTY, closesPendingLine } from "@/lib/emptyStates";
 import type {
   Briefing,
   CompanyBlock,
@@ -650,6 +652,8 @@ export default function DailyBriefing({
   const { user, accessToken } = useAuth();
   const [managing, setManaging] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The metal picker, from the empty state's "Pick your metals".
+  const [picker, setPicker] = useState(false);
 
   const handleToggle = async (companyId: number, watch: boolean) => {
     if (!accessToken || busy) return;
@@ -774,19 +778,39 @@ export default function DailyBriefing({
       {/* ===== EMPTY STATE ===== */}
       {!briefing.has_watchlist ? (
         <div className="relative">
-          <p className="text-slate-300 mb-1">
-            Build your watchlist and this becomes your daily edge.
-          </p>
-          <p className="text-sm text-slate-500 mb-4 max-w-2xl">
-            Add the mining companies you&apos;re tracking — we&apos;ll surface
-            their price moves, news releases, financings and new technical
-            reports here every time you visit. Start with a few:
+          <p className="text-slate-300 mb-1">{WATCHLIST_EMPTY}</p>
+          <p className="text-sm text-slate-500 mb-3 max-w-2xl">
+            Add the mining companies you&apos;re tracking and their price moves,
+            news releases, financings and new technical reports show here every
+            time you visit.
           </p>
           {accessToken && (
-            <WatchlistManager
-              watched={[]}
-              busy={busy}
-              onToggle={handleToggle}
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  trackDashboard("hint_click", { hint: "empty_pick_metals" });
+                  setPicker(true);
+                }}
+                className="mb-4 inline-flex min-h-11 items-center font-medium text-gold-400 hover:text-gold-300"
+              >
+                Pick your metals &rarr;
+              </button>
+              <WatchlistManager
+                watched={[]}
+                busy={busy}
+                onToggle={handleToggle}
+              />
+            </>
+          )}
+          {picker && (
+            <WatchlistPickerModal
+              surface="dashboard_empty"
+              heading="The companies you follow"
+              onClose={(added) => {
+                setPicker(false);
+                if (added > 0) void onRefresh();
+              }}
             />
           )}
           <p className="text-xs text-slate-500 mt-3">
@@ -810,6 +834,14 @@ export default function DailyBriefing({
           {briefing.headline && (
             <p className="text-lg text-slate-200 leading-relaxed">
               {briefing.headline}
+            </p>
+          )}
+
+          {/* After the bell and before the day's closes are stored: say
+              which day the figures are from (lib/emptyStates.ts). */}
+          {briefing.closes_pending && briefing.session_date && (
+            <p data-testid="closes-pending" className="text-sm text-slate-400">
+              {closesPendingLine(briefing.session_date)}
             </p>
           )}
 

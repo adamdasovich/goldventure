@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import SiteHeader from "@/components/SiteHeader";
+import DryLine from "@/components/glossary/DryLine";
 import {
   GLOSSARY_CATEGORIES,
   fetchGlossaryTerms,
@@ -227,6 +228,7 @@ export default async function GlossaryTermPage({ params }: Props) {
             Definition
           </h2>
           <p className="text-slate-300 leading-relaxed">{term.definition}</p>
+          <DryLine text={extra.dryLine} />
         </div>
 
         <div className="flex flex-col gap-9">

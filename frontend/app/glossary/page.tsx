@@ -12,7 +12,9 @@ import { Button } from "@/components/ui/Button";
 import SiteHeader from "@/components/SiteHeader";
 import { useAuth } from "@/contexts/AuthContext";
 import GlossarySubmissionForm from "@/components/GlossarySubmissionForm";
-import { GLOSSARY_CATEGORIES } from "@/lib/glossaryCategories";
+import { GLOSSARY_CATEGORIES, termAnchor } from "@/lib/glossaryCategories";
+import { dryLineFor } from "@/lib/glossaryTermExtras";
+import DryLine from "@/components/glossary/DryLine";
 import { jsonLd } from "@/lib/jsonLd";
 
 interface GlossaryTerm {
@@ -836,6 +838,9 @@ export default function GlossaryPage() {
                                 <CardDescription className="text-base leading-relaxed">
                                   {term.definition}
                                 </CardDescription>
+                                <DryLine
+                                  text={dryLineFor(termAnchor(term.term))}
+                                />
                                 {term.relatedLinks &&
                                   term.relatedLinks.length > 0 && (
                                     <div className="mt-4 flex flex-wrap gap-2">

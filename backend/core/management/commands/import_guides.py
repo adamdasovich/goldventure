@@ -116,6 +116,7 @@ GLOSSARY_EXTRA_FIELDS = {
     "whyItMatters": "why_it_matters",
     "inPractice": "in_practice",
     "pitfall": "pitfall",
+    "dryLine": "dry_line",
 }
 
 
@@ -358,7 +359,8 @@ def import_glossary_extras(session: requests.Session, base_url: str, dry_run: bo
             values = {field: (extra.get(key) or "").strip() for key, field in GLOSSARY_EXTRA_FIELDS.items()}
             values["see_also"] = [a for a in (extra.get("seeAlso") or []) if isinstance(a, str)]
             values["has_page"] = bool(extra.get("hasPage"))
-        elif row.has_page or row.summary or row.why_it_matters or row.in_practice or row.pitfall or row.see_also:
+        elif (row.has_page or row.summary or row.why_it_matters or row.in_practice or row.pitfall
+              or row.dry_line or row.see_also):
             values = {field: "" for field in GLOSSARY_EXTRA_FIELDS.values()}
             values.update(see_also=[], has_page=False)
         else:

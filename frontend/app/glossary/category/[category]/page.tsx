@@ -9,7 +9,8 @@ import {
   termAnchor,
 } from "@/lib/glossaryCategories";
 import SiteHeader from "@/components/SiteHeader";
-import { hasTermPage } from "@/lib/glossaryTermExtras";
+import { dryLineFor, hasTermPage } from "@/lib/glossaryTermExtras";
+import DryLine from "@/components/glossary/DryLine";
 import { jsonLd as toJsonLd } from "@/lib/jsonLd";
 
 const BASE = "https://juniorminingintelligence.com";
@@ -211,6 +212,7 @@ export default async function GlossaryCategoryPage({ params }: Props) {
                 )}
               </h2>
               <p className="text-slate-300 leading-relaxed">{t.definition}</p>
+              <DryLine text={dryLineFor(termAnchor(t.term))} />
               {Array.isArray(t.related_links) && t.related_links.length > 0 && (
                 <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm">
                   {t.related_links.map((l, i) => (

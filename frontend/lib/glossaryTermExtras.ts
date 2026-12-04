@@ -13,6 +13,14 @@
  * `whyItMatters` is the investor-facing point of the term. `inPractice` is
  * where it shows up and how to read it. `pitfall` is the mistake people
  * actually make. All three are optional; anything present is rendered.
+ *
+ * `dryLine` (2026-12-04, the Socrates Personality Layer doc, section 5) is
+ * one dry sentence printed set apart from the definition, wherever the
+ * definition is shown: the term's page, its category page and the glossary
+ * list (components/glossary/DryLine.tsx). It is an aside, never part of the
+ * definition, and `glossary_search` hands it to Socrates under its own key.
+ * It does not count towards a page of the term's own (hasTermPage): a term
+ * with a dry line and nothing else stays an entry on its category page.
  */
 
 export type TermExtra = {
@@ -21,9 +29,16 @@ export type TermExtra = {
   whyItMatters?: string;
   inPractice?: string;
   pitfall?: string;
+  /** One dry sentence, shown set apart from the definition. */
+  dryLine?: string;
   /** Related glossary anchors, rendered as links. */
   seeAlso?: string[];
 };
+
+/** The term's dry sentence, by its anchor; undefined for most terms. */
+export function dryLineFor(anchor: string): string | undefined {
+  return TERM_EXTRAS[anchor]?.dryLine;
+}
 
 export const TERM_EXTRAS: Record<string, TermExtra> = {
   // ---------------------------------------------------------------- reporting
@@ -61,6 +76,7 @@ export const TERM_EXTRAS: Record<string, TermExtra> = {
     ],
   },
   "inferred-resource": {
+    dryLine: "The category the cautionary statement was written for.",
     summary:
       "The lowest confidence resource category — estimated from limited drilling and geological inference.",
     whyItMatters:
@@ -244,6 +260,8 @@ export const TERM_EXTRAS: Record<string, TermExtra> = {
     ],
   },
   warrant: {
+    dryLine:
+      "A share that does not exist yet and is already in a careful reader's count.",
     summary:
       "A right to buy shares at a fixed price before a fixed date, usually handed out as a sweetener alongside a placement.",
     whyItMatters:
@@ -255,6 +273,8 @@ export const TERM_EXTRAS: Record<string, TermExtra> = {
     seeAlso: ["private-placement", "dilution", "flow-through-shares"],
   },
   "flow-through-shares": {
+    dryLine:
+      "The premium pays for a tax deduction. The rock is priced separately, often the next morning.",
     summary:
       "A Canadian structure that passes exploration tax deductions to the buyer, so the shares price at a premium but the money is ring-fenced for exploration.",
     whyItMatters:
@@ -1255,6 +1275,24 @@ export const TERM_EXTRAS: Record<string, TermExtra> = {
     inPractice:
       "Most uranium sells on long-term contracts to utilities rather than at spot, so the spot price is a poor guide to what a producer actually receives.",
     seeAlso: ["critical-minerals", "grade-g-t", "cut-off-grade"],
+  },
+
+  // ------------------------------------------- dry lines without a page
+  // Three terms seeded for their dry sentence (backend migration 0163).
+  // "Fully funded" carries the doc's Medium sentence only: the seed line
+  // ("usually expires shortly after the financing closes") was measured
+  // and does not hold. Of 368 releases saying "fully funded" in 2025, 69%
+  // were followed by an equity round within 12 months, the same share as
+  // of all releases of the same days.
+  "fully-funded": {
+    dryLine:
+      "Accurate on the date of the release, which is the date it carries.",
+  },
+  "up-to-placement": {
+    dryLine: "A ceiling, not a forecast.",
+  },
+  "strategic-investor": {
+    dryLine: "An investor. The adjective is the company's.",
   },
 };
 

@@ -184,6 +184,9 @@ export interface Briefing {
   /** The last completed session: the day every price on the briefing is
    *  read at. */
   session_date?: string | null;
+  /** After the bell and before the day's closes are stored (servers from
+   *  2026-12-04): the page names the day its figures are from. */
+  closes_pending?: boolean;
   watchlist_name: string;
   company_count: number;
   headline: string | null;

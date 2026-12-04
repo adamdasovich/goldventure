@@ -35,6 +35,7 @@ import {
   type InsiderFiling,
   type InsiderPriceSeries,
 } from "@/lib/insiders";
+import { INSIDERS_NO_PURCHASES, insidersNoPurchases } from "@/lib/emptyStates";
 
 interface Props {
   companyId: string | number;
@@ -322,6 +323,22 @@ export default function InsiderActivityPanel({
                 .
               </p>
             )}
+
+          {/* Nothing bought in 90 days, said only where it is known
+              (lib/emptyStates.ts): a fact, and no guess at what it means. */}
+          {insidersNoPurchases({
+            covered: data.coverage.status === "covered",
+            locked,
+            buys: data.summary.windows?.["90"]?.buys.count,
+            placements: data.summary.windows?.["90"]?.placements.count,
+          }) && (
+            <p
+              data-testid="insiders-no-purchases"
+              className="-mt-3 mb-6 text-sm text-slate-400"
+            >
+              {INSIDERS_NO_PURCHASES}
+            </p>
+          )}
 
           {locked && (
             <InsiderUnlockBanner

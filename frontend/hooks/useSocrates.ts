@@ -316,6 +316,9 @@ export function useSocrates(options: UseSocratesOptions) {
             sources: outcome.sources,
             followUp: outcome.followUp,
             toolsCalled: outcome.toolsCalled,
+            // Said under the answer only when the server gave the question
+            // back (he ran out of room, or wrote nothing).
+            counted: outcome.counted ? undefined : false,
           });
           if (outcome.firstQuestion) {
             // Once per account, decided by the server: the account has
@@ -385,6 +388,8 @@ export function useSocrates(options: UseSocratesOptions) {
               : outcome.message,
             error: !outcome.partialText,
             paused: outcome.paused,
+            counted: outcome.counted,
+            afterTools: outcome.afterTools,
           });
         }
       } finally {

@@ -21,7 +21,7 @@ and every row carries the URL of its page. Nothing here is tier-gated: the
 listings board, the weekly report and the events are free on the site.
 """
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 from urllib.parse import unquote
 
@@ -105,6 +105,10 @@ COMPANY_WEB_MAX_CHARS = 6000
 COMPANY_WEB_PDF_MAX_CHARS = 30000
 COMPANY_WEB_MAX_LINKS = 40
 COMPANY_WEB_CACHE_S = 24 * 3600
+# A site that will not serve the page to the server: the reader is told so in
+# fixed words, with the copy on file named only when there is one.
+COMPANY_WEB_REFUSED_STATUSES = frozenset({401, 403, 406, 429, 451})
+COMPANY_WEB_REFUSED_LINE = "The company's website declined to show Socrates that page."
 COMPANY_WEB_ASSET_SUFFIXES = ('.jpg', '.jpeg', '.png', '.gif', '.svg', '.webp', '.css', '.js', '.zip', '.mp4', '.mp3')
 
 # The digest a question about "last week" gets when it names no section.
@@ -381,7 +385,8 @@ class SiteToolsServer(BaseMCPServer):
         from django.core.cache import cache
 
         from core.financing_extraction import (
-            PDF_MAX_BYTES, ExtractionError, fetch_page, html_to_text, is_pdf_payload, unusable,
+            PDF_MAX_BYTES, ExtractionError, fetch_page, html_to_text, is_pdf_payload, looks_like_challenge,
+            unusable,
         )
 
         c = self._resolve_company(company)
@@ -417,7 +422,10 @@ class SiteToolsServer(BaseMCPServer):
         except ExtractionError as exc:
             return {'found': False, 'url': target, 'error': str(exc)[:200]}
         except Exception as exc:  # DNS, TLS, timeouts, HTTP errors
-            return {'found': False, 'url': target, 'error': f'{type(exc).__name__}: {exc}'[:200]}
+            error = f'{type(exc).__name__}: {exc}'[:200]
+            if getattr(getattr(exc, 'response', None), 'status_code', None) in COMPANY_WEB_REFUSED_STATUSES:
+                return self._refused(c, target, error)
+            return {'found': False, 'url': target, 'error': error}
         if (urlsplit(final_url).hostname or '').lower() not in hosts:
             return {'found': False, 'url': target,
                     'error': 'The page redirected off the company\'s website, so it was not read.'}
@@ -429,9 +437,11 @@ class SiteToolsServer(BaseMCPServer):
 
         text = html_to_text(body)
         if unusable(text):
-            return {'found': False, 'url': final_url,
-                    'error': ('The site did not return readable text (a bot check, or a page built by '
-                              'JavaScript). Give the reader the link instead.')}
+            error = ('The site did not return readable text (a bot check, or a page built by '
+                     'JavaScript). Give the reader the link instead.')
+            if looks_like_challenge(text):
+                return self._refused(c, final_url, error)
+            return {'found': False, 'url': final_url, 'error': error}
 
         soup = BeautifulSoup(body, 'html.parser')
         title = soup.title.get_text(' ', strip=True)[:200] if soup.title else ''
@@ -465,25 +475,57 @@ class SiteToolsServer(BaseMCPServer):
         cache.set(key, out, COMPANY_WEB_CACHE_S)
         return out
 
+    def _stored_copy(self, c, url: str) -> Optional[Dict[str, Any]]:
+        """The processed document on file at this address (a deck, a fact
+        sheet, a report or a filing), newest first; None when there is none.
+        An HTML page is never stored, so this finds a copy for a PDF alone."""
+        from core.company_decks import DECK_DOCUMENT_TYPES, stored_copies
+        from core.models import Document
+
+        on_file = stored_copies(c.id, url, documents=Document.objects.filter(company_id=c.id, is_public=True))
+        if not on_file:
+            # A report or filing has the same address forms as a deck.
+            on_file = stored_copies(c.id, url, documents=Document.objects.filter(
+                company_id=c.id, is_public=True).exclude(document_type__in=DECK_DOCUMENT_TYPES))
+        if not on_file:
+            return None
+        return {'document_id': on_file[0].id, 'title': on_file[0].title,
+                'document_date': on_file[0].document_date.isoformat() if on_file[0].document_date else None,
+                'processed_on': on_file[0].created_at.date().isoformat()}
+
+    def _refused(self, c, url: str, error: str) -> Dict[str, Any]:
+        """The site would not serve the page (a 401 / 403 / 406 / 429 / 451,
+        or a bot check where the text should be). The reader is told so in
+        fixed words (2026-12-04, the personality layer's error states), with
+        the copy on file named only when there is one: an error message may
+        promise nothing that is not true."""
+        out = {'found': False, 'url': url, 'error': error, 'refused': True}
+        stored = self._stored_copy(c, url)
+        if stored:
+            day = date.fromisoformat(stored['processed_on'])
+            out['stored_copy'] = stored
+            out['stored_document_id'] = stored['document_id']
+            out['hint'] = (
+                f'Tell the reader in these words: "{COMPANY_WEB_REFUSED_LINE} The copy on file is from '
+                f'{day.strftime("%B")} {day.day}, {day.year}, and the answer uses it." Say the second sentence '
+                'only if you then read that copy (reports_get_content with stored_document_id, or '
+                'documents_search) and answer from it; otherwise say the first sentence and give the link.')
+        else:
+            out['hint'] = (f'Tell the reader in these words: "{COMPANY_WEB_REFUSED_LINE}" Then give the link. '
+                           'No copy of that page is on file.')
+        return out
+
     def _company_pdf(self, c, url: str, body: bytes) -> Dict[str, Any]:
         """A PDF on the company's site (2026-11-30): its text layer, read on
         the spot (core.company_decks.pdf_pages, pypdf; not Docling), and the
         processed copy of the same address when one is on file. Until then a
         PDF was refused, and Socrates told a reader he could not open 1911
         Gold's deck, which was on file."""
-        from core.company_decks import DECK_DOCUMENT_TYPES, pages_text, pdf_pages, stored_copies
-        from core.models import Document
+        from core.company_decks import pages_text, pdf_pages
 
         texts, total = pdf_pages(body)
         text = pages_text(texts)
-        on_file = stored_copies(c.id, url, documents=Document.objects.filter(company_id=c.id, is_public=True))
-        if not on_file:
-            # A report or filing has the same address forms as a deck.
-            on_file = stored_copies(c.id, url, documents=Document.objects.filter(
-                company_id=c.id, is_public=True).exclude(document_type__in=DECK_DOCUMENT_TYPES))
-        stored = ({'document_id': on_file[0].id, 'title': on_file[0].title,
-                   'document_date': on_file[0].document_date.isoformat() if on_file[0].document_date else None,
-                   'processed_on': on_file[0].created_at.date().isoformat()} if on_file else None)
+        stored = self._stored_copy(c, url)
         if not text.strip():
             out = {'found': False, 'url': url, 'is_pdf': True, 'pages': total,
                    'error': ('The PDF has no text layer to read (slides as images) or could not be opened. '

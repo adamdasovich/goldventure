@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/contexts/AuthContext";
 import { LoginModal, RegisterModal } from "@/components/auth";
+import { FORUM_EMPTY } from "@/lib/emptyStates";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
@@ -251,9 +252,7 @@ export function CompanyForum({
                       d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
                     />
                   </svg>
-                  <p className="text-slate-400 text-sm">
-                    No messages yet. Start the conversation!
-                  </p>
+                  <p className="text-slate-400 text-sm">{FORUM_EMPTY}</p>
                 </div>
               ) : (
                 <>
@@ -434,9 +433,7 @@ function LoggedOutForumPreview({
           </div>
         ) : loaded ? (
           <div className="text-center py-8 mb-6 text-slate-400">
-            <p className="text-sm">
-              Be the first to start the discussion about {companyName}.
-            </p>
+            <p className="text-sm">{FORUM_EMPTY}</p>
           </div>
         ) : (
           <div className="text-center py-8 mb-6 text-slate-500">

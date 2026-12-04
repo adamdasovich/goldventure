@@ -21,7 +21,7 @@ class GlossaryServer:
         return [
             {
                 "name": "glossary_search",
-                "description": "Search the mining industry glossary for term definitions. Use this when users ask about mining terminology, technical terms, standards (like NI 43-101), or need explanations of industry concepts (e.g., 'What is M&I?', 'Define PEA', 'Explain TSXV'). Returns the term, its definition and category, the site's expanded explanation where it has one (summary, why it matters, in practice, a common pitfall, related terms) and the URL of the term's glossary page; link that URL.",
+                "description": "Search the mining industry glossary for term definitions. Use this when users ask about mining terminology, technical terms, standards (like NI 43-101), or need explanations of industry concepts (e.g., 'What is M&I?', 'Define PEA', 'Explain TSXV'). Returns the term, its definition and category, the site's expanded explanation where it has one (summary, why it matters, in practice, a common pitfall, related terms), for a few terms a `dry_line` (one dry sentence the site prints set apart from the definition: quote it as an aside in its own sentence, never as part of the definition), and the URL of the term's glossary page; link that URL.",
                 "input_schema": {
                     "type": "object",
                     "properties": {
@@ -135,6 +135,11 @@ class GlossaryServer:
                 value = getattr(term, field, "")
                 if value:
                     term_data[field] = value
+            # The term's dry sentence: an aside the site prints set apart
+            # from the definition. Handed over under its own key so it can be
+            # quoted as that and never folded into the definition.
+            if getattr(term, "dry_line", ""):
+                term_data["dry_line"] = term.dry_line
             if term.see_also:
                 term_data["see_also"] = term.see_also
 

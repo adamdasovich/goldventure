@@ -39,6 +39,22 @@ logger = logging.getLogger(__name__)
 
 BRIEFING_WINDOW_DAYS = 7
 BRIEFING_CACHE_SECONDS = 1800  # 30 minutes
+# While the day's closes are awaited the briefing says so (closes_pending),
+# and is kept only this long, so the line cannot outlive their arrival by
+# more than a few minutes.
+CLOSES_PENDING_CACHE_SECONDS = 300
+MARKET_CLOSE_HOUR = 16  # Toronto
+
+
+def closes_pending(session, today, now=None) -> bool:
+    """The market has closed for today and the briefing's figures are still
+    an earlier session's: a trading day, 4 PM Toronto or later, and the
+    session read is before today (the fetch runs at 4:30 PM; the index then
+    takes the day). The page then names the day its figures are from
+    (2026-12-04, the personality layer's error states)."""
+    from ..trading_calendar import is_trading_day
+    now = now or timezone.localtime(timezone.now())
+    return bool(session and session < today and is_trading_day(today) and now.hour >= MARKET_CLOSE_HOUR)
 NOTABLE_MOVE_PCT = 5.0         # a price move this big counts as "activity"
 
 
@@ -937,6 +953,7 @@ def build_briefing(user, weekly=False, companies=None, watchlist_name=None, use_
         'window_days': BRIEFING_WINDOW_DAYS,
         # The session every price on the briefing is read at.
         'session_date': session.isoformat() if session else None,
+        'closes_pending': closes_pending(session, today),
         'watchlist_name': watchlist_name,
         'company_count': len(companies),
         'headline': headline,
@@ -976,7 +993,8 @@ def daily_briefing(request):
     data = cache.get(cache_key)
     if data is None:
         data = build_briefing(user)
-        cache.set(cache_key, data, BRIEFING_CACHE_SECONDS)
+        cache.set(cache_key, data,
+                  CLOSES_PENDING_CACHE_SECONDS if data.get('closes_pending') else BRIEFING_CACHE_SECONDS)
 
     return Response({
         **data,

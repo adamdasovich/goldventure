@@ -375,6 +375,26 @@ class Command(BaseCommand):
                 "related_links": [{"text": "Learn About Accredited Investor Status", "url": "/financial-hub"}],
                 "keywords": "accredited investor, qualified investor, private placement"
             },
+            # 2026-12-04, with the personality layer's glossary lines
+            # (migration 0163 seeds these three on an existing database).
+            {
+                "term": "Fully Funded",
+                "definition": "A statement that a company holds the cash to complete a named program or study at its stated budget. It covers that program, at that budget, on that date.",
+                "category": "finance",
+                "keywords": "fully funded, funded program, treasury, budget"
+            },
+            {
+                "term": "Up To (Placement)",
+                "definition": "The most a placement may raise. The closing amount can be lower, and an upsize can raise the ceiling. The closing release has the number.",
+                "category": "finance",
+                "keywords": "up to, private placement, maximum offering, upsize, gross proceeds"
+            },
+            {
+                "term": "Strategic Investor",
+                "definition": "A company or fund, often a producer, that takes a stake in a junior, usually with the right to keep its percentage in later rounds.",
+                "category": "finance",
+                "keywords": "strategic investor, strategic investment, participation right, pro rata right"
+            },
         ]
 
         created_count = 0
