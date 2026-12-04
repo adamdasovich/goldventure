@@ -34,11 +34,12 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ||
   "http://localhost:8000/api";
 
-export const revalidate = 600;
-
-export function generateStaticParams() {
-  return INDEX_CODES.map((code) => ({ code }));
-}
+// Rendered on every request, from the API's own ten-minute cache. An ISR
+// copy is served stale once and regenerated behind that request, and the
+// first reader after a new close is often a preview fetcher (X's, for the
+// Monday post): it would get the page of the close before. The page is
+// noindex and small, so nothing is lost by not caching it.
+export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ code: string }> };
 
@@ -46,7 +47,7 @@ async function getCard(code: string): Promise<MovedCard | null> {
   if (!INDEX_CODES.includes(code as (typeof INDEX_CODES)[number])) return null;
   const card = await fetchJsonOr404<MovedCard>(
     `${API_BASE_URL}/indexes/${code}/moved/`,
-    { next: { revalidate: 600 } },
+    { cache: "no-store" },
   );
   return card && !card.reason && card.rows?.length ? card : null;
 }

@@ -264,8 +264,12 @@ export async function GET(
 
   let data: MovedCard;
   try {
+    // Never Next's own data cache: a time-based entry is served stale once
+    // and refreshed behind it, so the first request after a quiet weekend
+    // (X's fetch of the Monday post's picture) would draw the close before.
+    // `rendered` above already limits this to one call per ten minutes.
     const res = await fetch(`${API_BASE_URL}/indexes/${code}/moved/`, {
-      next: { revalidate: 600 },
+      cache: "no-store",
     });
     if (res.status === 404) return new Response("Not found", { status: 404 });
     if (!res.ok) throw new Error("index API unavailable");
