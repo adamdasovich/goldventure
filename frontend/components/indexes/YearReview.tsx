@@ -123,7 +123,25 @@ export default function YearReview({ data }: { data: IndexYearReview }) {
 
       {data.history && (
         <section className="rounded-lg bg-slate-900/50 p-4">
-          <IndexChart history={data.history} showMetal={false} />
+          {/* Two drawings, one shown, as in IndexContextCard: a phone's is
+              narrower in its own units, so its axis words stay legible. */}
+          <div className="sm:hidden">
+            <IndexChart
+              history={data.history}
+              showMetal={false}
+              showPeriodChange={false}
+              width={420}
+              height={260}
+              svgClassName="h-auto w-full"
+            />
+          </div>
+          <div className="hidden sm:block">
+            <IndexChart
+              history={data.history}
+              showMetal={false}
+              showPeriodChange={false}
+            />
+          </div>
           <p className="mt-2 text-xs text-slate-500">
             The master index from its base to {through}. The shaded stretch is
             reconstructed; the index has been live since {live}.
@@ -142,12 +160,12 @@ export default function YearReview({ data }: { data: IndexYearReview }) {
             <thead>
               <tr className="bg-slate-800/60 text-slate-400">
                 <th className="px-3 py-2.5 text-left font-medium">Index</th>
+                <th className="px-3 py-2.5 text-right font-medium">
+                  Live since {live}
+                </th>
                 <th className="px-3 py-2.5 text-right font-medium">{live}</th>
                 <th className="px-3 py-2.5 text-right font-medium">
                   {dayMonth(data.through)}
-                </th>
-                <th className="px-3 py-2.5 text-right font-medium">
-                  Live since {live}
                 </th>
                 <th className="px-3 py-2.5 text-right font-medium">
                   {dayMonth(master?.base_date)} to {live}, reconstructed
@@ -160,7 +178,7 @@ export default function YearReview({ data }: { data: IndexYearReview }) {
                   key={l.code}
                   className="border-b border-slate-800 last:border-0"
                 >
-                  <td className="px-3 py-2">
+                  <td className="min-w-[11rem] px-3 py-2">
                     <Link
                       href={`/indexes/${l.code}`}
                       className="text-slate-100 hover:text-gold-400"
@@ -174,16 +192,16 @@ export default function YearReview({ data }: { data: IndexYearReview }) {
                         `; low ${fmtLevel(l.low.level)} on ${dayMonth(l.low.date)}`}
                     </span>
                   </td>
+                  <td
+                    className={`px-3 py-2 text-right tabular-nums ${changeClass(l.change_live)}`}
+                  >
+                    {fmtPct(l.change_live)}
+                  </td>
                   <td className="px-3 py-2 text-right tabular-nums text-slate-200">
                     {fmtLevel(l.live?.level)}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums text-slate-200">
                     {fmtLevel(l.end.level)}
-                  </td>
-                  <td
-                    className={`px-3 py-2 text-right tabular-nums ${changeClass(l.change_live)}`}
-                  >
-                    {fmtPct(l.change_live)}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums text-slate-400">
                     {fmtPct(l.change_reconstructed)}
@@ -251,7 +269,9 @@ export default function YearReview({ data }: { data: IndexYearReview }) {
                   key={r.metal || "none"}
                   className="border-b border-slate-800 last:border-0"
                 >
-                  <td className="px-3 py-2 text-slate-100">{r.label}</td>
+                  <td className="min-w-[8.5rem] px-3 py-2 text-slate-100">
+                    {r.label}
+                  </td>
                   <td className="px-3 py-2 text-right tabular-nums text-slate-200">
                     {r.equity_rounds ? fmtCap(r.equity_amount) : "–"}
                   </td>
@@ -315,7 +335,9 @@ export default function YearReview({ data }: { data: IndexYearReview }) {
                   key={r.metal || "none"}
                   className="border-b border-slate-800 last:border-0"
                 >
-                  <td className="px-3 py-2 text-slate-100">{r.label}</td>
+                  <td className="min-w-[8.5rem] px-3 py-2 text-slate-100">
+                    {r.label}
+                  </td>
                   <td className="px-3 py-2 text-right tabular-nums text-slate-200">
                     {r.reports}
                   </td>

@@ -16,6 +16,7 @@ export default function IndexChart({
   height = 320,
   width = 800,
   svgClassName = "h-72 w-full sm:h-80",
+  showPeriodChange = true,
 }: {
   history: IndexHistory;
   showMetal?: boolean;
@@ -27,6 +28,10 @@ export default function IndexChart({
   /** The drawing's box. The index pages keep a fixed height; a card passes
    *  "h-auto w-full" so the drawing is as tall as its width makes it. */
   svgClassName?: string;
+  /** The legend's change over the whole series. The year in review leaves
+   *  it out: from the base it runs through the reconstructed stretch, and
+   *  a 2026 return is given there only as live since `live_from`. */
+  showPeriodChange?: boolean;
 }) {
   const W = width;
   const H = height;
@@ -279,10 +284,12 @@ export default function IndexChart({
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block h-0.5 w-5 bg-gold-400" />
           {history.name}{" "}
-          <span className={change >= 0 ? "text-green-400" : "text-red-400"}>
-            {change >= 0 ? "+" : ""}
-            {(change * 100).toFixed(1)}% over the period
-          </span>
+          {showPeriodChange && (
+            <span className={change >= 0 ? "text-green-400" : "text-red-400"}>
+              {change >= 0 ? "+" : ""}
+              {(change * 100).toFixed(1)}% over the period
+            </span>
+          )}
         </span>
         {model.metalPath && history.metal && (
           <span className="inline-flex items-center gap-1.5">
