@@ -48,6 +48,9 @@ const ROUTES = [
   "/indexes/jmi",
   // The card's page (2026-12-04): its share row and one link per member.
   "/indexes/jmi/moved",
+  // A Dilution Receipt's page (2026-12-04): its share row and one link per
+  // round to its release.
+  "/investor-tools/dilution-tracker/receipt/1",
   "/investor-tools/liquidity-screener",
   // A published answer's page and its share row (2026-12-02): resolved at
   // run time, its slug changes as answers are published (helpers.ts).
