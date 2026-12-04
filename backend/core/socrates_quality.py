@@ -104,8 +104,18 @@ def quality_stats(days: int = 7) -> Dict[str, Any]:
         'unlimited_interest_total': users.filter(socrates_unlimited_interest_at__isnull=False).count(),
         'accounts_seen': users.filter(last_seen_at__gte=since).count(),
     }
+    # Sign-up cohorts and the returning watchers (core/growth_cohorts.py,
+    # 2026-12-04). The mail is the only record of the weekly count, and a
+    # fault there must not sink the rest of the report.
+    try:
+        from core.growth_cohorts import summary as growth_summary
+        growth = growth_summary()
+    except Exception:  # noqa: BLE001
+        logger.exception('[SOCRATES QUALITY] growth cohorts failed')
+        growth = None
     return {
         **demand,
+        'growth': growth,
         'costs': costs,
         'anthropic': anthropic,
         'days': days, 'since': since.isoformat(), 'answers': n,
@@ -138,6 +148,8 @@ def render_report(stats: Dict[str, Any]) -> str:
             f"accounts seen signed in: {stats['accounts_seen']} (both recorded since 2026-12-02)")
     from core.socrates_costs import render_cost_lines
     lines += render_cost_lines(stats.get('costs'), stats.get('anthropic'))
+    from core.growth_cohorts import render_lines as render_growth_lines
+    lines += render_growth_lines(stats.get('growth'))
     lines += [
         '',
         'Tools (calls / empty / errors / avg s):',

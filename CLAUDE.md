@@ -376,7 +376,11 @@ the JWT in the URL.
 certificate (cert name `jmi.rocks`, both names, to 2027-03-01) renews with
 the others; DNS is at GoDaddy (`@` A to the droplet, `www` CNAME to the apex,
 which must stay while the certificate names it). No HSTS on the alias on
-purpose. `nginx/README.md` has the rest.
+purpose. Since 2026-12-04 both blocks also write
+`/var/log/jmi-rocks.access.log` (outside `/var/log/nginx`, whose rule keeps
+14 days; `backend/deploy/logrotate-goldventure` keeps this one a year): the
+one count of visits through the alias, crawlers and X's card fetch
+included. `nginx/README.md` has the rest.
 
 Django sits behind `upstream django_backend` (since 2026-11-30): gunicorn's
 two loopback addresses, both `max_fails=0`. A gunicorn reload or a worker's
@@ -3001,6 +3005,40 @@ watched a company, 6 of 179 accounts had the Saturday email on.
   `resolveRoute` in `tests/mobile/helpers.ts` reads at run time from
   /ask-socrates/answers (its server HTML, newest first; the test skips when
   nothing is published).
+
+---
+
+## Growth plan, Dec 7 to Jan 17 (2026-12-04)
+
+The plan is the doc claude.ai/artifact/F9d3GrXRVWqB5cJdZBp6hE (handoff
+`c:/tmp/decisions/handoff_growth_plan_2026_12_04.md`): measure what shipped
+on 2026-12-02 in week 1, then distribution, led by the JMI as something
+others cite (the December index review, a year-end recap, a weekly "What
+moved the JMI" post, an embed). The owner's standing rules bind it: no
+LinkedIn, answers published one by one, the cap of three, email opt-in, no
+link on CEO.ca. About ten accounts open a week, so nothing is A/B tested:
+cohorts are compared in sequence and a move of 15 points is noise.
+
+- **Sign-up cohorts** (`core/growth_cohorts.py`): the Monday quality mail
+  carries a "Growth plan" section, from the database only. Per sign-up week
+  (Toronto Mondays, eight weeks), of the readers (active, not staff, not
+  superuser): asked, asked within 24 hours, watching 1+ and 5+ companies,
+  an email switched on (Saturday or alerts), and last seen 7 / 30 days or
+  more after sign-up, of the accounts that old. Two more rows compare the
+  accounts opened Nov 3 to Dec 1 with those opened from Dec 2
+  (`CHANGES_LIVE`). Its first line is the plan's one number, the
+  **returning watchers**: readers watching 5+ and seen in the past 7 days.
+  `last_seen_at` keeps the latest day only, so that count cannot be worked
+  out later: each Monday's mail is its record. `admin/socrates-quality/`
+  returns the same under `growth`. Tests: `core/tests_growth_cohorts.py`.
+- **Links the site posts on X are tagged** (`utm_source=x`,
+  `utm_medium=social`; campaign `weekly_report` in
+  `core/social/weekly_post.py`, `socrates_answer` in
+  `views/socrates_answers.py`): X's app opens a link with no referrer and
+  the visit read as direct. The Reddit draft and the Stockhouse snippets
+  stay untagged (the owner: their referrer names them, and a tagged raw
+  address reads as marketing there). Email links were tagged already.
+- **jmi.rocks is counted** in its own nginx log (the nginx section above).
 
 ---
 
