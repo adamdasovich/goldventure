@@ -189,8 +189,12 @@ export function trackSocrates(
   track(`socrates_${name}`, params);
 }
 
-/** The JMI index cards on guides and commodity pages: `indexes_<name>`. */
-export type IndexesEvent = "card_click" | "card_impression";
+/** The JMI index cards on guides and commodity pages: `indexes_<name>`.
+ *  `embed_open` / `embed_copy` (2026-12-04): the "Embed this chart" and
+ *  "Member badge" boxes, with `kind` (chart, badge) and `target` (the index
+ *  code or the company id). */
+export type IndexesEvent =
+  "card_click" | "card_impression" | "embed_open" | "embed_copy";
 
 export function trackIndexes(
   name: IndexesEvent,

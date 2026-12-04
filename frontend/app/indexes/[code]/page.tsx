@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { ApiUnavailable, fetchJsonOr404 } from "@/lib/apiFetch";
 import SiteHeader from "@/components/SiteHeader";
 import IndexChart from "@/components/indexes/IndexChart";
+import EmbedSnippet from "@/components/indexes/EmbedSnippet";
 import Composition from "@/components/indexes/Composition";
 import IndexMovers, {
   type IndexMoversData,
@@ -24,6 +25,7 @@ import {
   type IndexHistory,
   type IndexSummary,
 } from "@/lib/indexes";
+import { chartSnippet } from "@/lib/indexEmbed";
 
 const BASE = "https://juniorminingintelligence.com";
 const API_BASE_URL =
@@ -221,6 +223,20 @@ export default async function IndexDetailPage({ params }: Params) {
             </div>
           )}
         </section>
+
+        {/* The chart as a picture another site can show (2026-12-04). */}
+        {history && latest && (
+          <EmbedSnippet
+            kind="chart"
+            target={idx.code}
+            label="Embed this chart on your site or newsletter"
+            note="Paste the code where the chart should appear. The picture updates after each close and links back to this page. It shows the index level only, and is free to use with the link kept."
+            image={`/embed/chart/${idx.code}`}
+            width={600}
+            height={315}
+            snippet={chartSnippet(idx.code, idx.name)}
+          />
+        )}
 
         <IndexMovers day={moversDay} week={moversWeek} />
 

@@ -3,13 +3,22 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { changeClass, fmtPct, indexesAPI, type Benchmark } from "@/lib/indexes";
+import { badgeSnippet } from "@/lib/indexEmbed";
+import EmbedSnippet from "@/components/indexes/EmbedSnippet";
 
 /**
  * "Against its index": the company's price return beside its JMI index
  * over one, three and six months and since the base date. Renders nothing
- * for a company in no index.
+ * for a company in no index. Under the table, the member badge for the
+ * company's own site (2026-12-04; app/embed/member).
  */
-export default function CompanyBenchmark({ companyId }: { companyId: number }) {
+export default function CompanyBenchmark({
+  companyId,
+  companyName,
+}: {
+  companyId: number;
+  companyName: string;
+}) {
   const [data, setData] = useState<Benchmark | null>(null);
 
   useEffect(() => {
@@ -86,6 +95,21 @@ export default function CompanyBenchmark({ companyId }: { companyId: number }) {
           </tbody>
         </table>
       </div>
+      <EmbedSnippet
+        kind="badge"
+        target={String(companyId)}
+        label={`Member badge for ${companyName}'s own site`}
+        note={`${companyName} is in the ${data.index_name} by the index's published rules; nobody chooses or pays for membership, and it is not an endorsement. The badge links to the index and goes blank by itself if the company leaves it.`}
+        image={`/embed/member/${companyId}`}
+        width={240}
+        height={80}
+        snippet={badgeSnippet(
+          companyId,
+          companyName,
+          data.index_code,
+          data.index_name,
+        )}
+      />
     </section>
   );
 }

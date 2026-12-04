@@ -67,6 +67,27 @@ ports 80 and 443. The two server blocks are the last ones in
 - The domain sends no mail: no MX, SPF `v=spf1 -all` and DMARC `p=reject`
   since 2026-12-04.
 
+## The JMI embeds' log (2026-12-04)
+
+Other sites show the index chart and the member badge as pictures served
+from `/embed/chart/<code>` and `/embed/member/<company id>` (Next routes,
+`frontend/app/embed/`). The main server block writes those requests to
+`/var/log/jmi-embed.access.log` as well as the shared `access.log`
+(`map $uri $jmi_embed` at the top of the main conf, then
+`access_log ... combined if=$jmi_embed`), kept a year like the alias's log
+and made once by hand as `www-data:adm` 640. The Referer is the page
+showing the picture, usually cut to its origin by that site's referrer
+policy. A browser keeps the picture ten minutes, so the lines count
+loads, not readers. The sites, most loads first (our own pages left out):
+
+```bash
+awk -F'"' '$2 ~ /GET \/embed\// {print $4}' /var/log/jmi-embed.access.log \
+  | grep -v -E '^-$|juniorminingintelligence\.com' | awk -F/ '{print $3}' | sort | uniq -c | sort -rn
+```
+
+The country and bot-range blocks apply to these requests as to any other:
+a reader in a blocked country sees a broken picture on the embedding site.
+
 ## Making a change
 
 Edit here first, commit, then apply:

@@ -63,7 +63,11 @@
 # short address's visits over months. copytruncate because nginx holds the
 # descriptor; the copies keep the file's owner and mode (www-data:adm 640,
 # set when the file is first made: it holds visitors' addresses).
+# The second file, the same day and kept the same way, is the main host's
+# requests for the JMI embeds (/embed/..., nginx/juniorminingintelligence.conf):
+# its Referer column is the site showing the chart or the badge.
 /var/log/jmi-rocks.access.log
+/var/log/jmi-embed.access.log
 {
     monthly
     rotate 12

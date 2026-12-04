@@ -612,7 +612,7 @@ export default function CompanyProfileContent({
         )}
 
         {/* ---------- against its index (client; nothing for a non-member) ---------- */}
-        <CompanyBenchmark companyId={company.id} />
+        <CompanyBenchmark companyId={company.id} companyName={company.name} />
 
         {/* ---------- investor tools that have data on this company ---------- */}
         <CompanyToolsRow
