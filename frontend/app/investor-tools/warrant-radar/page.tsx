@@ -16,7 +16,7 @@ export default function WarrantRadarPage() {
     <ToolPageLayout
       slug="warrant-radar"
       badge="Capital Structure"
-      title="Warrant Overhang Radar"
+      title="Shares That Don't Exist Yet"
       intro="See every live warrant tranche in the market: the price a stock must reach before warrants become exercisable, the shares that hit the market when they are, the cash that lands in treasury, and when the overhang expires."
       tool={<WarrantRadarClient />}
       findings={<WarrantFindings />}

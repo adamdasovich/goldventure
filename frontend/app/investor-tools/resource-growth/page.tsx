@@ -16,7 +16,7 @@ export default function ResourceGrowthPage() {
     <ToolPageLayout
       slug="resource-growth"
       badge="Resource Analysis"
-      title="Resource Growth Tracker"
+      title="Did They Find More Rock?"
       intro="Watch how a company's mineral resource has changed across successive NI 43-101 reports — contained ounces, grade and tonnage — so genuine discovery can be told apart from reclassification and cut-off changes."
       tool={<ResourceGrowthClient />}
       findings={<ResourceGrowthFindings />}

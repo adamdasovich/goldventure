@@ -20,8 +20,7 @@ export const metadata: Metadata = {
     "junior mining red flags",
   ],
   openGraph: {
-    title:
-      "Signal-to-Noise Ratio - Is This Mining Company Actually Exploring? | Junior Mining Intelligence",
+    title: "Results or Just Releases? Signal-to-Noise Ratio | Junior Mining Intelligence",
     description,
     type: "website",
     url,
@@ -36,7 +35,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Signal-to-Noise Ratio - Is This Mining Company Actually Exploring?",
+    title: "Results or Just Releases? Signal-to-Noise Ratio",
     description,
     images: ["/og-image.png"],
   },

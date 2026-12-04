@@ -2,6 +2,7 @@ import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
 import { DilutionFindings } from "../ToolFindings";
 import DilutionTrackerClient from "./DilutionTrackerClient";
+import { toolLiteralNote, toolTitle } from "../tools";
 
 export const revalidate = 3600;
 
@@ -28,22 +29,22 @@ export default function DilutionTrackerPage() {
       ]}
       relatedNote={
         <>
-          Shares already issued are only part of the story — the{" "}
+          Shares already issued are only part of the story:{" "}
           <Link
             href="/investor-tools/warrant-radar"
             className="text-gold-400 hover:underline"
           >
-            Warrant Overhang Radar
-          </Link>{" "}
-          shows the shares still queued up. To judge whether the dilution bought
-          anything, compare against the{" "}
+            {toolTitle("warrant-radar")}
+          </Link>
+          {toolLiteralNote("warrant-radar")} shows the shares still queued up.
+          To judge whether the dilution bought anything, compare against{" "}
           <Link
             href="/investor-tools/resource-growth"
             className="text-gold-400 hover:underline"
           >
-            Resource Growth Tracker
+            {toolTitle("resource-growth")}
           </Link>
-          .
+          {toolLiteralNote("resource-growth")}.
         </>
       }
       sections={[
@@ -191,14 +192,15 @@ export default function DilutionTrackerPage() {
                     Warrant exercise is not reflected as it happens.
                   </strong>{" "}
                   Warrants attached to past raises convert into shares over
-                  time, often without announcement. The{" "}
+                  time, often without announcement.{" "}
                   <Link
                     href="/investor-tools/warrant-radar"
                     className="text-gold-400 hover:underline"
                   >
-                    Warrant Overhang Radar
-                  </Link>{" "}
-                  estimates that pending dilution separately.
+                    {toolTitle("warrant-radar")}
+                  </Link>
+                  {toolLiteralNote("warrant-radar")} estimates that pending
+                  dilution separately.
                 </li>
                 <li>
                   <strong className="text-slate-100">
@@ -235,7 +237,7 @@ export default function DilutionTrackerPage() {
         },
         {
           q: "Does this include dilution from warrants?",
-          a: "Not as it occurs. This tool tracks shares issued in announced financings. Warrants attached to those financings convert into shares later, often without a separate announcement, so the Warrant Overhang Radar estimates that pending dilution as a separate exercise.",
+          a: "Not as it occurs. This tool tracks shares issued in announced financings. Warrants attached to those financings convert into shares later, often without a separate announcement, so Shares That Don't Exist Yet (the Warrant Overhang Radar) estimates that pending dilution as a separate exercise.",
         },
         {
           q: "Does a share consolidation reduce dilution?",

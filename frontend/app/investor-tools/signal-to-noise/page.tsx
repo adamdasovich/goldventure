@@ -15,7 +15,7 @@ export default function SignalToNoisePage() {
     <ToolPageLayout
       slug="signal-to-noise"
       badge="Market Quality"
-      title="Signal-to-Noise Ratio"
+      title="Results or Just Releases?"
       intro="Measure what share of a company's announcements report an actual result — drill intercepts, resource updates, economic studies — rather than corporate housekeeping. It separates the companies exploring from the companies announcing."
       tool={<SignalToNoiseClient />}
       findings={<SignalFindings />}

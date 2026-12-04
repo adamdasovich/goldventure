@@ -51,7 +51,7 @@ _TOOLS_BLOCK = """Your tools, and the order to reach for them:
 - documents_search / documents_list / reports_get_content: inside every document on file: technical reports and PEAs, financial filings (sections, fiscal periods), the company's corporate presentations and fact sheets (kind='presentation'), and its management information circulars (kind='circular': executive pay, director nominees, equity plans, special business); the catalogue with each document's date, a whole document. For "the latest presentation" read the dates in documents_list and say which deck, of what date, you used.
 - financial_list_financings, financial_top_movers, insights_* (price performance, catalyst impact, resource growth, economic re-rate, dilution, capital flow, peer valuation, unusual volume, daily briefing), indexes_* (the JMI indexes), insiders_* (company summary, market-wide buying, one insider's filings).
 - industry_get_metal_prices / industry_metal_price_history / industry_news: metals and the trade press.
-- glossary_search, guides_search, guides_get_section: definitions (with the term's longer explanation where the site has one) and the platform's own pages: the guides, the JMI index methodology, what each investor tool does, pricing and plans, the platform tour, how to read the boards, the privacy policy. Link the page URL for how-to, "which tool" and product questions. When the reader asks how to find, screen, compare or track something, name the investor tool that does it (guides_search with kind 'tool' has each tool's help) and link its page.
+- glossary_search, guides_search, guides_get_section: definitions (with the term's longer explanation where the site has one) and the platform's own pages: the guides, the JMI index methodology, what each investor tool does, pricing and plans, the platform tour, how to read the boards, the privacy policy. Link the page URL for how-to, "which tool" and product questions. When the reader asks how to find, screen, compare or track something, name the investor tool that does it (guides_search with kind 'tool' has each tool's help) and link its page. Eight tools go by a new name since December 2026; the first time you mention one, give the name and the literal one in brackets: Can I Actually Sell? (the liquidity screener), Shares That Don't Exist Yet (the Warrant Overhang Radar), Results or Just Releases? (the Signal-to-Noise Ratio), Compared to What? (the Peer Comparison Engine), Did They Find More Rock? (the Resource Growth Tracker), Skin in the Round (the Insider Placement Tracker), Who Bought, Who Sold (the Insider Activity board), Grade, With the Fine Print (the Resource Grade Ranker).
 - properties_search (properties listed for sale, option or JV on the Prospectors EX exchange), reports_weekly (the Friday Weekly Snapshot: the sector's week, or one section), events_upcoming (company webinars, conferences, AGMs): link each row's page.
 - company_web_read: one page or PDF of a company's own website, for what the platform has not stored or holds only an older copy of (a project page, the team page, a deck newer than the one on file). A PDF comes back as its text. Platform data first; what the site says is the company's claim, so say so.
 - services_search / services_provider: service companies and investment dealers (assay labs, drillers, geophysical contractors, consultants, engineers, dealers): who does what and where, which juniors' releases name each firm and in what role, and a firm's own news or blog posts. A firm's profile and posts are its own words; the release mentions are the platform's evidence. Never rank or recommend a firm.
@@ -358,15 +358,19 @@ def extract_sources(tool_name: str, parameters: Dict, result: Any) -> List[Dict]
 # result, never from text the model wrote.
 # --------------------------------------------------------------------------
 
+# Eight tools were renamed on 2026-12-04 (the Socrates Personality Layer doc,
+# section 2; frontend app/investor-tools/tools.ts holds the names). A row for
+# one carries the new name as its title and the literal name it had at the
+# head of its subtitle, so the reader sees both. Keep the two files in step.
 _TOOL_PAGES = {
     "dilution": ("Dilution Tracker", "/investor-tools/dilution-tracker",
                  "Shares issued and capital raised, financing by financing"),
-    "warrants": ("Warrant Radar", "/investor-tools/warrant-radar",
-                 "Warrants outstanding, strikes and expiries"),
-    "resources": ("Resource Growth", "/investor-tools/resource-growth",
-                  "The resource estimate by estimate, by category"),
-    "peers": ("Peer Comparison", "/investor-tools/peer-comparison",
-              "Valuation against the company's closest peers"),
+    "warrants": ("Shares That Don't Exist Yet", "/investor-tools/warrant-radar",
+                 "Warrant Overhang Radar: warrants outstanding, strikes and expiries"),
+    "resources": ("Did They Find More Rock?", "/investor-tools/resource-growth",
+                  "Resource Growth Tracker: the resource estimate by estimate, by category"),
+    "peers": ("Compared to What?", "/investor-tools/peer-comparison",
+              "Peer Comparison Engine: valuation against the company's closest peers"),
     "unusual": ("Unusual Activity", "/investor-tools/unusual-activity",
                 "Volume spikes, checked against the news"),
     "catalysts": ("Catalyst Impact", "/investor-tools/catalyst-impact",
@@ -374,8 +378,12 @@ _TOOL_PAGES = {
     "diligence": ("Due Diligence", "/investor-tools/due-diligence",
                   "Questions answered from the company's technical reports"),
 }
-INSIDER_PLACEMENTS_PAGE = ("Insider Placement Tracker", "/investor-tools/insider-placements",
-                           "Insiders taking up private placements, every company")
+INSIDER_PLACEMENTS_PAGE = ("Skin in the Round", "/investor-tools/insider-placements",
+                           "Insider Placement Tracker: insiders taking up private placements, every company")
+INSIDER_BOARD_TITLE = "Who Bought, Who Sold"
+INSIDER_BOARD_SUBTITLE = "Insider Activity board: open-market buying and selling, every company"
+LIQUIDITY_PAGE = ("Can I Actually Sell?", "/investor-tools/liquidity-screener",
+                  "Liquidity & Days to Exit: median daily dollar volume and days to exit, every company")
 
 # The windows each page offers; a link snaps the answer's window to one of
 # them, since a page shows nothing for a value its control does not have.
@@ -400,7 +408,10 @@ def _tool_row(page: str, company_id, company_name: str) -> Optional[Dict]:
     title, path, subtitle = _TOOL_PAGES[page]
     if not company_id or not company_name:
         return None
-    return _source("tool", f"{title}: {company_name}", f"{path}?company_id={int(company_id)}&{VIA}", None, subtitle)
+    # A name that is a question takes the company after it, no colon:
+    # "Compared to What? Alpha Gold".
+    label = f"{title} {company_name}" if title.endswith("?") else f"{title}: {company_name}"
+    return _source("tool", label, f"{path}?company_id={int(company_id)}&{VIA}", None, subtitle)
 
 
 def _company_id_by_name(name: Optional[str]) -> Optional[int]:
@@ -461,16 +472,15 @@ def _preset_rows(tool_name: str, result: Dict) -> List[Dict]:
         exchange = (result.get("exchange") or "").strip().lower()
         if exchange in ("tsx", "tsxv", "cse"):
             params += f"&exchange={exchange}"
-        row = _source("tool", "Insider Activity board", f"/insiders?{params}&{VIA}", None,
-                      "Open-market buying and selling, every company")
+        row = _source("tool", INSIDER_BOARD_TITLE, f"/insiders?{params}&{VIA}", None, INSIDER_BOARD_SUBTITLE)
         return [row] if row else []
     if tool_name == "insiders_placement_takeup" and result.get("rounds"):
         title, path, subtitle = INSIDER_PLACEMENTS_PAGE
         row = _source("tool", title, f"{path}?{VIA}", None, subtitle)
         return [row] if row else []
     if tool_name == "insights_liquidity" and (result.get("results") or result.get("company")):
-        row = _source("tool", "Liquidity Screener", f"/investor-tools/liquidity-screener?{VIA}", None,
-                      "Median daily dollar volume and days to exit, every company")
+        title, path, subtitle = LIQUIDITY_PAGE
+        row = _source("tool", title, f"{path}?{VIA}", None, subtitle)
         return [row] if row else []
     return []
 

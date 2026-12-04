@@ -20,8 +20,7 @@ export const metadata: Metadata = {
     "thin trading mining stocks",
   ],
   openGraph: {
-    title:
-      "Liquidity & Days to Exit - Junior Mining Stock Liquidity Screener | Junior Mining Intelligence",
+    title: "Can I Actually Sell? Liquidity & Days to Exit | Junior Mining Intelligence",
     description,
     type: "website",
     url,
@@ -36,7 +35,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Liquidity & Days to Exit - Junior Mining Liquidity Screener",
+    title: "Can I Actually Sell? Liquidity & Days to Exit",
     description,
     images: ["/og-image.png"],
   },

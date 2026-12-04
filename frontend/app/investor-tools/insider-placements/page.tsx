@@ -16,7 +16,7 @@ export default function InsiderPlacementsPage() {
     <ToolPageLayout
       slug="insider-placements"
       badge="Capital Structure"
-      title="Insider Placement Tracker"
+      title="Skin in the Round"
       intro="Which financings the insiders put their own money into, and how much of each round they took — from the SEDI filings directors, officers and 10% holders must make when they buy into a placement."
       tool={<InsiderPlacementsClient />}
       findings={<InsiderPlacementFindings />}

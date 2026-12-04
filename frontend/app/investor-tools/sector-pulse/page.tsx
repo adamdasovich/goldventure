@@ -155,7 +155,7 @@ export default function SectorPulsePage() {
       faqs={[
         {
           q: "Is the Sector Pulse Dashboard free?",
-          a: "Yes. It is one of two tools available without an account, alongside the Resource Grade Ranker, because it is the orientation layer that makes the rest of the platform easier to use.",
+          a: "Yes. It is one of two tools available without an account, alongside Grade, With the Fine Print (the Resource Grade Ranker), because it is the orientation layer that makes the rest of the platform easier to use.",
         },
         {
           q: "What does market breadth tell me?",

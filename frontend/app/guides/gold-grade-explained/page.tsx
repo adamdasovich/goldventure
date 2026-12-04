@@ -10,6 +10,7 @@ import {
   COMPANY_DATABASE,
 } from "@/components/guides/RelatedResources";
 import { jsonLd } from "@/lib/jsonLd";
+import { toolNameBothWays } from "@/app/investor-tools/tools";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/gold-grade-explained";
@@ -775,7 +776,7 @@ export default function GoldGradeExplainedGuide() {
                     href="/investor-tools/grade-ranker"
                     className="text-gold-400 hover:underline"
                   >
-                    Grade Ranker (Tool) →
+                    {toolNameBothWays("grade-ranker")} →
                   </Link>
                 </li>
                 <li>

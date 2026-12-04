@@ -21,6 +21,7 @@ import FinancingTimeline, {
 import ReportsOnFile from "@/components/company/ReportsOnFile";
 import SimilarCompanies from "@/components/company/SimilarCompanies";
 import ServiceProvidersPanel from "@/components/services/ServiceProvidersPanel";
+import { toolLiteralNote, toolTitle } from "@/app/investor-tools/tools";
 
 /**
  * Server-rendered reference section for a company profile.
@@ -802,14 +803,14 @@ export default function CompanyProfileContent({
               >
                 Inferred vs Indicated vs Measured
               </Link>
-              . Track how these numbers have moved between reports with the{" "}
+              . Track how these numbers have moved between reports with{" "}
               <Link
                 href={`/investor-tools/resource-growth?company_id=${company.id}`}
                 className="text-gold-400 hover:underline"
               >
-                Resource Growth Tracker
+                {toolTitle("resource-growth")}
               </Link>
-              .
+              {toolLiteralNote("resource-growth")}.
             </p>
           </section>
         )}
@@ -891,14 +892,15 @@ export default function CompanyProfileContent({
             </div>
             <p className="text-slate-400 text-sm mt-3">
               Warrants attached to past raises are future dilution at a fixed
-              price. The{" "}
+              price.{" "}
               <Link
                 href={`/investor-tools/warrant-radar?company_id=${company.id}`}
                 className="text-gold-400 hover:underline"
               >
-                Warrant Overhang Radar
-              </Link>{" "}
-              tracks the resulting overhang, and the{" "}
+                {toolTitle("warrant-radar")}
+              </Link>
+              {toolLiteralNote("warrant-radar")} tracks the resulting
+              overhang, and the{" "}
               <Link
                 href={`/investor-tools/dilution-tracker?company_id=${company.id}`}
                 className="text-gold-400 hover:underline"

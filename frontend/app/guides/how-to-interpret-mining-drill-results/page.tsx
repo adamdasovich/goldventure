@@ -10,6 +10,7 @@ import {
   WEEKLY_REPORT,
 } from "@/components/guides/RelatedResources";
 import { jsonLd } from "@/lib/jsonLd";
+import { toolNameBothWays } from "@/app/investor-tools/tools";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/how-to-interpret-mining-drill-results";
@@ -1436,7 +1437,7 @@ export default function DrillResultsGuide() {
                   className="block bg-slate-800 border border-slate-700 hover:border-gold-500/50 rounded-lg p-5 transition-colors"
                 >
                   <h3 className="text-lg font-bold text-gold-400 mb-2">
-                    Grade Ranker →
+                    {toolNameBothWays("grade-ranker")} →
                   </h3>
                   <p className="text-sm text-slate-300 mb-0">
                     Compare resource grades across 400+ companies. Filter for

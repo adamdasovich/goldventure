@@ -111,7 +111,7 @@ export default async function MovedCardPage({ params }: Params) {
         <p className="mb-2 text-sm">
           <Link
             href={`/indexes/${card.code}`}
-            className="inline-flex min-h-11 items-center text-slate-400 hover:text-white md:min-h-0"
+            className="inline-flex min-h-11 items-center text-slate-400 hover:text-white md:min-h-9"
           >
             ← {card.name}: members, weights and rules
           </Link>
@@ -199,7 +199,7 @@ export default async function MovedCardPage({ params }: Params) {
           <p className="mt-3 text-sm">
             <Link
               href={`/indexes/${card.code}#index-movers-title`}
-              className="inline-flex min-h-11 items-center text-gold-400 hover:underline md:min-h-0"
+              className="inline-flex min-h-11 items-center text-gold-400 hover:underline md:min-h-9"
             >
               Every member that moved it, the latest day and the past 7 days
             </Link>

@@ -127,8 +127,13 @@ export default function InsidersClient() {
   return (
     <div className="max-w-6xl mx-auto px-4 py-10">
       <div className="mb-8">
+        {/* The board's name since 2026-12-04 (tools.ts, insider-activity);
+            the literal one stays as the h1's second line and the <title>. */}
         <h1 className="text-4xl font-bold text-gold-400 mb-3">
-          Insider Buying &amp; Selling
+          Who Bought, Who Sold
+          <span className="mt-1 block text-lg font-semibold text-slate-300">
+            Insider Buying &amp; Selling
+          </span>
         </h1>
         {/* Placements are left off this board (see the note below it); the
             tracker is where they are read. */}

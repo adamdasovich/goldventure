@@ -1,6 +1,7 @@
 import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
 import StockComparatorClient from "./StockComparatorClient";
+import { toolLiteralNote, toolTitle } from "../tools";
 
 export const revalidate = 3600;
 
@@ -20,14 +21,14 @@ export default function StockComparatorPage() {
       related={["metal-correlation", "peer-comparison", "portfolio-xray"]}
       relatedNote={
         <>
-          Relative performance raises the question of why. The{" "}
+          Relative performance raises the question of why.{" "}
           <Link
             href="/investor-tools/peer-comparison"
             className="text-gold-400 hover:underline"
           >
-            Peer Comparison Engine
-          </Link>{" "}
-          supplies the valuation and asset data that usually explains it.
+            {toolTitle("peer-comparison")}
+          </Link>
+          {toolLiteralNote("peer-comparison")} supplies the valuation and asset data that usually explains it.
         </>
       }
       sections={[

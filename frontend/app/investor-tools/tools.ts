@@ -25,7 +25,17 @@ export type ToolSocratesPrompt = {
 };
 
 export type Tool = {
+  /** The name the page goes by. For a tool renamed on 2026-12-04 (the
+   *  Socrates Personality Layer doc, section 2) a question or plain phrase
+   *  the page answers. Slugs, routes and GA4 events did not change. */
   title: string;
+  /** The literal name a renamed tool had. It stays as the page's `<title>`
+   *  and the H1's second line, and stands under or beside the new name
+   *  wherever the name appears, so a search for "liquidity screener" or
+   *  "warrant overhang" keeps its page. Absent: `title` is the literal name. */
+  literal?: string;
+  /** One plain line on what the page shows: the subtitle under the H1. */
+  descriptor?: string;
   slug: string;
   description: string;
   href: string;
@@ -80,7 +90,10 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    title: "Resource Growth Tracker",
+    title: "Did They Find More Rock?",
+    literal: "Resource Growth Tracker",
+    descriptor:
+      "Resource estimates report to report: contained metal, grade, tonnes",
     slug: "resource-growth",
     description:
       "See how a company's mineral resource estimates have grown across successive NI 43-101 reports — contained ounces, grade, and tonnage over time.",
@@ -97,10 +110,12 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    title: "Liquidity & Days to Exit",
+    title: "Can I Actually Sell?",
+    literal: "Liquidity & Days to Exit",
+    descriptor: "Days to exit a position at real trading volume",
     slug: "liquidity-screener",
     description:
-      "How long it would actually take to sell a position. Median daily volume, sellable-per-day, and days-to-exit for any position size — the risk no other screener shows.",
+      "How long it would actually take to sell a position: the median value traded a day, what a fifth of that sells, and the days to exit for any position size.",
     href: "/investor-tools/liquidity-screener",
     badge: "Market Quality",
     icon: "M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z",
@@ -114,7 +129,10 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    title: "Signal-to-Noise Ratio",
+    title: "Results or Just Releases?",
+    literal: "Signal-to-Noise Ratio",
+    descriptor:
+      "Share of a company's releases that report drill, resource or study results",
     slug: "signal-to-noise",
     description:
       "What share of a company's news reports an actual result — drill intercepts, resource updates, studies — versus corporate filler. Tells explorers from promoters.",
@@ -131,7 +149,9 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    title: "Warrant Overhang Radar",
+    title: "Shares That Don't Exist Yet",
+    literal: "Warrant Overhang Radar",
+    descriptor: "Every live warrant: strike, expiry, cash to treasury",
     slug: "warrant-radar",
     description:
       "Every live warrant tranche in the market: what a stock must reach before they're exercisable, the cash that lands in treasury when they are, and when the overhang expires.",
@@ -148,7 +168,9 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    title: "Insider Placement Tracker",
+    title: "Skin in the Round",
+    literal: "Insider Placement Tracker",
+    descriptor: "How much of each placement insiders bought, from SEDI",
     slug: "insider-placements",
     description:
       "Which financings the insiders put their own money into, and how much of each round they took, from the SEDI filings they must make when they buy into a placement.",
@@ -230,7 +252,9 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    title: "Resource Grade Ranker",
+    title: "Grade, With the Fine Print",
+    literal: "Resource Grade Ranker",
+    descriptor: "Resource grade and size ranked, by metal and stage",
     slug: "grade-ranker",
     description:
       "Rank all companies by resource grade and size. Filter by commodity, stage, and minimum resource. Find the highest-grade deposits at a glance.",
@@ -246,10 +270,12 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    title: "Peer Comparison Engine",
+    title: "Compared to What?",
+    literal: "Peer Comparison Engine",
+    descriptor: "Market cap per ounce, grade and costs against detected peers",
     slug: "peer-comparison",
     description:
-      "Compare any company against auto-detected peers on EV/oz, P/NAV, grade, AISC, and financing history. Find mispriced opportunities.",
+      "Compare any company against auto-detected peers on EV/oz, P/NAV, grade, AISC, and financing history, so a figure is read beside comparable companies and not alone.",
     href: "/investor-tools/peer-comparison",
     badge: "Analysis",
     icon: "M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z",
@@ -266,7 +292,7 @@ export const TOOLS: Tool[] = [
     title: "Financing Flow Tracker",
     slug: "financing-flow",
     description:
-      "Track where capital is flowing in junior mining. Monthly trends, by commodity, by type. Spot smart money before the crowd.",
+      "Track where capital is flowing in junior mining: monthly totals by commodity and by type, with equity rounds and loans counted apart.",
     href: "/investor-tools/financing-flow",
     badge: "Market Intel",
     icon: "M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
@@ -347,7 +373,9 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    title: "Insider Activity Dashboard",
+    title: "Who Bought, Who Sold",
+    literal: "Insider Activity Dashboard",
+    descriptor: "Insider buys and sells from SEDI filings",
     slug: "insider-activity",
     description:
       "Who is buying their own stock: open-market insider buys and sells from SEDI filings, summed per company, with the filing-level detail on every profile.",
@@ -530,6 +558,36 @@ export const QUESTION_MAP: {
       "Ask a plain-language question and get the specific report passages that answer it, with citations, alongside a structured summary.",
   },
 ];
+
+/** A tool's literal name: the one it had before a rename, else its title.
+ *  What a `<title>`, a breadcrumb and a saved view carry. */
+export function toolLiteral(tool: Pick<Tool, "title" | "literal">): string {
+  return tool.literal ?? tool.title;
+}
+
+/** A tool named both ways, for running copy and a link with no subtitle:
+ *  "Can I Actually Sell? (Liquidity & Days to Exit)". */
+export function toolBothNames(tool: Pick<Tool, "title" | "literal">): string {
+  return tool.literal ? `${tool.title} (${tool.literal})` : tool.title;
+}
+
+/** `toolBothNames` by slug; the slug itself when no tool has it. */
+export function toolNameBothWays(slug: string): string {
+  const tool = TOOLS.find((t) => t.slug === slug);
+  return tool ? toolBothNames(tool) : slug;
+}
+
+/** A tool's name by slug, for the words of a link. */
+export function toolTitle(slug: string): string {
+  return TOOLS.find((t) => t.slug === slug)?.title ?? slug;
+}
+
+/** What follows that link in a sentence: " (Warrant Overhang Radar)" for a
+ *  renamed tool, nothing for the others. */
+export function toolLiteralNote(slug: string): string {
+  const literal = TOOLS.find((t) => t.slug === slug)?.literal;
+  return literal ? ` (${literal})` : "";
+}
 
 export function toolBySlug(slug: string): Tool | undefined {
   return TOOLS.find((t) => t.slug === slug);

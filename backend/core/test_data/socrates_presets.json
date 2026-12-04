@@ -987,7 +987,7 @@
       "place": "/investor-tools/resource-growth, the chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Resource Growth Tracker",
+      "label": "Did They Find More Rock?",
       "question": "Which juniors published a new resource estimate in the last 30 days?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -997,7 +997,7 @@
       "place": "/investor-tools/resource-growth?company_id=, the chip",
       "kind": "company",
       "scope": "company",
-      "label": "Resource Growth Tracker",
+      "label": "Did They Find More Rock?",
       "question": "Has {company}'s mineral resource grown from one technical report to the next, or been restated?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1007,7 +1007,7 @@
       "place": "/investor-tools/liquidity-screener, the chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Liquidity & Days to Exit",
+      "label": "Can I Actually Sell?",
       "question": "Which junior miners trade too thinly to sell a position quickly?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1017,7 +1017,7 @@
       "place": "/investor-tools/liquidity-screener?company_id=, the chip",
       "kind": "company",
       "scope": "company",
-      "label": "Liquidity & Days to Exit",
+      "label": "Can I Actually Sell?",
       "question": "How much of {company} trades each day, and how long would a position take to sell?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1027,7 +1027,7 @@
       "place": "/investor-tools/signal-to-noise, the chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Signal-to-Noise Ratio",
+      "label": "Results or Just Releases?",
       "question": "Which juniors reported a resource estimate or a study result in the last 30 days?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1037,7 +1037,7 @@
       "place": "/investor-tools/signal-to-noise?company_id=, the chip",
       "kind": "company",
       "scope": "company",
-      "label": "Signal-to-Noise Ratio",
+      "label": "Results or Just Releases?",
       "question": "How many of {company}'s recent releases report an actual result, like drill holes or a resource update?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1047,7 +1047,7 @@
       "place": "/investor-tools/warrant-radar, the chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Warrant Overhang Radar",
+      "label": "Shares That Don't Exist Yet",
       "question": "Which juniors have the most warrants close to their current share price?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1057,7 +1057,7 @@
       "place": "/investor-tools/warrant-radar?company_id=, the chip",
       "kind": "company",
       "scope": "company",
-      "label": "Warrant Overhang Radar",
+      "label": "Shares That Don't Exist Yet",
       "question": "What warrants does {company} have outstanding, at what strike prices, and when do they expire?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1067,7 +1067,7 @@
       "place": "/investor-tools/insider-placements, the chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Insider Placement Tracker",
+      "label": "Skin in the Round",
       "question": "Which recent placements did insiders put the most of their own money into?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1077,7 +1077,7 @@
       "place": "/investor-tools/insider-placements?company_id=, the chip",
       "kind": "company",
       "scope": "company",
-      "label": "Insider Placement Tracker",
+      "label": "Skin in the Round",
       "question": "How much have {company}'s insiders put into its placements in the last 12 months?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1167,7 +1167,7 @@
       "place": "/investor-tools/grade-ranker, the chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Resource Grade Ranker",
+      "label": "Grade, With the Fine Print",
       "question": "Which gold juniors report the highest grades in their resource estimates?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1177,7 +1177,7 @@
       "place": "/investor-tools/grade-ranker?company_id=, the chip",
       "kind": "company",
       "scope": "company",
-      "label": "Resource Grade Ranker",
+      "label": "Grade, With the Fine Print",
       "question": "What grade does {company}'s resource carry, by category?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1187,7 +1187,7 @@
       "place": "/investor-tools/peer-comparison, the chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Peer Comparison Engine",
+      "label": "Compared to What?",
       "question": "Which gold juniors trade at the lowest market cap per ounce against their peers?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1197,7 +1197,7 @@
       "place": "/investor-tools/peer-comparison?company_id=, the chip",
       "kind": "company",
       "scope": "company",
-      "label": "Peer Comparison Engine",
+      "label": "Compared to What?",
       "question": "How does {company} compare with its peers on market cap per ounce?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1307,7 +1307,7 @@
       "place": "/investor-tools/insider-activity, the chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Insider Activity Dashboard",
+      "label": "Who Bought, Who Sold",
       "question": "Which junior miners have the most insider buying this month?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1317,7 +1317,7 @@
       "place": "/investor-tools/insider-activity?company_id=, the chip",
       "kind": "company",
       "scope": "company",
-      "label": "Insider Activity Dashboard",
+      "label": "Who Bought, Who Sold",
       "question": "Have {company}'s insiders been buying or selling lately?",
       "source": "app/investor-tools/tools.ts"
     },

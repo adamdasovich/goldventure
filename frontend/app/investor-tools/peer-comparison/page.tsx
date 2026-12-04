@@ -1,6 +1,7 @@
 import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
 import PeerComparisonClient from "./PeerComparisonClient";
+import { toolLiteralNote, toolTitle } from "../tools";
 
 export const revalidate = 3600;
 
@@ -16,21 +17,21 @@ export default function PeerComparisonPage() {
     <ToolPageLayout
       slug="peer-comparison"
       badge="Analysis"
-      title="Peer Comparison Engine"
+      title="Compared to What?"
       intro="Benchmark a junior mining company against automatically detected peers on market cap per ounce, price to NAV, grade, AISC and financing history — because a valuation only means something relative to something else."
       tool={<PeerComparisonClient />}
       related={["grade-ranker", "resource-growth", "warrant-radar"]}
       relatedNote={
         <>
           A cheap-looking multiple usually has a reason. Check whether the
-          resource is genuinely growing with the{" "}
+          resource is genuinely growing with{" "}
           <Link
             href="/investor-tools/resource-growth"
             className="text-gold-400 hover:underline"
           >
-            Resource Growth Tracker
+            {toolTitle("resource-growth")}
           </Link>
-          , and read{" "}
+          {toolLiteralNote("resource-growth")}, and read{" "}
           <Link
             href="/guides/how-to-read-ni-43-101-report"
             className="text-gold-400 hover:underline"

@@ -12,6 +12,7 @@
  * meaningless as a search target, while "metals-and-materials" is what someone
  * actually types. `apiCategory` keeps the mapping honest.
  */
+import { toolNameBothWays } from "@/app/investor-tools/tools";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -125,7 +126,10 @@ export const GLOSSARY_CATEGORIES: GlossaryCategory[] = [
         href: "/guides/private-placements-and-warrants",
         text: "Private placements and warrants",
       },
-      { href: "/investor-tools/warrant-radar", text: "Warrant Overhang Radar" },
+      {
+        href: "/investor-tools/warrant-radar",
+        text: toolNameBothWays("warrant-radar"),
+      },
       { href: "/open-financings", text: "Open financings" },
     ],
   },

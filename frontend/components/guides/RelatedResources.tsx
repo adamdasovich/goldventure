@@ -1,5 +1,9 @@
 import Link from "next/link";
-import { AVAILABLE_COUNT, TOOLS } from "@/app/investor-tools/tools";
+import {
+  AVAILABLE_COUNT,
+  TOOLS,
+  toolBothNames,
+} from "@/app/investor-tools/tools";
 
 /**
  * Contextual "what to do next" block for the guides.
@@ -52,7 +56,8 @@ export function RelatedResources({
   const cards: ExtraLink[] = [
     ...tools.map((t) => ({
       href: t.href,
-      title: t.title,
+      // Both names for a renamed tool: the card has no subtitle line.
+      title: toolBothNames(t),
       description: t.description,
     })),
     ...extra,

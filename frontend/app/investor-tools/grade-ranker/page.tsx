@@ -1,6 +1,7 @@
 import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
 import GradeRankerClient from "./GradeRankerClient";
+import { toolLiteralNote, toolTitle } from "../tools";
 
 export const revalidate = 3600;
 
@@ -10,21 +11,21 @@ export default function GradeRankerPage() {
     <ToolPageLayout
       slug="grade-ranker"
       badge="Screener"
-      title="Resource Grade Ranker"
+      title="Grade, With the Fine Print"
       intro="Rank junior mining companies by the grade and size of their mineral resource, filtered by commodity and development stage — the fastest way to see which deposits are actually high grade rather than merely described that way."
       tool={<GradeRankerClient />}
       related={["peer-comparison", "resource-growth", "drill-scanner"]}
       relatedNote={
         <>
           Grade is the starting point, not the conclusion. Check what the market
-          is paying for those ounces with the{" "}
+          is paying for those ounces with{" "}
           <Link
             href="/investor-tools/peer-comparison"
             className="text-gold-400 hover:underline"
           >
-            Peer Comparison Engine
+            {toolTitle("peer-comparison")}
           </Link>
-          , and read{" "}
+          {toolLiteralNote("peer-comparison")}, and read{" "}
           <Link
             href="/guides/gold-grade-explained"
             className="text-gold-400 hover:underline"

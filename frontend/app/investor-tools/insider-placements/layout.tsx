@@ -19,8 +19,7 @@ export const metadata: Metadata = {
     "insider placement tracker",
   ],
   openGraph: {
-    title:
-      "Insider Placement Tracker - Junior Mining Financings | Junior Mining Intelligence",
+    title: "Skin in the Round: Insider Placement Tracker | Junior Mining Intelligence",
     description,
     type: "website",
     url,
@@ -35,7 +34,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Insider Placement Tracker - Junior Mining Financings",
+    title: "Skin in the Round: Insider Placement Tracker",
     description,
     images: ["/og-image.png"],
   },

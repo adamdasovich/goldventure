@@ -3,7 +3,7 @@ import { Metadata } from "next";
 const url =
   "https://juniorminingintelligence.com/investor-tools/financing-flow";
 const description =
-  "Track where capital is flowing in junior mining. Monthly financing trends by commodity and deal type. Spot smart money moving into gold, silver, and lithium.";
+  "Track where capital is flowing in junior mining: monthly financing totals by commodity and deal type, with equity rounds and loans counted apart.";
 
 export const metadata: Metadata = {
   title: "Financing Flow Tracker - Junior Mining Capital Trends",

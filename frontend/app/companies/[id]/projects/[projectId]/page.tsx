@@ -27,6 +27,7 @@ import {
 } from "./projectData";
 import { fmtDate, num } from "@/lib/format";
 import ServiceProvidersPanel from "@/components/services/ServiceProvidersPanel";
+import { toolLiteralNote, toolTitle } from "@/app/investor-tools/tools";
 
 /**
  * /companies/{id}-{slug}/projects/{projectId}: one mineral project, with
@@ -671,14 +672,14 @@ export default async function ProjectPage({ params }: Props) {
                 >
                   Inferred vs Indicated vs Measured
                 </Link>
-                . Compare reports over time with the{" "}
+                . Compare reports over time with{" "}
                 <Link
                   href={`/investor-tools/resource-growth?company_id=${company.id}`}
                   className="text-gold-400 hover:underline"
                 >
-                  Resource Growth Tracker
+                  {toolTitle("resource-growth")}
                 </Link>
-                .
+                {toolLiteralNote("resource-growth")}.
               </p>
             </section>
           )}

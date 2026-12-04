@@ -850,13 +850,35 @@ class SocratesLinkTests(TestCase):
             'found': True, 'company_id': self.a.id, 'company': 'Alpha Gold',
             'financings': {'total_on_file': 2}, 'resources': {'gold_oz': 1.0},
             'documents': {'technical_reports': 3}, 'insiders': {'filings_on_record': 4}})
-        self.assertEqual(urls['Peer Comparison: Alpha Gold'],
+        # A renamed tool (2026-12-04) goes by its new name; a name that is a
+        # question takes the company after it with no colon.
+        self.assertEqual(urls['Compared to What? Alpha Gold'],
                          f'/investor-tools/peer-comparison?company_id={self.a.id}&via=socrates')
-        for title in ('Dilution Tracker: Alpha Gold', 'Warrant Radar: Alpha Gold', 'Resource Growth: Alpha Gold',
-                      'Due Diligence: Alpha Gold', 'Insider Placement Tracker'):
+        for title in ('Dilution Tracker: Alpha Gold', "Shares That Don't Exist Yet: Alpha Gold",
+                      'Did They Find More Rock? Alpha Gold', 'Due Diligence: Alpha Gold', 'Skin in the Round'):
             self.assertIn(title, urls)
         bare = self.links('company_dossier', {'found': True, 'company_id': self.a.id, 'company': 'Alpha Gold'})
-        self.assertEqual(list(bare), ['Peer Comparison: Alpha Gold'])
+        self.assertEqual(list(bare), ['Compared to What? Alpha Gold'])
+
+    def test_a_renamed_tool_keeps_its_literal_name_in_the_row(self):
+        from claude_integration.socrates import tool_links
+        rows = tool_links('company_dossier', {
+            'found': True, 'company_id': self.a.id, 'company': 'Alpha Gold',
+            'financings': {'total_on_file': 2}, 'resources': {'gold_oz': 1.0},
+            'insiders': {'filings_on_record': 4}})
+        rows += tool_links('insights_liquidity', {'results': [{}]})
+        rows += tool_links('insiders_recent_buying', {'days': 90, 'exchange': 'all'})
+        said = {r['title']: r.get('subtitle') or '' for r in rows}
+        for title, literal in (
+                ('Compared to What? Alpha Gold', 'Peer Comparison Engine: '),
+                ("Shares That Don't Exist Yet: Alpha Gold", 'Warrant Overhang Radar: '),
+                ('Did They Find More Rock? Alpha Gold', 'Resource Growth Tracker: '),
+                ('Skin in the Round', 'Insider Placement Tracker: '),
+                ('Can I Actually Sell?', 'Liquidity & Days to Exit: '),
+                ('Who Bought, Who Sold', 'Insider Activity board: ')):
+            self.assertTrue(said[title].startswith(literal), (title, said.get(title)))
+        # A tool that kept its name says it once.
+        self.assertFalse(said['Dilution Tracker: Alpha Gold'].startswith('Dilution Tracker'))
 
     def test_single_company_insights_resolve_the_company_by_name(self):
         urls = self.links('insights_unusual_activity', {'found': True, 'company': 'Beta Copper'})
@@ -882,10 +904,10 @@ class SocratesLinkTests(TestCase):
         urls = self.links('insights_capital_flow', {'found': True, 'window_days': 365, 'commodity_filter': 'gold'})
         self.assertEqual(urls['Financing Flow'], '/investor-tools/financing-flow?months=12&commodity=gold&via=socrates')
         urls = self.links('insiders_recent_buying', {'days': 75, 'exchange': 'all'})
-        self.assertEqual(urls['Insider Activity board'], '/insiders?days=90&via=socrates')
-        self.assertEqual(urls['Insider Placement Tracker'], '/investor-tools/insider-placements?via=socrates')
+        self.assertEqual(urls['Who Bought, Who Sold'], '/insiders?days=90&via=socrates')
+        self.assertEqual(urls['Skin in the Round'], '/investor-tools/insider-placements?via=socrates')
         urls = self.links('insiders_recent_buying', {'days': 30, 'exchange': 'tsxv'})
-        self.assertEqual(urls['Insider Activity board'], '/insiders?days=30&exchange=tsxv&via=socrates')
+        self.assertEqual(urls['Who Bought, Who Sold'], '/insiders?days=30&exchange=tsxv&via=socrates')
 
     def test_dossier_gets_a_watch_button_and_it_survives_the_merge(self):
         from claude_integration.socrates import extract_sources, merge_sources

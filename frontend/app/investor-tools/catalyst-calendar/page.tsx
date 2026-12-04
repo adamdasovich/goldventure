@@ -1,6 +1,7 @@
 import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
 import CatalystCalendarClient from "./CatalystCalendarClient";
+import { toolLiteralNote, toolTitle } from "../tools";
 
 export const revalidate = 3600;
 
@@ -20,14 +21,14 @@ export default function CatalystCalendarPage() {
       relatedNote={
         <>
           Cadence and substance are different things. A company can announce
-          constantly and report nothing — the{" "}
+          constantly and report nothing:{" "}
           <Link
             href="/investor-tools/signal-to-noise"
             className="text-gold-400 hover:underline"
           >
-            Signal-to-Noise Ratio
-          </Link>{" "}
-          measures which.
+            {toolTitle("signal-to-noise")}
+          </Link>
+          {toolLiteralNote("signal-to-noise")} measures which.
         </>
       }
       sections={[
@@ -152,7 +153,7 @@ export default function CatalystCalendarPage() {
         },
         {
           q: "Does a high announcement count mean a company is doing well?",
-          a: "Not on its own. This measures how often a company announces, not what it achieved. A promotional company issuing frequent corporate updates will rank above a working explorer that reports quarterly. Pair the frequency with the Signal-to-Noise Ratio, which measures what share of those announcements report an actual result.",
+          a: "Not on its own. This measures how often a company announces, not what it achieved. A promotional company issuing frequent corporate updates will rank above a working explorer that reports quarterly. Pair the frequency with Results or Just Releases? (the Signal-to-Noise Ratio), which measures what share of those announcements report an actual result.",
         },
         {
           q: "How long is too long between announcements?",

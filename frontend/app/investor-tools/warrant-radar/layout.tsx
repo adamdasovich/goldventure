@@ -16,8 +16,7 @@ export const metadata: Metadata = {
     "warrant strike price",
   ],
   openGraph: {
-    title:
-      "Warrant Overhang Radar - Junior Mining Dilution Tracker | Junior Mining Intelligence",
+    title: "Shares That Don't Exist Yet: Warrant Overhang Radar | Junior Mining Intelligence",
     description,
     type: "website",
     url,
@@ -32,7 +31,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Warrant Overhang Radar - Junior Mining Dilution Tracker",
+    title: "Shares That Don't Exist Yet: Warrant Overhang Radar",
     description,
     images: ["/og-image.png"],
   },

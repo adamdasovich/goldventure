@@ -21,6 +21,7 @@ import { trackSubscribe } from "@/lib/analytics";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
+import { toolNameBothWays } from "@/app/investor-tools/tools";
 
 // Used only if /platform/tiers/ is unreachable. The backend is the authority
 // on price; these exist so the page still renders something sane offline.
@@ -66,7 +67,7 @@ const FEATURE_ROWS = [
   },
   {
     // Moved down from Miner when that tier was retired.
-    label: "Warrant Overhang Radar",
+    label: toolNameBothWays("warrant-radar"),
     explorer: false,
     prospector: true,
   },
@@ -516,7 +517,7 @@ export default function PricingPage() {
               </li>
               <li className="flex items-start gap-2 text-sm text-slate-300">
                 <span className="text-emerald-400 mt-0.5">&#10003;</span>
-                Grade Ranker &amp; Sector Pulse tools
+                {toolNameBothWays("grade-ranker")} and Sector Pulse tools
               </li>
               <li className="flex items-start gap-2 text-sm text-slate-300">
                 <span className="text-emerald-400 mt-0.5">&#10003;</span>

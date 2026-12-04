@@ -16,7 +16,7 @@ export const metadata: Metadata = {
     "contained ounces growth",
   ],
   openGraph: {
-    title: "Resource Growth Tracker - Junior Mining Intelligence",
+    title: "Did They Find More Rock? Resource Growth Tracker | Junior Mining Intelligence",
     description,
     type: "website",
     url,
@@ -31,7 +31,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Resource Growth Tracker - Junior Mining Intelligence",
+    title: "Did They Find More Rock? Resource Growth Tracker",
     description,
     images: ["/og-image.png"],
   },

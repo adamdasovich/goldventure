@@ -2,6 +2,7 @@ import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
 import { LiquidityFindings } from "../ToolFindings";
 import LiquidityScreenerClient from "./LiquidityScreenerClient";
+import { toolLiteralNote, toolTitle } from "../tools";
 
 export const revalidate = 3600;
 
@@ -15,8 +16,8 @@ export default function LiquidityScreenerPage() {
     <ToolPageLayout
       slug="liquidity-screener"
       badge="Market Quality"
-      title="Liquidity & Days to Exit"
-      intro="Work out how long it would actually take to sell a position in any junior mining stock, using median daily volume and a realistic share of it — the risk that never appears on a conventional screener."
+      title="Can I Actually Sell?"
+      intro="Work out how long it would actually take to sell a position in any junior mining stock, using the median value traded a day and a realistic share of it."
       tool={<LiquidityScreenerClient />}
       findings={<LiquidityFindings />}
       related={["signal-to-noise", "unusual-activity", "dilution-tracker"]}
@@ -24,14 +25,14 @@ export default function LiquidityScreenerPage() {
         <>
           Liquidity is the first filter, not the last. Once a position is
           tradeable, check whether the company is actually producing results
-          with the{" "}
+          with{" "}
           <Link
             href="/investor-tools/signal-to-noise"
             className="text-gold-400 hover:underline"
           >
-            Signal-to-Noise Ratio
+            {toolTitle("signal-to-noise")}
           </Link>
-          , or browse{" "}
+          {toolLiteralNote("signal-to-noise")}, or browse{" "}
           <Link
             href="/investor-tools"
             className="text-gold-400 hover:underline"

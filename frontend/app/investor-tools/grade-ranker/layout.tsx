@@ -15,8 +15,7 @@ export const metadata: Metadata = {
     "resource size comparison",
   ],
   openGraph: {
-    title:
-      "Resource Grade Ranker - Screen Junior Miners by Grade | Junior Mining Intelligence",
+    title: "Grade, With the Fine Print: Resource Grade Ranker | Junior Mining Intelligence",
     description,
     type: "website",
     url,
@@ -31,7 +30,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Resource Grade Ranker - Screen Junior Miners by Grade",
+    title: "Grade, With the Fine Print: Resource Grade Ranker",
     description,
     images: ["/og-image.png"],
   },

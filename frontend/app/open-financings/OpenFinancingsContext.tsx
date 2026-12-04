@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { jsonLd } from "@/lib/jsonLd";
+import { toolNameBothWays } from "@/app/investor-tools/tools";
 
 /**
  * Server-rendered explanation beneath the open-financings table.
@@ -219,7 +220,7 @@ export default function OpenFinancingsContext() {
               href="/investor-tools/warrant-radar"
               className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
             >
-              Warrant Overhang Radar →
+              {toolNameBothWays("warrant-radar")} →
             </Link>
             <Link
               href="/investor-tools/dilution-tracker"

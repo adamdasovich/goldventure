@@ -7,7 +7,9 @@ import {
   AVAILABLE_COUNT,
   FREE_TOOL_SLUGS,
   QUESTION_MAP,
+  toolBothNames,
   toolBySlug,
+  toolNameBothWays as N,
 } from "./tools";
 import { jsonLd } from "@/lib/jsonLd";
 
@@ -79,23 +81,23 @@ async function getSectorStats() {
 const FAQS = [
   {
     q: "Which investor tools are free?",
-    a: `${FREE_TOOL_SLUGS.length} of the ${AVAILABLE_COUNT} tools are open to anyone without an account: the Resource Grade Ranker and the Sector Pulse Dashboard. A Prospector subscription unlocks all ${AVAILABLE_COUNT}, including the Warrant Overhang Radar.`,
+    a: `${FREE_TOOL_SLUGS.length} of the ${AVAILABLE_COUNT} tools are open to anyone without an account: ${N("grade-ranker")} and the Sector Pulse Dashboard. A Prospector subscription unlocks all ${AVAILABLE_COUNT}, including ${N("warrant-radar")}.`,
   },
   {
     q: "What is a good EV per ounce for a junior mining company?",
-    a: "It depends almost entirely on stage and jurisdiction, which is why the figure is only useful against comparables rather than as an absolute. An explorer with an inferred resource in a difficult jurisdiction trades at a small fraction of a permitted developer in a stable one. The Peer Comparison Engine benchmarks a company against automatically detected peers so the number has a reference point.",
+    a: "It depends almost entirely on stage and jurisdiction, which is why the figure is only useful against comparables rather than as an absolute. An explorer with an inferred resource in a difficult jurisdiction trades at a small fraction of a permitted developer in a stable one. Compared to What? (the Peer Comparison Engine) benchmarks a company against automatically detected peers so the number has a reference point.",
   },
   {
     q: "What does warrant overhang mean?",
-    a: "Warrants issued in past financings give holders the right to buy new shares at a fixed strike price. While the share price sits below that strike they are largely dormant; once it rises above, exercise becomes likely, which issues new shares and dilutes existing holders — often capping the rally that triggered it. The Warrant Overhang Radar shows the strike prices, the resulting share count, and the expiry dates.",
+    a: "Warrants issued in past financings give holders the right to buy new shares at a fixed strike price. While the share price sits below that strike they are largely dormant; once it rises above, exercise becomes likely, which issues new shares and dilutes existing holders — often capping the rally that triggered it. Shares That Don't Exist Yet (the Warrant Overhang Radar) shows the strike prices, the resulting share count, and the expiry dates.",
   },
   {
     q: "How do you measure whether a mining company is actually exploring?",
-    a: "By classifying every press release and measuring what share of them report a genuine result — drill intercepts, resource updates, or study results — as opposed to corporate housekeeping such as grants, appointments and conference attendance. The Signal-to-Noise Ratio tool reports that share per company against the sector norm.",
+    a: "By classifying every press release and measuring what share of them report a genuine result — drill intercepts, resource updates, or study results — as opposed to corporate housekeeping such as grants, appointments and conference attendance. Results or Just Releases? (the Signal-to-Noise Ratio) reports that share per company against the sector norm.",
   },
   {
     q: "Why does liquidity matter so much for junior mining stocks?",
-    a: "Because the exit is the part most retail investors never model. A great many junior listings trade so little value per day that an ordinary position cannot be sold in any reasonable time without moving the price against you. That risk does not appear on a conventional screener, so the Liquidity & Days to Exit tool measures it directly from trading history.",
+    a: "Because the exit is the part most retail investors never model. A great many junior listings trade so little value per day that an ordinary position cannot be sold in any reasonable time without moving the price against you. That risk does not appear on a conventional screener, so Can I Actually Sell? (the Liquidity & Days to Exit screener) measures it directly from trading history.",
   },
   {
     q: "Where does the underlying data come from?",
@@ -228,7 +230,7 @@ export default async function InvestorToolsPage() {
                         href={tool.href}
                         className="text-sm text-gold-400 hover:underline inline-block py-3 -my-3"
                       >
-                        {tool.title} →
+                        {toolBothNames(tool)} →
                       </Link>
                     );
                   })}
@@ -475,27 +477,27 @@ export default async function InvestorToolsPage() {
             {[
               {
                 t: "Check you could get out before you look at anything else",
-                d: "Run the position size you would actually take through Liquidity & Days to Exit. If the answer is weeks, nothing else on this list matters — size down or move on.",
+                d: "Run the position size you would actually take through Can I Actually Sell? (Liquidity & Days to Exit). If the answer is weeks, nothing else on this list matters — size down or move on.",
                 href: "/investor-tools/liquidity-screener",
               },
               {
                 t: "Check the company is actually doing something",
-                d: "Run the Signal-to-Noise Ratio. A company well below the sector norm is generating announcements without generating results.",
+                d: "Run Results or Just Releases? (the Signal-to-Noise Ratio). A company well below the sector norm is generating announcements without generating results.",
                 href: "/investor-tools/signal-to-noise",
               },
               {
                 t: "Read the capital structure before the geology",
-                d: "Warrant Overhang Radar and Dilution Tracker. Find out how many shares already exist, how many more are coming, and at what price. A discovery you pay for twice is not a discovery.",
+                d: "Shares That Don't Exist Yet (the Warrant Overhang Radar) and the Dilution Tracker. Find out how many shares already exist, how many more are coming, and at what price. A discovery you pay for twice is not a discovery.",
                 href: "/investor-tools/warrant-radar",
               },
               {
                 t: "Put a price on the ounces",
-                d: "Peer Comparison for market cap per ounce and P/NAV against automatically detected comparables. You are looking for a gap you can explain, not just a low number.",
+                d: "Compared to What? (the Peer Comparison Engine) for market cap per ounce and P/NAV against automatically detected comparables. You are looking for a gap you can explain, not just a low number.",
                 href: "/investor-tools/peer-comparison",
               },
               {
                 t: "Confirm the resource is growing for the right reason",
-                d: "Resource Growth Tracker across successive technical reports. Rising ounces at falling grade often means a lower cut-off, not better drilling.",
+                d: "Did They Find More Rock? (the Resource Growth Tracker) across successive technical reports. Rising ounces at falling grade often means a lower cut-off, not better drilling.",
                 href: "/investor-tools/resource-growth",
               },
               {

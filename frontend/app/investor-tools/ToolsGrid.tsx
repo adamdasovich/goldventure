@@ -130,6 +130,13 @@ export default function ToolsGrid() {
               section heading is the h2. Cards must not outrank their section. */}
           <h4 className="text-lg font-semibold text-slate-200 group-hover:text-gold-400 transition-colors mb-2">
             {tool.title}
+            {/* A renamed tool keeps its literal name under the new one
+                (2026-12-04), so the card still says what it is. */}
+            {tool.literal && (
+              <span className="mt-0.5 block text-xs font-normal text-slate-400">
+                {tool.literal}
+              </span>
+            )}
           </h4>
           <p className="text-sm text-slate-400 leading-relaxed flex-1">
             {tool.description}

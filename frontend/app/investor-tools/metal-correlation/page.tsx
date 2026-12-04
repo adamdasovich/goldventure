@@ -1,6 +1,7 @@
 import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
 import MetalCorrelationClient from "./MetalCorrelationClient";
+import { toolLiteralNote, toolTitle } from "../tools";
 
 export const revalidate = 3600;
 
@@ -22,14 +23,14 @@ export default function MetalCorrelationPage() {
       relatedNote={
         <>
           Leverage to the metal is one reason to own a junior; the deposit is
-          the other. Compare the underlying assets with the{" "}
+          the other. Compare the underlying assets with{" "}
           <Link
             href="/investor-tools/peer-comparison"
             className="text-gold-400 hover:underline"
           >
-            Peer Comparison Engine
-          </Link>{" "}
-          and track the metals themselves on the{" "}
+            {toolTitle("peer-comparison")}
+          </Link>
+          {toolLiteralNote("peer-comparison")} and track the metals themselves on the{" "}
           <Link href="/metals" className="text-gold-400 hover:underline">
             live metals prices page
           </Link>

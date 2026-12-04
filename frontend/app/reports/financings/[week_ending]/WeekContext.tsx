@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { toolNameBothWays } from "@/app/investor-tools/tools";
 
 /**
  * Prose around the weekly financings table.
@@ -197,7 +198,7 @@ export default function WeekContext(props: Props) {
             href="/investor-tools/warrant-radar"
             className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 transition-colors hover:bg-slate-50"
           >
-            Warrant Overhang Radar →
+            {toolNameBothWays("warrant-radar")} →
           </Link>
           <Link
             href="/glossary/category/mining-finance"

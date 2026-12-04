@@ -1,6 +1,7 @@
 import Link from "next/link";
 import ClosedFinancingsClient from "./ClosedFinancingsClient";
 import { jsonLd } from "@/lib/jsonLd";
+import { toolLiteralNote, toolTitle } from "@/app/investor-tools/tools";
 
 const BASE = "https://juniorminingintelligence.com";
 
@@ -164,14 +165,15 @@ export default function ClosedFinancingsPage() {
                   Most placements bundle a fraction of a warrant with each
                   share. That warrant is future dilution at a fixed price, and
                   it caps the share price near the strike once the stock
-                  recovers. The{" "}
+                  recovers.{" "}
                   <Link
                     href="/investor-tools/warrant-radar"
                     className="text-gold-400 hover:underline"
                   >
-                    Warrant Overhang Radar
-                  </Link>{" "}
-                  tracks the resulting overhang across the market.
+                    {toolTitle("warrant-radar")}
+                  </Link>
+                  {toolLiteralNote("warrant-radar")} tracks the resulting
+                  overhang across the market.
                 </p>
               </div>
             </div>

@@ -3,7 +3,7 @@ import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import SaveViewButton from "@/components/SaveViewButton";
 import DrillScannerClient from "./DrillScannerClient";
-import { toolBySlug } from "../tools";
+import { toolBySlug, toolLiteralNote, toolTitle } from "../tools";
 import {
   RelatedToolLink,
   ToolAskSocrates,
@@ -330,6 +330,11 @@ export default function DrillScannerPage() {
                 >
                   <h3 className="text-base font-semibold text-slate-100 mb-2">
                     {tool.title}
+                    {tool.literal && (
+                      <span className="mt-0.5 block text-xs font-normal text-slate-400">
+                        {tool.literal}
+                      </span>
+                    )}
                   </h3>
                   <p className="text-sm text-slate-400 leading-relaxed">
                     {tool.description}
@@ -339,14 +344,14 @@ export default function DrillScannerPage() {
             })}
           </div>
           <p className="text-slate-400 mt-6 leading-relaxed">
-            Drilling cadence is one input. Pair it with the{" "}
+            Drilling cadence is one input. Pair it with{" "}
             <Link
               href="/investor-tools/signal-to-noise"
               className="text-gold-400 hover:underline"
             >
-              Signal-to-Noise Ratio
-            </Link>{" "}
-            to see what share of a company&apos;s announcements report results
+              {toolTitle("signal-to-noise")}
+            </Link>
+            {toolLiteralNote("signal-to-noise")} to see what share of a company&apos;s announcements report results
             at all, and browse{" "}
             <Link
               href="/companies/commodity/gold"

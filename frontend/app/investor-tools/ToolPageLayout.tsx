@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import SaveViewButton from "@/components/SaveViewButton";
-import { toolBySlug } from "./tools";
+import { toolBySlug, toolLiteral } from "./tools";
 import {
   RelatedToolLink,
   ToolAskSocrates,
@@ -24,6 +24,11 @@ type Props = {
   /** Catalogue slug — drives the breadcrumb and the canonical path. */
   slug: string;
   badge: string;
+  /** The h1's first line: the name the tool goes by. A tool renamed on
+   *  2026-12-04 also shows the literal name it had as the h1's second line
+   *  and its one-line descriptor under it, both read from the catalogue
+   *  (tools.ts `literal`, `descriptor`), so a search for the literal name
+   *  keeps its page. */
   title: string;
   /** One or two sentences under the h1. Plain text, no marketing. */
   intro: string;
@@ -68,7 +73,11 @@ export default function ToolPageLayout({
   findings,
 }: Props) {
   const canonical = `${BASE}/investor-tools/${slug}`;
-  const socratesPrompt = toolBySlug(slug)?.socratesPrompt;
+  const catalogued = toolBySlug(slug);
+  const socratesPrompt = catalogued?.socratesPrompt;
+  // The literal name: what the breadcrumb and a saved view carry.
+  const literal = catalogued ? toolLiteral(catalogued) : title;
+  const renamed = catalogued?.literal;
 
   const faqJsonLd = {
     "@context": "https://schema.org",
@@ -91,7 +100,7 @@ export default function ToolPageLayout({
         name: "Investor Tools",
         item: `${BASE}/investor-tools`,
       },
-      { "@type": "ListItem", position: 3, name: title, item: canonical },
+      { "@type": "ListItem", position: 3, name: literal, item: canonical },
     ],
   };
 
@@ -118,7 +127,17 @@ export default function ToolPageLayout({
           </Badge>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-gold-400 mb-3 tracking-tight italic">
             {title}
+            {renamed && (
+              <span className="mt-1.5 block font-sans text-sm font-semibold not-italic tracking-wide text-slate-300 sm:text-base">
+                {renamed}
+              </span>
+            )}
           </h1>
+          {catalogued?.descriptor && (
+            <p className="mx-auto -mt-1 mb-3 max-w-2xl text-sm text-slate-400">
+              {catalogued.descriptor}
+            </p>
+          )}
           {/* data-socrates-content marks the text `manage.py import_guides`
               copies for Socrates: the intro, the sections and the FAQ. The
               tool itself and the related grid stay out. */}
@@ -133,7 +152,7 @@ export default function ToolPageLayout({
           )}
           {/* The page as set up, kept on the dashboard (2026-12-02). */}
           <div className="mt-2 flex justify-center">
-            <SaveViewButton tool={slug} title={title} />
+            <SaveViewButton tool={slug} title={literal} />
           </div>
         </div>
       </section>
@@ -183,6 +202,11 @@ export default function ToolPageLayout({
                   >
                     <h3 className="text-base font-semibold text-slate-100 mb-2">
                       {t.title}
+                      {t.literal && (
+                        <span className="mt-0.5 block text-xs font-normal text-slate-400">
+                          {t.literal}
+                        </span>
+                      )}
                     </h3>
                     <p className="text-sm text-slate-400 leading-relaxed">
                       {t.description}
