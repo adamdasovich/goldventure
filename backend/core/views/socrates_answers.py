@@ -248,7 +248,9 @@ def socrates_answers_publish(request, dialogue_id):
 # What a post says: the page's heading, and the link (X counts any link as
 # 23 characters, so 280 - 23 - the newline leaves the heading 256).
 X_HEADING_MAX = 250
-PUBLIC_ANSWER_URL = 'https://juniorminingintelligence.com/ask-socrates/q/{slug}'
+# Through jmi.rocks, the short address (2026-12-04): the post shows
+# "jmi.rocks/ask-socrates/q/..." and one 301 keeps the path to the page.
+PUBLIC_ANSWER_URL = 'https://jmi.rocks/ask-socrates/q/{slug}'
 
 
 def x_post_text(d) -> str:

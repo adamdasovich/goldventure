@@ -340,7 +340,7 @@ def note_html(user, unsubscribe_url: str, postal_address: str) -> str:
             You are receiving this because you have a Junior Mining Intelligence
             account. It is sent once.<br>
             <a href="{escape(unsubscribe_url)}" style="color:#94a3b8;">Unsubscribe from all emails</a><br>
-            Junior Mining Intelligence &middot; {escape(postal_address)}
+            Junior Mining Intelligence &middot; jmi.rocks &middot; {escape(postal_address)}
           </p>
         </td></tr>
       </table>
@@ -372,7 +372,7 @@ def note_text(user, unsubscribe_url: str, postal_address: str) -> str:
         f"You are receiving this because you have a Junior Mining Intelligence "
         f"account. It is sent once.\n"
         f"Unsubscribe from all emails: {unsubscribe_url}\n"
-        f"Junior Mining Intelligence, {postal_address}\n"
+        f"Junior Mining Intelligence (jmi.rocks), {postal_address}\n"
     )
 
 

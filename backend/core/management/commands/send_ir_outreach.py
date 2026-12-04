@@ -103,7 +103,7 @@ Junior Mining Intelligence
     body += f"""
 --
 You are receiving this because {email} is published as {c.name}'s contact address. Reply "no thanks" and I will not write again.
-Junior Mining Intelligence, {postal}
+Junior Mining Intelligence (jmi.rocks), {postal}
 """
     return subject, body
 

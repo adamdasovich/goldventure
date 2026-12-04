@@ -1150,7 +1150,7 @@ class EmailService:
                 f'Unsubscribe</a> &middot; '
                 f'<a href="https://juniorminingintelligence.com/dashboard" '
                 f'style="color:#555;">Manage on your dashboard</a><br>'
-                f'Junior Mining Intelligence &middot; {escape(postal_address)}'
+                f'Junior Mining Intelligence &middot; jmi.rocks &middot; {escape(postal_address)}'
                 f'</div>'
             )
             # Keep the footer inside <body> so mail clients render it.
@@ -1164,7 +1164,7 @@ class EmailService:
 
             text_content = html_unescape(strip_tags(html_content)) + (
                 f"\n\nUnsubscribe: {unsubscribe_url}\n"
-                f"Junior Mining Intelligence, {postal_address}\n"
+                f"Junior Mining Intelligence (jmi.rocks), {postal_address}\n"
             )
 
             subject = (
@@ -1324,7 +1324,7 @@ class EmailService:
         )
         text_content = html_unescape(strip_tags(html_content)) + (
             f"\n\nUnsubscribe: {unsubscribe_url}\n"
-            f"Junior Mining Intelligence, {postal_address}\n"
+            f"Junior Mining Intelligence (jmi.rocks), {postal_address}\n"
         )
         return EmailService._send_html(
             recipient_email, EmailService.watchlist_alerts_subject(digest),
@@ -1623,7 +1623,7 @@ class EmailService:
             <a href="{escape(unsubscribe_url)}" style="color:#94a3b8;">Unsubscribe</a>
             &nbsp;·&nbsp;
             <a href="{SITE_URL}/account/notifications" style="color:#94a3b8;">Choose what the alerts include</a><br>
-            Junior Mining Intelligence &middot; {escape(postal_address)}
+            Junior Mining Intelligence &middot; jmi.rocks &middot; {escape(postal_address)}
           </p>
         </td></tr>
       </table>
@@ -1894,7 +1894,7 @@ class EmailService:
             <a href="{unsubscribe_url}" style="color:#94a3b8;">Unsubscribe</a>
             &nbsp;·&nbsp;
             <a href="{SITE_URL}/account/notifications" style="color:#94a3b8;">Notification settings</a><br>
-            Junior Mining Intelligence &middot; {escape(postal_address)}
+            Junior Mining Intelligence &middot; jmi.rocks &middot; {escape(postal_address)}
           </p>
         </td></tr>
       </table>

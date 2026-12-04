@@ -7,7 +7,9 @@ produces a valid post, just a shorter one.
 """
 from datetime import date
 
-SITE = "https://juniorminingintelligence.com"
+# The post links through jmi.rocks, the short address (2026-12-04): X shows
+# "jmi.rocks/reports/weekly/..." and one 301 keeps the path to the report.
+SITE = "https://jmi.rocks"
 MAX_POST_CHARS = 280
 
 

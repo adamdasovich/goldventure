@@ -266,7 +266,7 @@ def reminder_html(row, unsubscribe_url: str, postal_address: str) -> str:
             You are receiving this because you asked for it on Junior Mining
             Intelligence. It is sent once.<br>
             <a href="{escape(unsubscribe_url)}" style="color:#94a3b8;">Unsubscribe from all emails</a><br>
-            Junior Mining Intelligence &middot; {escape(postal_address)}
+            Junior Mining Intelligence &middot; jmi.rocks &middot; {escape(postal_address)}
           </p>
         </td></tr>
       </table>
@@ -297,7 +297,7 @@ def reminder_text(row, unsubscribe_url: str, postal_address: str) -> str:
         f"You are receiving this because you asked for it on Junior Mining "
         f"Intelligence. It is sent once.\n"
         f"Unsubscribe from all emails: {unsubscribe_url}\n"
-        f"Junior Mining Intelligence, {postal_address}\n"
+        f"Junior Mining Intelligence (jmi.rocks), {postal_address}\n"
     )
 
 
