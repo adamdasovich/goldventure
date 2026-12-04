@@ -55,7 +55,8 @@ settles it as not a release; and the first time a company's site yields
 held items the Socrates report recipients get one mail naming them (again
 after ``ALERT_DAYS``), which is also the notice that a company's site may be
 compromised. A row already stored is its company's habit: delete spam rows
-that got in, or their place stays known.
+that got in, or their place stays known. A row judged not a release
+(`rejected`, the summariser's verdict or an editor's) is not (2026-12-04).
 
 Limits: a company with fewer than ten releases from its own site is not
 judged by rule 1, and where every release sits at the site's root (89 of
@@ -190,12 +191,19 @@ def build_profile(name: str, former_names: Iterable[str], ticker: str, site_urls
 
 
 def profile_for(company) -> Profile:
-    """One query: the addresses of the company's releases on file."""
+    """One query: the addresses of the company's releases on file. A row
+    judged not a release (`rejected`: by the summariser over every source, or
+    by an editor's hand) is not one of them: Bold Ventures' September
+    newsletter, rejected by hand on 2026-12-03, made /newsletter/ a known
+    place and November's passed rule 1 the next morning. On 2026-12-04 such
+    rows alone held six places at six companies' sites (media pages and an
+    interview, a copy under /_resources/), and Bold Ventures' /newsletter/
+    once November's was rejected too; no release was at any of them."""
     from core.models import NewsRelease
     return build_profile(
         company.name, getattr(company, 'former_names_list', []) or [], company.ticker_symbol,
         [company.website, company.news_url, company.last_working_news_url],
-        NewsRelease.objects.filter(company=company).values_list('url', flat=True),
+        NewsRelease.objects.filter(company=company).exclude(body_status='rejected').values_list('url', flat=True),
     )
 
 

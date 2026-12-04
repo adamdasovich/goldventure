@@ -1447,6 +1447,14 @@ NON_RELEASE_PATH_PATTERNS = (
     # /in-the-news/ (Nuvau, 22 articles); generalised 2026-11-29.
     re.compile(r'/(?:[a-z0-9-]+-)?in-the-news/', re.I),
     re.compile(r'-(?:live-)?webinar-(?:live-)?q-?a/?$', re.I),
+    # A company's newsletter, a directory or a word of the slug: Bold Ventures'
+    # /newsletter/investors-brief-november-2026/, NexGold's
+    # /september-2026-newsletter/, Generation Mining's
+    # /news/2025/generation-mining-yearend-2025-newsletter/ (2026-12-04; an
+    # editor had rejected Bold Ventures' September brief by hand the day
+    # before). Of the 26,986 rows on file, the 7 whose address names one
+    # were all newsletters, or an interview by Gold Newsletter.
+    re.compile(r'(?:^|[/_-])newsletters?(?=[/_.-]|$)', re.I),
 )
 
 

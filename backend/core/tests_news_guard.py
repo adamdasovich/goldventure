@@ -291,6 +291,32 @@ class GuardTests(TestCase):
         self.assertEqual(kept, [named, *unnamed])
         self.assertEqual(HeldNewsItem.objects.count(), 4)
 
+    def test_a_place_only_rejected_rows_hold_is_not_known(self):
+        # Bold Ventures, 2026-12-04: its September newsletter, rejected by an
+        # editor, made /newsletter/ a known place and November's was stored.
+        # A place a release also holds stays known.
+        from core.models import HeldNewsItem, NewsRelease
+        from core.news_summaries import EDITOR_REJECTED_MARK
+        old = timezone.localdate() - timedelta(days=60)
+        NewsRelease.objects.create(
+            company=self.company, title="Investor's Brief - September 2026", release_type='other',
+            release_date=old, url='https://www.bulgold.com/newsletter/investors-brief-september-2026/',
+            body_status='rejected', summary_model=EDITOR_REJECTED_MARK)
+        NewsRelease.objects.create(
+            company=self.company, title='Webinar replay', release_type='other', release_date=old,
+            url='https://www.bulgold.com/news/webinar-replay/', body_status='rejected', summary_model='not_a_release')
+        day = timezone.localdate().isoformat()
+        brief = {'title': "Investor's Brief - November 2026", 'date': day,
+                 'url': 'https://www.bulgold.com/newsletter/investors-brief-november-2026/'}
+        unnamed = {'title': 'Drilling Resumes at Kopernica', 'date': day,
+                   'url': 'https://www.bulgold.com/news/drilling-resumes-at-kopernica/'}
+        self.assertNotIn('newsletter', ng.profile_for(self.company).places)
+        self.assertEqual(ng.profile_for(self.company).own_count, 12)
+        with mock.patch('core.notifications.mail_recipients_once', return_value=True):
+            kept = ng.guard(self.company, [brief, unnamed])
+        self.assertEqual(kept, [unnamed])
+        self.assertEqual(list(HeldNewsItem.objects.values_list('url', flat=True)), [brief['url']])
+
     def test_an_undated_named_link_vouches_for_nothing(self):
         menu = {'title': 'BULGOLD Inc. | Home', 'url': 'https://www.bulgold.com/home/', 'date': None}
         with mock.patch('core.notifications.mail_recipients_once', return_value=True):
