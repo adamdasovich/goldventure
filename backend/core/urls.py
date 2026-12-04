@@ -270,6 +270,8 @@ urlpatterns = [
     path('indexes/<slug:code>/movers/', views.index_movers, name='index_movers'),
     path('indexes/<slug:code>/moved/', views.index_moved, name='index_moved'),
     path('companies/<int:company_id>/benchmark/', views.company_benchmark, name='company_benchmark'),
+    path('companies/<int:company_id>/dilution-receipt/', views.company_dilution_receipt,
+         name='company_dilution_receipt'),
     path('admin/indexes/review/', views.admin_index_review, name='admin_index_review'),
 
     # News Articles endpoints

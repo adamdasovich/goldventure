@@ -314,3 +314,4 @@ from .indexes import (  # noqa: F401
     company_benchmark, admin_index_review, index_methodology, index_movers, index_year_review,
     index_moved,
 )
+from .dilution_receipt import company_dilution_receipt  # noqa: F401
