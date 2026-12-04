@@ -55,3 +55,27 @@ class WeeklyIndustryReport(models.Model):
 
     def __str__(self):
         return f"Weekly Industry Report — week ending {self.week_ending} ({self.status})"
+
+
+class XPost(models.Model):
+    """
+    A post made to X that has no row of its own to carry its id (2026-12-04):
+    the Monday "what moved the JMI" post (core/social/index_post.py). One row
+    per (kind, key) is the idempotency guard, as `x_post_id` is on a weekly
+    report or a published answer: X bills every post, so what stops a second
+    one is this record, not a task's memory. For `jmi_week`, `key` is the
+    last close the post covers (YYYY-MM-DD).
+    """
+    kind = models.CharField(max_length=30)
+    key = models.CharField(max_length=40)
+    text = models.TextField(blank=True, default='')
+    x_post_id = models.CharField(max_length=40, blank=True, default='')
+    posted_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'x_posts'
+        unique_together = [('kind', 'key')]
+
+    def __str__(self):
+        return f"{self.kind} {self.key}: {self.x_post_id or 'not posted'}"

@@ -12,6 +12,9 @@ browser, no network, one query batch a day.
   apply_reconstitution_task     third Friday of those months after the close:
                                 the proposal recomputed from the reference
                                 date and applied
+  post_index_week_to_x_task     Monday 8:30 AM ET: what moved the master
+                                index over the week, posted to X once per
+                                close, only while X_INDEX_AUTOPOST_ENABLED
 
 Registered with Celery through the import at the end of core/tasks.py.
 """
@@ -139,3 +142,54 @@ def apply_reconstitution_task(self):
     bump_index_cache()
     return {code: {'members': len(p.members), 'adds': len(p.adds), 'drops': len(p.drops)}
             for code, p in proposals.items()}
+
+
+@shared_task(bind=True, max_retries=2, default_retry_delay=900, on_failure=log_task_failure)
+def post_index_week_to_x_task(self, force: bool = False, scheduled: bool = False):
+    """Post what moved the Junior Mining Index over the week to X, once per
+    close (core/social/index_post.py; growth plan of 2026-12-04).
+
+    The beat entry calls it with scheduled=True, and a scheduled run posts
+    only while X_INDEX_AUTOPOST_ENABLED is on (default off: the owner reads
+    `manage.py post_index_week_to_x` first, as with the weekly report's
+    post). The command's --post calls it unscheduled. X bills every post, so
+    the guard against a second one is the XPost row for the close, taken
+    under a row lock, not this task's memory. Nothing is posted about a
+    carried or held value, or a close more than five days old."""
+    from django.conf import settings
+    from django.db import transaction
+    from django.utils import timezone
+
+    from .models import XPost
+    from .social.index_post import KIND, compose_index_post, week_data
+    from .social.x_client import XNotConfigured, XPostError, post_to_x
+
+    if scheduled and not settings.X_INDEX_AUTOPOST_ENABLED:
+        return {'posted': False, 'reason': 'disabled'}
+    data = week_data()
+    if data.get('reason'):
+        logger.info('Index week X post skipped: %s', data)
+        return {'posted': False, **data}
+    text = compose_index_post(data)
+    with transaction.atomic():
+        row, _ = XPost.objects.select_for_update().get_or_create(kind=KIND, key=data['key'])
+        if row.x_post_id and not force:
+            logger.info('Index week X post skipped: %s already posted as %s', row.key, row.x_post_id)
+            return {'posted': False, 'reason': 'already_posted', 'key': row.key, 'x_post_id': row.x_post_id}
+        try:
+            result = post_to_x(text)
+        except XNotConfigured as exc:
+            logger.error('Index week X post skipped for %s: %s', row.key, exc)
+            return {'posted': False, 'reason': 'not_configured', 'key': row.key}
+        except XPostError as exc:
+            # A 4xx is the request's own fault (auth, duplicate text, no
+            # credit): a retry that got through would be billed again.
+            if str(exc).startswith('HTTP 5'):
+                raise self.retry(exc=exc)
+            raise
+        row.text = text
+        row.x_post_id = str(result.get('id') or '')
+        row.posted_at = timezone.now()
+        row.save(update_fields=['text', 'x_post_id', 'posted_at'])
+    logger.info('Index week %s posted to X as %s', row.key, row.x_post_id)
+    return {'posted': True, 'key': row.key, 'x_post_id': row.x_post_id, 'text': text}

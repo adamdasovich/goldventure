@@ -151,6 +151,7 @@ from .financial_hub import (  # noqa: F401
 )
 from .reports import (  # noqa: F401
     WeeklyIndustryReport,
+    XPost,
 )
 from .exports import (  # noqa: F401
     ExportLog,

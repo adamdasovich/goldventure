@@ -411,6 +411,10 @@ X_API_SECRET = os.getenv('X_API_SECRET', '')
 X_ACCESS_TOKEN = os.getenv('X_ACCESS_TOKEN', '')
 X_ACCESS_TOKEN_SECRET = os.getenv('X_ACCESS_TOKEN_SECRET', '')
 X_AUTOPOST_ENABLED = os.getenv('X_AUTOPOST_ENABLED', 'false').lower() in ('1', 'true', 'yes')
+# The Monday "what moved the Junior Mining Index" post has its own switch
+# (2026-12-04, core/social/index_post.py), off until the owner has read a
+# preview: `manage.py post_index_week_to_x` prints the text, --post sends it.
+X_INDEX_AUTOPOST_ENABLED = os.getenv('X_INDEX_AUTOPOST_ENABLED', 'false').lower() in ('1', 'true', 'yes')
 
 # IndexNow (Bing): the key is public by design and is served as
 # frontend/public/{key}.txt. Override only if the key file is replaced.
@@ -700,6 +704,7 @@ CELERY_TASK_ROUTES = {
     'core.tasks_indexes.retry_held_indexes_task':              {'queue': 'default'},
     'core.tasks_indexes.propose_reconstitution_task':          {'queue': 'default'},
     'core.tasks_indexes.apply_reconstitution_task':            {'queue': 'default'},
+    'core.tasks_indexes.post_index_week_to_x_task':            {'queue': 'default'},
     # Daily watchlist alerts digest (core/tasks_alerts.py): queries and
     # SendGrid calls, no browser.
     'core.tasks_alerts.send_watchlist_alerts_task':            {'queue': 'default'},
@@ -795,6 +800,13 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'core.tasks_indexes.apply_reconstitution_task',
         # Third Friday of Mar/Jun/Sep/Dec after the close and the day's calculation
         'schedule': crontab(hour=18, minute=45, day_of_week=5, day_of_month='15-21', month_of_year='3,6,9,12'),
+    },
+    # Monday 8:30 AM ET: what moved the master index over the week, on X.
+    # A scheduled run posts only while X_INDEX_AUTOPOST_ENABLED is on.
+    'indexes-week-x-post': {
+        'task': 'core.tasks_indexes.post_index_week_to_x_task',
+        'schedule': crontab(hour=8, minute=30, day_of_week=1),
+        'kwargs': {'scheduled': True},
     },
 
     # Fetch base / critical metals prices (copper from Yahoo Finance) after the

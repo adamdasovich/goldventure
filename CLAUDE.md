@@ -3039,6 +3039,41 @@ cohorts are compared in sequence and a move of 15 points is noise.
   stay untagged (the owner: their referrer names them, and a tagged raw
   address reads as marketing there). Email links were tagged already.
 - **jmi.rocks is counted** in its own nginx log (the nginx section above).
+- **The embeds** (week 2, `frontend/app/embed/`, `lib/indexEmbed.ts`):
+  `/embed/chart/<code>` is an index as a 1200x630 PNG that updates itself
+  (level, day / 7 days / since base, the year's line with the reconstructed
+  stretch shaded), and `/embed/member/<company id>` the badge a constituent
+  shows on its own site ("INDEX MEMBER", the index from the company's
+  benchmark; a transparent pixel with a 200 for a company in no index, so a
+  badge goes blank when a membership ends). Pictures, not iframes: nginx
+  sends `X-Frame-Options: DENY` and the CSP `frame-ancestors 'none'`
+  everywhere, and site builders and newsletters keep an `<img>` where they
+  drop an iframe. The level only, never a member's quote. No extension in
+  the addresses: `next.config.ts` gives every `*.png` a week of browser
+  cache. Each route keeps its PNG ten minutes per pm2 instance and serves
+  the last one when the API fails. The snippet to paste (`chartSnippet`,
+  `badgeSnippet`: an `<a>` to the index's page on the full address with
+  `utm_source=embed`, around the `<img>`) is in a closed box under the chart
+  on /indexes/<code> and under "Against its index" on a member's profile
+  (`components/indexes/EmbedSnippet.tsx`; GA4 `indexes_embed_open` /
+  `_copy`). Loads are logged in `/var/log/jmi-embed.access.log`, whose
+  Referer is the site showing the picture (`nginx/README.md`). Satori (the
+  renderer behind `next/og`) wants `display: flex` on any element with two
+  children and draws a marker cut at the SVG's edge: the plot stops 14px
+  short of it. Tests: `tests/unit/indexEmbed.test.mjs`.
+- **The Monday post** (`core/social/index_post.py`,
+  `tasks_indexes.post_index_week_to_x_task`, Mondays 8:30 AM ET): what moved
+  the master index over the seven days to its last close, on X: the level
+  and its change, gold beside it, the two tickers that added and the two
+  that took the most index points (`index_calc.contributions`), the tagged
+  link and "Data only, not investment advice." Figures only, never a
+  reason; no member held for review; nothing when the last value was
+  carried or held, or is over five days old. One post per close: the guard
+  is an `XPost` row (kind `jmi_week`, key the close; migration 0161), taken
+  under a row lock. **Off until the owner switches it on**:
+  `X_INDEX_AUTOPOST_ENABLED=true` in the server `.env`, then restart the
+  four Celery units. `manage.py post_index_week_to_x` prints the text
+  (`--post` sends it, about US$0.20). Tests: `core/tests_index_post.py`.
 
 ---
 
@@ -3311,6 +3346,7 @@ Googlebot from the sitemap, which then held it for months. Check with
 | `tasks_socrates.send_first_question_notes_task`         | 10:15 AM ET daily (`default` queue)     |
 | `tasks_socrates.send_cap_reminders_task`                | 7:30 AM ET daily (`default` queue)      |
 | `tasks_wire_watch.wire_watch_weekly_task`               | Monday 6:30 AM ET (`scrape` queue)      |
+| `tasks_indexes.post_index_week_to_x_task` (off by flag) | Monday 8:30 AM ET (`default` queue)     |
 
 ### Celery Workers — three queues, one worker each
 
