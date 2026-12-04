@@ -61,6 +61,10 @@ export const PUBLIC_ROUTES = [
   // 2026-12-04: the "What moved the JMI" card's page (the picture, its
   // share row, the figures as text, the embed box).
   "/indexes/jmi/moved",
+  // 2026-12-04: a company's Dilution Receipt (the picture, its share row,
+  // each round as text with its release, the embed box). Aston Bay: two
+  // closed rounds on file.
+  "/investor-tools/dilution-tracker/receipt/1",
 ];
 
 /**

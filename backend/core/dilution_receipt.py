@@ -31,6 +31,13 @@ Rules it keeps:
   warrants-per-unit on file and the radar's half-warrant assumption is used.
 - Amounts are the rounds' recorded amounts, which the owner's convention
   keeps in Canadian dollars.
+- A round dated before a consolidation and sold in the new shares
+  (subscription receipts: Strike Point's C$190M of 2026-09-09, a month
+  before its 10:1) is not restated; it is starred and a note says so, since
+  it sits above a line that reads "lines above restated".
+- Every word the picture and the page print is made here (`header`, each
+  line's `*_text`, `totals_lines`, `summary`, `caption`), so the picture,
+  the page and a share cannot disagree; the frontend only draws.
 """
 from datetime import date
 from decimal import Decimal
@@ -47,6 +54,46 @@ KIND_LABELS = {'wc_shares': 'Shares', 'wc_units': 'Units'}
 EXCHANGE_LABELS = {'tsx': 'TSX', 'tsxv': 'TSXV', 'cse': 'CSE', 'asx': 'ASX', 'nyse': 'NYSE', 'nasdaq': 'NASDAQ'}
 SOURCE_LABELS = {'tmx': 'TMX', 'yahoo': 'Yahoo', 'admin': 'on file', 'filing': 'filing'}
 FOOTER = "THANK YOU FOR YOUR PARTICIPATION"
+BRAND = "JUNIOR MINING INTELLIGENCE"
+TITLE = "DILUTION RECEIPT"
+COLUMNS = ['DATE', 'ROUND', 'SHARES', 'PRICE']
+NEW_SHARES_NOTE = "* Sold in post-consolidation shares before the consolidation took effect; not restated."
+AVERAGE_NOTE = "~ An average over the round's classes of security."
+MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
+               'October', 'November', 'December']
+
+
+def _mon_year(d: date) -> str:
+    return f'{MONTHS[d.month - 1]} {d.year}'
+
+
+def _day(d: date) -> str:
+    return f'{MONTHS[d.month - 1]} {d.day}, {d.year}'
+
+
+def price_text(price) -> str:
+    """"1.25", "0.60", "0.025", "0.0525": two decimals, up to four where the
+    price has them (a C$0.025 unit printed as 0.03 would not reproduce the
+    round's amount)."""
+    if price is None:
+        return ''
+    whole, _, frac = f'{float(price):.4f}'.partition('.')
+    return f"{whole}.{frac.rstrip('0').ljust(2, '0')}"
+
+
+def money_text(amount: float, currency: str = 'C$') -> str:
+    """"C$21.1M", "C$1.2B", "C$735,000"."""
+    amount = float(amount or 0)
+    if amount >= 1_000_000_000:
+        return f'{currency}{amount / 1_000_000_000:.1f}B'
+    if amount >= 1_000_000:
+        return f'{currency}{amount / 1_000_000:.1f}M'
+    return f'{currency}{amount:,.0f}'
+
+
+def _plural(n: int, word: str) -> str:
+    return f'{n} {word}' if n == 1 else f'{n} {word}s'
 
 
 def _ratio_label(ratio) -> str:
@@ -176,10 +223,15 @@ def receipt_data(company, today: Optional[date] = None) -> dict:
             live, assumed = _live_warrants(f, original, restated, today)
             warrants += live
             warrants_assumed = warrants_assumed or (assumed and live > 0)
+        was_restated = bool(original and restated and original != restated)
         rounds.append({
             'kind': 'round', 'financing_id': f.id, 'date': financing_day(f).isoformat(), 'label': round_label(f),
             'shares': restated or None, 'price': price, 'price_average': average,
-            'restated': bool(original and restated and original != restated),
+            'restated': was_restated,
+            # Dated in a consolidation's old-share days and left as issued:
+            # sold in the new shares (share_terms.priced_in_new_shares).
+            'new_shares': bool(restated and not was_restated
+                               and any(financing_day(f) <= through for _a, _b, through in known)),
             'counted': counted, 'note': note, 'url': (f.press_release_url or '').strip() or None,
         })
 
@@ -221,26 +273,80 @@ def receipt_data(company, today: Optional[date] = None) -> dict:
     notes = []
     if any(line['kind'] == 'consolidation' for line in lines) or any(r['restated'] for r in rounds):
         notes.append("All counts and prices in today's shares.")
+    if any(r['new_shares'] for r in shown):
+        notes.append(NEW_SHARES_NOTE)
+    if any(r['price_average'] and r['price'] is not None for r in shown):
+        notes.append(AVERAGE_NOTE)
     if left_out:
         notes.append(f"{len(left_out)} round{'s' if len(left_out) != 1 else ''} printed and left out of the totals.")
     if open_rounds:
         notes.append(f"{open_rounds} open round{'s' if open_rounds != 1 else ''} not yet closed "
                      f"{'are' if open_rounds != 1 else 'is'} not on this receipt.")
     as_of = company.shares_outstanding_as_of
+    source = SOURCE_LABELS.get(company.shares_outstanding_source or '', '')
+    pct = round(from_rounds / float(shares_out) * 100, 1)
+
+    # What is printed, word for word (the frontend only draws).
+    for line in lines:
+        if line['kind'] == 'earlier':
+            y0, y1 = line['date'][:4], line['date_to'][:4]
+            line['date_text'] = y0 if y0 == y1 else f'{y0}-{y1}'
+            line['shares_text'] = f"{line['shares']:,}" if line['shares'] else ''
+            line['price_text'] = ''
+        elif line['kind'] == 'consolidation':
+            line['date_text'] = line['date']
+        else:
+            line['date_text'] = line['date']
+            line['label_text'] = line['label'] + (' *' if line['new_shares'] else '')
+            line['shares_text'] = f"{line['shares']:,}" if line['shares'] else ''
+            line['price_text'] = ('~' if line['price_average'] else '') + price_text(line['price'])
+            line['excluded_text'] = f"{line['note']}, not counted" if line['note'] else ''
+    totals_lines = [
+        {'label': 'FROM ROUNDS ON FILE', 'value': f'{from_rounds:,}', 'note': _plural(len(counted), 'round')},
+        {'label': f'SHARES OUT, {_mon_year(as_of).upper()}' if as_of else 'SHARES OUT',
+         'value': f'{int(shares_out):,}', 'note': source},
+        {'label': "ROUNDS AS A SHARE OF TODAY'S COUNT", 'value': f'{pct}%', 'note': ''},
+        {'label': 'WARRANTS, NOT YET SHARES',
+         'value': (f"about {warrants:,}" if warrants_assumed else f'{warrants:,}') if warrants else 'none live on file',
+         'note': ''},
+        {'label': 'GROSS RAISED', 'value': money_text(gross), 'note': ''},
+    ]
+    since = f'{MONTHS_LONG[first_day.month - 1]} {first_day.year}'
+    figures = (f"issued {from_rounds:,} shares in today's terms, {pct}% of the {int(shares_out):,} outstanding, "
+               f"for {money_text(gross)}")
+    if left_out:
+        summary = (f"{_plural(len(counted), 'closed round')} counted since {since} {figures}; "
+                   f"{_plural(len(left_out), 'more round')} on file {'is' if len(left_out) == 1 else 'are'} "
+                   f"printed and left out.")
+    else:
+        summary = f"{_plural(len(counted), 'closed round')} on file since {since} {figures}."
     return {
         **base,
         'from': first_day.isoformat(), 'printed': today.isoformat(),
+        'header': {
+            'brand': BRAND, 'title': TITLE, 'company': company.name, 'listing': listing(company),
+            'window': f'{_mon_year(first_day)} to {_mon_year(today)}', 'printed': f'printed {_day(today)}',
+            'columns': COLUMNS,
+        },
         'lines': lines,
         'totals': {
             'rounds_listed': len(rounds), 'rounds_counted': len(counted),
             'from_rounds': from_rounds,
             'shares_out': int(shares_out),
-            'shares_out_source': SOURCE_LABELS.get(company.shares_outstanding_source or '', ''),
+            'shares_out_source': source,
             'shares_out_as_of': as_of.isoformat() if as_of else None,
-            'pct_of_today': round(from_rounds / float(shares_out) * 100, 1),
+            'pct_of_today': pct,
             'warrants': warrants, 'warrants_assumed': warrants_assumed,
             'gross_raised': round(gross, 2), 'currency': 'C$',
         },
+        'totals_lines': totals_lines,
+        # A sentence of figures for the page's lead and its description.
+        'summary': summary,
+        # The share text: what the picture is, never a reading of it.
+        'caption': (f"{company.name}: {_plural(len(rounds), 'financing round')} since {first_day.year}, "
+                    f"itemised with the price paid."),
+        # Under the totals of the preview card (the picture a link shows).
+        'card_line': f"{_plural(len(rounds), 'round')} itemised by date and price at the link.",
         'notes': notes,
         'footer': FOOTER,
         'disclaimer': 'Rounds on file only. Data only, not investment advice.',

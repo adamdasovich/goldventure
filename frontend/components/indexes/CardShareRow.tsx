@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Check, Link2, Share2 } from "lucide-react";
-import { trackCardShare } from "@/lib/analytics";
+import { trackCardShare, trackReceiptShare } from "@/lib/analytics";
 
 /**
  * The share row of the "What moved the JMI" card (/indexes/<code>/moved,
@@ -11,6 +11,9 @@ import { trackCardShare } from "@/lib/analytics";
  * the card itself, so the picture travels with a link back. GA4:
  * `jmi_card_share` with `method` and `code` (the personality layer's first
  * measure).
+ *
+ * The Dilution Receipt's page uses the same row with `kind="receipt"`: its
+ * own campaign tag and GA4 `receipt_share` with `method` and the company.
  */
 
 type Method = "copy_link" | "x" | "native";
@@ -25,12 +28,15 @@ export default function CardShareRow({
   code,
   url,
   text,
+  kind = "jmi_card",
 }: {
+  /** The index code, or the company id for a receipt. */
   code: string;
   /** The card's page, on the full address. */
   url: string;
   /** The caption: a period and figures, never a reason. */
   text: string;
+  kind?: "jmi_card" | "receipt";
 }) {
   const [copied, setCopied] = useState(false);
   // Known only in the browser (false on the server, so the server's HTML
@@ -47,9 +53,12 @@ export default function CardShareRow({
     return () => clearTimeout(t);
   }, [copied]);
 
-  const note = (method: Method) => trackCardShare(method, code);
+  const note = (method: Method) =>
+    kind === "receipt"
+      ? trackReceiptShare(method, code)
+      : trackCardShare(method, code);
   const tagged = (source: string) =>
-    `${url}?utm_source=${source}&utm_medium=social&utm_campaign=jmi_card`;
+    `${url}?utm_source=${source}&utm_medium=social&utm_campaign=${kind}`;
   const xHref = `https://x.com/intent/post?text=${encodeURIComponent(
     text,
   )}&url=${encodeURIComponent(tagged("x"))}`;
@@ -57,7 +66,7 @@ export default function CardShareRow({
   return (
     <div
       className="mt-4 flex flex-wrap items-center gap-2"
-      aria-label="Share this card"
+      aria-label={kind === "receipt" ? "Share this receipt" : "Share this card"}
       role="group"
     >
       <span className="mr-1 text-xs uppercase tracking-widest text-slate-500">

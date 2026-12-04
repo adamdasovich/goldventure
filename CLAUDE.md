@@ -3139,7 +3139,7 @@ everything: the personality goes in labels, frames and empty states, never
 inside a claim about an issuer; a data line with personality is a fixed
 template filled with verified numbers, never free text from a model; figures,
 never reasons; periods are named. BACKLOG.md has the rollout, one line an
-item. Shipped that day: rollouts 1 and 2.
+item. Shipped that day: rollouts 1, 2 and 3.
 
 - **The "What moved the JMI" card** (rollout 1, doc section 4;
   `core/index_card.py`, `GET indexes/<code>/moved/`): the seven days to the
@@ -3188,22 +3188,57 @@ item. Shipped that day: rollouts 1 and 2.
   - Tests: `core/tests_index_card.py`, `core/tests_index_post.py`,
     `tests/unit/indexEmbed.test.mjs`; `/indexes/jmi/moved` is in the mobile
     suite's routes.
-- **The Dilution Receipt, its data only** (rollout 3, doc section 4;
-  280d5891; `core/dilution_receipt.py`, `GET companies/<id>/dilution-receipt/`,
-  public as `financings/?company=` is): a company's closed rounds oldest
-  first, `securities_issued` restated through `share_terms`, the price in
-  today's shares, consolidations as lines of their own, rounds past 16
-  folded into one line, and the totals (shares from the rounds on file,
-  today's count with its source, the rounds as a percent of it, live
-  warrants, gross raised). A round with no release or source flag, no
-  count, or a count that fails the Warrant Radar's sanity check is printed
-  with its reason and left out of every total. There is no "shares then" or
-  "Other" line, because no history of share counts is stored; the receipt
-  is held instead (`reason`) when the rounds exceed today's count or a
-  release names a consolidation that is not on record. The picture
-  (`/embed/receipt/<id>`), its page and the share row are not built; the
-  module's docstring has the rules, BACKLOG the rest. Tests:
-  `core/tests_dilution_receipt.py`.
+- **The Dilution Receipt** (rollout 3, doc section 4; 280d5891 the data,
+  the picture and page the same evening; `core/dilution_receipt.py`,
+  `GET companies/<id>/dilution-receipt/`, public as `financings/?company=`
+  is): a company's closed rounds oldest first, `securities_issued` restated
+  through `share_terms`, the price in today's shares, consolidations as
+  lines of their own, rounds past 16 folded into one line, and the totals
+  (shares from the rounds on file, today's count with its source, the
+  rounds as a percent of it, live warrants, gross raised). A round with no
+  release or source flag, no count, or a count that fails the Warrant
+  Radar's sanity check is printed with its reason and left out of every
+  total. There is no "shares then" or "Other" line, because no history of
+  share counts is stored; the receipt is held instead (`reason`) when the
+  rounds exceed today's count or a release names a consolidation that is
+  not on record.
+  - Every printed word is made in Python: `header`, each line's `*_text`,
+    `totals_lines`, `notes`, `summary` (the page's lead), `caption` (the
+    share text), `card_line`. The frontend only draws
+    (`frontend/lib/dilutionReceipt.ts`), so the picture, the page and a
+    share cannot disagree. A round sold in the new shares before a
+    consolidation took effect is starred and not restated (Strike Point's
+    C$190M of subscription receipts, a month before its 10:1); an average
+    price over a round's classes is marked "~"; each has its note.
+  - `/embed/receipt/<company id>` draws two shapes. The receipt itself is
+    1200 px wide and as tall as its lines (`receiptHeight`: every row has a
+    fixed height, so the size is known before drawing). `?shape=wide` is
+    the 1200x630 card a link shows, the header and the totals: a network
+    crops a tall picture to its middle. Paper and flex columns, since Geist
+    is the only font in the build (bold does not render). Ten minutes per
+    company, shape and pm2 instance, 240 pictures kept, the last one served
+    when the API fails; 404 with no receipt.
+  - `/investor-tools/dilution-tracker/receipt/<id>` is its page (noindex,
+    out of the sitemap, rendered on every request): the picture, the share
+    row (`CardShareRow kind="receipt"`: GA4 `receipt_share` with `method`
+    and `company_id`, campaign `receipt`), each round as text with a link
+    to its release, the totals, how to read it, the embed box. The Dilution
+    Tracker links it when its own response says `receipt: true`
+    (`dilution_tracker` in `core/views/investor_tools.py`).
+  - Read before it shipped, the five highest rounds-to-count ratios: Strike
+    Point (97.8%) agrees with its releases, Targa, Renegade and Centurion
+    with the share count their latest MD&A states plus the rounds since,
+    and Nickel North's 80.4% was one C$3M placement recorded twice (#82, made
+    from the announcement with a closing date no release states, removed;
+    54.9%). The highest ratios are where a duplicate round shows, as well
+    as a missing consolidation.
+  - A local check of a page that calls a mock API on another port needs
+    `bypassCSP: true` on the Playwright context (the site's CSP allows its
+    own API hosts only) and a mock that answers the CORS preflight.
+  - Tests: `core/tests_dilution_receipt.py` (14),
+    `tests/unit/dilutionReceipt.test.mjs`;
+    `/investor-tools/dilution-tracker/receipt/1` is in the mobile suite's
+    routes.
 - **Tool renames** (rollout 2, doc section 2;
   `frontend/app/investor-tools/tools.ts`): eight tools go by a question or
   a plain phrase the page answers, and keep the literal name they had as

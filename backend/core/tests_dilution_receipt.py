@@ -160,6 +160,112 @@ class ReceiptTests(TestCase):
         c.save(update_fields=["shares_outstanding"])
         self.assertEqual(receipt_data(c, today=TODAY)["reason"], "no_share_count")
 
+    def test_every_printed_word_comes_with_the_data(self):
+        """The picture and the page only draw: header, each line's texts, the
+        totals block, the lead sentence and the share text are made here."""
+        from core.models import ShareConsolidation
+        c = _company()
+        _round(c, date(2022, 3, 14), 3_125_000, [("wc_units", "0.25", 12_500_000, {
+            "warrants_per_unit": Decimal("1"), "warrant_strike_price": Decimal("0.40"),
+            "warrant_expiry_date": date(2024, 3, 14)})])
+        ShareConsolidation.objects.create(company=c, old_shares=Decimal("5"), new_shares=Decimal("1"),
+                                          last_old_day=date(2023, 9, 1), source="release")
+        _round(c, date(2025, 2, 27), 5_980_000, [("wc_units", "0.65", 9_200_000, UNIT)])
+        _round(c, date(2026, 10, 30), 6_900_000, [
+            ("wc_units", "0.45", 8_000_000, {"warrants_per_unit": Decimal("0.5"),
+                                             "warrant_strike_price": Decimal("0.60"),
+                                             "warrant_expiry_date": date(2028, 10, 30)}),
+            ("ft_shares", "0.55", 6_000_000, {})])
+        # Seeded with nothing behind it: printed, with the reason in words.
+        _round(c, date(2026, 11, 5), 1_000_000, [("wc_shares", "0.50", 2_000_000, {})], url="")
+        r = receipt_data(c, today=TODAY)
+        self.assertEqual(r["header"], {
+            "brand": "JUNIOR MINING INTELLIGENCE", "title": "DILUTION RECEIPT",
+            "company": "Northern Bluff Resources", "listing": "TSXV: NBX",
+            "window": "Mar 2022 to Dec 2026", "printed": "printed Dec 4, 2026",
+            "columns": ["DATE", "ROUND", "SHARES", "PRICE"]})
+        rounds = [x for x in r["lines"] if x["kind"] == "round"]
+        self.assertEqual([(x["date_text"], x["label_text"], x["shares_text"], x["price_text"], x["excluded_text"])
+                          for x in rounds], [
+            ("2022-03-14", "Units, 1 wt", "2,500,000", "1.25", ""),
+            ("2025-02-27", "Units, 1 wt", "9,200,000", "0.65", ""),
+            ("2026-10-30", "Units, 1/2 wt + FT shares", "14,000,000", "~0.4929", ""),
+            ("2026-11-05", "Shares", "2,000,000", "0.50", "no release on file, not counted"),
+        ])
+        self.assertEqual([(x["label"], x["value"], x["note"]) for x in r["totals_lines"]], [
+            ("FROM ROUNDS ON FILE", "25,700,000", "3 rounds"),
+            ("SHARES OUT, NOV 2026", "59,100,000", "TMX"),
+            ("ROUNDS AS A SHARE OF TODAY'S COUNT", "43.5%", ""),
+            ("WARRANTS, NOT YET SHARES", "13,200,000", ""),
+            ("GROSS RAISED", "C$16.0M", ""),
+        ])
+        self.assertEqual(r["summary"], "3 closed rounds counted since March 2022 issued 25,700,000 shares in "
+                                       "today's terms, 43.5% of the 59,100,000 outstanding, for C$16.0M; "
+                                       "1 more round on file is printed and left out.")
+        self.assertEqual(r["caption"],
+                         "Northern Bluff Resources: 4 financing rounds since 2022, itemised with the price paid.")
+        self.assertEqual(r["card_line"], "4 rounds itemised by date and price at the link.")
+        self.assertEqual(r["notes"], [
+            "All counts and prices in today's shares.",
+            "~ An average over the round's classes of security.",
+            "1 round printed and left out of the totals.",
+        ])
+
+    def test_prices_and_amounts_as_printed(self):
+        from core.dilution_receipt import money_text, price_text
+        self.assertEqual([price_text(p) for p in (1.25, 0.6, 0.025, 0.0525, 2, None)],
+                         ["1.25", "0.60", "0.025", "0.0525", "2.00", ""])
+        self.assertEqual([money_text(a) for a in (735_000, 21_100_000, 1_204_280_000)],
+                         ["C$735,000", "C$21.1M", "C$1.2B"])
+
+    def test_one_round_and_no_live_warrants_read_in_the_singular(self):
+        c = _company()
+        _round(c, date(2025, 2, 27), 4_600_000, [("wc_shares", "0.50", 9_200_000, {})])
+        r = receipt_data(c, today=TODAY)
+        self.assertEqual(r["summary"], "1 closed round on file since February 2025 issued 9,200,000 shares in "
+                                       "today's terms, 15.6% of the 59,100,000 outstanding, for C$4.6M.")
+        self.assertEqual(r["caption"],
+                         "Northern Bluff Resources: 1 financing round since 2025, itemised with the price paid.")
+        lines = {x["label"]: (x["value"], x["note"]) for x in r["totals_lines"]}
+        self.assertEqual(lines["FROM ROUNDS ON FILE"], ("9,200,000", "1 round"))
+        self.assertEqual(lines["WARRANTS, NOT YET SHARES"], ("none live on file", ""))
+
+    def test_a_round_sold_in_new_shares_before_the_consolidation_is_starred_not_restated(self):
+        """Subscription receipts that convert into post-consolidation shares
+        (Strike Point, September 2026): priced near the restated close of the
+        day, so the count stands as issued, above the consolidation's line."""
+        from core.dilution_receipt import NEW_SHARES_NOTE
+        from core.models import ShareConsolidation, StockPrice
+        c = _company(shares_outstanding=102_239_241)
+        StockPrice.objects.create(company=c, date=date(2026, 9, 1), close_price=Decimal("1.70"), source="Stockwatch")
+        _round(c, date(2026, 9, 4), 2_000_000, [("wc_units", "0.20", 10_000_000, {
+            "warrants_per_unit": Decimal("1"), "warrant_strike_price": Decimal("0.30"),
+            "warrant_expiry_date": date(2028, 9, 4)})], price_per_share=Decimal("0.20"))
+        _round(c, date(2026, 9, 9), 190_000_000, [("wc_shares", "2.00", 95_000_000, {})],
+               financing_type="bought_deal", price_per_share=Decimal("2.00"))
+        ShareConsolidation.objects.create(company=c, old_shares=Decimal("10"), new_shares=Decimal("1"),
+                                          last_old_day=date(2026, 10, 5), source="release")
+        r = receipt_data(c, today=TODAY)
+        self.assertEqual([(x["kind"], x.get("label_text"), x.get("shares"), x.get("restated"), x.get("new_shares"))
+                          for x in r["lines"]], [
+            ("round", "Units, 1 wt", 1_000_000, True, False),
+            ("round", "Shares *", 95_000_000, False, True),
+            ("consolidation", None, None, None, None),
+        ])
+        self.assertEqual(r["totals"]["from_rounds"], 96_000_000)
+        self.assertIn(NEW_SHARES_NOTE, r["notes"])
+
+    def test_the_tracker_says_whether_a_company_has_a_receipt(self):
+        cache.clear()
+        c = _company()
+        _round(c, date(2025, 2, 27), 5_980_000, [("wc_units", "0.65", 9_200_000, UNIT)])
+        self.assertIs(APIClient().get(f"/api/tools/dilution-tracker/?company_id={c.id}").json()["receipt"], True)
+        # Held (more shares sold than exist today): the tracker links nothing.
+        cache.clear()
+        c.shares_outstanding = 5_000_000
+        c.save(update_fields=["shares_outstanding"])
+        self.assertIs(APIClient().get(f"/api/tools/dilution-tracker/?company_id={c.id}").json()["receipt"], False)
+
     def test_endpoint(self):
         cache.clear()
         c = _company()

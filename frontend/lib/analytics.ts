@@ -211,6 +211,12 @@ export function trackCardShare(method: string, code: string): void {
   track("jmi_card_share", { method, code });
 }
 
+/** A share of a company's Dilution Receipt (2026-12-04): `receipt_share`
+ *  with `method` (copy_link, x, native) and the company id. */
+export function trackReceiptShare(method: string, companyId: string): void {
+  track("receipt_share", { method, company_id: companyId });
+}
+
 /** The Core Shack (the paid featured-company card): `core_shack_<name>`. */
 export type CoreShackEvent =
   | "impression"

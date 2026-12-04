@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import Link from "next/link";
 import { toolsAPI } from "@/lib/api";
 import { usePublishToolCompany } from "../toolCompany";
 import { Badge } from "@/components/ui/Badge";
@@ -12,6 +13,7 @@ import {
 import CompanyActions from "@/components/ui/CompanyActions";
 import ExportButton from "@/components/ui/ExportButton";
 import { useToolView } from "@/lib/savedViews";
+import { receiptPagePath } from "@/lib/dilutionReceipt";
 
 /* ---------- types ---------- */
 
@@ -55,6 +57,8 @@ interface DilutionData {
   company?: { id: number; name: string; ticker: string };
   summary?: DilutionSummary;
   financings: FinancingRow[];
+  // The company has a Dilution Receipt to link (core/dilution_receipt.py).
+  receipt?: boolean;
 }
 
 /* ---------- helpers ---------- */
@@ -344,6 +348,20 @@ export default function DilutionTrackerClient() {
                   </p>
                 </div>
               </div>
+
+              {/* The closed rounds as a receipt: one picture with an
+                  address, where the company has one. */}
+              {data.receipt && data.company && (
+                <p className="text-sm">
+                  <Link
+                    href={receiptPagePath(data.company.id)}
+                    className="inline-flex min-h-11 items-center text-gold-400 hover:underline"
+                  >
+                    Dilution Receipt: {data.company.name}&apos;s closed rounds
+                    itemised on one picture, with its own link to share →
+                  </Link>
+                </p>
+              )}
 
               {/* Cumulative dilution chart */}
               <div className="glass-card rounded-xl p-6">

@@ -1476,6 +1476,15 @@ def dilution_tracker(request):
         },
         'financings': rows,
     }
+    # Whether the Dilution Receipt (core/dilution_receipt.py) has a picture for
+    # this company, so the page links it only then. Never worth failing the
+    # tracker over.
+    try:
+        from ..dilution_receipt import receipt_data
+        data['receipt'] = not receipt_data(company).get('reason')
+    except Exception:  # noqa: BLE001
+        logger.exception('dilution tracker: receipt check failed for company %s', company.id)
+        data['receipt'] = False
     cache.set(cached_key, data, 600)
     return Response(data)
 

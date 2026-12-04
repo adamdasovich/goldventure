@@ -19,7 +19,7 @@ export default function EmbedSnippet({
   height,
   snippet,
 }: {
-  kind: "chart" | "badge" | "moved";
+  kind: "chart" | "badge" | "moved" | "receipt";
   /** The index code or the company id, for the GA4 events. */
   target: string;
   label: string;
