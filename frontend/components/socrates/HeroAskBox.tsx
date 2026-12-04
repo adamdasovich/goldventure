@@ -87,22 +87,34 @@ let measurer: CanvasRenderingContext2D | null | undefined;
  * beside the send icon, again when the box is resized or the web font
  * arrives (the same measure as AskBox's useFittingHint, over font sizes as
  * well as wordings). The last entry where none fits.
+ *
+ * Measured only then: the result is kept until the box is resized, the font
+ * arrives or the list of hints changes, so a keystroke (which renders the
+ * hero again) reads no layout. Until 2026-12-03 every render measured.
  */
 function useFittingHint(
   inputRef: React.RefObject<HTMLInputElement | null>,
   hints: ReadonlyArray<readonly [string, number]>,
 ): readonly [string, number] {
   const firstPaint = WIDE_HINTS[FIRST_PAINT_HINT];
+  const measured = useRef<{
+    hints: ReadonlyArray<readonly [string, number]>;
+    fit: readonly [string, number];
+  } | null>(null);
   const subscribe = useCallback(
     (onChange: () => void) => {
       const input = inputRef.current;
       if (!input || typeof ResizeObserver === "undefined") return () => {};
-      const observer = new ResizeObserver(onChange);
+      const remeasure = () => {
+        measured.current = null;
+        onChange();
+      };
+      const observer = new ResizeObserver(remeasure);
       observer.observe(input);
       let live = true;
       document.fonts?.ready
         .then(() => {
-          if (live) onChange();
+          if (live) remeasure();
         })
         .catch(() => {});
       return () => {
@@ -115,28 +127,40 @@ function useFittingHint(
   const getSnapshot = () => {
     const input = inputRef.current;
     if (!input) return firstPaint;
-    if (measurer === undefined) {
-      measurer = document.createElement("canvas").getContext("2d");
-    }
-    if (!measurer) return firstPaint;
-    const style = getComputedStyle(input);
-    // From the border box: for a text input Chrome's clientWidth already
-    // leaves the padding out (see AskBox).
-    const room =
-      input.getBoundingClientRect().width -
-      parseFloat(style.borderLeftWidth) -
-      parseFloat(style.borderRightWidth) -
-      parseFloat(style.paddingLeft) -
-      parseFloat(style.paddingRight);
-    const fits = hints.find(([text, px]) => {
-      measurer!.font = `${style.fontStyle} ${style.fontWeight} ${px}px ${style.fontFamily}`;
-      // Two pixels of slack: a hint that fits to the pixel still shows its
-      // ellipsis in some browsers.
-      return measurer!.measureText(text).width + 2 <= room;
-    });
-    return fits ?? hints[hints.length - 1];
+    if (measured.current?.hints === hints) return measured.current.fit;
+    const fit = measureFit(input, hints);
+    if (fit) measured.current = { hints, fit };
+    return fit ?? firstPaint;
   };
   return useSyncExternalStore(subscribe, getSnapshot, () => firstPaint);
+}
+
+/** The first of `hints` that fits `input`'s text room, the last when none
+ *  does; null when the page cannot measure text. */
+function measureFit(
+  input: HTMLInputElement,
+  hints: ReadonlyArray<readonly [string, number]>,
+): readonly [string, number] | null {
+  if (measurer === undefined) {
+    measurer = document.createElement("canvas").getContext("2d");
+  }
+  if (!measurer) return null;
+  const style = getComputedStyle(input);
+  // From the border box: for a text input Chrome's clientWidth already
+  // leaves the padding out (see AskBox).
+  const room =
+    input.getBoundingClientRect().width -
+    parseFloat(style.borderLeftWidth) -
+    parseFloat(style.borderRightWidth) -
+    parseFloat(style.paddingLeft) -
+    parseFloat(style.paddingRight);
+  const fits = hints.find(([text, px]) => {
+    measurer!.font = `${style.fontStyle} ${style.fontWeight} ${px}px ${style.fontFamily}`;
+    // Two pixels of slack: a hint that fits to the pixel still shows its
+    // ellipsis in some browsers.
+    return measurer!.measureText(text).width + 2 <= room;
+  });
+  return fits ?? hints[hints.length - 1];
 }
 
 /**
