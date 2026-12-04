@@ -598,8 +598,16 @@ def linked_pdf_urls(html, page_url: str, title: str = '', named_only: bool = Fal
         p = urlparse(url)
         if p.scheme not in ('http', 'https') or not p.path.lower().endswith('.pdf'):
             continue
-        if title and _anchor_is_headline(a.get_text(' '), title):
+        anchor = a.get_text(' ')
+        if title and _anchor_is_headline(anchor, title):
             named.append(url)
+        elif _DECK_LINK.search(f"{anchor} {a.get('title') or ''} {a.get('aria-label') or ''}") \
+                and not _PRESENTATION_TITLE.search(title or ''):
+            # The link says what it is: Cerro de Pasco's release pages hold
+            # no release, only 'View Presentation' and 'View Factsheet', and
+            # the fact sheet's words (the company, its project, its metals)
+            # passed pdf_is_the_release for every one of them (2026-12-03).
+            continue
         elif _same_site(p.netloc, host):
             own.append(url)
         else:
@@ -619,6 +627,8 @@ _PRESENTATION_OPENING = re.compile(
     r'\b(?:corporate|investor|company)\s+presentation\b|\bthis\s+presentation\b|\bfact\s*sheet\b|'
     r'\bcompany\s+overview\s+capital\s+structure\b', re.I)
 _PRESENTATION_TITLE = re.compile(r'presentation|fact\s*sheet|briefing|\bdeck\b|webinar|webcast|overview', re.I)
+# A PDF link whose own words name a deck or a fact sheet (linked_pdf_urls).
+_DECK_LINK = re.compile(r'\bpresentation\b|fact\s*sheet|\bdeck\b|investor kit|media kit', re.I)
 
 
 def pdf_is_the_release(title: str, pdf_text: str) -> bool:

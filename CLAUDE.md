@@ -1716,7 +1716,16 @@ in `claude_integration/client_optimized.py` streams it.
     and gold and never calls itself a fact sheet in its opening, so it passed
     (2) and was stored twice. Survey of the 505 texts on file from a linked
     PDF (one request each, `root_landing_pdf_survey_2026_12_03.py`): that row
-    alone lands on a root.
+    alone lands on a root. (4) A PDF whose link names a presentation, a fact
+    sheet, a deck or an investor / media kit is not offered at all
+    (`_DECK_LINK` in `linked_pdf_urls`), unless the link is the headline or
+    the headline names one: Cerro de Pasco's release pages hold no release,
+    only "View Presentation" and "View Factsheet", and the fact sheet passed
+    the word test (a re-read that evening stored it before the rule; it was
+    stopped). Survey of the same 505: 5 pages with such a link and a text
+    that does not state its headline (two Cerro fact sheets, Sonoro's 2020
+    New Year message holding its 2026 deck, DFR's research report, Silver
+    Dollar's offering-document row), 8 where the text states it.
   - **Retries:** daily up to `MAX_ATTEMPTS` (3), weekly to 6, monthly to 9
     (`retry_due`); `not_found` on the weekly and monthly steps only. A read
     made without its browser slot, and a chat tool's quick read, is not an

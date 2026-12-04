@@ -120,6 +120,32 @@ class HomePagePdfTests(SimpleTestCase):
         self.assertIn('no PDF linked under the headline', walk.notes[-1])
 
     def test_the_release_page_still_offers_its_pdfs(self):
-        got, read, _ = self.walk_pdfs(self.URL, self.HOME)
+        page = ('<html><body><main><a href="/files/taurus-release.pdf">Download</a>'
+                '<a href="/files/taurus-maps.pdf">Maps</a></main></body></html>')
+        got, read, _ = self.walk_pdfs(self.URL, page)
         self.assertEqual(read.call_count, 2)
         self.assertEqual(len(got), 2)
+
+
+class DeckLinkTests(SimpleTestCase):
+    """A PDF whose link names a deck or a fact sheet is not offered as the
+    release (Cerro de Pasco's release pages: 'View Presentation' and 'View
+    Factsheet' and no release; 2026-12-03)."""
+
+    PAGE = 'https://www.pascoresources.com/news-and-media/news-releases/cerro-de-pasco-reports-results'
+    HTML = ('<html><body><main><a href="/_resources/presentations/corporate-presentation.pdf">View Presentation</a>'
+            '<a href="/_resources/factsheet.pdf"> View Factsheet</a>'
+            '<a href="/_resources/news/2024/Dec18.pdf" title="Download">PDF</a></main></body></html>')
+
+    def test_deck_and_fact_sheet_links_are_left_out(self):
+        self.assertEqual(linked_pdf_urls(self.HTML, self.PAGE, 'Cerro de Pasco Resources Reports Additional Results'),
+                         ['https://www.pascoresources.com/_resources/news/2024/Dec18.pdf'])
+
+    def test_unless_the_headline_names_one(self):
+        urls = linked_pdf_urls(self.HTML, self.PAGE, 'Cerro de Pasco Releases Updated Corporate Presentation')
+        self.assertIn('https://www.pascoresources.com/_resources/presentations/corporate-presentation.pdf', urls)
+
+    def test_a_link_that_is_the_headline_stays(self):
+        title = 'Cerro de Pasco to Give a Presentation at the Precious Metals Summit'
+        html = f'<html><body><a href="/files/summit.pdf">{title}</a></body></html>'
+        self.assertEqual(linked_pdf_urls(html, self.PAGE, title), ['https://www.pascoresources.com/files/summit.pdf'])
