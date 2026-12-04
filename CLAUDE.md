@@ -394,8 +394,11 @@ day. Load test after the change: 8 clients for 32 s across two reloads, 405
 of 405 answered 200 with three resets in error.log. POST is not retried, so a
 dropped POST still 502s.
 
-**Country block (2026-11-26, the owner's decision):** China, Russia, Singapore
-and Brazil are answered 444 on both hosts. GA4, 28 days: China 437 sessions
+**Country block (2026-11-26, the owner's decision):** China, Russia and
+Singapore are answered 444 on both hosts; Brazil was a fourth until the
+owner released it for the whole site on 2026-12-04 (it came up when the
+index chart's embed was a broken picture for a reader in a blocked
+country). GA4, 28 days before the block: China 437 sessions
 with 7 engaged at 1.5 s, Singapore 593 / 26, Brazil 106 / 12, Russia 43 / 5;
 in 7 days of logs about 98,000 requests (18% of all) and no sign-in.
 `backend/deploy/build_country_blocklist.py` (stdlib, run as root; a dry run
@@ -3070,10 +3073,14 @@ cohorts are compared in sequence and a move of 15 points is noise.
   reason; no member held for review; nothing when the last value was
   carried or held, or is over five days old. One post per close: the guard
   is an `XPost` row (kind `jmi_week`, key the close; migration 0161), taken
-  under a row lock. **Off until the owner switches it on**:
-  `X_INDEX_AUTOPOST_ENABLED=true` in the server `.env`, then restart the
-  four Celery units. `manage.py post_index_week_to_x` prints the text
-  (`--post` sends it, about US$0.20). Tests: `core/tests_index_post.py`.
+  under a row lock. **On since 2026-12-04, 11:01 ET, on the owner's word**
+  (`X_INDEX_AUTOPOST_ENABLED=true` in the server `.env`; the file before it
+  is `/root/env-before-x-index-autopost-20261204`): the first post is
+  Monday 2026-12-07. To pause, set it false and restart the four Celery
+  units. `manage.py post_index_week_to_x` prints the text (`--post` sends
+  it, about US$0.20). With the Friday post that is two billed posts a week
+  from X's prepaid credit, which does not reload itself. Tests:
+  `core/tests_index_post.py`.
 
 ---
 
@@ -3346,7 +3353,7 @@ Googlebot from the sitemap, which then held it for months. Check with
 | `tasks_socrates.send_first_question_notes_task`         | 10:15 AM ET daily (`default` queue)     |
 | `tasks_socrates.send_cap_reminders_task`                | 7:30 AM ET daily (`default` queue)      |
 | `tasks_wire_watch.wire_watch_weekly_task`               | Monday 6:30 AM ET (`scrape` queue)      |
-| `tasks_indexes.post_index_week_to_x_task` (off by flag) | Monday 8:30 AM ET (`default` queue)     |
+| `tasks_indexes.post_index_week_to_x_task` (its flag on) | Monday 8:30 AM ET (`default` queue)     |
 
 ### Celery Workers — three queues, one worker each
 

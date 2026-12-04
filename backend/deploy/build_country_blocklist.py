@@ -18,6 +18,12 @@ Russia's are mostly the same crawler on residential proxies (Windows Chrome
 at 1280x1200). The cost is the few real readers there, and Yandex's and
 Baidu's crawlers.
 
+Brazil was released on 2026-12-04 (the owner's decision, whole site; China,
+Russia and Singapore stay). It came up because a reader in a blocked country
+gets a broken picture where another site embeds the index chart. The crawler
+behind Brazil's numbers exits through many countries, so the block had not
+ended it, and GA4 drops that crawler's 1280x1200 sessions by its own filter.
+
 Source: DB-IP's free IP to Country Lite table, a new file each month
 (IP Geolocation by DB-IP, https://db-ip.com, CC BY 4.0). Geolocation, as
 GA4's country is, not the registry's country: Huawei Cloud ranges registered
@@ -57,7 +63,7 @@ import sys
 import urllib.error
 import urllib.request
 
-COUNTRIES = ('BR', 'CN', 'RU', 'SG')
+COUNTRIES = ('CN', 'RU', 'SG')
 
 LIVE = '/etc/nginx/snippets/country-ranges.conf'
 # Not beside the live file: a directory nginx is ever pointed at with a

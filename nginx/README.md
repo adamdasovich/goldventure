@@ -128,8 +128,9 @@ find out from the error page.
   at http level from the top of the main conf (a `geo` cannot sit in
   `server {}`); they get 444 rather than `deny`, which wrote one error.log
   line per request (2026-11-03).
-- **Four countries are refused by address** (2026-11-26, the owner's
-  decision): China, Russia, Singapore and Brazil get 444 on both 443 hosts
+- **Three countries are refused by address** (2026-11-26, the owner's
+  decision; Brazil was a fourth until he released it on 2026-12-04): China,
+  Russia and Singapore get 444 on both 443 hosts
   through `$blocked_country`, a `geo` in the generated
   `snippets/country-ranges.conf`. The list of countries is `COUNTRIES` in
   `backend/deploy/build_country_blocklist.py`, the evidence is in that
