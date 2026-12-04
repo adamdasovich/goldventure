@@ -69,6 +69,23 @@ class SitePageImportTests(SimpleTestCase):
         self.assertNotIn('Companies News Tools', data['body_text'])
         self.assertEqual([s['heading'] for s in data['sections']], ['', 'How to read it', 'Frequently asked questions'])
 
+    def test_a_renamed_tool_pages_title_is_both_names(self):
+        # The h1 of a tool renamed on 2026-12-04: the new name, then the
+        # literal one on a second line. The guide's title carries both, so a
+        # search by either finds the page.
+        html = TOOL_PAGE.replace(
+            '<h1>Dilution Tracker</h1>',
+            '<h1>Can I Actually Sell?<span class="block">Liquidity &amp; Days to Exit</span></h1>')
+        data = ig.extract_guide(html, 'https://x.test/investor-tools/liquidity-screener', marked=True)
+        self.assertEqual(data['title'], 'Can I Actually Sell? (Liquidity & Days to Exit)')
+        # A heading in one part, or in several of its own, is joined as before.
+        plain = ig.extract_guide(TOOL_PAGE.replace('<h1>Dilution Tracker</h1>', '<h1>A <em>fine</em> title</h1>'),
+                                 'https://x.test/p', marked=True)
+        self.assertEqual(plain['title'], 'A fine title')
+        two = ig.extract_guide(TOOL_PAGE.replace('<h1>Dilution Tracker</h1>', '<h1>Gold <em>explained</em></h1>'),
+                               'https://x.test/p', marked=True)
+        self.assertEqual(two['title'], 'Gold explained')
+
     def test_marked_page_without_a_marker_is_empty(self):
         html = TOOL_PAGE.replace(' data-socrates-content', '')
         self.assertEqual(ig.extract_guide(html, 'https://x.test/p', marked=True)['body_text'], '')

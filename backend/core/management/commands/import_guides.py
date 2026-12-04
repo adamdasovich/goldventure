@@ -214,7 +214,18 @@ def extract_guide(html: str, page_url: str, marked: bool = False) -> dict:
     soup = BeautifulSoup(html, "html.parser")
 
     title_tag = soup.find("h1")
-    title = title_tag.get_text(" ", strip=True) if title_tag else ""
+    # An h1 in two parts is a renamed tool's (2026-12-04): its name, then the
+    # literal name on a second line. The title carries both, as the site
+    # writes them in a sentence: "Skin in the Round (Insider Placement
+    # Tracker)". Run together they read as one name.
+    # Only the layout's own second line counts (a span set as a block): any
+    # other heading in two pieces is one name and is joined as before.
+    parts = list(title_tag.stripped_strings) if title_tag else []
+    second_line = title_tag.find("span", class_="block") if title_tag else None
+    if second_line is not None and len(parts) == 2:
+        title = f"{parts[0]} ({parts[1]})"
+    else:
+        title = " ".join(parts)
     if not title and soup.title:
         title = soup.title.get_text(strip=True).split("|")[0].strip()
 
@@ -456,6 +467,11 @@ class Command(BaseCommand):
             changed = existing is None or existing.content_hash != content_hash
             # A kind change alone re-embeds too, so the vectors carry it.
             rekinded = existing is not None and existing.kind != spec.kind
+            # So does a new title: each chunk carries the page's title, which
+            # is what a search result shows. The tool pages renamed on
+            # 2026-12-04 kept their text, and their chunks the old names.
+            new_title = data["title"] or slug.replace("-", " ").title()
+            retitled = existing is not None and existing.title != new_title
 
             status = "new" if existing is None else ("changed" if changed else "unchanged")
             self.stdout.write(
@@ -469,7 +485,7 @@ class Command(BaseCommand):
                 slug=slug,
                 defaults={
                     "kind": spec.kind,
-                    "title": data["title"] or slug.replace("-", " ").title(),
+                    "title": new_title,
                     "url": canonical_url,
                     "description": data["description"],
                     "sections": data["sections"],
@@ -483,7 +499,8 @@ class Command(BaseCommand):
             imported += 1 if changed else 0
             unchanged += 0 if changed else 1
 
-            needs_embed = rag is not None and (changed or rekinded or opts["force"] or guide.chunk_count == 0)
+            needs_embed = rag is not None and (changed or rekinded or retitled or opts["force"]
+                                               or guide.chunk_count == 0)
             if needs_embed:
                 try:
                     n = rag.store_guide_chunks(guide, data["body_text"])

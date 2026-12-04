@@ -3130,6 +3130,109 @@ cohorts are compared in sequence and a move of 15 points is noise.
 
 ---
 
+## Socrates personality layer (2026-12-04)
+
+The plan is the doc claude.ai/artifact/1NQ9tW7oi5SEHNcRKsHrHb ("Socrates
+Personality Layer"; handoff
+`c:/tmp/decisions/handoff_personality_layer_2026_12_04.md`). Its rule for
+everything: the personality goes in labels, frames and empty states, never
+inside a claim about an issuer; a data line with personality is a fixed
+template filled with verified numbers, never free text from a model; figures,
+never reasons; periods are named. BACKLOG.md has the rollout, one line an
+item. Shipped that day: rollouts 1 and 2.
+
+- **The "What moved the JMI" card** (rollout 1, doc section 4;
+  `core/index_card.py`, `GET indexes/<code>/moved/`): the seven days to the
+  last PUBLISHED close (a carried or held day gets no card of its own; the
+  card stays on the close before), the level, its change in points and
+  percent, the metal beside it, the three members by absolute index points
+  with their own price change (`index_calc.contributions`, the Monday
+  post's numbers), one note and the disclaimer. Points print to one decimal
+  and "x of the y points" adds the printed figures, so a reader's own sum
+  checks out.
+  - Notes are three fixed templates, each with a precondition
+    (`_notes`): `three_of` ("Three of 295 members: 5.2 of the 42.1 points":
+    three rows, their net in the index's direction and no more than its
+    change, no divisor gap), `index_vs_metal` (a metal price inside the
+    slack) and `breadth` ("186 members up, 64 down, 42 unchanged, 3 with no
+    close on file": no held or restated member in the basket, the counts
+    adding up). `pick_note` takes one by a hash of the index and the close,
+    so every reload and both pm2 instances show the same; none eligible is
+    no note. Not built: the doc's fourth ("{ticker} alone added more points
+    than the {k} smallest members combined": smallest by what is not said).
+  - A member whose price is held, or with a `share_change` or `correction`
+    event dated after the window opened, is left out of the three and named
+    in a footnote, only when it would have been one of them. A change the
+    members' points do not explain by 0.5 or more (a review, a deletion) is
+    a footnote too.
+  - `/embed/moved/<code>` (`frontend/app/embed/moved/`) draws it: the chart
+    embed's 1200x630 frame, ten minutes per pm2 instance, the last picture
+    when the API fails, 404 with no card. It only draws what the endpoint
+    gives. A ticker over five letters is set smaller; a footnote wraps.
+  - `/indexes/<code>/moved` is the card's page (noindex, out of the
+    sitemap: the same figures are on /indexes/<code>): its share picture is
+    the card, the figures stand as text, a share row sends GA4
+    `jmi_card_share` (`method`, `code`; `components/indexes/CardShareRow.tsx`),
+    and an embed box gives the snippet (`movedSnippet`). "What moved it" on
+    /indexes/<code> links it when the week has a card.
+  - The Monday post links the card's page when the week has this close's
+    card (`index_post.has_card`, `post_url`; never raises, the index's page
+    otherwise), so the post's link card is the picture. Preview fetchers of
+    the picture are in `/var/log/jmi-embed.access.log` (`nginx/README.md`).
+  - Tests: `core/tests_index_card.py`, `core/tests_index_post.py`,
+    `tests/unit/indexEmbed.test.mjs`; `/indexes/jmi/moved` is in the mobile
+    suite's routes.
+- **Tool renames** (rollout 2, doc section 2;
+  `frontend/app/investor-tools/tools.ts`): eight tools go by a question or
+  a plain phrase the page answers, and keep the literal name they had as
+  `literal` plus a one-line `descriptor`: Can I Actually Sell? (Liquidity &
+  Days to Exit), Shares That Don't Exist Yet (Warrant Overhang Radar),
+  Results or Just Releases? (Signal-to-Noise Ratio), Compared to What?
+  (Peer Comparison Engine), Did They Find More Rock? (Resource Growth
+  Tracker), Skin in the Round (Insider Placement Tracker), Who Bought, Who
+  Sold (Insider Activity Dashboard, the /insiders board), Grade, With the
+  Fine Print (Resource Grade Ranker). Slugs, routes and GA4 events did not
+  change.
+  - A tool page's h1 is the new name with the literal name as its second
+    line and the descriptor under it (`ToolPageLayout` reads the catalogue).
+    `<title>` stays the literal one, so searches for it keep their page;
+    the share titles (openGraph, twitter) carry both; the breadcrumb and a
+    saved view's name keep the literal.
+  - A card shows the literal name under the new one (the grid, related
+    tools). A sentence or a link names a tool both ways from the catalogue:
+    `toolTitle(slug)` for the link's words and `toolLiteralNote(slug)`
+    after it, or `toolNameBothWays(slug)`; never type a tool's name into a
+    page.
+  - Two descriptors differ from the doc's, because the page must show what
+    the line says: Resource Growth has no cut-off column ("contained metal,
+    grade, tonnes"), and the Grade Ranker ranks "by metal and stage" until
+    the doc's Measured-and-Indicated toggle is built.
+  - Left literal, for the owner to say: the Tools menu's "Insider Activity"
+    and the Platform Map's card (nav labels), and the short chips on a
+    company's profile and in the tools (`CompanyToolsRow`, `CompanyActions`).
+  - The three promotional descriptions were rewritten ("Find mispriced
+    opportunities", "Spot smart money before the crowd", "the risk no other
+    screener shows"), with their echoes in two meta descriptions and the
+    liquidity page's introduction; `tests/unit/toolNames.test.mjs` keeps
+    them out.
+  - Socrates: the Evidence panel's tool rows take the new name with the
+    literal one at the head of the subtitle (`_TOOL_PAGES`,
+    `LIQUIDITY_PAGE`, `INSIDER_BOARD_TITLE` in
+    `claude_integration/socrates.py`; a name that is a question takes the
+    company after it with no colon), and his prompt lists the eight both
+    ways. `deploy.sh` runs `import_guides`: a renamed tool page's guide is
+    titled "Name (Literal Name)" (an h1 whose second line is the layout's
+    block span), and a changed title re-embeds the guide, since each chunk
+    carries the title a search result shows (the first import after the
+    rename updated the table and left the chunks under the old names). The
+    presets manifest carries each tool's label: after a rename run
+    `npm run presets` (the questions are unchanged, so nothing is asked
+    again). Asked live after the deploy, Socrates wrote "Can I Actually
+    Sell? (the Liquidity & Days to Exit screener)" and "Shares That Don't
+    Exist Yet (the Warrant Overhang Radar)".
+
+---
+
 ## Insider Activity (SEDI via TMX Money)
 
 Prospector feature (free in beta): insider buys/sells per company on the
