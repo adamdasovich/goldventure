@@ -592,7 +592,8 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
     @classmethod
     def keeps_headline(cls, row, title):
         """The crawl gives this row another headline: keep its own when the
-        row's stored text states that one near its top and not the new one.
+        crawl's is it cut off ('... $4...'), or when the row's stored text
+        states its own near its top and not the new one.
         The text is the release at the row's address, so it says which
         headline is the release's. A listing's short form (Power Metallic's
         cards: "Lion extends 25% deeper ..."), a headline a site links twice
@@ -601,11 +602,16 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
         were rewritten by the next crawl that read them; a crawl's headline
         the text does state (a glued 'View' or date taken off) still
         replaces the stored one (2026-12-03)."""
-        from core.news_bodies import _norm, carries_headline
+        from core.news_bodies import _norm, carries_headline, is_cut_off_form
 
         current = getattr(row, cls.TITLE_FIELD) or ''
         if not title or _norm(title) == _norm(current):
             return False
+        if is_cut_off_form(title, current):
+            # The listing cuts its headlines ('... Gross Proceeds of $4...'):
+            # its words open the stored headline and so are in the text too.
+            logger.info('[NEWS STORE] R%s keeps %r: the crawl gives it cut off', row.pk, current[:80])
+            return True
         text = row.full_text
         if not text or not carries_headline(current, text) or carries_headline(title, text):
             return False

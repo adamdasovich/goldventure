@@ -443,6 +443,94 @@ def _anchor_is_headline(anchor: str, title: str) -> bool:
     return long_.startswith(short) and len(short) >= _ANCHOR_PREFIX_SHARE * len(long_)
 
 
+# A headline a listing cut off: "NiCAN Announces Closing of Non-Brokered
+# Private Placement for Gross Proceeds of $4..." (194 rows on 2026-12-03, Nord
+# Precious Metals 75, Kuya 26, NiCan 25, Gunnison 18, Heliostar 15 ...).
+_CUT_OFF = re.compile(r'\s*(?:\.\.\.|…)\s*$')
+_HEADLINE_WORD = re.compile(r'[A-Za-z0-9$%]+')
+# What opens a release under its headline: the dateline's date, the
+# company's listing, the page's own labels. A headline line followed by
+# anything else may go on over the next line ("... 45.5 Meters at 1.55% NiEq"
+# then "at the Wine Project, Manitoba"), and is not taken.
+_RELEASE_OPENING = re.compile(
+    r'(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}'
+    r'|\b\d{4}-\d{2}-\d{2}\b|\(\s*(?:TSX|CSE|ASX|NYSE|NASDAQ|OTC|NEO)|\bTSX-?V\b|\bpleased to\b'
+    r'|^\s*(?:Published|View PDF|News Release|For Immediate Release)'
+    r'|\bNOT\s+(?:INTENDED\s+)?FOR\s+(?:DISTRIBUTION|DISSEMINATION|RELEASE)|\bINTENDED\s+FOR\s+DISTRIBUTION'
+    r'|^\s*[•●▪]|^\s*NR[\s-]?\d', re.I)
+
+
+def is_cut_off(title: str) -> bool:
+    return bool(title and _CUT_OFF.search(title))
+
+
+def is_cut_off_form(title: str, of: str) -> bool:
+    """`title` is `of` cut off by a listing: it ends with an ellipsis and
+    `of` goes on from its words (the last of which may itself be cut)."""
+    if not is_cut_off(title) or not of:
+        return False
+    stem, whole = _norm(_CUT_OFF.sub('', title)), _norm(of)
+    return len(stem) >= _ANCHOR_MIN_CHARS and len(whole) > len(stem) and whole.startswith(stem)
+
+
+def whole_headline(title: str, text: str) -> Optional[str]:
+    """The whole headline a listing cut off, from the release's own text:
+    the text's line that opens with the cut-off words and goes on past them,
+    when what follows that line is the release's opening (a blank line, the
+    dateline, the company's listing). None otherwise, and for a line in
+    capitals under a headline that is not (Tartisan's PDF: the case is the
+    listing's to keep)."""
+    if not is_cut_off(title) or not text:
+        return None
+    stem = _CUT_OFF.sub('', title).strip()
+    words = _HEADLINE_WORD.findall(stem)
+    if len(words) < 4:
+        return None
+    # The stem's words in order, anything between them; its last word may be
+    # cut ('$4...', 'Manito...'), so it only has to start a word of the text.
+    pattern = r'\W*'.join(re.escape(w) for w in words[:-1]) + r'\W*' + re.escape(words[-1])
+    found = re.search(pattern, text[:6000], re.I)
+    if not found:
+        return None
+    end = text.find('\n', found.end())
+    if end == -1:
+        return None
+    line = ' '.join(text[found.start():end].split())
+    if len(line) > 300 or len(_norm(line)) <= len(_norm(stem)) or is_cut_off(line):
+        return None
+    if line.isupper() and not stem.isupper():
+        return None
+    following = text[end + 1:end + 600]
+    next_line = following.split('\n', 1)[0]
+    if next_line.strip() and not _RELEASE_OPENING.search(next_line):
+        return None
+    if '- ' not in stem:
+        # A PDF's line break inside a hyphenated word: "apatite- monazite".
+        line = re.sub(r'(?<=\w)- (?=\w)', '-', line)
+    lead = title[:len(title) - len(title.lstrip('"“\'‘(['))]
+    if lead and not line.startswith(lead):
+        line = lead + line
+    return line[:500]
+
+
+def complete_cut_off_headline(release, text: str) -> bool:
+    """Give a row whose headline a listing cut off the whole headline its
+    text states (whole_headline), before the text is chunked, so the chunks
+    carry it. Never raises."""
+    try:
+        whole = whole_headline(release.title, text)
+        if not whole:
+            return False
+        from core.models import NewsRelease
+        NewsRelease.objects.filter(id=release.id).update(title=whole)
+        logger.info('[NEWS BODY] release %s: cut-off headline completed from its text: %r', release.id, whole[:120])
+        release.title = whole
+        return True
+    except Exception as exc:  # noqa: BLE001 -- a headline is never worth failing a fetch over
+        logger.warning('[NEWS BODY] headline completion failed for release %s: %s', getattr(release, 'id', None), exc)
+        return False
+
+
 def carries_headline(title: str, text: str) -> bool:
     """The text states the headline itself near its top: the test for a
     page found at another address. Looser tests took a different release
@@ -1641,6 +1729,8 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
         # A row just made by a listing that dates releases by their posting
         # day takes its dateline, before the chunks are made with the date.
         align_to_dateline(release, text)
+        # And a headline the listing cut off takes the text's whole one.
+        complete_cut_off_headline(release, text)
     stored_by_processor = False
     if embed:
         try:
@@ -1697,6 +1787,7 @@ def store_pasted_body(release, text: str, url: str = '') -> str:
         return f'the address of release {holder}'
     if url and url != release.url:
         set_release_url(release, url)
+    complete_cut_off_headline(release, text)
     stored = False
     try:
         stored = processor._process_news_item(

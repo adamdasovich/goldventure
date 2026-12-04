@@ -1,0 +1,110 @@
+"""
+Headlines a listing cut off with an ellipsis (core.news_bodies:
+whole_headline, is_cut_off_form, complete_cut_off_headline; and
+NewsRelease.keeps_headline). 194 rows carried one on 2026-12-03, among them
+NiCan's 'NiCAN Announces Closing of Non-Brokered Private Placement for Gross
+Proceeds of $4...', whose own text states the whole headline.
+
+No network.
+"""
+from datetime import date
+
+from django.test import SimpleTestCase, TestCase
+
+from core.models import Company, NewsRelease
+from core.news_bodies import complete_cut_off_headline, is_cut_off_form, whole_headline
+
+CUT = 'NiCAN Announces Closing of Non-Brokered Private Placement for Gross Proceeds of $4...'
+WHOLE = 'NiCAN Announces Closing of Non-Brokered Private Placement for Gross Proceeds of $4,050,000'
+TEXT = ('NiCAN Limited 130 King St West, Suite 3680\nToronto, ON M5X 1B1\n'
+        f'{WHOLE}\n'
+        'Toronto, Ontario – November 4, 2026 – NiCAN Limited ("NiCAN" or the "Company") (TSX-V:NICN) is pleased '
+        'to announce that it has closed its non-brokered private placement ...\n')
+
+
+class WholeHeadlineTests(SimpleTestCase):
+    def test_the_line_followed_by_the_dateline_is_the_headline(self):
+        self.assertEqual(whole_headline(CUT, TEXT), WHOLE)
+
+    def test_a_unicode_ellipsis_and_a_cut_word(self):
+        title = 'NiCAN Confirms Historical Results at the Wine Project 20.36 Meters of 2.09% Nick…'
+        text = ('NiCAN Confirms Historical Results at the Wine Project 20.36 Meters of 2.09% Nickel Equivalent\n'
+                'Toronto, Ontario – August 23, 2022 – NiCAN Limited has received assays ...')
+        self.assertEqual(whole_headline(title, text),
+                         'NiCAN Confirms Historical Results at the Wine Project 20.36 Meters of 2.09% Nickel Equivalent')
+
+    def test_a_line_that_goes_on_over_the_next_is_not_taken(self):
+        title = 'NiCAN Announces Initial Set of Assays from 2024 Drilling, including 45.5 Meters at...'
+        text = ('NiCAN Announces Initial Set of Assays from 2024 Drilling, including 45.5 Meters at 1.55% NiEq\n'
+                'at the Wine Project, Manitoba\nToronto, Ontario – May 6, 2024 – NiCAN Limited ...')
+        self.assertIsNone(whole_headline(title, text))
+
+    def test_a_blank_line_or_the_listing_after_it_counts(self):
+        title = 'Kuya Silver Advances Resource Definition At Umm Hadid With Multiple Shallow Silver-Gold Intercepts, ...'
+        text = ('Kuya Silver Advances Resource Definition at Umm Hadid with Multiple Shallow Silver-Gold Intercepts, '
+                'Reporting up to 77.8 g/t Silver over 26.1 Metres\n\nNew drillhole assays include ...')
+        self.assertTrue(whole_headline(title, text).endswith('over 26.1 Metres'))
+        title = 'Gunnison Copper Announces Updated Preliminary Economic Assessment of Its Flagship...'
+        text = ('Gunnison Copper Announces Updated Preliminary Economic Assessment of Its Flagship Gunnison Copper '
+                'Project\nGunnison Copper Corp. (TSX: GCU) ("Gunnison") is pleased to announce ...')
+        self.assertTrue(whole_headline(title, text).endswith('Gunnison Copper Project'))
+
+    def test_a_legend_highlights_or_a_release_number_after_it_count(self):
+        title = 'NiCAN Intersects Broad Zones of Gold Mineralization at Pipy South, Thompson, Manit...'
+        line = 'NiCAN Intersects Broad Zones of Gold Mineralization at Pipy South, Thompson, Manitoba'
+        for after in ('• 75m at 0.65g/t Gold and 30m at 0.9g/t Gold', 'NOT FOR DISTRIBUTION TO U.S. NEWSWIRE SERVICES',
+                      'THIS NEWS RELEASE IS INTENDED FOR DISTRIBUTION IN CANADA ONLY', 'NR-23-20'):
+            self.assertEqual(whole_headline(title, f'{line}\n{after}\nmore'), line, after)
+        # A subtitle reads like more headline, and is left.
+        self.assertIsNone(whole_headline(title, f'{line}\nPositioned to Rapidly Expand Copper Production\n'))
+
+    def test_the_titles_opening_quote_is_kept(self):
+        title = '"Title to the Metal" Financing Structure for Silver Producti...'
+        text = 'Title to the Metal" Financing Structure for Silver Production Under Evaluation\n\nNord ...'
+        self.assertEqual(whole_headline(title, text),
+                         '"Title to the Metal" Financing Structure for Silver Production Under Evaluation')
+
+    def test_capitals_under_a_mixed_case_headline_are_left(self):
+        title = 'Tartisan Nickel Corp. Completes Airborne Surveys at the Kenbridge Project; Interpretation…'
+        text = ('TARTISAN NICKEL CORP. COMPLETES AIRBORNE SURVEYS AT THE KENBRIDGE PROJECT; INTERPRETATION UNDERWAY\n'
+                'Toronto, Ontario, July 9, 2026 ...')
+        self.assertIsNone(whole_headline(title, text))
+
+    def test_nothing_without_an_ellipsis_a_text_or_four_words(self):
+        self.assertIsNone(whole_headline(WHOLE, TEXT))
+        self.assertIsNone(whole_headline(CUT, ''))
+        self.assertIsNone(whole_headline('Drill Results...', 'Drill Results from Hole 7\n\nToronto ...'))
+
+    def test_is_cut_off_form(self):
+        self.assertTrue(is_cut_off_form(CUT, WHOLE))
+        self.assertTrue(is_cut_off_form('NiCAN Intersects Zones at the Wine Project in Manito…',
+                                        'NiCAN Intersects Zones at the Wine Project in Manitoba'))
+        self.assertFalse(is_cut_off_form(WHOLE, CUT))
+        self.assertFalse(is_cut_off_form(CUT, 'Another Company Closes Its Placement'))
+        self.assertFalse(is_cut_off_form('Update...', 'Update on the Wine Project'))
+
+
+class StoreTests(TestCase):
+    def setUp(self):
+        self.co = Company.objects.create(name='NiCan Ltd', slug='nican')
+        self.url = 'https://www.nicanltd.com/_resources/news/20261104-closing.pdf'
+
+    def test_a_read_text_completes_the_headline(self):
+        r = NewsRelease.objects.create(company=self.co, title=CUT, url=self.url, release_type='financing',
+                                       release_date=date(2026, 11, 4))
+        self.assertTrue(complete_cut_off_headline(r, TEXT))
+        self.assertEqual(NewsRelease.objects.get(pk=r.pk).title, WHOLE)
+        self.assertEqual(r.title, WHOLE)
+        self.assertFalse(complete_cut_off_headline(r, TEXT))
+
+    def test_the_crawl_does_not_cut_it_again(self):
+        r = NewsRelease.objects.create(company=self.co, title=WHOLE, url=self.url, release_type='financing',
+                                       release_date=date(2026, 11, 4), full_text=TEXT)
+        NewsRelease.upsert_from_scrape(self.co, self.url, defaults={'title': CUT},
+                                       create_defaults={'release_date': date(2026, 11, 4)})
+        self.assertEqual(NewsRelease.objects.get(pk=r.pk).title, WHOLE)
+        # Even with no text on file.
+        NewsRelease.objects.filter(pk=r.pk).update(full_text='')
+        NewsRelease.upsert_from_scrape(self.co, self.url, defaults={'title': CUT},
+                                       create_defaults={'release_date': date(2026, 11, 4)})
+        self.assertEqual(NewsRelease.objects.get(pk=r.pk).title, WHOLE)
