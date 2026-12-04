@@ -1588,7 +1588,14 @@ in `claude_integration/client_optimized.py` streams it.
     over the 1,031 stored texts that do not read like a release: 34 refused,
     every one a stub or a link page (the first version refused Legacy Gold's
     short release over "per share", so furniture is matched by its own
-    phrases).
+    phrases). Since 2026-12-04 a consent banner printed after the page
+    (GDPR Cookie Compliance's "This website uses Google Analytics ...",
+    Complianz's "technical storage or access"), a sign-up box ("keep you
+    posted") and the line after a "Previous Post" / "Next Post" line (the
+    neighbouring release's headline, `_NEIGHBOUR_LINK`) are furniture too:
+    replayed over the 1,424 texts on file that do not read like a release,
+    any status, 19 more refused, all stubs (Headwater 10, Pelangio 4, Aston
+    Bay 2, Peruvian, Rokmaster, RPX), none no longer refused.
   - **A summariser verdict judges the text, not the release:** `apply()`
     calls `on_verdict`, the row goes to `reread` and the sources after
     `body_source` are queued; after a verdict only a text that reads like a

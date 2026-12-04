@@ -940,7 +940,16 @@ def template_stub(title: str, company_name: str, text: str) -> bool:
 _FURNITURE_LINE = re.compile(
     r'subscribe|newsletter|consent to receive|privacy policy|cookie|terms of use|all rights reserved|copyright|©'
     r'|sign up|e-?mail address|\bshare:|share this|download (?:the )?(?:pdf|presentation|fact ?sheet)'
-    r'|view (?:presentation|fact ?sheet|pdf)|back to news|read more|i agree|i decline|preferences', re.I)
+    r'|view (?:presentation|fact ?sheet|pdf)|back to news|read more|i agree|i decline|preferences'
+    # A consent banner printed after the release, not over it (GDPR Cookie
+    # Compliance's settings panel; Complianz's purposes) and a sign-up box
+    # (2026-12-04: Pelangio's four, Aston Bay's two, Rokmaster, Peruvian).
+    r'|google analytics|technical storage or access|keep you posted', re.I)
+# A line naming the release before or after this one ("Previous Post" then
+# its headline): Headwater's empty pages end that way, and the neighbours'
+# headlines read as sentences.
+_NEIGHBOUR_LINK = re.compile(r'^[\s«‹<←]*(?:previous|next|older|newer)(?: (?:post|article|release|news|story))?[\s»›>→]*$',
+                             re.I)
 STUB_SENTENCE_WORDS = 10
 STUB_LONG_LINE_WORDS = 60
 
@@ -954,17 +963,25 @@ def no_release_sentence(title: str, text: str) -> bool:
     as texts that way (one summarised); Sunday Lake's, Heliostar's and
     Rua Gold's empty pages the same (2026-12-03). A line of
     STUB_LONG_LINE_WORDS words or more always counts as text, so a release
-    stored on one line is never refused for naming cookies."""
+    stored on one line is never refused for naming cookies. The line after a
+    "Previous Post" / "Next Post" line is another release's headline."""
     from core.financing_extraction import after_consent_banner
     body = after_consent_banner(text or '')
     if '\n' not in body.strip():
         return False
     headline = _norm(title)
+    neighbour = False
     for line in body.split('\n'):
+        if not line.strip():
+            continue
+        if _NEIGHBOUR_LINK.match(line):
+            neighbour = True
+            continue
+        after_link, neighbour = neighbour, False
         words = line.split()
         if len(words) < STUB_SENTENCE_WORDS:
             continue
-        if len(words) < STUB_LONG_LINE_WORDS and _FURNITURE_LINE.search(line):
+        if len(words) < STUB_LONG_LINE_WORDS and (after_link or _FURNITURE_LINE.search(line)):
             continue
         own = _norm(line)
         if headline and (own in headline or (headline in own and len(own) < len(headline) + 30)):

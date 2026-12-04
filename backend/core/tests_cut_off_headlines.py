@@ -168,3 +168,43 @@ class NoReleaseSentenceTests(SimpleTestCase):
         from core.news_bodies import no_release_sentence
         line = ' '.join(['We use cookies on our site.'] + ['The company drilled twelve holes at the project.'] * 20)
         self.assertFalse(no_release_sentence(self.TITLE, line))
+
+    # Pelangio's release pages (2026-12-04): the headline, its date and the
+    # PDF's name, then GDPR Cookie Compliance's settings panel after them.
+    PELANGIO = ('News\nPelangio Exploration Grants Stock Options\nJuly 20, 2026\nPelangioExplorationJuly202026\n'
+                'Download\n2026\n2025\nHome\nContact Info\nSubscribe\nGDPR Cookie Banner\nWe are using cookies to give '
+                'you the best experience on our website.\nYou can find out more about which cookies we are using or '
+                'switch them off in \nsettings\n.\nAccept\nPrivacy Overview\nThis website uses cookies so that we can '
+                'provide you with the best user experience possible. Cookie information is stored in your browser.\n'
+                'Analytics\nThis website uses Google Analytics to collect anonymous information such as the number of '
+                'visitors to the site, and the most popular pages.\nKeeping this cookie enabled helps us to improve our '
+                'website.\nEnable All\nSave Settings\n')
+
+    def test_a_banner_after_the_page_is_furniture(self):
+        from core.news_bodies import no_release_sentence
+        self.assertTrue(no_release_sentence('Pelangio Exploration Grants Stock Options', self.PELANGIO))
+        # Complianz's purposes, and a sign-up box.
+        self.assertTrue(no_release_sentence('Some Headline', (
+            'Some Headline\nMay 1, 2026\nThe technical storage or access that is used exclusively for anonymous '
+            'statistical purposes.\nAdd your details and we will keep you posted on company news. The presentation '
+            'opens either way.\n')))
+        # A release sentence beside the banner still counts.
+        self.assertFalse(no_release_sentence('Pelangio Exploration Grants Stock Options', self.PELANGIO.replace(
+            'Download\n', 'Pelangio has granted 1,500,000 stock options to directors and officers of the company.\n')))
+
+    def test_the_neighbouring_posts_are_not_sentences(self):
+        from core.news_bodies import no_release_sentence
+        title = 'Headwater Gold Appoints Fraser MacCorquodale as Director'
+        stub = (f'{title}\n11th April 2024\nDownload the PDF\n{title}\nPrevious Post\nHeadwater Gold Announces Planned '
+                '2024 Drill Programs on Spring Peak and Lodestar Projects, Nevada\nNext Post\nHeadwater Gold '
+                'Significantly Expands Land Position at Spring Peak and Lodestar Projects and Commences District-Scale '
+                'Exploration Program\n')
+        self.assertTrue(no_release_sentence(title, stub))
+        # RPX's theme: "Prev", "Previous", then the headline.
+        self.assertTrue(no_release_sentence('RPX Gold Accelerates Drilling', (
+            'RPX Gold Accelerates Drilling\nJuly 14, 2026\nDownload\nPrev\nPrevious\nRed Pine to Acquire Remaining '
+            'Interest in Wawa Gold Project, Announces Financing and Share Consolidation\nNext\nRPX GOLD ANNOUNCES '
+            'POSITIVE METALLURGICAL TEST RESULTS AT THE WAWA GOLD PROJECT TODAY\nNext\n')))
+        # Only the line right after the link: a release sentence later counts.
+        self.assertFalse(no_release_sentence(title, stub + 'Headwater Gold Inc. is pleased to announce the '
+                                             'appointment of Fraser MacCorquodale to its board of directors.\n'))
