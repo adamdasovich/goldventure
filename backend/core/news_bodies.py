@@ -489,6 +489,9 @@ def whole_headline(title: str, text: str) -> Optional[str]:
     # opening the next line confirm the headline ended there.
     parts = [p.strip() for p in re.split(r'\s*(?:\.\.\.|…)\s*', title)]
     stem, subtitle = parts[0], (parts[1] if len(parts) > 2 else '')
+    glued = _glued_to_next_line(stem, text)
+    if glued:
+        return glued
     words = _HEADLINE_WORD.findall(stem)
     if len(words) < 4:
         return None
@@ -519,6 +522,24 @@ def whole_headline(title: str, text: str) -> Optional[str]:
     if lead and not line.startswith(lead):
         line = lead + line
     return line[:500]
+
+
+def _glued_to_next_line(stem: str, text: str) -> Optional[str]:
+    """A whole headline run straight into its subtitle and then cut: Kuya's
+    'Kuya Announces Closing of Brokered Private Placement for $25
+    MillionCapital to be Specifically Allocated to...', whose text has the
+    headline on one line and 'Capital to be Specifically Allocated to
+    Enhancing ...' on the next. The headline is the line the stem opens with
+    when the rest of the stem opens the following line."""
+    lines = [' '.join(line.split()) for line in text[:6000].split('\n')]
+    lines = [line for line in lines if line]
+    for line, following in zip(lines, lines[1:]):
+        if len(line) < 25 or not stem.startswith(line):
+            continue
+        rest = stem[len(line):].strip()
+        if len(rest) >= 10 and following.startswith(rest):
+            return line[:500]
+    return None
 
 
 def complete_cut_off_headline(release, text: str) -> bool:

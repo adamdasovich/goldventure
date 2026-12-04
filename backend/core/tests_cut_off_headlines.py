@@ -72,6 +72,17 @@ class WholeHeadlineTests(SimpleTestCase):
                              'And Exploration at the Silver Kings Project')
         self.assertIsNone(whole_headline(title, other))
 
+    def test_a_whole_headline_glued_to_its_subtitle_then_cut(self):
+        title = ('Kuya Announces Closing of Brokered Private Placement for $25 MillionCapital to be Specifically '
+                 'Allocated to...')
+        text = ('Kuya Announces Closing of Brokered Private Placement for $25 Million\n'
+                'Capital to be Specifically Allocated to Enhancing Processing Capabilities in Peru\n'
+                'Toronto, Ontario - January 15, 2026 - ...')
+        self.assertEqual(whole_headline(title, text),
+                         'Kuya Announces Closing of Brokered Private Placement for $25 Million')
+        # The glued part must open the next line.
+        self.assertIsNone(whole_headline(title, text.replace('Capital to be', 'Funds to be')))
+
     def test_the_titles_opening_quote_is_kept(self):
         title = '"Title to the Metal" Financing Structure for Silver Producti...'
         text = 'Title to the Metal" Financing Structure for Silver Production Under Evaluation\n\nNord ...'
