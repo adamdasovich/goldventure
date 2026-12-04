@@ -452,14 +452,15 @@ def carries_headline(title: str, text: str) -> bool:
     return len(t) >= _ANCHOR_MIN_CHARS and t in _norm((text or '')[:_LINKED_PDF_HEAD_CHARS * 2])
 
 
-def linked_pdf_urls(html, page_url: str, title: str = '') -> List[str]:
+def linked_pdf_urls(html, page_url: str, title: str = '', named_only: bool = False) -> List[str]:
     """The PDFs a page links, links in its navigation, header and footer
     left out. A link whose words are the headline comes first (GR Silver's
     release URLs land on the listing, which names each PDF by its
     headline), then the page's own host in page order, then other hosts:
     Arras, Headwater and Pelangio keep the file on a CDN. Whatever host,
     the caller reads a PDF only as far as its opening and keeps it only
-    when that is this release (`pdf_is_the_release`)."""
+    when that is this release (`pdf_is_the_release`). `named_only`: the
+    PDFs linked under the headline alone."""
     from urllib.parse import urljoin, urlparse
     from bs4 import BeautifulSoup
 
@@ -487,7 +488,7 @@ def linked_pdf_urls(html, page_url: str, title: str = '') -> List[str]:
         else:
             other.append(url)
     out: List[str] = []
-    for url in named + own + other:
+    for url in named + ([] if named_only else own + other):
         if url not in out:
             out.append(url)
     return out
@@ -663,7 +664,18 @@ class _Walk:
 
     def _pdfs(self, html, page_url: str, source: str, browser_ok: bool) -> Iterator[tuple]:
         title = self.release.title
-        fresh = [u for u in linked_pdf_urls(html, page_url, title) if u not in self._pdfs_tried]
+        # An address that now ends on the site's home page: the PDFs that
+        # page links are the company's (its deck, its fact sheet), not this
+        # release's, unless one is linked under the headline. Cassiar's
+        # 'Intersects Significant Gold Mineralization at Taurus Deposit'
+        # redirects there, and the fact sheet's words, which name the
+        # company, the deposit and gold, passed pdf_is_the_release
+        # (2026-12-03).
+        named_only = landed_on_root(self.url, page_url)
+        fresh = [u for u in linked_pdf_urls(html, page_url, title, named_only=named_only)
+                 if u not in self._pdfs_tried]
+        if named_only and not fresh:
+            self.notes.append(f'{source}: landed on the home page {page_url}: no PDF linked under the headline')
         for pdf_url in fresh[:MAX_LINKED_PDFS]:
             if time.monotonic() > self.deadline:
                 return
@@ -945,6 +957,13 @@ def landed_elsewhere(url: str, landed: str) -> bool:
         return False
     slug = unquote(max(segments, key=len)).lower()
     return slug not in unquote(urlparse(landed).path).lower()
+
+
+def landed_on_root(url: str, landed: str) -> bool:
+    """The request for `url`, a page with a path of its own, ended on
+    the site's root."""
+    from urllib.parse import urlparse
+    return bool(landed_elsewhere(url, landed) and not urlparse(landed).path.strip('/'))
 
 
 def landed_on_the_release(release, walk, text: str) -> bool:

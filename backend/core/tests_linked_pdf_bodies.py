@@ -71,3 +71,55 @@ class PdfIsTheReleaseTests(SimpleTestCase):
     def test_headline_far_into_the_pdf_does_not_count(self):
         title = 'Red Canyon Drilling Intercepts Copper Gold Mineralization'
         self.assertFalse(pdf_is_the_release(title, 'x ' * 4000 + PDF_HEAD))
+
+
+class HomePagePdfTests(SimpleTestCase):
+    """An address that now ends on the site's home page: that page's PDFs
+    (the company's deck, its fact sheet) are not this release's unless one
+    is linked under its headline (Cassiar 84 R29098, 2026-12-03)."""
+
+    TITLE = 'Cassiar Gold Intersects Significant Gold Mineralization at Taurus Deposit'
+    URL = 'https://cassiargold.com/cassiar-gold-intersects-significant-gold-mineralization-at-taurus-deposit/'
+    HOME = ('<html><body><main><a href="/images/documents/presentations/2026/deck.pdf">Corporate Presentation</a>'
+            '<a href="/images/documents/fact_sheet/2026/Fact%20Sheet.pdf">Company Factsheet</a></main></body></html>')
+    FACT_SHEET = ('CASSIAR GOLD CORP. Cassiar Gold Corp. is focused on the 100% owned, district-scale orogenic '
+                  'Cassiar Gold Property ... significant gold mineralization at the Taurus Deposit intersects ...')
+
+    def test_landed_on_root(self):
+        from core.news_bodies import landed_on_root
+        self.assertTrue(landed_on_root(self.URL, 'https://cassiargold.com/'))
+        self.assertTrue(landed_on_root(self.URL, 'https://www.cassiargold.com'))
+        self.assertFalse(landed_on_root(self.URL, self.URL))
+        self.assertFalse(landed_on_root(self.URL, 'https://cassiargold.com/news/'))
+        self.assertFalse(landed_on_root('https://cassiargold.com/', 'https://cassiargold.com/'))
+
+    def test_named_only_keeps_the_pdf_under_the_headline(self):
+        html = self.HOME.replace('</main>', f'<a href="/files/taurus.pdf">{self.TITLE}</a></main>')
+        self.assertEqual(linked_pdf_urls(html, 'https://cassiargold.com/', self.TITLE, named_only=True),
+                         ['https://cassiargold.com/files/taurus.pdf'])
+        self.assertEqual(linked_pdf_urls(self.HOME, 'https://cassiargold.com/', self.TITLE, named_only=True), [])
+
+    def walk_pdfs(self, landed, html):
+        import time
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from core import news_bodies as nb
+        release = SimpleNamespace(title=self.TITLE)
+        walk = nb._Walk(release, self.URL, '', False, ('page', 'pdf'), time.monotonic() + 60)
+        with mock.patch.object(nb, '_pdf_text', return_value=(self.FACT_SHEET, 'pdfplumber')) as read:
+            got = list(walk._pdfs(html, landed, 'pdf', browser_ok=False))
+        return got, read, walk
+
+    def test_the_home_pages_fact_sheet_is_not_read(self):
+        # It would pass pdf_is_the_release: its words are the headline's.
+        self.assertTrue(pdf_is_the_release(self.TITLE, self.FACT_SHEET))
+        got, read, walk = self.walk_pdfs('https://cassiargold.com/', self.HOME)
+        self.assertEqual(got, [])
+        read.assert_not_called()
+        self.assertIn('no PDF linked under the headline', walk.notes[-1])
+
+    def test_the_release_page_still_offers_its_pdfs(self):
+        got, read, _ = self.walk_pdfs(self.URL, self.HOME)
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual(len(got), 2)
