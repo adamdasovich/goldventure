@@ -146,6 +146,45 @@ class NewsReleaseAdmin(admin.ModelAdmin):
     list_select_related = ['company']
     list_filter = ['release_type', 'is_material']
     search_fields = ['title', 'company__name']
+    actions = ['mark_not_a_release']
+
+    @admin.action(description='Not a release (newsletter, deck, media piece, copy): take it off every list',
+                  permissions=['change'])
+    def mark_not_a_release(self, request, queryset):
+        """An editor's verdict (news_bodies.reject_by_hand): text, summary
+        and chunks removed, `rejected` with the editor's mark, so no public
+        list, briefing, alert or Socrates search shows it and no fetch reads
+        it back; the row stays, so the crawl knows its address and does not
+        store it again. Rows tied to a financing flag or round are left for
+        the financing review. The rows and chunks are backed up first; the
+        undo is "retry" for the release on /admin/news-bodies (2026-12-04)."""
+        from core import news_bodies
+        from core.management.commands._release_backup import rows_as_dicts, write_backup
+        from core.models import Financing, NewsChunk, NewsReleaseFlag
+        from core.news_summaries import EDITOR_REJECTED_MARK
+
+        rows = list(queryset.select_related('company'))
+        flagged = set(NewsReleaseFlag.objects.filter(news_release__in=rows).values_list('news_release_id', flat=True))
+        funded = set(Financing.objects.filter(press_release_url__in=[r.url for r in rows if r.url],
+                                              is_deleted=False).values_list('press_release_url', flat=True))
+        done = [r for r in rows if r.summary_model == EDITOR_REJECTED_MARK and r.body_status == 'rejected']
+        held = [r for r in rows if r.id in flagged or (r.url and r.url in funded)]
+        todo = [r for r in rows if r not in done and r not in held]
+        if todo:
+            write_backup('admin_not_a_release', {
+                'rows': rows_as_dicts(todo),
+                'chunks': rows_as_dicts(list(NewsChunk.objects.filter(news_release__in=todo))),
+                'by': request.user.get_username()})
+            for r in todo:
+                news_bodies.reject_by_hand(r)
+            self._drop_cached_pages(request, {r.company_id for r in todo})
+            self.message_user(request, f'{len(todo)} row(s) marked not a release.', level=messages.SUCCESS)
+        if done:
+            self.message_user(request, f'{len(done)} row(s) were already marked.', level=messages.INFO)
+        if held:
+            self.message_user(
+                request, 'Left as they are, tied to a financing flag or round (settle it in the financing review '
+                'first): ' + ', '.join(f'R{r.id} {r.title[:50]}' for r in held), level=messages.WARNING)
 
     def save_model(self, request, obj, form, change):
         # A hand edit of the type or materiality is final. Without the

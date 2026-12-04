@@ -1630,7 +1630,12 @@ in `claude_integration/client_optimized.py` streams it.
     tool's quick read; until then such a row carried the status alone and
     any of the three put it back with whatever its page gave) except the
     admin's retry of that one release; a body stored then, or pasted,
-    clears the mark. Back up first, revalidate the company after.
+    clears the mark. Back up first, revalidate the company after. Since
+    2026-12-04 the editor does it from the Django release list: the action
+    "Not a release" (`NewsReleaseAdmin.mark_not_a_release`) backs the rows
+    and chunks up (`admin_not_a_release-*.json`), leaves any row with a
+    financing flag or round, and drops the companies' cached pages. Tests:
+    `core/tests_release_admin_not_a_release.py`.
   - **Browser:** a bot wall is asked again in the same session
     (`_browser_crawl`; Cloudflare shows it on the first load only, and
     crawl4ai reports it as a failure, which the old retry did not count); a
