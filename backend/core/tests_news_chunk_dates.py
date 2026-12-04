@@ -398,7 +398,10 @@ class CrawlTests(SourcesBase):
         return queued
 
     def test_a_new_headline_is_queued(self):
-        queued = self.upsert(title='Volta Metals Closes First Tranche of Its LIFE Offering')
+        # A headline the stored text states (one it does not is kept:
+        # NewsRelease.keeps_headline).
+        NewsRelease.objects.filter(pk=self.rel.pk).update(title=OLD_TITLE)
+        queued = self.upsert(title=NEW_TITLE)
         queued.assert_called_once_with(args=[[self.rel.id]], countdown=300)
 
     def test_a_new_address_is_queued(self):
@@ -415,7 +418,9 @@ class CrawlTests(SourcesBase):
 
     def test_a_row_without_chunks_is_not(self):
         NewsChunk.objects.filter(news_release=self.rel).delete()
-        self.upsert(title='Volta Metals Closes First Tranche of Its LIFE Offering').assert_not_called()
+        NewsRelease.objects.filter(pk=self.rel.pk).update(title=OLD_TITLE)
+        self.upsert(title=NEW_TITLE).assert_not_called()
+        self.assertEqual(NewsRelease.objects.get(pk=self.rel.pk).title, NEW_TITLE)
 
     def test_the_task_rebuilds(self):
         from core.tasks_news_bodies import refresh_chunk_sources_task

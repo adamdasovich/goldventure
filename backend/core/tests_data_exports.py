@@ -666,6 +666,29 @@ class BuilderRuleTests(TestCase):
         self.assertEqual(Decimal(row['Warrants Per Unit']), Decimal('0.5'))
         self.assertEqual(Decimal(row['Warrant Strike']), Decimal('0.20'))
         self.assertEqual(row['Warrant Expiry'], '2028-11-01')
+        # Both classes counted, not the first structure's 10,000,000 alone.
+        self.assertEqual(int(row['Securities']), 18_333_333)
+
+    def test_closed_to_date_for_a_round_closed_in_one_piece(self):
+        announced = today_et() - timedelta(days=40)
+        whole = Financing.objects.create(company=self.company, financing_type='private_placement',
+                                         status='closed', is_closed=True, announced_date=announced,
+                                         amount_raised_usd=Decimal('1500000'))
+        tranches = Financing.objects.create(company=self.company, financing_type='private_placement',
+                                            status='closing', is_closed=False,
+                                            announced_date=announced - timedelta(days=1),
+                                            amount_raised_usd=Decimal('3000000'),
+                                            amount_closed_to_date=Decimal('1200000'))
+        still_open = Financing.objects.create(company=self.company, financing_type='private_placement',
+                                              status='announced', is_closed=False,
+                                              announced_date=announced - timedelta(days=2),
+                                              amount_raised_usd=Decimal('900000'))
+        closed_col = f'Closed To Date {catalog.ROUND_CURRENCY}'
+        by_amount = {Decimal(row[f'Amount {catalog.ROUND_CURRENCY}']): row[closed_col]
+                     for row in csv_rows(self.client.get('/api/exports/financings/csv/'))}
+        self.assertEqual(Decimal(by_amount[whole.amount_raised_usd]), Decimal('1500000'))
+        self.assertEqual(Decimal(by_amount[tranches.amount_raised_usd]), Decimal('1200000'))
+        self.assertEqual(by_amount[still_open.amount_raised_usd], '')
 
     def test_snapshot_skips_a_close_stamped_on_a_tsx_holiday(self):
         today = today_et()

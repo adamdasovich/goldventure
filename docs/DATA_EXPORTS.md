@@ -551,6 +551,11 @@ structured.
 - _Transforms:_
   - Structure is a label summary ("Flow-Through Units + Units").
   - Upsized and Tranches come from `FinancingAmendment`.
+  - Closed To Date is the tranches' sum (`amount_closed_to_date`); a round
+    closed in one piece has none, so a closed round shows its amount
+    (blank until 2026-12-03).
+  - Securities is every class the round sold (`Financing.securities_issued`),
+    not the first structure's count (`shares_issued`, before 2026-12-03).
   - Insider take-up is `participation_by_financing` (the site's own matching:
     a week before announcement to 45 days after closing, price within 15%).
   - Use of proceeds is cut at 500 characters.

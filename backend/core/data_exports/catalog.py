@@ -381,13 +381,21 @@ def build_financings(values, user):
             # a hard-dollar share tranche listed first has no warrants.
             first_units = next((s for s in structures if s.is_units), None)
             p = take_up.get(f.id) or {}
+            # The column holds the tranches' sum, which only a round closed
+            # in tranches has; a round closed in one piece has closed its
+            # whole amount, and was left blank until 2026-12-03.
+            closed_to_date = f.amount_closed_to_date
+            if closed_to_date is None and f.is_closed:
+                closed_to_date = f.amount_raised_usd
             yield [
                 c.name, c.ticker_symbol, EXCHANGE.get(c.exchange, c.exchange), COMMODITY.get(c.commodity, ''),
                 FIN_TYPE.get(f.financing_type, ''), FIN_STATUS.get(f.status, f.status), _yes(f.is_life),
                 f.announced_date, f.closing_date,
                 (f.closing_date - f.announced_date).days if f.closing_date else None,
-                f.original_amount, f.amount_raised_usd, f.amount_closed_to_date, f.price_per_share,
-                f.shares_issued, ' + '.join(STRUCT_KIND.get(s.kind, s.kind) for s in structures),
+                f.original_amount, f.amount_raised_usd, closed_to_date, f.price_per_share,
+                # Every class the round sold: `shares_issued` is the first
+                # structure's count alone (sync_legacy_columns).
+                f.securities_issued, ' + '.join(STRUCT_KIND.get(s.kind, s.kind) for s in structures),
                 _yes(f.has_warrants), first_units.warrants_per_unit if first_units else None,
                 f.warrant_strike_price, f.warrant_expiry_date, f.lead_agent,
                 _yes(any(a.kind == 'upsize' for a in amendments)),

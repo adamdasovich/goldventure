@@ -1,4 +1,5 @@
 import html
+import logging
 import re
 from datetime import date, timedelta
 from functools import lru_cache
@@ -13,6 +14,7 @@ from decimal import Decimal
 from .users import User, Company
 from .mining import Project, Financing
 
+logger = logging.getLogger(__name__)
 
 # Filenames and path segments that name the template or the section, not the
 # release. A URL whose identity comes down to one of these identifies nothing,
@@ -253,6 +255,13 @@ class ScrapedNewsMixin:
         address. Nothing by default."""
 
     @classmethod
+    def keeps_headline(cls, row, title):
+        """upsert_from_scrape is about to give a stored row the headline
+        `title`: True leaves the row's own headline in place. Never by
+        default."""
+        return False
+
+    @classmethod
     def match_same_headline(cls, company, title, published_on):
         """
         The stored row carrying this headline within SAME_HEADLINE_DAYS of
@@ -379,9 +388,13 @@ class ScrapedNewsMixin:
             before = (getattr(existing, cls.TITLE_FIELD), getattr(existing, cls.URL_FIELD))
             changed = []
             if update_existing and existing.pk not in keep_ids:
-                for field, value in defaults.items():
+                values = dict(defaults)
+                if (cls.TITLE_FIELD in values
+                        and cls.keeps_headline(existing, values[cls.TITLE_FIELD])):
+                    del values[cls.TITLE_FIELD]
+                for field, value in values.items():
                     setattr(existing, field, value)
-                changed = list(defaults)
+                changed = list(values)
             if getattr(existing, cls.URL_FIELD) != url:
                 setattr(existing, cls.URL_FIELD, url)
                 changed.append(cls.URL_FIELD)
@@ -575,6 +588,30 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
         (core/news_chunk_dates.py). Never raises."""
         from core.news_chunk_dates import queue_refresh
         queue_refresh(row.pk)
+
+    @classmethod
+    def keeps_headline(cls, row, title):
+        """The crawl gives this row another headline: keep its own when the
+        row's stored text states that one near its top and not the new one.
+        The text is the release at the row's address, so it says which
+        headline is the release's. A listing's short form (Power Metallic's
+        cards: "Lion extends 25% deeper ..."), a headline a site links twice
+        (Laurion's list names the Vass engagement and the January 12
+        drilling release over one Jan12.pdf) and a headline corrected by hand
+        were rewritten by the next crawl that read them; a crawl's headline
+        the text does state (a glued 'View' or date taken off) still
+        replaces the stored one (2026-12-03)."""
+        from core.news_bodies import _norm, carries_headline
+
+        current = getattr(row, cls.TITLE_FIELD) or ''
+        if not title or _norm(title) == _norm(current):
+            return False
+        text = row.full_text
+        if not text or not carries_headline(current, text) or carries_headline(title, text):
+            return False
+        logger.info('[NEWS STORE] R%s keeps %r: its text does not state %r', row.pk,
+                    current[:80], title[:80])
+        return True
 
     @staticmethod
     def shown_q(prefix: str = ''):
