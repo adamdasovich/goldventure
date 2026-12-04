@@ -923,6 +923,46 @@ def template_stub(title: str, company_name: str, text: str) -> bool:
     return len(' '.join(own)) < STUB_MIN_OWN_CHARS
 
 
+# Lines of a release page that are the page's, not the release's.
+# Their own phrases only: a release says "per share", "the consent of the
+# Exchange" and "download" in sentences of its own (Legacy Gold's short
+# R16146 was refused by a pattern that took 'share' alone).
+_FURNITURE_LINE = re.compile(
+    r'subscribe|newsletter|consent to receive|privacy policy|cookie|terms of use|all rights reserved|copyright|©'
+    r'|sign up|e-?mail address|\bshare:|share this|download (?:the )?(?:pdf|presentation|fact ?sheet)'
+    r'|view (?:presentation|fact ?sheet|pdf)|back to news|read more|i agree|i decline|preferences', re.I)
+STUB_SENTENCE_WORDS = 10
+STUB_LONG_LINE_WORDS = 60
+
+
+def no_release_sentence(title: str, text: str) -> bool:
+    """After its cookie banner the text holds no sentence of a release: every
+    line of STUB_SENTENCE_WORDS words or more is page furniture (the
+    newsletter's consent text, a privacy line) or the headline itself.
+    Cerro de Pasco's release pages, rendered, are a banner, the headline,
+    its date, 'View Presentation' and the newsletter box, and 25 were stored
+    as texts that way (one summarised); Sunday Lake's, Heliostar's and
+    Rua Gold's empty pages the same (2026-12-03). A line of
+    STUB_LONG_LINE_WORDS words or more always counts as text, so a release
+    stored on one line is never refused for naming cookies."""
+    from core.financing_extraction import after_consent_banner
+    body = after_consent_banner(text or '')
+    if '\n' not in body.strip():
+        return False
+    headline = _norm(title)
+    for line in body.split('\n'):
+        words = line.split()
+        if len(words) < STUB_SENTENCE_WORDS:
+            continue
+        if len(words) < STUB_LONG_LINE_WORDS and _FURNITURE_LINE.search(line):
+            continue
+        own = _norm(line)
+        if headline and (own in headline or (headline in own and len(own) < len(headline) + 30)):
+            continue
+        return False
+    return True
+
+
 COPY_COMPARE_CHARS = 1500
 COPY_MIN_CHARS = 600
 # A headline another row must have for its presence in a text to mean
@@ -1017,6 +1057,8 @@ def _weak_refusal(release, text: str) -> str:
         return 'weak, and not this headline'
     if template_stub(release.title, company_name, body):
         return "only the headline, its date and the company's About paragraph"
+    if no_release_sentence(release.title, body):
+        return 'only the headline, its date and the page around them'
     return ''
 
 

@@ -133,3 +133,38 @@ class StoreTests(TestCase):
         NewsRelease.upsert_from_scrape(self.co, self.url, defaults={'title': CUT},
                                        create_defaults={'release_date': date(2026, 11, 4)})
         self.assertEqual(NewsRelease.objects.get(pk=r.pk).title, WHOLE)
+
+
+class NoReleaseSentenceTests(SimpleTestCase):
+    """A rendered release page that holds the headline, its date and the page
+    around them, and no sentence of the release (news_bodies.
+    no_release_sentence, one of _weak_refusal's tests; Cerro de Pasco's 24
+    stored stubs, 2026-12-03)."""
+
+    TITLE = 'Cerro de Pasco Resources Reports Additional Results from the Quiulacocha Silver-Zinc-Lead Zone'
+    STUB = ('We use cookies\nThis website uses cookies and other tracking technologies to improve your browsing '
+            'experience for the following purposes:\nto enable basic functionality of the website\n,\nPrivacy Policy\n'
+            'I agree\nI decline\nChange my preferences\n\nNews Releases\n\n View Presentation\n\n View Factsheet\n\n'
+            f'{TITLE}\n\n Share:\n\nDecember 18, 2024\n\nUnlocking One the World’s Largest\n Above-Ground Mineral '
+            'Assets\n\nSubscribe to our Newsletter\n\nclose\n\nI agree to and consent to receive news, updates, and '
+            'other communications by way of commercial electronic messages (including email) from Cerro de Pasco '
+            'Resources Inc. I understand I may withdraw consent at any time by clicking the unsubscribe link.\n\n'
+            'newsalert@pascoresources.com\n\nContinue\n')
+
+    def test_a_page_stub_holds_no_release(self):
+        from core.news_bodies import no_release_sentence
+        self.assertTrue(no_release_sentence(self.TITLE, self.STUB))
+
+    def test_a_short_release_sentence_counts(self):
+        from core.news_bodies import no_release_sentence
+        text = ('Legacy Gold Announces Non-Brokered Private Placement\nFeb 23, 2026\nLegacy Gold Mines Ltd. (TSXV: '
+                'LEGY) announces that it intends to complete a non-brokered private placement of up to 13.33 million '
+                'common shares at a price of $0.15 per share.\n')
+        self.assertFalse(no_release_sentence('Legacy Gold Announces Non-Brokered Private Placement', text))
+        self.assertFalse(no_release_sentence(self.TITLE, self.STUB.replace(
+            'Subscribe to our Newsletter', 'The Company reports assays from twelve holes drilled into the tailings')))
+
+    def test_a_release_on_one_line_is_never_refused(self):
+        from core.news_bodies import no_release_sentence
+        line = ' '.join(['We use cookies on our site.'] + ['The company drilled twelve holes at the project.'] * 20)
+        self.assertFalse(no_release_sentence(self.TITLE, line))

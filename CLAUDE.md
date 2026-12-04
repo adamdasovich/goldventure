@@ -1578,7 +1578,17 @@ in `claude_integration/client_optimized.py` streams it.
     a release, it refused 6 more, all stubs (Hercules 3, Viva Gold 2, Puma 1;
     cleared that morning, backup `stub_rows_clear-20261126-064135-665635.json`:
     Viva Gold's two were then read from the PDF their pages link, the other
-    four have no text anywhere on their sites and are `short`).
+    four have no text anywhere on their sites and are `short`). Nor, since
+    2026-12-03, a page of the headline, its date and the page around them
+    with no "About" paragraph (`no_release_sentence`: after the cookie
+    banner, no line of ten words or more that is not furniture or the
+    headline; a line of 60 words always counts): Cerro de Pasco's rendered
+    pages, a banner, the headline, the date, "View Presentation" and the
+    newsletter box, had been stored as 24 texts, one summarised. Replayed
+    over the 1,031 stored texts that do not read like a release: 34 refused,
+    every one a stub or a link page (the first version refused Legacy Gold's
+    short release over "per share", so furniture is matched by its own
+    phrases).
   - **A summariser verdict judges the text, not the release:** `apply()`
     calls `on_verdict`, the row goes to `reread` and the sources after
     `body_source` are queued; after a verdict only a text that reads like a
