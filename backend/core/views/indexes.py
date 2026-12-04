@@ -8,6 +8,8 @@ Public (cached 10 minutes):
   GET /api/indexes/<code>/events/           reconstitutions, deletions, restatements
   GET /api/companies/<id>/benchmark/        the company's return against its index
   GET /api/indexes/methodology/             the rule thresholds, from index_calc's constants
+  GET /api/indexes/year/<year>/             the year in review (core/index_year_review.py): the
+                                            stored snapshot, a draft until published (not cached)
 
 Superuser:
   GET  /api/admin/indexes/review/           flagged share counts and companies no sub-index can take
@@ -32,7 +34,7 @@ from ..index_calc import (
     next_reviews, pending_reference_date, propose, screen, today_et, trading_days,
 )
 from ..models import IndexConstituent
-from ..models import Company, IndexDefinition, IndexEvent, IndexValue, MetalPrice, Project
+from ..models import Company, IndexDefinition, IndexEvent, IndexValue, IndexYearReview, MetalPrice, Project
 from ..models.indexes import BASE_DATE, BASE_VALUE
 from ..permissions import IsSuperUser
 
@@ -84,9 +86,30 @@ def indexes_list(request):
     key = f'indexes:{cache_version()}:list'
     data = cache.get(key)
     if data is None:
-        data = {'indexes': [_summary(d) for d in _published()], 'next_reviews': next_reviews()}
+        data = {
+            'indexes': [_summary(d) for d in _published()], 'next_reviews': next_reviews(),
+            # Published years in review: the sitemap and /indexes link them.
+            'year_reviews': [{'year': y, 'through': t.isoformat()} for y, t in
+                             IndexYearReview.objects.filter(is_published=True).values_list('year', 'through')],
+        }
         cache.set(key, data, CACHE_TTL)
     return Response(data)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def index_year_review(request, year):
+    """The stored year in review, published or a draft: the page reads
+    `is_published` for its noindex and draft line. Never the live tables:
+    the figures are the ones the command checked and stored."""
+    row = get_object_or_404(IndexYearReview, year=year)
+    return Response({
+        **row.snapshot,
+        'year': row.year, 'through': row.through.isoformat(),
+        'generated_at': row.generated_at.isoformat(),
+        'is_published': row.is_published,
+        'published_at': row.published_at.isoformat() if row.published_at else None,
+    })
 
 
 @api_view(['GET'])

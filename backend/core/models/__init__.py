@@ -28,6 +28,7 @@ from .indexes import (  # noqa: F401
     IndexConstituent,
     IndexValue,
     IndexEvent,
+    IndexYearReview,
     ShareConsolidation,
     ShareCountSnapshot,
 )

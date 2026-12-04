@@ -1,3 +1,4 @@
+import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { fetchJsonOr404 } from "@/lib/apiFetch";
 import IndexesClient from "./IndexesClient";
@@ -25,7 +26,10 @@ async function getJson<T>(path: string): Promise<T | null> {
  */
 export default async function IndexesPage() {
   const [list, master] = await Promise.all([
-    getJson<{ indexes: IndexSummary[] }>("/indexes/"),
+    getJson<{
+      indexes: IndexSummary[];
+      year_reviews?: { year: number; through: string }[];
+    }>("/indexes/"),
     getJson<IndexHistory>("/indexes/jmi/history/?days=365&overlay=1"),
   ]);
   return (
@@ -44,6 +48,18 @@ export default async function IndexesPage() {
             group, and by metal. Market-cap weighted, 1,000 on March 2, 2026,
             from the same closes that price every company page here.
           </p>
+          {/* A year in review is listed once published (the command's
+              --publish, core/index_year_review.py). */}
+          {(list?.year_reviews ?? []).map((r) => (
+            <p key={r.year} className="mt-3 text-sm">
+              <Link
+                href={`/indexes/${r.year}`}
+                className="text-gold-400 hover:underline"
+              >
+                The JMI in {r.year}: the year in review
+              </Link>
+            </p>
+          ))}
         </header>
         <IndexesClient
           initialList={list?.indexes ?? []}

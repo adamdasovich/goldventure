@@ -145,6 +145,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   // JMI indexes: only the published ones have a page (the others 404).
   let indexCodes: string[] = [];
+  // Years in review, once published (/indexes/<year>; a draft is noindex).
+  let indexYearReviews: number[] = [];
   try {
     const response = await fetch(`${API_BASE_URL}/indexes/`, {
       next: { revalidate: 3600 },
@@ -152,6 +154,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     if (response.ok) {
       const data = await response.json();
       indexCodes = (data.indexes || []).map((i: { code: string }) => i.code);
+      indexYearReviews = (data.year_reviews || []).map(
+        (r: { year: number }) => r.year,
+      );
     }
   } catch (error) {
     console.error("Failed to fetch index list for sitemap:", error);
@@ -306,6 +311,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       lastModified: lastModifiedFor("/indexes"),
       changeFrequency: "daily" as const,
       priority: 0.7,
+    })),
+    ...indexYearReviews.map((year) => ({
+      url: `${baseUrl}/indexes/${year}`,
+      changeFrequency: "yearly" as const,
+      priority: 0.6,
     })),
     {
       url: `${baseUrl}/insiders`,

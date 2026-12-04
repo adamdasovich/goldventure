@@ -267,6 +267,35 @@ class ShareConsolidation(models.Model):
         return f"{self.company_id} {self.old_shares.normalize():f}:{self.new_shares.normalize():f} to {self.last_old_day}"
 
 
+class IndexYearReview(models.Model):
+    """A year of the JMI in review (core/index_year_review.py, 2026-12-04):
+    the levels, what moved the master since it went live, the financings
+    closed and the technical reports dated in the year. A snapshot frozen
+    when `manage.py index_year_review --apply` writes it, so the page shows
+    the figures that were checked, not what the tables say later. Shown at
+    /indexes/<year>; noindex, out of the sitemap and unlinked until
+    `is_published` (the command's --publish, the owner's call)."""
+    year = models.PositiveIntegerField(unique=True)
+    # The last close covered.
+    through = models.DateField()
+    snapshot = models.JSONField(default=dict)
+    # Each figure recomputed another way, the largest rows and every report
+    # counted: what was read before the figures were trusted.
+    checks = models.JSONField(default=dict, blank=True)
+    generated_at = models.DateTimeField()
+    is_published = models.BooleanField(default=False)
+    published_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'market_index_year_reviews'
+        ordering = ['-year']
+
+    def __str__(self):
+        return f"JMI {self.year} in review through {self.through}{' (published)' if self.is_published else ''}"
+
+
 # A change to a definition (is_published, live_from) must reach the public
 # API at once, not when its 10-minute cache rolls.
 from django.db.models.signals import post_save  # noqa: E402
@@ -279,3 +308,6 @@ def _bump_cache_on_definition_change(sender, **kwargs):
 
 post_save.connect(_bump_cache_on_definition_change, sender=IndexDefinition,
                   dispatch_uid='index_definition_cache_bump')
+# The /indexes/ list names the published reviews (its sitemap and link).
+post_save.connect(_bump_cache_on_definition_change, sender=IndexYearReview,
+                  dispatch_uid='index_year_review_cache_bump')
