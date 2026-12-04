@@ -29,8 +29,12 @@ MIN_POINTS = 0.05
 DISCLAIMER = "Data only, not investment advice."
 
 
-def index_url(code: str = "jmi") -> str:
-    return f"{SITE}/indexes/{code}?{UTM}"
+def index_url(code: str = "jmi", close: Optional[str] = None) -> str:
+    """The post's link. X keeps a link's card about a week by its address,
+    so the same address every Monday could show last week's chart: the close
+    covered (`utm_content`, ISO date) makes each week's address its own."""
+    url = f"{SITE}/indexes/{code}?{UTM}"
+    return f"{url}&utm_content={close}" if close else url
 
 
 def _label(day: date) -> str:
@@ -127,7 +131,7 @@ def compose_index_post(data: dict) -> str:
     """One post, under 280 characters as X counts them (a link is 23), ending
     with the disclaimer. When it runs long the metal goes first, then each
     list's second name, then the lists."""
-    url = index_url(data['code'])
+    url = index_url(data['code'], data['to'])
     until = date.fromisoformat(data['to'])
 
     def build(metal: bool, names: int) -> str:

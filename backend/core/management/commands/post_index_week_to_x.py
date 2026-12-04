@@ -35,7 +35,7 @@ class Command(BaseCommand):
         self.stdout.write("---")
         self.stdout.write(text)
         self.stdout.write("---")
-        self.stdout.write(f"{visible_length(text, index_url(data['code']))} characters as X counts them")
+        self.stdout.write(f"{visible_length(text, index_url(data['code'], data['to']))} characters as X counts them")
 
         if not opts["post"]:
             self.stdout.write("dry run; add --post to publish")

@@ -13,7 +13,9 @@ from django.utils import timezone
 
 from core.social.index_post import DISCLAIMER, compose_index_post, index_url, visible_length, week_data
 
-URL = "https://jmi.rocks/indexes/jmi?utm_source=x&utm_medium=social&utm_campaign=jmi_week"
+BARE = "https://jmi.rocks/indexes/jmi?utm_source=x&utm_medium=social&utm_campaign=jmi_week"
+# The close covered rides in the link (utm_content), so each week's address is its own.
+URL = BARE + "&utm_content=2026-12-04"
 
 DATA = {
     "code": "jmi", "name": "Junior Mining Index", "key": "2026-12-04",
@@ -26,7 +28,8 @@ DATA = {
 
 class ComposeTests(SimpleTestCase):
     def test_the_post(self):
-        self.assertEqual(index_url("jmi"), URL)
+        self.assertEqual(index_url("jmi"), BARE)
+        self.assertEqual(index_url("jmi", "2026-12-04"), URL)
         self.assertEqual(compose_index_post(DATA), "\n".join([
             "Junior Mining Index, week to Dec 4: 1,603.03 (+7.5%). Gold +1.1%.",
             "Most points added: ALDE +2.2, RDS +1.9.",
