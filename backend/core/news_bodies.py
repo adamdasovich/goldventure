@@ -482,7 +482,13 @@ def whole_headline(title: str, text: str) -> Optional[str]:
     listing's to keep)."""
     if not is_cut_off(title) or not text:
         return None
-    stem = _CUT_OFF.sub('', title).strip()
+    # Kuya's listing runs a cut headline into its cut subtitle: "Kuya Silver
+    # Reports Q2, 2026 Financial Results - Advances Bethania Mine Development
+    # and Drilling Pro...Kuya Silver to hold a conference call webinar on...".
+    # The headline is the part before the first ellipsis; the subtitle's words
+    # opening the next line confirm the headline ended there.
+    parts = [p.strip() for p in re.split(r'\s*(?:\.\.\.|…)\s*', title)]
+    stem, subtitle = parts[0], (parts[1] if len(parts) > 2 else '')
     words = _HEADLINE_WORD.findall(stem)
     if len(words) < 4:
         return None
@@ -502,7 +508,9 @@ def whole_headline(title: str, text: str) -> Optional[str]:
         return None
     following = text[end + 1:end + 600]
     next_line = following.split('\n', 1)[0]
-    if next_line.strip() and not _RELEASE_OPENING.search(next_line):
+    subtitle_follows = bool(subtitle) and len(_norm(subtitle)) >= _ANCHOR_MIN_CHARS \
+        and _norm(next_line).startswith(_norm(subtitle))
+    if next_line.strip() and not _RELEASE_OPENING.search(next_line) and not subtitle_follows:
         return None
     if '- ' not in stem:
         # A PDF's line break inside a hyphenated word: "apatite- monazite".

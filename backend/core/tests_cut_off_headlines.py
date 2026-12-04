@@ -58,6 +58,20 @@ class WholeHeadlineTests(SimpleTestCase):
         # A subtitle reads like more headline, and is left.
         self.assertIsNone(whole_headline(title, f'{line}\nPositioned to Rapidly Expand Copper Production\n'))
 
+    def test_a_cut_headline_run_into_its_cut_subtitle(self):
+        title = ('Kuya Silver Reports Q2, 2026 Financial Results - Advances Bethania Mine Development and Drilling '
+                 'Pro...Kuya Silver to hold a conference call webinar on...')
+        text = ('Kuya Silver Reports Q2, 2026 Financial Results - Advances Bethania Mine Development and Drilling '
+                'Program\nKuya Silver to hold a conference call webinar on August 17, 2026 to discuss results\n'
+                'Toronto, Ontario--(Newsfile Corp. - August 17, 2026) - Kuya Silver ...')
+        self.assertEqual(whole_headline(title, text), 'Kuya Silver Reports Q2, 2026 Financial Results - Advances '
+                                                      'Bethania Mine Development and Drilling Program')
+        self.assertTrue(is_cut_off_form(title.split('...')[0] + '...', whole_headline(title, text)))
+        # A next line that is not the listing's subtitle is still refused.
+        other = text.replace('Kuya Silver to hold a conference call webinar on August 17, 2026 to discuss results',
+                             'And Exploration at the Silver Kings Project')
+        self.assertIsNone(whole_headline(title, other))
+
     def test_the_titles_opening_quote_is_kept(self):
         title = '"Title to the Metal" Financing Structure for Silver Producti...'
         text = 'Title to the Metal" Financing Structure for Silver Production Under Evaluation\n\nNord ...'
