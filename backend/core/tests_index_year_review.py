@@ -130,6 +130,25 @@ class YearReviewTests(TestCase):
         self.assertEqual({m["metal"]: m["reports"] for m in r["by_metal"]}, {"gold": 2, "copper": 1})
         self.assertEqual(checks["reports"]["sql_count"], 3)
 
+    def test_a_report_stored_twice_is_counted_once(self):
+        from core.models import Document, DocumentChunk
+
+        def report(chunks, url):
+            d = Document.objects.create(company=self.b, document_type="ni43101", title="B Copper MRE",
+                                        document_date=date(2026, 6, 10), file_url=url)
+            for i in range(chunks):
+                DocumentChunk.objects.create(document=d, chunk_index=i, text=f"chunk {i}", token_count=2)
+            return d
+
+        first = report(5, "https://b.example.com/mre.pdf")
+        copy = report(4, "https://www.sedarplus.ca/document.html?id=1")   # the same report elsewhere
+        other = report(9, "https://b.example.com/other.pdf")   # another report that day
+        snap, checks = build(2026)
+        self.assertEqual((snap["reports"]["reports"], snap["reports"]["companies"]), (5, 2))
+        self.assertEqual(checks["reports"]["copies_counted_once"],
+                         [{"counted": first.id, "copy": copy.id, "chunks": [5, 4]}])
+        self.assertEqual(checks["reports"]["same_company_same_date_counted_apart"], [[first.id, other.id]])
+
     def test_an_earlier_close_and_a_date_outside_the_year(self):
         snap, _ = build(2026, date(2026, 11, 20))
         self.assertEqual(snap["levels"][0]["end"]["level"], 700.0)

@@ -41,6 +41,12 @@ from typing import Dict, List, Optional, Tuple
 TOP = 5
 LARGEST_ROWS = 15
 REPORT_TYPES = ('ni43101', 'pea', 'technical_report')
+# Two reports of one company with one date whose chunk counts are this close
+# are one report stored twice (a second address, the SEDAR+ copy beside the
+# company's PDF). On 2026-12-04, 7 of the 8 such pairs dated 2026 were copies
+# (125/125, 122/120, 281/280, 171/171, 158/158, 209/208, 171/171 chunks) and
+# the eighth two reports (Erdene's Altan Nar and Ulaan, 138/96).
+COPY_CHUNK_SLACK = 2
 NOT_ASSIGNED = ''
 
 
@@ -279,13 +285,28 @@ def financings(year: int, through: date) -> Tuple[dict, dict]:
 
 def reports(year: int, through: date) -> Tuple[dict, dict]:
     """(figures, checks) for the NI 43-101 reports and PEAs dated from
-    Jan 1 to `through`, by the company's metal."""
+    Jan 1 to `through`, by the company's metal. A copy of a report already
+    counted (COPY_CHUNK_SLACK) is counted once and listed in the checks."""
+    from django.db.models import Count
+
     from core.models import Document
 
     start = date(year, 1, 1)
-    qs = list(Document.objects.filter(document_type__in=REPORT_TYPES, document_date__gte=start,
-                                      document_date__lte=through)
-              .select_related('company').order_by('document_date', 'id'))
+    rows = list(Document.objects.filter(document_type__in=REPORT_TYPES, document_date__gte=start,
+                                        document_date__lte=through)
+                .annotate(n_chunks=Count('chunks'))
+                .select_related('company').order_by('document_date', 'id'))
+    qs, copies = [], []
+    kept_on = defaultdict(list)
+    for d in rows:
+        key = (d.company_id, d.document_date)
+        twin = next((k for k in kept_on[key]
+                     if d.n_chunks and k.n_chunks and abs(k.n_chunks - d.n_chunks) <= COPY_CHUNK_SLACK), None)
+        if twin is not None:
+            copies.append({'counted': twin.id, 'copy': d.id, 'chunks': [twin.n_chunks, d.n_chunks]})
+            continue
+        kept_on[key].append(d)
+        qs.append(d)
     metal_of = _metals({d.company_id for d in qs})
     by_metal: Dict[str, dict] = {}
     by_type: Dict[str, int] = defaultdict(int)
@@ -311,9 +332,11 @@ def reports(year: int, through: date) -> Tuple[dict, dict]:
     checks = {
         'sql_count': Document.objects.filter(document_type__in=REPORT_TYPES, document_date__gte=start,
                                              document_date__lte=through).count(),
-        'same_company_same_date': [ids for ids in seen.values() if len(ids) > 1],
+        'copies_counted_once': copies,
+        'same_company_same_date_counted_apart': [ids for ids in seen.values() if len(ids) > 1],
         'rows': [{'id': d.id, 'company': d.company.name, 'metal': metal_of.get(d.company_id, NOT_ASSIGNED),
-                  'type': d.document_type, 'date': d.document_date.isoformat(), 'title': d.title}
+                  'type': d.document_type, 'date': d.document_date.isoformat(), 'chunks': d.n_chunks,
+                  'title': d.title}
                  for d in qs],
     }
     return figures, checks

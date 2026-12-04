@@ -133,7 +133,8 @@ class Command(BaseCommand):
         rc = checks['reports']
         w(f"\n== technical reports dated {rp['from']} to {rp['to']}")
         w(f"  {rp['reports']} at {rp['companies']} companies, {rp['by_type']}; undated on file {rp['undated_on_file']}; "
-          f"sql count {rc['sql_count']}")
+          f"sql count {rc['sql_count']}, copies counted once {len(rc['copies_counted_once'])}")
         for r in rp['by_metal']:
             w(f"  {r['label']:24} {r['reports']:4} reports {r['companies']:4} companies")
-        w(f"  same company, same date: {rc['same_company_same_date']}")
+        w(f"  copies counted once: {rc['copies_counted_once']}")
+        w(f"  same company, same date, counted apart: {rc['same_company_same_date_counted_apart']}")
