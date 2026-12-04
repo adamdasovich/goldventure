@@ -3188,6 +3188,22 @@ item. Shipped that day: rollouts 1 and 2.
   - Tests: `core/tests_index_card.py`, `core/tests_index_post.py`,
     `tests/unit/indexEmbed.test.mjs`; `/indexes/jmi/moved` is in the mobile
     suite's routes.
+- **The Dilution Receipt, its data only** (rollout 3, doc section 4;
+  280d5891; `core/dilution_receipt.py`, `GET companies/<id>/dilution-receipt/`,
+  public as `financings/?company=` is): a company's closed rounds oldest
+  first, `securities_issued` restated through `share_terms`, the price in
+  today's shares, consolidations as lines of their own, rounds past 16
+  folded into one line, and the totals (shares from the rounds on file,
+  today's count with its source, the rounds as a percent of it, live
+  warrants, gross raised). A round with no release or source flag, no
+  count, or a count that fails the Warrant Radar's sanity check is printed
+  with its reason and left out of every total. There is no "shares then" or
+  "Other" line, because no history of share counts is stored; the receipt
+  is held instead (`reason`) when the rounds exceed today's count or a
+  release names a consolidation that is not on record. The picture
+  (`/embed/receipt/<id>`), its page and the share row are not built; the
+  module's docstring has the rules, BACKLOG the rest. Tests:
+  `core/tests_dilution_receipt.py`.
 - **Tool renames** (rollout 2, doc section 2;
   `frontend/app/investor-tools/tools.ts`): eight tools go by a question or
   a plain phrase the page answers, and keep the literal name they had as
