@@ -5016,3 +5016,5 @@ from . import tasks_wire_watch  # noqa: E402,F401
 from . import tasks_assay  # noqa: E402,F401
 # Phrase of the Week's Friday draft (core/tasks_phrase.py).
 from . import tasks_phrase  # noqa: E402,F401
+# The Unimpressed mark's hourly sweep (core/tasks_terms_mark.py).
+from . import tasks_terms_mark  # noqa: E402,F401

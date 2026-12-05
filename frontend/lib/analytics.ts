@@ -234,6 +234,12 @@ export function trackAssay(band: number, surface: string): void {
   track("assay_open", { band, surface });
 }
 
+/** The Unimpressed mark opened on a financing (2026-12-05): `terms_mark_open`
+ *  with the surface and the triggers that fired, comma-joined. */
+export function trackTermsMark(surface: string, triggers: string): void {
+  track("terms_mark_open", { surface, triggers });
+}
+
 /** A share of a published Release and the Record (2026-12-05):
  *  `record_share` with `method` and the release id. */
 export function trackRecordShare(method: string, releaseId: string): void {

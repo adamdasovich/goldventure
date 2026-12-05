@@ -642,6 +642,9 @@ CELERY_TASK_ROUTES = {
     # Phrase of the Week's Friday draft (core/tasks_phrase.py): five saved
     # queries, about 5 s, and one notice to the editor.
     'core.tasks_phrase.draft_phrase_of_the_week_task':          {'queue': 'default'},
+    # The Unimpressed mark (core/terms_mark.py): every live equity round's
+    # terms read again from the database, about 10 s an hour.
+    'core.tasks_terms_mark.refresh_terms_marks_task':           {'queue': 'default'},
     # Weekly list of wire releases not on file (core/wire_watch.py): one TMX
     # request per company, 1.2 s apart, about 8 minutes.
     'core.tasks_wire_watch.wire_watch_weekly_task':             {'queue': 'scrape'},
@@ -1155,6 +1158,13 @@ CELERY_BEAT_SCHEDULE = {
     'phrase-of-the-week-draft': {
         'task': 'core.tasks_phrase.draft_phrase_of_the_week_task',
         'schedule': crontab(hour=6, minute=0, day_of_week=5),
+    },
+
+    # The Unimpressed mark (core/terms_mark.py): hourly at :40, off the
+    # Assay's :20 / :50 and the finalize tasks' :00 / :15 / :30 / :45.
+    'terms-mark-sweep': {
+        'task': 'core.tasks_terms_mark.refresh_terms_marks_task',
+        'schedule': crontab(minute=40),
     },
 
     # AI summaries for releases whose body the 3 AM task just fetched. Submit

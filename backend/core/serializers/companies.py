@@ -272,6 +272,9 @@ class FinancingSerializer(serializers.ModelSerializer):
     # Review-queue clients pass the flag that produced the round; the
     # lifecycle links both directions inside the same transaction.
     source_news_flag_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
+    # The Unimpressed mark on this round's terms (core/terms_mark.py), or
+    # null. Read-only: the hourly sweep writes it.
+    terms_mark = serializers.SerializerMethodField()
 
     class Meta:
         model = Financing
@@ -286,6 +289,7 @@ class FinancingSerializer(serializers.ModelSerializer):
             'use_of_proceeds', 'lead_agent',
             'press_release_url', 'notes',
             'is_closed', 'closed_at', 'source_news_flag', 'source_news_flag_id',
+            'terms_mark',
             'created_at', 'updated_at',
         ]
         read_only_fields = [
@@ -301,6 +305,10 @@ class FinancingSerializer(serializers.ModelSerializer):
             'warrant_strike_price': {'required': False},
             'warrant_expiry_date': {'required': False},
         }
+
+    def get_terms_mark(self, obj):
+        from ..terms_mark import served
+        return served(obj)
 
     def _lifecycle_error(self, exc):
         from ..financing_lifecycle import FinancingError
@@ -428,7 +436,7 @@ class FinancingRowSerializer(FinancingSerializer):
         'warrant_strike_price', 'warrant_expiry_date', 'structures', 'amendments',
         'announced_date', 'closing_date', 'lead_agent', 'use_of_proceeds',
         'press_release_url', 'notes', 'source_news_url', 'source_news_title',
-        'source_news_date', 'closed_by', 'closed_at', 'insider_participation',
+        'source_news_date', 'closed_by', 'closed_at', 'insider_participation', 'terms_mark',
     )
 
     @classmethod

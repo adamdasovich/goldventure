@@ -233,7 +233,28 @@ def render_report(stats: Dict[str, Any]) -> str:
                       f"{len(gaps['no_source_flag'])} without a source flag"]
     except Exception:  # noqa: BLE001
         pass
+    lines += render_terms_mark_lines(stats.get('days') or 7)
     return '\n'.join(lines)
+
+
+def render_terms_mark_lines(days: int) -> List[str]:
+    """The Unimpressed marks first shown in the period (core/terms_mark.py),
+    each to be read against its release: a mark repeats the round's row,
+    and two of the first twelve rested on a row recorded wrong."""
+    try:
+        from core.models import Financing
+        from core.terms_mark import VERSION, new_marks
+        marks = new_marks(days=days)
+        total = Financing.objects.filter(is_deleted=False, terms_mark__isnull=False,
+                                         terms_mark_version=VERSION).count()
+    except Exception:  # noqa: BLE001
+        logger.exception('[SOCRATES QUALITY] terms marks failed')
+        return []
+    lines = ['', f"Unimpressed marks on financing terms: {total} on file, {len(marks)} new in the period"
+                 + (" (read each against its release):" if marks else "")]
+    for m in marks:
+        lines.append(f"  #{m['financing_id']} {m['company']} (announced {m['announced']}): {m['tooltip']}")
+    return lines
 
 
 def privileged_accounts() -> List[Dict[str, Any]]:

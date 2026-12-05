@@ -460,6 +460,14 @@ class Financing(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    # The Unimpressed mark (core/terms_mark.py, 2026-12-05): what the hourly
+    # sweep read from this round's terms, or null for no mark. Written only by
+    # terms_mark.refresh (a queryset update, so updated_at stays the round's);
+    # served only when terms_mark_version is terms_mark.VERSION.
+    terms_mark = models.JSONField(null=True, blank=True)
+    terms_mark_version = models.PositiveSmallIntegerField(null=True, blank=True)
+    terms_mark_checked_at = models.DateTimeField(null=True, blank=True)
+
     # Soft delete fields (financial records should never be hard deleted)
     is_deleted = models.BooleanField(default=False, db_index=True)
     deleted_at = models.DateTimeField(null=True, blank=True)

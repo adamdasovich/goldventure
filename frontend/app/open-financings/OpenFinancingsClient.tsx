@@ -19,6 +19,8 @@ import { Button } from "@/components/ui/Button";
 import SiteHeader from "@/components/SiteHeader";
 import WatchButton from "@/components/WatchButton";
 import AskSocratesLink from "@/components/socrates/AskSocratesLink";
+import TermsMark from "@/components/financing/TermsMark";
+import type { TermsMark as TermsMarkData } from "@/lib/termsMark";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { Modal } from "@/components/ui/Modal";
 import { useAuth } from "@/contexts/AuthContext";
@@ -51,6 +53,8 @@ interface OpenFinancing {
   notes: string | null;
   is_locked: boolean;
   insider_participation?: InsiderParticipation | null;
+  /** The Unimpressed mark on this round's terms (core/terms_mark.py). */
+  terms_mark?: TermsMarkData | null;
 }
 
 export interface OpenFinancingsResponse {
@@ -962,6 +966,11 @@ function OpenFinancingCard({
                 {financing.has_warrants && (
                   <Badge variant="slate">With Warrants</Badge>
                 )}
+                <TermsMark
+                  mark={financing.terms_mark}
+                  surface="open_financings"
+                  className="-my-2"
+                />
               </div>
               {financing.use_of_proceeds && (
                 <p className="text-sm text-slate-400 line-clamp-2">

@@ -22,6 +22,8 @@ import FinancingTimeline, {
 } from "@/components/company/FinancingTimeline";
 import { useAuth } from "@/contexts/AuthContext";
 import FinancingDealerLinks from "@/components/services/FinancingDealerLinks";
+import TermsMark from "@/components/financing/TermsMark";
+import type { TermsMark as TermsMarkData } from "@/lib/termsMark";
 import { listingPrefix } from "@/lib/companyFormat";
 
 interface Company {
@@ -67,6 +69,8 @@ interface Financing {
   is_closed?: boolean;
   /** Upsizes, tranches and the closing, oldest first (FinancingAmendment). */
   amendments?: TimelineAmendment[];
+  /** The Unimpressed mark on this round's terms (core/terms_mark.py). */
+  terms_mark?: TermsMarkData | null;
 }
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
@@ -590,12 +594,18 @@ export default function CompanyFinancingPage() {
                     )}
                   </div>
                   {selectedFinancing && (
-                    <CardDescription>
-                      {/* FinancingSerializer has no *_display field — fall
-                          back to the raw type so this line isn't blank */}
-                      {selectedFinancing.financing_type_display ||
-                        selectedFinancing.financing_type}
-                    </CardDescription>
+                    <div className="flex items-center gap-2">
+                      <CardDescription>
+                        {/* FinancingSerializer has no *_display field — fall
+                            back to the raw type so this line isn't blank */}
+                        {selectedFinancing.financing_type_display ||
+                          selectedFinancing.financing_type}
+                      </CardDescription>
+                      <TermsMark
+                        mark={selectedFinancing.terms_mark}
+                        surface="company_financing"
+                      />
+                    </div>
                   )}
                 </CardHeader>
                 <CardContent>
