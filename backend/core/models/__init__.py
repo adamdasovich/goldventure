@@ -109,6 +109,7 @@ from .socrates import (  # noqa: F401
 from .core_shack import (  # noqa: F401
     CoreShackFeature,
 )
+from .phrase_week import PhraseCorrection, PhraseOfTheWeek  # noqa: F401
 from .advertising import AdvertisingRates, AudienceSnapshot  # noqa: F401
 from .services import (  # noqa: F401
     ServiceCategory,

@@ -65,6 +65,9 @@ export const PUBLIC_ROUTES = [
   // each round as text with its release, the embed box). Aston Bay: two
   // closed rounds on file.
   "/investor-tools/dilution-tracker/receipt/1",
+  // 2026-12-05: Phrase of the Week, the latest entry and the column's rules
+  // (an entry's own page, with its rows, once one is published).
+  "/phrase-of-the-week",
 ];
 
 /**

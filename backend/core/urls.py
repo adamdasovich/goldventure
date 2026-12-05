@@ -197,6 +197,17 @@ urlpatterns = [
     path('admin/socrates-answers/<int:dialogue_id>/', views.socrates_answers_detail, name='socrates_answers_detail'),
     path('admin/socrates-answers/<int:dialogue_id>/publish/', views.socrates_answers_publish, name='socrates_answers_publish'),
     path('admin/socrates-answers/<int:dialogue_id>/post-x/', views.socrates_answers_post_x, name='socrates_answers_post_x'),
+    # Phrase of the Week (core/views/phrase_week.py): public, then the editor's
+    path('phrase-of-the-week/', views.phrase_week_list, name='phrase_week_list'),
+    path('phrase-of-the-week/<str:week>/', views.phrase_week_detail, name='phrase_week_detail'),
+    path('phrase-of-the-week/<str:week>/rows/<str:figure>/', views.phrase_week_rows, name='phrase_week_rows'),
+    path('admin/phrase-of-the-week/', views.phrase_week_admin, name='phrase_week_admin'),
+    path('admin/phrase-of-the-week/draft/', views.phrase_week_admin_draft, name='phrase_week_admin_draft'),
+    path('admin/phrase-of-the-week/<int:entry_id>/', views.phrase_week_admin_entry, name='phrase_week_admin_entry'),
+    path('admin/phrase-of-the-week/<int:entry_id>/publish/', views.phrase_week_admin_publish, name='phrase_week_admin_publish'),
+    path('admin/phrase-of-the-week/<int:entry_id>/withdraw/', views.phrase_week_admin_withdraw, name='phrase_week_admin_withdraw'),
+    path('admin/phrase-of-the-week/<int:entry_id>/corrections/', views.phrase_week_admin_correction, name='phrase_week_admin_correction'),
+    path('admin/phrase-of-the-week/<int:entry_id>/post-x/', views.phrase_week_admin_post_x, name='phrase_week_admin_post_x'),
 
     # News Scraping endpoints
     path('companies/<int:company_id>/scrape-news/', views.scrape_company_news, name='scrape_company_news'),

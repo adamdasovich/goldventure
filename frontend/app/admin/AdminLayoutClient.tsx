@@ -59,6 +59,11 @@ const adminNavItems = [
     icon: "M5 13l4 4L19 7M8 10h.01M12 10h.01M21 12c0 4.418-4.03 8-9 8a9.86 9.86 0 01-4-.84L3 20l1.3-3.9A7.6 7.6 0 013 12c0-4.418 4.03-8 9-8",
   },
   {
+    href: "/admin/phrase-of-the-week",
+    label: "Phrase of the Week",
+    icon: "M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z",
+  },
+  {
     href: "/admin/socrates-quality",
     label: "Socrates Quality",
     icon: "M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z",

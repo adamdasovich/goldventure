@@ -1106,10 +1106,21 @@ class EmailService:
                     f"Snapshot watchlist block left out for user "
                     f"{getattr(user, 'id', '?')}: {e}"
                 )
+            # Under the Socrates block since 2026-12-05, the week's Phrase of
+            # the Week when the editor has published it before the send
+            # (core/phrase_of_the_week.py); nothing when not.
+            phrase_block = ''
+            try:
+                from core.phrase_of_the_week import email_block_html
+                phrase_block = email_block_html(report.week_ending)
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as e:
+                logger.warning(f"Snapshot Phrase of the Week left out: {e}")
             try:
                 from core.socrates_emails import inject_snapshot_block, snapshot_block_html
                 html_content = inject_snapshot_block(
-                    html_content, watch_block + snapshot_block_html(report, user),
+                    html_content, watch_block + snapshot_block_html(report, user) + phrase_block,
                 )
             except SoftTimeLimitExceeded:
                 raise
@@ -1118,10 +1129,10 @@ class EmailService:
                     f"Snapshot Socrates block left out for user "
                     f"{getattr(user, 'id', '?')}: {e}"
                 )
-                if watch_block:
+                if watch_block or phrase_block:
                     try:
                         from core.socrates_emails import inject_snapshot_block
-                        html_content = inject_snapshot_block(html_content, watch_block)
+                        html_content = inject_snapshot_block(html_content, watch_block + phrase_block)
                     except Exception:  # noqa: BLE001
                         pass
             # What is new on the platform, per member: the Daily Briefing's

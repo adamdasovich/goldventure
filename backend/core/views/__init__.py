@@ -78,6 +78,18 @@ from .socrates_answers import (  # noqa: F401
     socrates_answers_publish,
     socrates_answers_post_x,
 )
+from .phrase_week import (  # noqa: F401
+    phrase_week_list,
+    phrase_week_detail,
+    phrase_week_rows,
+    phrase_week_admin,
+    phrase_week_admin_draft,
+    phrase_week_admin_entry,
+    phrase_week_admin_publish,
+    phrase_week_admin_withdraw,
+    phrase_week_admin_correction,
+    phrase_week_admin_post_x,
+)
 from .company_news import (  # noqa: F401
     scrape_company_news,
     check_scrape_status,

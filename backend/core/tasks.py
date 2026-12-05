@@ -3572,6 +3572,13 @@ def post_weekly_report_to_x_task(self, week_ending: str, force: bool = False):
     report.x_posted_at = timezone.now()
     report.save(update_fields=['x_post_id', 'x_posted_at', 'updated_at'])
     logger.info("Weekly report %s posted to X as %s", week_ending, report.x_post_id)
+    # The week's Phrase of the Week, when the editor published it before the
+    # report went out, goes under the post as a reply (2026-12-05). Never
+    # raises: the weekly post stands either way.
+    from core.phrase_of_the_week import post_reply_to_weekly
+    phrase_post = post_reply_to_weekly(wk, report.x_post_id)
+    if phrase_post:
+        logger.info("Phrase of the Week %s posted to X as %s", week_ending, phrase_post)
     return {'week_ending': week_ending, 'posted': True, 'x_post_id': report.x_post_id, 'text': text}
 
 
@@ -5007,3 +5014,5 @@ from . import tasks_advertising  # noqa: E402,F401
 from . import tasks_wire_watch  # noqa: E402,F401
 # The Adjective Assay's sweep, every 30 minutes (core/tasks_assay.py).
 from . import tasks_assay  # noqa: E402,F401
+# Phrase of the Week's Friday draft (core/tasks_phrase.py).
+from . import tasks_phrase  # noqa: E402,F401

@@ -3709,6 +3709,80 @@ item. Shipped that day: rollouts 1 to 5.
     starts at its first item's number.
   - Tests: `core/tests_socrates_thesis.py` (21), `tests/mobile/thesis.spec.ts`
     (a profile on a deploy: the button, the begun sentence, the answer).
+- **Phrase of the Week** (after the first five, 5 of 7; doc section 7;
+  2026-12-05; `core/phrase_of_the_week.py`, migration 0168): a practice from
+  the week's releases and what the record shows about it, a fictional example
+  and a closing line. The editor publishes it; nothing publishes it by itself.
+  - The catalogue (`PRACTICES`), each a set of saved queries (functions run
+    for a week, Saturday to the Friday, Toronto days), fixed sentences with
+    `{figure}` tokens, a closing line, the post's line, a default example (the
+    fictional Northern Bluff Resources) and a label per figure: "up to"
+    (equity rounds whose announcing release, the source flag's or the
+    company's financing headline within 3 days of the announced date, says
+    "up to" an amount; the record: rounds closed in 90 days, below / at / above
+    `first_announced` within 0.5%, and the median), "upsized"
+    (`FinancingAmendment` upsizes; closed at or above the last upsized
+    amount), "high-grade" (headlines only: a headline that says it, and
+    whether it gives a grade), "district-scale" (a size in the same sentence:
+    an area, or kilometres of strike, never a distance) and "near-surface" (a
+    length with a word of depth). A round on file twice (company, announced
+    day, amount, closing day) counts once (`_once`; Lafleur #636 / #957).
+  - Measured before building (`r9_phrase_guards.py`, `r9_phrase_trial.py` in
+    `c:/tmp/decisions/personality_layer_2026_12_04/`): the doc's sample ("26
+    of 40 up-to rounds closed below the headline, median 64%") is not the
+    record: of 47 closed in the 90 days to 2026-12-04, 9 closed below the
+    amount first announced, 15 at it and 23 above it (median 100%), so the
+    template states all three. "Fully funded" is left out (its 12-month raise
+    rate equals every release's; the doc's risk review warns of implied
+    hypocrisy). "high-grade" in body sentences is mostly geology ("the
+    high-grade core"): only headlines are judged. A first size test took
+    distances ("26 km from Hammond Reef") for sizes.
+  - Guards (`guards`, shown to the editor, enforced at Publish): 3 rows from
+    3 companies in the past 7 days (`MIN_ROWS`, `MIN_COMPANIES`), 10 rows
+    behind the record figure (`MIN_RECORD_ROWS`), and an example that names
+    no company on file (name, legal name, former names, each also without
+    its trade words: "Kestrel Ridge Mining" is looked for as "Kestrel Ridge";
+    one generic word is not) and no person on a management table. No quote
+    is offered, so no real company is in the entry and the halt, insolvency,
+    litigation and Core Shack exclusions have nothing to act on (an open
+    choice). No query reads who pays.
+  - The draft: Fridays 6:00 AM ET (`tasks_phrase.draft_phrase_of_the_week_task`,
+    `default`), the practice due in rotation (`choose`: qualifying, least
+    recently published, catalogue order; "up to" first), and one plain-text
+    notice with the text and the checks to the Monday quality mail's
+    recipients (`report_recipients`: `ADMIN_EMAIL` is the settings default,
+    admin@example.com, on the server). Publish
+    (`publish(entry, seen_hash)`) runs every query again: a figure that moved
+    is stored and refused (409) until the editor has read it; the refusal is
+    raised after the transaction, or the new figures were rolled back (found
+    by its test). A published entry is frozen (`rendered`); later changes are
+    corrections (`PhraseCorrection`, printed with the date).
+  - Out: the Snapshot email carries a published entry under the Socrates
+    block (`email_block_html`, figures linked to their rows, campaign
+    `phrase_week`); the Friday post on X gets it as a reply
+    (`post_reply_to_weekly`, `x_client.post_to_x(reply_to=)`, about US$0.20,
+    once: `x_post_id`) when it was published before the 5:30 PM report task;
+    published later, the admin page's "Post on X" posts it (under the Friday
+    post when that exists). The Weekly Snapshot page shows it under the
+    report.
+  - Pages: `/admin/phrase-of-the-week` (week by week, the practices with
+    their counts, the figures and every row, the example, the checks,
+    Publish, Withdraw, corrections, Post on X; sidebar and the dashboard's
+    Admin Actions), `/phrase-of-the-week` (the latest entry, earlier weeks,
+    how the column works) and `/phrase-of-the-week/<Friday>` (the entry and
+    "The rows behind each figure", each section fetched when opened or named
+    by the address, `#rows-<key>`); ISR 60 s, in the sitemap once published.
+    API `core/views/phrase_week.py` (public list, entry, a figure's rows;
+    superuser draft, PATCH, publish, withdraw, corrections, post-x). GA4
+    `phrase_rows_open` (`figure`).
+  - Drawn locally before the deploy against a stand-in API filled from
+    production's rows (`r9_mock_payloads.py`, `mock_phrase_api.mjs`,
+    `phrase_shots.mjs`): the entry, its rows (9 behind "below", 23 behind
+    "above", by address and by click) and the Snapshot block at 320, 390 and
+    1366 px, no overflow. The admin page was not drawn (the stand-in sign-in
+    ended on the login dialog three times); its API is tested.
+  - Tests: `core/tests_phrase_of_the_week.py` (18); `/phrase-of-the-week` is
+    in the mobile suite's overflow and touch-target routes.
 
 ---
 
@@ -3983,6 +4057,7 @@ Googlebot from the sitemap, which then held it for months. Check with
 | `tasks_wire_watch.wire_watch_weekly_task`               | Monday 6:30 AM ET (`scrape` queue)      |
 | `tasks_indexes.post_index_week_to_x_task` (its flag on) | Monday 8:30 AM ET (`default` queue)     |
 | `tasks_assay.score_releases_task` (Adjective Assay)     | :20 and :50 (`default` queue)           |
+| `tasks_phrase.draft_phrase_of_the_week_task`            | Friday 6:00 AM ET (`default` queue)     |
 
 ### Celery Workers — three queues, one worker each
 

@@ -52,6 +52,9 @@ const ROUTES = [
   // round to its release.
   "/investor-tools/dilution-tracker/receipt/1",
   "/investor-tools/liquidity-screener",
+  // Phrase of the Week (2026-12-05): the earlier weeks' rows and the
+  // figure links.
+  "/phrase-of-the-week",
   // A published answer's page and its share row (2026-12-02): resolved at
   // run time, its slug changes as answers are published (helpers.ts).
   NEWEST_ANSWER,

@@ -639,6 +639,9 @@ CELERY_TASK_ROUTES = {
     # The Adjective Assay's sweep (core/adjective_assay.py): regex over
     # stored text, no network, a few seconds every 30 minutes.
     'core.tasks_assay.score_releases_task':                     {'queue': 'default'},
+    # Phrase of the Week's Friday draft (core/tasks_phrase.py): five saved
+    # queries, about 5 s, and one notice to the editor.
+    'core.tasks_phrase.draft_phrase_of_the_week_task':          {'queue': 'default'},
     # Weekly list of wire releases not on file (core/wire_watch.py): one TMX
     # request per company, 1.2 s apart, about 8 minutes.
     'core.tasks_wire_watch.wire_watch_weekly_task':             {'queue': 'scrape'},
@@ -1145,6 +1148,13 @@ CELERY_BEAT_SCHEDULE = {
     'adjective-assay-sweep': {
         'task': 'core.tasks_assay.score_releases_task',
         'schedule': crontab(minute='20,50'),
+    },
+
+    # Phrase of the Week (core/tasks_phrase.py): the draft at 6:00 AM Friday,
+    # for the editor to publish before the 5:30 PM Snapshot. Never publishes.
+    'phrase-of-the-week-draft': {
+        'task': 'core.tasks_phrase.draft_phrase_of_the_week_task',
+        'schedule': crontab(hour=6, minute=0, day_of_week=5),
     },
 
     # AI summaries for releases whose body the 3 AM task just fetched. Submit

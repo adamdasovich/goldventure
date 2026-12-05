@@ -51,8 +51,10 @@ def is_configured() -> bool:
         return False
 
 
-def post_to_x(text: str) -> dict:
+def post_to_x(text: str, reply_to: str = None) -> dict:
     """Create one post. Returns {'id': ..., 'text': ...} from X on success.
+    With `reply_to` (a post id) it is a reply to that post: the Phrase of
+    the Week goes under the Friday post (2026-12-05).
 
     Raises XNotConfigured when keys are missing and XPostError on any
     non-2xx response, so a Celery caller can decide whether to retry.
@@ -66,7 +68,10 @@ def post_to_x(text: str) -> dict:
 
     api_key, api_secret, token, token_secret = _credentials()
     session = OAuth1Session(api_key, api_secret, token, token_secret)
-    response = session.post(POST_URL, json={"text": text}, timeout=30)
+    payload = {"text": text}
+    if reply_to:
+        payload["reply"] = {"in_reply_to_tweet_id": str(reply_to)}
+    response = session.post(POST_URL, json=payload, timeout=30)
 
     if not response.ok:
         body = response.text[:500]

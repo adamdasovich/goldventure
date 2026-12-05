@@ -179,6 +179,20 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     );
   }
 
+  // Published Phrase of the Week entries (core/phrase_of_the_week.py).
+  let phraseWeeks: { week_ending: string; published_at: string | null }[] = [];
+  try {
+    const response = await fetch(`${API_BASE_URL}/phrase-of-the-week/`, {
+      next: { revalidate: 300 },
+    });
+    if (response.ok) {
+      const data = await response.json();
+      phraseWeeks = data.results || [];
+    }
+  } catch (error) {
+    console.error("Failed to fetch Phrase of the Week for sitemap:", error);
+  }
+
   // Fetch ALL property listings using pagination
   let properties: { slug: string; updated_at?: string | null }[] = [];
   let propPage = 1;
@@ -797,6 +811,25 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     })),
   ];
 
+  // The column's page once something is published, and each entry.
+  const phraseRoutes: MetadataRoute.Sitemap =
+    phraseWeeks.length > 0
+      ? [
+          {
+            url: `${baseUrl}/phrase-of-the-week`,
+            lastModified: safeLastModified(phraseWeeks[0].published_at ?? undefined),
+            changeFrequency: "weekly" as const,
+            priority: 0.6,
+          },
+          ...phraseWeeks.map((w) => ({
+            url: `${baseUrl}/phrase-of-the-week/${w.week_ending}`,
+            lastModified: safeLastModified(w.published_at ?? undefined),
+            changeFrequency: "monthly" as const,
+            priority: 0.5,
+          })),
+        ]
+      : [];
+
   const publicAnswerRoutes: MetadataRoute.Sitemap = publicAnswers.map((a) => ({
     url: `${baseUrl}/ask-socrates/q/${a.slug}`,
     lastModified: safeLastModified(a.updated_at),
@@ -848,6 +881,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...staticRoutes,
     ...directoryRoutes,
     ...publicAnswerRoutes,
+    ...phraseRoutes,
     ...commodityFacetRoutes,
     ...glossaryCategoryRoutes,
     ...glossaryTermRoutes,

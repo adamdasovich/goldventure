@@ -7,6 +7,8 @@ import SiteHeader from "@/components/SiteHeader";
 import WeeklyReport, {
   type WeeklyData,
 } from "@/components/reports/WeeklyReport";
+import PhraseEntry from "@/components/phrase/PhraseEntry";
+import { fetchPhraseEntry } from "@/lib/phraseWeek";
 
 const SITE_URL = "https://juniorminingintelligence.com";
 const API_BASE_URL =
@@ -89,6 +91,9 @@ export default async function WeeklyReportDetailPage({ params }: PageProps) {
 
   const data = await fetchReportData(week_ending);
   if (!data) notFound();
+  // The week's Phrase of the Week, once the editor has published it
+  // (core/phrase_of_the_week.py); nothing when not.
+  const phrase = await fetchPhraseEntry(week_ending);
 
   // Rendered natively from the frozen snapshot since 2026-09-22. The
   // print-styled HTML the email carries is still served by Django and
@@ -145,6 +150,24 @@ export default async function WeeklyReportDetailPage({ params }: PageProps) {
           </div>
 
           <WeeklyReport data={data} />
+
+          {phrase && (
+            <section className="mt-8" aria-label="Phrase of the Week">
+              <PhraseEntry
+                entry={phrase}
+                tone="light"
+                rowsHref={(k) => `/phrase-of-the-week/${week_ending}#rows-${k}`}
+              />
+              <p className="mt-2 text-sm">
+                <Link
+                  href={`/phrase-of-the-week/${week_ending}`}
+                  className="font-medium text-gold-700 hover:text-gold-800 hover:underline"
+                >
+                  The rows behind each figure
+                </Link>
+              </p>
+            </section>
+          )}
         </main>
       </div>
     </>

@@ -234,6 +234,12 @@ export function trackAssay(band: number, surface: string): void {
   track("assay_open", { band, surface });
 }
 
+/** Phrase of the Week (2026-12-05): `phrase_rows_open` when a reader opens
+ *  the rows behind a figure, with the figure's key. */
+export function trackPhraseRows(figure: string): void {
+  track("phrase_rows_open", { figure });
+}
+
 /** The Core Shack (the paid featured-company card): `core_shack_<name>`. */
 export type CoreShackEvent =
   | "impression"
