@@ -233,6 +233,19 @@ def source_block(text, url=None, title=None):
     return f"{open_tag}\n{body}\n</source>"
 
 
+def page_of(meta) -> dict:
+    """``{'page_number': N}`` for a document passage whose chunk knows its
+    page in the PDF (the GPU worker records it from 2026-12-07), else ``{}``:
+    a row with no page carries no key at all. Spread into a search result
+    row beside its ``text``, where the receipt book looks for it."""
+    page = (meta or {}).get('page_number') if isinstance(meta, dict) else None
+    try:
+        page = int(page)
+    except (TypeError, ValueError):
+        return {}
+    return {'page_number': page} if page >= 1 else {}
+
+
 class ResultAggregator:
     """
     Aggregate results from multiple tool calls or large datasets.

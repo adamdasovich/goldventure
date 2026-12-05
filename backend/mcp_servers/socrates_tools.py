@@ -43,7 +43,7 @@ from django.db.models import Count, F, Q
 from django.utils import timezone
 
 from .base import BaseMCPServer
-from .data_filter import source_block
+from .data_filter import page_of, source_block
 
 logger = logging.getLogger(__name__)
 
@@ -1126,6 +1126,7 @@ class SocratesToolsServer(BaseMCPServer):
                 'below_threshold': bool(r.get('below_threshold')),
                 'text': source_block(r.get('text', ''), url=ic.source_url or doc.file_url or None,
                                      title=ic.display_title()),
+                **page_of(meta),
                 'section_type': section.section_type if section else None,
                 'section_heading': section.heading if section else None,
                 'source': {'document_id': doc.id, 'circular_id': ic.id, 'company': c.name if c else None,

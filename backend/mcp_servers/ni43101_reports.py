@@ -33,7 +33,7 @@ from typing import Dict, List, Optional
 
 from core.models import Document, DocumentChunk
 from .base import BaseMCPServer
-from .data_filter import source_block
+from .data_filter import page_of, source_block
 from .rag_utils import RAGManager
 
 logger = logging.getLogger(__name__)
@@ -395,6 +395,9 @@ class NI43101ReportsServer(BaseMCPServer):
                 "relevance_score": self._relevance_score(result),
                 # Quoted report text, delimited as source material (2026-10-24).
                 "text": source_block(result.get("text", ""), url=doc.file_url or None, title=doc.title),
+                # The passage's page in the PDF, for a receipt's "Open at this
+                # page" (chunks processed from 2026-12-07 on carry one).
+                **page_of(meta),
                 "source": {
                     "document_id": doc.id,
                     "document_title": doc.title,
@@ -964,6 +967,7 @@ class NI43101ReportsServer(BaseMCPServer):
                 "rank": len(results) + 1,
                 "relevance_score": round(1 - dist, 4) if isinstance(dist, (int, float)) else None,
                 "text": source_block(text, url=doc.file_url or None, title=doc.title),
+                **page_of(meta),
                 "section_type": meta.get("section_type"),
                 "section_title": meta.get("section_title"),
                 "source": {

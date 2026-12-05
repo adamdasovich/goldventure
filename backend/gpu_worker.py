@@ -459,11 +459,205 @@ def get_checking_redirects(url: str, **kwargs) -> requests.Response:
     raise BlockedRedirect(f"more than {MAX_REDIRECT_HOPS} redirects")  # not reached
 
 
+# Page numbers (2026-12-05) ---------------------------------------------------
+#
+# A receipt that opens a PDF opens it at the cited page (`#page=N`) when the
+# chunk knows its page; until this none did (0 of 456,399 chunks). Docling's
+# markdown export carries no page, but each item of its document does
+# (`item.prov[0].page_no`, 1-based), and the export writes the items in
+# reading order. So each item is found in the markdown by the first letters
+# and digits of its text (escapes, entities, list marks and pipes aside):
+# every place its opening occurs is a candidate, and the places kept are the
+# longest chain that keeps the items' order (one place an item). A forward
+# cursor was tried first and lost a deck from its 22nd slide on: a table's
+# cells ran longer than its markdown, the cursor passed the next item, and a
+# footer repeated on every slide could match a later slide's copy. Each
+# markdown line then takes the page of the first item that starts in it
+# (else the page of the item before it), and each chunk the page of its
+# first line. Every step is fenced: a failure leaves the pages empty and the
+# job runs as before. A map that finds under half of the items is not used:
+# a wrong page is worse than none.
+
+PAGE_NEEDLE_CHARS = 48
+PAGE_MIN_NEEDLE = 6
+PAGE_MAX_CANDIDATES = 200   # places one needle may be tried at (a footer on every slide)
+PAGE_MIN_MATCHED = 0.5      # share of the items with a needle that must be found
+
+_ENTITY_RE = re.compile(r'&(?:[A-Za-z]+|#\d+|#[xX][0-9A-Fa-f]+);')
+
+
+def _normalise(text: str) -> str:
+    """Letters and digits only, lower case: what an item's text and its
+    markdown share whatever the export escaped or marked up."""
+    return ''.join(ch.lower() for ch in _ENTITY_RE.sub(' ', text or '') if ch.isalnum())
+
+
+def _normalised_stream(markdown: str) -> Tuple[str, List[int]]:
+    """The markdown's letters and digits, lower case, with each one's offset
+    in the markdown. An HTML entity the export wrote (&amp;) counts as none."""
+    chars: List[str] = []
+    where: List[int] = []
+    skip_to = -1
+    entities = {m.start(): m.end() for m in _ENTITY_RE.finditer(markdown)}
+    for i, ch in enumerate(markdown):
+        if i < skip_to:
+            continue
+        if i in entities:
+            skip_to = entities[i]
+            continue
+        if ch.isalnum():
+            for low in ch.lower():
+                chars.append(low)
+                where.append(i)
+    return ''.join(chars), where
+
+
+def docling_page_anchors(document) -> List[Tuple[str, int]]:
+    """(opening text, page) for each body item of a Docling document that
+    has a page, in reading order. A table's opening text is its first row,
+    cell by cell, as the export writes the grid."""
+    anchors: List[Tuple[str, int]] = []
+    for item, _level in document.iterate_items():
+        prov = getattr(item, 'prov', None) or []
+        page = getattr(prov[0], 'page_no', None) if prov else None
+        if not isinstance(page, int) or page < 1:
+            continue
+        text = getattr(item, 'text', None)
+        if isinstance(text, str) and text.strip():
+            anchors.append((text, page))
+            continue
+        data = getattr(item, 'data', None)
+        grid = getattr(data, 'grid', None) if data is not None else None
+        if grid:
+            first_row = ' '.join(getattr(cell, 'text', '') or '' for cell in grid[0])
+            if first_row.strip():
+                anchors.append((first_row, page))
+    return anchors
+
+
+def markdown_line_pages(markdown: str,
+                        anchors: List[Tuple[str, int]]) -> Optional[List[Optional[int]]]:
+    """The page of each line of `markdown.split('\\n')`, or None when the
+    items could not be found in it well enough to trust."""
+    if not markdown or not anchors:
+        return None
+    import bisect
+    stream, where = _normalised_stream(markdown)
+    # Longest chain of (item, place) with items and places both increasing:
+    # patience sorting, an item's places taken from the last to the first so
+    # that two places of one item never chain.
+    tail_pos: List[int] = []    # smallest last place of a chain of each length
+    tail_node: List[int] = []   # that chain's last node
+    nodes: List[Tuple[int, int, int]] = []  # (place, page, parent node or -1)
+    eligible = 0
+    for needle_text, page in anchors:
+        needle = _normalise(needle_text)[:PAGE_NEEDLE_CHARS]
+        if len(needle) < PAGE_MIN_NEEDLE:
+            continue
+        eligible += 1
+        places, at = [], stream.find(needle)
+        while at >= 0 and len(places) < PAGE_MAX_CANDIDATES:
+            places.append(at)
+            at = stream.find(needle, at + 1)
+        for pos in reversed(places):
+            k = bisect.bisect_left(tail_pos, pos)
+            nodes.append((pos, page, tail_node[k - 1] if k else -1))
+            if k == len(tail_pos):
+                tail_pos.append(pos)
+                tail_node.append(len(nodes) - 1)
+            else:
+                tail_pos[k] = pos
+                tail_node[k] = len(nodes) - 1
+    found: List[Tuple[int, int]] = []  # (markdown offset, page), increasing
+    node = tail_node[-1] if tail_node else -1
+    while node >= 0:
+        pos, page, node = nodes[node]
+        found.append((where[pos], page))
+    found.reverse()
+    if not found or len(found) < PAGE_MIN_MATCHED * eligible:
+        logger.warning(f"Page map not used: {len(found)} of {eligible} items found in the markdown")
+        return None
+    logger.info(f"Page map: {len(found)} of {eligible} items found in the markdown")
+
+    pages: List[Optional[int]] = []
+    offset, k, current = 0, 0, None
+    for line in markdown.split('\n'):
+        end = offset + len(line) + 1
+        first_here = None
+        while k < len(found) and found[k][0] < end:
+            if first_here is None:
+                first_here = found[k][1]
+            current = found[k][1]
+            k += 1
+        pages.append(first_here if first_here is not None else current)
+        offset = end
+    # Lines before the first item found (a cover's stray marks) take its page.
+    first_page = found[0][1]
+    return [p if p is not None else first_page for p in pages]
+
+
+class _Line(str):
+    """A markdown line that remembers its index. The structured chunker
+    handles it as the plain string it is (joins give plain strings), so the
+    chunk texts are exactly what they were; `_emit` reads the index of the
+    first real line of a chunk for its page."""
+
+    def __new__(cls, value: str, index: int):
+        obj = super().__new__(cls, value)
+        obj.index = index
+        return obj
+
+
+def assign_chunk_pages(text: str, chunks: List[Dict],
+                       line_pages: Optional[List[Optional[int]]]) -> int:
+    """Set each chunk's `page_number` from the page of its first line: the
+    structured chunker gives that line (`first_line`), the word chunker its
+    first word (`start_word`). Returns how many chunks got a page; never
+    raises."""
+    try:
+        if not chunks or not line_pages:
+            return 0
+        lines = text.split('\n')
+        if len(lines) != len(line_pages):
+            logger.warning(f"Page map not used: {len(line_pages)} pages for {len(lines)} lines")
+            return 0
+        line_starts, offset = [], 0
+        for line in lines:
+            line_starts.append(offset)
+            offset += len(line) + 1
+        word_starts = None
+        import bisect
+        given = 0
+        for chunk in chunks:
+            index = chunk.get('first_line')
+            if index is None and 'first_line' not in chunk and chunk.get('start_word') is not None:
+                if word_starts is None:
+                    word_starts = [m.start() for m in re.finditer(r'\S+', text)]
+                    if len(word_starts) != len(text.split()):
+                        logger.warning("Page map not used: the words of the text do not line up")
+                        return 0
+                start = chunk['start_word']
+                if 0 <= start < len(word_starts):
+                    index = bisect.bisect_right(line_starts, word_starts[start]) - 1
+            page = line_pages[index] if isinstance(index, int) and 0 <= index < len(line_pages) else None
+            chunk['page_number'] = page
+            given += page is not None
+        return given
+    except Exception as e:  # pages are a nicety; the job goes on without them
+        logger.warning(f"Chunk pages not assigned: {e}")
+        for chunk in chunks or []:
+            chunk['page_number'] = None
+        return 0
+
+
 class DocumentProcessor:
     """Handles GPU-accelerated document processing with Docling"""
 
     def __init__(self):
         self.docling_converter = None
+        # The page of each line of the last extracted text, or None
+        # (markdown_line_pages); set by extract_text.
+        self.last_line_pages: Optional[List[Optional[int]]] = None
 
     def download_document(self, url: str, max_retries: int = 3) -> Tuple[Optional[Path], Optional[str]]:
         """Download document from URL to temporary file.
@@ -599,6 +793,7 @@ class DocumentProcessor:
 
     def extract_text(self, file_path: Path) -> Tuple[Optional[str], int, Optional[str]]:
         """Extract text from PDF using Docling (with OCR support for image-based PDFs)"""
+        self.last_line_pages = None
         try:
             from docling.document_converter import DocumentConverter, PdfFormatOption
             from docling.datamodel.base_models import InputFormat
@@ -628,6 +823,12 @@ class DocumentProcessor:
             
             # Count pages from the document
             pages = len(result.document.pages) if hasattr(result.document, "pages") else 1
+
+            try:
+                self.last_line_pages = markdown_line_pages(text, docling_page_anchors(result.document))
+            except Exception as e:  # the text matters more than its pages
+                logger.warning(f"Page map failed: {e}")
+                self.last_line_pages = None
 
             elapsed = time.time() - start_time
             logger.info(f"Extracted {len(text)} characters from {pages} pages in {elapsed:.1f}s (Docling with OCR)")
@@ -692,10 +893,12 @@ class DocumentProcessor:
         if not text:
             return []
 
-        # 1. Blocks: one per heading.
+        # 1. Blocks: one per heading. Each line keeps its index (_Line) so a
+        # chunk can name the page of its first line; the texts are unchanged.
         blocks: List[Tuple[str, List[str]]] = []
         heading, lines = '', []
-        for line in text.split('\n'):
+        for index, raw_line in enumerate(text.split('\n')):
+            line = _Line(raw_line, index)
             if self._HEADING_RE.match(line):
                 if lines:
                     blocks.append((heading, lines))
@@ -739,15 +942,18 @@ class DocumentProcessor:
             """Split a long table into parts, each repeating the header rows."""
             second_is_label = len(rows) > 2 and not money_shaped.search(rows[1])
             header = rows[:2] if second_is_label else rows[:1]
+            # A later part's repeated header is a copy, not its first line:
+            # plain strings, so the part's page is its first body row's.
+            repeated = [str(h) for h in header]
             body = rows[len(header):]
             parts, part = [], []
             for row in body:
                 if part and _wc(header) + _wc(part) + len(row.split()) > max_table_words:
-                    parts.append(header + part)
+                    parts.append((header if not parts else repeated) + part)
                     part = []
                 part.append(row)
             if part:
-                parts.append(header + part)
+                parts.append((header if not parts else repeated) + part)
             return parts or [rows]
 
         # 3. Pack units into chunks.
@@ -766,6 +972,9 @@ class DocumentProcessor:
                 'word_count': wc,
                 'start_word': cursor,
                 'end_word': cursor + wc,
+                # Index of the chunk's first line of the document (not a
+                # "(continued)" heading or an overlap tail), for its page.
+                'first_line': next((l.index for l in chunk_lines if isinstance(l, _Line)), None),
             })
             cursor += wc
 
@@ -809,9 +1018,13 @@ class DocumentProcessor:
                             lead = ([f'## {heading}'] if len(chunks) == block_first_chunk
                                     else _continuation([], False))
                         start = 0
+                        paragraph_line = getattr(piece[0], 'index', None)
                         while start < len(words):
                             room = max(max_words - _wc(lead), max_words // 2)
-                            _emit(heading, lead + [' '.join(words[start:start + room])])
+                            window = ' '.join(words[start:start + room])
+                            if paragraph_line is not None:
+                                window = _Line(window, paragraph_line)
+                            _emit(heading, lead + [window])
                             if start + room >= len(words):
                                 break
                             start += room - overlap_words
@@ -1282,16 +1495,18 @@ class GPUWorker:
                 # Store in PostgreSQL
                 cur.execute("""
                     INSERT INTO document_chunks
-                    (document_id, chunk_index, section_title, text, token_count,
+                    (document_id, chunk_index, page_number, section_title, text, token_count,
                      chroma_id, created_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
                     ON CONFLICT (chroma_id)
                     DO UPDATE SET text = EXCLUDED.text,
-                                  token_count = EXCLUDED.token_count
+                                  token_count = EXCLUDED.token_count,
+                                  page_number = EXCLUDED.page_number
                     RETURNING id
                 """, (
                     document_id,
                     i,
+                    chunk.get('page_number'),
                     chunk.get('section_title', ''),
                     chunk['text'],
                     chunk['word_count'],
@@ -1466,6 +1681,8 @@ class GPUWorker:
                 chunks = self.processor.chunk_markdown_structured(text)
             else:
                 chunks = self.processor.chunk_text(text)
+            with_page = assign_chunk_pages(text, chunks, self.processor.last_line_pages)
+            logger.info(f"Job {job.id}: page numbers on {with_page} of {len(chunks)} chunks")
             if not chunks:
                 return ProcessingResult(
                     success=False,
