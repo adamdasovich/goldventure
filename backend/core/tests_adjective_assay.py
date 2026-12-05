@@ -156,6 +156,8 @@ class BandTests(SimpleTestCase):
         # A zero sits at the start of the first segment; another version's
         # score is not shown.
         self.assertEqual(aa.band_info(0, cuts=(5, 12, 25))['pos'], 0.0)
+        # As on file: the 50th percentile is 0.
+        self.assertEqual(aa.band_info(0, cuts=(0.0, 1.69, 12.5))['pos'], 0.0)
         self.assertIsNone(aa.band_info(10, cuts=(5, 12, 25), version=aa.VERSION + 1))
 
 

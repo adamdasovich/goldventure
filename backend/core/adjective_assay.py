@@ -601,6 +601,8 @@ def band_info(score: Optional[float], cuts: Optional[Sequence[float]] = None,
     index = band_for(score, cuts)
     edges = [0.0, *cuts, 100.0]
     lo, hi = edges[index], max(edges[index + 1], edges[index])
-    within = (score - lo) / (hi - lo) if hi > lo else 0.5
+    # A band with no width (on file the 50th percentile is 0: most releases
+    # carry no promotional word) puts its marker at the band's start.
+    within = (score - lo) / (hi - lo) if hi > lo else 0.0
     pos = (index + min(1.0, max(0.0, within))) / len(BANDS)
     return {'score': round(score), 'band': index, 'label': BANDS[index][1], 'pos': round(pos, 3)}
