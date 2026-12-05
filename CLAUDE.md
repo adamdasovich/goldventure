@@ -3923,6 +3923,7 @@ Googlebot from the sitemap, which then held it for months. Check with
 | `tasks_socrates.send_cap_reminders_task`                | 7:30 AM ET daily (`default` queue)      |
 | `tasks_wire_watch.wire_watch_weekly_task`               | Monday 6:30 AM ET (`scrape` queue)      |
 | `tasks_indexes.post_index_week_to_x_task` (its flag on) | Monday 8:30 AM ET (`default` queue)     |
+| `tasks_assay.score_releases_task` (Adjective Assay)     | :20 and :50 (`default` queue)           |
 
 ### Celery Workers — three queues, one worker each
 
