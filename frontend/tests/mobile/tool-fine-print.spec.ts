@@ -26,13 +26,20 @@ test.describe("the tools' fine print", () => {
       .locator('[data-testid="liquidity-note-toggle"]')
       .first();
     await expect(toggle).toBeVisible({ timeout: 30_000 });
-    await expect(page.locator('[data-testid="liquidity-note"]')).toHaveCount(0);
     await toggle.scrollIntoViewIfNeeded();
     const tb = (await toggle.boundingBox())!;
     expect(tb.height, "a 44px target").toBeGreaterThanOrEqual(44);
     expect(tb.width, "a 44px target").toBeGreaterThanOrEqual(44);
-    await toggle.click();
-    const note = page.locator('[data-testid="liquidity-note"]').first();
+    // A long list starts with its notes closed; a list of five rows or
+    // fewer (a visitor's three open rows) starts with them open.
+    const rowsWithNote = await page
+      .locator('[data-testid="liquidity-note-toggle"]')
+      .count();
+    const startsOpen = (await toggle.getAttribute("aria-expanded")) === "true";
+    expect(startsOpen, "open only in a short list").toBe(rowsWithNote <= 5);
+    if (!startsOpen) await toggle.click();
+    const noteRow = await toggle.getAttribute("aria-controls");
+    const note = page.locator(`#${noteRow} [data-testid="liquidity-note"]`);
     await expect(note).toBeVisible();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     const text = await note.innerText();
@@ -58,7 +65,8 @@ test.describe("the tools' fine print", () => {
     await page.waitForTimeout(300);
     expect(await inView(), "and stays there when the table scrolls").toBe(true);
     await toggle.click();
-    await expect(page.locator('[data-testid="liquidity-note"]')).toHaveCount(0);
+    await expect(note).toHaveCount(0);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 
   test("without the Inferred: the lines count what left the list", async ({
