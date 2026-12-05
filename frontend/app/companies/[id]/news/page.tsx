@@ -7,6 +7,8 @@ import { companyStaticParams } from "@/lib/companyStaticParams";
 import { tickerLine } from "@/lib/companySeo";
 import { FEED_DAYS, fetchWithRetry } from "@/lib/newsFeed";
 import { releaseHref } from "@/lib/newsReleases";
+import AssayBar from "@/components/news/AssayBar";
+import type { AssayBand } from "@/lib/adjectiveAssay";
 import { jsonLd } from "@/lib/jsonLd";
 
 /**
@@ -67,6 +69,8 @@ type Release = {
   is_material: boolean;
   summary?: string;
   excerpt: string;
+  /** The Adjective Assay's band (lib/adjectiveAssay.ts), or null. */
+  assay?: AssayBand | null;
 };
 
 type CompanyRecord = {
@@ -506,6 +510,16 @@ export default async function CompanyNewsPage({ params }: Props) {
                           >
                             {TYPE_LABELS[r.release_type] || TYPE_LABELS.other}
                           </span>
+                          {r.assay && (
+                            <div className="mt-2">
+                              <AssayBar
+                                releaseId={r.id}
+                                title={r.title}
+                                assay={r.assay}
+                                surface="archive"
+                              />
+                            </div>
+                          )}
                         </div>
                       </li>
                     );

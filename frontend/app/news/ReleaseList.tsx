@@ -1,6 +1,7 @@
 import Link from "next/link";
 import WatchButton from "@/components/WatchButton";
 import AskSocratesLink from "@/components/socrates/AskSocratesLink";
+import AssayBar from "@/components/news/AssayBar";
 import { companyHref } from "@/lib/companyUrl";
 import { tickerLine } from "@/lib/companySeo";
 import type { FeedRelease } from "@/lib/newsFeed";
@@ -173,6 +174,12 @@ export default function ReleaseList({ releases }: { releases: FeedRelease[] }) {
                       companyId={r.company.id}
                       companyName={r.company.name}
                       via="news_row"
+                    />
+                    <AssayBar
+                      releaseId={r.id}
+                      title={r.title}
+                      assay={r.assay}
+                      surface="news"
                     />
                     <Link
                       href={`${profile}/news`}

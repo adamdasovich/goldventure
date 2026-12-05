@@ -277,6 +277,7 @@ urlpatterns = [
     # News Articles endpoints
     path('news/articles/', views.news_articles_list, name='news_articles_list'),
     path('news/releases/', views.news_release_feed, name='news_release_feed'),
+    path('news-releases/<int:release_id>/assay/', views.release_assay, name='release_assay'),
     path('news/sources/', views.news_sources_list, name='news_sources_list'),
     path('news/sources/admin/', views.news_sources_admin, name='news_sources_admin'),
     path('news/sources/admin/<int:source_id>/', views.news_sources_admin, name='news_sources_admin_detail'),

@@ -334,6 +334,8 @@ def company_news_releases(request, company_id):
     news_releases = NewsRelease.objects.filter(NewsRelease.shown_q(), company=company).order_by('-release_date')[:20]
     non_financial_data = []
     last_updated = None
+    from .. import adjective_assay
+    cuts = adjective_assay.cutoffs() or ()
 
     for news in news_releases:
         news_item = {
@@ -344,6 +346,8 @@ def company_news_releases(request, company_id):
             'summary': news.summary or '',
             'url': news.url,
             'is_material': news.is_material or False,
+            # The Adjective Assay's band (core/adjective_assay.py), or None.
+            'assay': adjective_assay.band_info(news.assay_score, cuts, news.assay_version),
         }
         non_financial_data.append(news_item)
     if news_releases.exists():
@@ -418,8 +422,11 @@ def company_news_archive(request, company_id):
     rows = (
         NewsRelease.objects.filter(NewsRelease.shown_q(), company=company)
         .order_by('-release_date', '-id')
-        .values('id', 'title', 'release_date', 'release_type', 'url', 'is_material', 'full_text', 'summary')
+        .values('id', 'title', 'release_date', 'release_type', 'url', 'is_material', 'full_text', 'summary',
+                'assay_score', 'assay_version')
     )
+    from .. import adjective_assay
+    cuts = adjective_assay.cutoffs() or ()
     releases = [
         {
             'id': r['id'],
@@ -430,6 +437,7 @@ def company_news_archive(request, company_id):
             'is_material': bool(r['is_material']),
             'summary': r['summary'] or '',
             'excerpt': _excerpt(r['full_text']),
+            'assay': adjective_assay.band_info(r['assay_score'], cuts, r['assay_version']),
         }
         for r in rows
     ]
@@ -502,6 +510,7 @@ def news_release_feed(request):
         .annotate(excerpt_src=Left('full_text', 320))
         .only(
             'id', 'title', 'release_date', 'release_type', 'url', 'is_material', 'summary',
+            'assay_score', 'assay_version',
             'company__id', 'company__name', 'company__slug', 'company__ticker_symbol',
             'company__exchange', 'company__status',
         )
@@ -514,6 +523,8 @@ def news_release_feed(request):
         .order_by('-release_date', 'company__name', '-id')
     )
 
+    from .. import adjective_assay
+    cuts = adjective_assay.cutoffs() or ()
     releases = []
     company_ids = set()
     for r in rows:
@@ -533,6 +544,7 @@ def news_release_feed(request):
             'is_material': bool(r.is_material),
             'summary': r.summary or '',
             'excerpt': _excerpt(r.excerpt_src),
+            'assay': adjective_assay.band_info(r.assay_score, cuts, r.assay_version),
             'company': {
                 'id': c.id,
                 'name': c.name,

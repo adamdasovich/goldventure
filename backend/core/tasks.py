@@ -5005,3 +5005,5 @@ from . import tasks_services  # noqa: E402,F401
 from . import tasks_advertising  # noqa: E402,F401
 # Weekly list of wire releases not on file (core/tasks_wire_watch.py).
 from . import tasks_wire_watch  # noqa: E402,F401
+# The Adjective Assay's sweep, every 30 minutes (core/tasks_assay.py).
+from . import tasks_assay  # noqa: E402,F401

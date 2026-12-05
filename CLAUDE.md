@@ -3584,6 +3584,72 @@ item. Shipped that day: rollouts 1 to 5.
     sheet inside the screen and above its surface, closing on X, Escape and
     the backdrop with the surface left open; a saved dialogue; the Evidence
     panel at 1366px).
+- **The Adjective Assay** (after the first five, 3 of 7; doc section 5;
+  2026-12-05; `core/adjective_assay.py`, migration 0166): one score per
+  release, 100 x P / (P + E), how much of its text is promotion against
+  measured fact. The text's, never the company's.
+  - P: lexicon hits (superlatives, certainty, comparison, value claims, and
+    the Core Shack's `BANNED_PHRASES` less five), a headline hit counted
+    twice, a hit within 12 words of a figure with a unit counted half. E:
+    figures with a unit, table rows (a line of three or more numbers and no
+    more words than numbers), a named Qualified Person with NI 43-101, a
+    named assay lab (`LAB_NAMES` and the services directory's laboratories
+    branch), a QA/QC paragraph.
+  - The text: the stored body when it reads like a release and runs 300
+    words, read line by line (most stored texts break paragraphs with one
+    newline). Past 35% of it a line of the forward-looking statements, the
+    About paragraph, the contact block or the exchange's disclaimer ends the
+    release (later table rows and Qualified Person lines kept); earlier, that
+    line alone goes (and the line after an About or forward-looking
+    heading). The Qualified Person's lines are evidence only. The company's
+    names, its short form, former names, projects and the short name the
+    release defines for itself ("Tier One" or the "Company") are masked,
+    offsets kept. Fewer than `MIN_POINTS` (5) things counted in all: no
+    score (`thin`).
+  - Three replays over the 25,929 stored texts before shipping
+    (`r7_assay_replay*.py` in `c:/tmp/decisions/personality_layer_2026_12_04/`,
+    outputs in `r6_out/`). The first read single-newline texts as one
+    paragraph and dropped 8,548 whole releases as the disclaimer. Its
+    contexts narrowed the lexicon: out of the Core Shack's list "guarantee"
+    (1,171 hits, nearly all "not guarantees of future performance"),
+    "risk-free" (Black-Scholes), "moon" (Blue Moon Metals), `\d+x` (hole
+    numbers, a Frankfurt symbol) and "explosive" (breccia); "outstanding"
+    only as praise (as a count it was most of 766 hits); "set to" and "will
+    become" only with a claim after them; not "exceptional circumstances" or
+    the exchange's Tier 1. The second showed a release with one superlative
+    and no evidence scoring 100 (management releases had a 90th percentile
+    of 50); the third, per release, set `MIN_POINTS` at 5 against 3 and 8.
+    With it: 19,393 of 23,770 releases with anything counted get a score;
+    74.6% have no promotional word, and the bands hold 74.6% Below
+    detection limit, 5.5% Trace, 15.0% Anomalous, 4.9% Ore grade (cut-offs
+    1.69 and 12.5). Management releases are 32% of their kind in the top
+    band (biographies).
+  - Stored on `NewsRelease.assay_score` / `assay_version` / `assay_scored_at`
+    by `adjective_assay.score_rows`: the sweep
+    `tasks_assay.score_releases_task` at :20 and :50 (`default`, 800 rows,
+    regex only) takes rows new, read again since (`body_checked_at` after
+    `assay_scored_at`) or of another `VERSION`; `ADJECTIVE_ASSAY_SWEEP=0`
+    stops it. `manage.py adjective_assay [--apply | --release ID |
+--cutoffs]` (a dry run by default). Bump `VERSION` after a rule change:
+    the sweep rescores everything and the lists hide other versions' scores.
+  - Bands: the 50th, 80th and 95th percentiles of every stored score of this
+    `VERSION` (rejected rows aside), recomputed when the sweep writes, none
+    under 1,000 scores. Labels are the doc's Medium pick: Below detection
+    limit, Trace, Anomalous, Ore grade. The news tab (`news-releases/`), the
+    archive (`news-archive/`) and /news (`news/releases/`) carry `assay`
+    (score, band, label, `pos` on four equal segments) or null.
+    `GET news-releases/<id>/assay/` (public, cached an hour) gives each hit
+    with its sentence and place, the evidence counts, twelve figures and
+    the method.
+  - `components/news/AssayBar.tsx`: a bar of four segments, grey to amber
+    (never red), the marker at `pos`, the band's word; a tap opens what was
+    counted, one card per sentence with every hit marked
+    (`lib/adjectiveAssay.ts`, `groupHits`). GA4 `assay_open` (`band`,
+    `surface`). Not on the Core Shack card, in no email, not handed to
+    Socrates.
+  - Tests: `core/tests_adjective_assay.py` (19),
+    `tests/unit/adjectiveAssay.test.mjs` (5), `tests/mobile/assay.spec.ts`
+    (/news on a deploy: the bar, the sheet inside the screen).
 
 ---
 

@@ -13,6 +13,7 @@
  * rare earths and graphite stay under ten even at 30 days and are
  * noindexed by the bar below.
  */
+import type { AssayBand } from "@/lib/adjectiveAssay";
 import type { FacetConfig } from "@/lib/commodityFacets";
 
 const API_BASE_URL =
@@ -52,6 +53,8 @@ export type FeedRelease = {
   /** AI summary (core/news_summaries.py) when written, else "". */
   summary?: string;
   excerpt: string;
+  /** The Adjective Assay's band (lib/adjectiveAssay.ts), or null. */
+  assay?: AssayBand | null;
   company: FeedCompany;
   commodities: string[];
 };

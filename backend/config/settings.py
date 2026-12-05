@@ -636,6 +636,9 @@ CELERY_TASK_ROUTES = {
     'core.tasks_news_bodies.embed_stored_bodies_task':          {'queue': 'scrape'},
     # Runs the news crawler over 12 months for a dozen companies a day.
     'core.tasks_news_health.check_news_crawl_health_task':      {'queue': 'scrape'},
+    # The Adjective Assay's sweep (core/adjective_assay.py): regex over
+    # stored text, no network, a few seconds every 30 minutes.
+    'core.tasks_assay.score_releases_task':                     {'queue': 'default'},
     # Weekly list of wire releases not on file (core/wire_watch.py): one TMX
     # request per company, 1.2 s apart, about 8 minutes.
     'core.tasks_wire_watch.wire_watch_weekly_task':             {'queue': 'scrape'},
@@ -1135,6 +1138,13 @@ CELERY_BEAT_SCHEDULE = {
     'embed-stored-bodies-daily': {
         'task': 'core.tasks_news_bodies.embed_stored_bodies_task',
         'schedule': crontab(hour=3, minute=50),  # 3:50 AM ET
+    },
+    # The Adjective Assay (core/adjective_assay.py): every release whose
+    # text is new or was read again since it was scored. Off the :00 / :30
+    # financial finalize and the :15 / :45 circular finalize.
+    'adjective-assay-sweep': {
+        'task': 'core.tasks_assay.score_releases_task',
+        'schedule': crontab(minute='20,50'),
     },
 
     # AI summaries for releases whose body the 3 AM task just fetched. Submit

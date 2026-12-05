@@ -220,6 +220,12 @@ export function trackReceiptShare(method: string, companyId: string): void {
   track("receipt_share", { method, company_id: companyId });
 }
 
+/** The Adjective Assay on a release row (2026-12-05): `assay_open` with
+ *  the band (0 to 3) and the surface (news, profile_news, archive). */
+export function trackAssay(band: number, surface: string): void {
+  track("assay_open", { band, surface });
+}
+
 /** The Core Shack (the paid featured-company card): `core_shack_<name>`. */
 export type CoreShackEvent =
   | "impression"

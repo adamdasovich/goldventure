@@ -258,6 +258,7 @@ from .market_quality import (  # noqa: F401
     liquidity_screener,
     signal_to_noise,
 )
+from .adjective_assay import release_assay  # noqa: F401
 from .platform_subscriptions import (  # noqa: F401
     platform_subscription_tiers,
     platform_signup_offer,

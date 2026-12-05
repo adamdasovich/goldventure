@@ -553,6 +553,17 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
     body_attempts = models.PositiveSmallIntegerField(default=0)
     body_checked_at = models.DateTimeField(null=True, blank=True)
 
+    # The Adjective Assay (core/adjective_assay.py, 2026-12-05): promotion
+    # over promotion plus evidence, 0 to 100, of the stored text; null when
+    # the text was not scored (too short, or not read as a release).
+    # `assay_version` is the scorer's VERSION it was scored with, also on a
+    # row that got no score, so the sweep does not read it again; the sweep
+    # reads a row again when its text was checked after `assay_scored_at`.
+    # Nullable, no default: the code deployed before 0166 keeps inserting.
+    assay_score = models.FloatField(null=True, blank=True)
+    assay_version = models.PositiveSmallIntegerField(null=True, blank=True)
+    assay_scored_at = models.DateTimeField(null=True, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

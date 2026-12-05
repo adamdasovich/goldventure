@@ -1,4 +1,5 @@
 import type { SocratesReceipt } from "@/lib/receipts";
+import type { AssayBand } from "@/lib/adjectiveAssay";
 import type { SignupOffer } from "./signupOffer";
 import type {
   Company,
@@ -1167,6 +1168,8 @@ export interface NewsRelease {
   is_material: boolean;
   created_at: string;
   updated_at: string;
+  /** The Adjective Assay's band (lib/adjectiveAssay.ts), or null. */
+  assay?: AssayBand | null;
 }
 
 export interface NewsReleasesResponse {

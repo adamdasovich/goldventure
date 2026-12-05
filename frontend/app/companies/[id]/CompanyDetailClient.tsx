@@ -52,6 +52,7 @@ import { stageLabel } from "@/lib/projectStages";
 import { listingPrefix, titleCase } from "@/lib/companyFormat";
 import { projectHref } from "@/lib/companyExtrasApi";
 import AskSocratesLink from "@/components/socrates/AskSocratesLink";
+import AssayBar from "@/components/news/AssayBar";
 import { financingsNoneLine, newsQuietLine } from "@/lib/emptyStates";
 import FinancingTimeline, {
   hasFinancingTimeline,
@@ -3116,6 +3117,12 @@ export default function CompanyDetailClient({
                                       companyId={company.id}
                                       companyName={company.name}
                                       via="profile_news"
+                                    />
+                                    <AssayBar
+                                      releaseId={release.id}
+                                      title={release.title}
+                                      assay={release.assay}
+                                      surface="profile_news"
                                     />
                                   </div>
                                 </CardContent>
