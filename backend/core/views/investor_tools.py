@@ -75,11 +75,16 @@ RESERVES = ('proven', 'probable')
 GRAMS_PER_TROY_OZ = 31.1035
 
 
-def summarize_resources(resources, commodity):
+def summarize_resources(resources, commodity, include_inferred=True):
     """Collapse one project's estimates into a category-aware summary.
 
     `resources` must already be narrowed to a single report vintage.
     Returns None when the rows carry nothing usable for this commodity.
+
+    `include_inferred=False` is the Grade Ranker's "Without the Inferred"
+    (2026-12-04): grade, tonnes and contained metal from the Measured and
+    Indicated rows alone, and None for a project that has none. The Inferred
+    ounces are still reported beside them (`inferred_oz`), as left out.
     """
     def bucket(rows):
         tonnes = sum(float(r.tonnes or 0) for r in rows)
@@ -108,11 +113,14 @@ def summarize_resources(resources, commodity):
     # Headline totals are M&I + Inferred, reported separately in the payload so
     # the split stays visible. Reserves are deliberately excluded from the
     # total to avoid counting the same ore twice.
-    tonnes = mi_t + inf_t
-    gold_oz = mi_au + inf_au
-    silver_oz = mi_ag + inf_ag
-
-    counted = mi_rows + inferred_rows
+    if include_inferred:
+        tonnes = mi_t + inf_t
+        gold_oz = mi_au + inf_au
+        silver_oz = mi_ag + inf_ag
+        counted = mi_rows + inferred_rows
+    else:
+        tonnes, gold_oz, silver_oz = mi_t, mi_au, mi_ag
+        counted = list(mi_rows)
     if not counted:
         return None
 
@@ -149,6 +157,11 @@ def summarize_resources(resources, commodity):
         'grade_unit': unit,
         'categories': sorted({(r.category or '').lower() for r in counted}),
         'report_date': max(dates) if dates else None,
+        # The cut-off of each estimate counted, as the report states it. No
+        # unit is stored: a grade of the metal or its equivalent, or a dollar
+        # value a tonne. A project with an open pit and an underground
+        # estimate carries two.
+        'cutoffs': sorted({float(r.cutoff_grade) for r in counted if r.cutoff_grade is not None}),
     }
 
 
@@ -185,12 +198,99 @@ def company_resource_totals(company):
 
 
 
+# The Grade Ranker's "Without the Inferred" (the "Socrates Personality Layer"
+# doc, section 6; 2026-12-04). The label on the saved view and the page.
+MI_ONLY_LABEL = 'Measured and Indicated only'
+MI_ONLY_TOOLTIP = (
+    'Ranks on Measured and Indicated only: the categories drilled closely '
+    'enough to support a mine plan.'
+)
+CUTOFF_NOTE = (
+    "Cut-off: the figure each estimate states, in the report's own unit (a "
+    "grade of the metal or its equivalent, or a dollar value a tonne). The "
+    "unit is not stored, so read it in the report. A project whose estimates "
+    "carry more than one shows each."
+)
+
+
+def _cutoff_text(cutoffs):
+    """'0.5' or '0.5 / 2.5': the figures alone, trailing zeros dropped."""
+    return ' / '.join(f'{c:.3f}'.rstrip('0').rstrip('.') for c in cutoffs)
+
+
+def _companies_all_inferred(company_ids):
+    """The companies, of those given, whose every estimate on file is
+    Inferred: each active project's newest estimate holds Inferred rows and
+    nothing else (no Measured, Indicated or combined row, and no reserve)."""
+    if not company_ids:
+        return set()
+    by_project = {}
+    for company_id, project_id, category, report_date in ResourceEstimate.objects.filter(
+        project__company_id__in=company_ids, project__is_active=True,
+    ).values_list('project__company_id', 'project_id', 'category', 'report_date'):
+        by_project.setdefault((company_id, project_id), []).append(
+            ((category or '').lower(), report_date))
+    categories = {}
+    for (company_id, _project_id), rows in by_project.items():
+        dated = [d for _c, d in rows if d]
+        if dated:
+            newest = max(dated)
+            rows = [(c, d) for c, d in rows if d == newest]
+        categories.setdefault(company_id, set()).update(c for c, _d in rows)
+    return {cid for cid, cats in categories.items() if cats == {INFERRED}}
+
+
+def left_the_list(commodity, min_ounces, no_mi, below_minimum):
+    """What "Without the Inferred" took off the list, counted, as fixed
+    sentences. `no_mi`: rows with no Measured or Indicated figure;
+    `below_minimum`: rows whose Measured and Indicated alone fall under the
+    reader's minimum. The first sentence is the doc's, and is said only of a
+    company whose every estimate on file is Inferred; a project that left
+    while its company reports Measured, Indicated or reserves somewhere is
+    counted in the second."""
+    unit = 'tonne' if commodity == 'copper' else 'ounce'
+    all_inferred = _companies_all_inferred({r['company_id'] for r in no_mi})
+    companies = len(all_inferred)
+    other = sum(1 for r in no_mi if r['company_id'] not in all_inferred)
+    lines = []
+    if companies == 1:
+        lines.append(f'1 company left the list: every {unit} it reports is Inferred.')
+    elif companies:
+        lines.append(f'{companies} companies left the list: every {unit} they report is Inferred.')
+    if other:
+        subject = (
+            ('1 other project' if companies else '1 project') if other == 1
+            else (f'{other} other projects' if companies else f'{other} projects')
+        )
+        lines.append(
+            f'{subject} left it: no Measured or Indicated {unit}s on file for '
+            f'{"it" if other == 1 else "them"}.'
+        )
+    if below_minimum:
+        count = len(below_minimum)
+        lines.append(
+            f'{count} more {"falls" if count == 1 else "fall"} under the minimum of '
+            f'{min_ounces:,.0f} {unit}s once the Inferred is left out.'
+        )
+    return {
+        'rows': len(no_mi) + len(below_minimum),
+        'companies_all_inferred': companies,
+        'other_projects': other,
+        'below_minimum': len(below_minimum),
+        'lines': lines,
+    }
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def grade_ranker(request):
     """
     Rank companies by resource grade and size.
-    GET /api/tools/grade-ranker/?commodity=gold&sort=grade&min_ounces=0&stage=
+    GET /api/tools/grade-ranker/?commodity=gold&sort=grade&min_ounces=0&stage=&basis=
+
+    `basis=mi` is "Without the Inferred": every figure from the Measured and
+    Indicated rows alone, each row's place against the full list
+    (`rank_all`, `rank_change`), and `left`, what the list lost.
     """
     commodity = request.GET.get('commodity', 'gold').strip()
     sort_by = request.GET.get('sort', 'grade').strip()
@@ -199,10 +299,11 @@ def grade_ranker(request):
     except (ValueError, TypeError):
         return Response({'error': 'min_ounces must be a number'}, status=400)
     stage_filter = request.GET.get('stage', '').strip()
+    mi_only = request.GET.get('basis', '').strip().lower() == 'mi'
 
     cached_key = _tool_cache_key(
         'grade_ranker', commodity=commodity, sort=sort_by,
-        min_ounces=min_ounces, stage=stage_filter,
+        min_ounces=min_ounces, stage=stage_filter, basis='mi' if mi_only else 'all',
     )
     cached = cache.get(cached_key)
     if cached:
@@ -241,7 +342,58 @@ def grade_ranker(request):
     ).order_by('company_id', '-date').distinct('company_id'):
         price_by_company[price.company_id] = price
 
-    results = []
+    def row_for(project, summary):
+        econ = econ_by_project.get(project.id)
+        latest_price = price_by_company.get(project.company_id)
+        return {
+            'project_id': project.id,
+            'company_id': project.company.id,
+            'company_slug': project.company.slug,
+            'company_name': project.company.name,
+            'ticker': project.company.ticker_symbol,
+            'exchange': project.company.exchange,
+            'project_name': project.name,
+            'project_stage': project.project_stage,
+            'country': project.country,
+            'commodity': project.primary_commodity,
+            'grade': round(summary['grade'], 3),
+            'grade_unit': summary['grade_unit'],
+            'ounces': round(summary['ounces'], 0),
+            'tonnes': round(summary['tonnes'], 0),
+            'gold_oz': round(summary['gold_oz'], 0),
+            'silver_oz': round(summary['silver_oz'], 0),
+            'measured_indicated_oz': round(summary['mi_oz'], 0),
+            'inferred_oz': round(summary['inferred_oz'], 0),
+            'reserves_oz': round(summary['reserve_oz'], 0),
+            'resource_categories': summary['categories'],
+            'cutoffs': summary['cutoffs'],
+            'cutoff_text': _cutoff_text(summary['cutoffs']),
+            'report_date': summary['report_date'].isoformat() if summary['report_date'] else None,
+            'npv_usd_m': econ.usd_millions(econ.npv_5_usd, cad_rate) if econ and econ.npv_5_usd else None,
+            'irr_pct': float(econ.irr_percent) if econ and econ.irr_percent else None,
+            'aisc': float(econ.aisc_per_oz) if econ and econ.aisc_per_oz else None,
+            'stock_price': float(latest_price.close_price) if latest_price else None,
+            'currency': latest_price.currency if latest_price else None,
+        }
+
+    def ranked(rows):
+        if sort_by == 'grade':
+            rows.sort(key=lambda x: x['grade'], reverse=True)
+        elif sort_by == 'ounces':
+            rows.sort(key=lambda x: x['ounces'], reverse=True)
+        elif sort_by == 'npv':
+            rows.sort(key=lambda x: x['npv_usd_m'] or 0, reverse=True)
+        elif sort_by == 'aisc':
+            rows.sort(key=lambda x: x['aisc'] or 9999)
+        for place, row in enumerate(rows, 1):
+            row['rank'] = place
+        return rows
+
+    # The list as it always was (Measured and Indicated with the Inferred),
+    # and the same projects on Measured and Indicated alone. Both are built
+    # whichever is asked for: a row's move is its place in one against the
+    # other.
+    full, mi, no_mi, below_minimum = [], [], [], []
     for project in projects:
         resources = list(project.resources.all())
         if not resources:
@@ -258,57 +410,31 @@ def grade_ranker(request):
         summary = summarize_resources(resources, commodity)
         if summary is None:
             continue
-
-        grade = summary['grade']
-        ounces = summary['ounces']
-        tonnes = summary['tonnes']
-        gold_oz = summary['gold_oz']
-        silver_oz = summary['silver_oz']
-        grade_unit = summary['grade_unit']
-
-        if min_ounces and ounces < min_ounces:
+        if min_ounces and summary['ounces'] < min_ounces:
+            continue
+        row = row_for(project, summary)
+        full.append(row)
+        if not mi_only:
             continue
 
-        econ = econ_by_project.get(project.id)
-        latest_price = price_by_company.get(project.company_id)
+        summary_mi = summarize_resources(resources, commodity, include_inferred=False)
+        if summary_mi is None:
+            no_mi.append(row)
+        elif min_ounces and summary_mi['ounces'] < min_ounces:
+            below_minimum.append(row)
+        else:
+            mi.append(row_for(project, summary_mi))
 
-        results.append({
-            'company_id': project.company.id,
-            'company_slug': project.company.slug,
-            'company_name': project.company.name,
-            'ticker': project.company.ticker_symbol,
-            'exchange': project.company.exchange,
-            'project_name': project.name,
-            'project_stage': project.project_stage,
-            'country': project.country,
-            'commodity': project.primary_commodity,
-            'grade': round(grade, 3),
-            'grade_unit': grade_unit,
-            'ounces': round(ounces, 0),
-            'tonnes': round(tonnes, 0),
-            'gold_oz': round(gold_oz, 0),
-            'silver_oz': round(silver_oz, 0),
-            'measured_indicated_oz': round(summary['mi_oz'], 0),
-            'inferred_oz': round(summary['inferred_oz'], 0),
-            'reserves_oz': round(summary['reserve_oz'], 0),
-            'resource_categories': summary['categories'],
-            'report_date': summary['report_date'].isoformat() if summary['report_date'] else None,
-            'npv_usd_m': econ.usd_millions(econ.npv_5_usd, cad_rate) if econ and econ.npv_5_usd else None,
-            'irr_pct': float(econ.irr_percent) if econ and econ.irr_percent else None,
-            'aisc': float(econ.aisc_per_oz) if econ and econ.aisc_per_oz else None,
-            'stock_price': float(latest_price.close_price) if latest_price else None,
-            'currency': latest_price.currency if latest_price else None,
-        })
-
-    # Sort
-    if sort_by == 'grade':
-        results.sort(key=lambda x: x['grade'], reverse=True)
-    elif sort_by == 'ounces':
-        results.sort(key=lambda x: x['ounces'], reverse=True)
-    elif sort_by == 'npv':
-        results.sort(key=lambda x: x['npv_usd_m'] or 0, reverse=True)
-    elif sort_by == 'aisc':
-        results.sort(key=lambda x: x['aisc'] or 9999)
+    ranked(full)
+    if mi_only:
+        place_all = {row['project_id']: row['rank'] for row in full}
+        results = ranked(mi)
+        for row in results:
+            row['rank_all'] = place_all[row['project_id']]
+            # Positive: the row stands higher without the Inferred.
+            row['rank_change'] = row['rank_all'] - row['rank']
+    else:
+        results = full
 
     data = {
         'results': results,
@@ -318,10 +444,17 @@ def grade_ranker(request):
             'sort': sort_by,
             'min_ounces': min_ounces,
             'stage': stage_filter,
+            'basis': 'mi' if mi_only else 'all',
         },
+        'basis_label': MI_ONLY_LABEL if mi_only else '',
+        'basis_tooltip': MI_ONLY_TOOLTIP,
+        'cutoff_note': CUTOFF_NOTE,
         'commodities': [c[0] for c in Project.COMMODITY_TYPES],
         'stages': [s[0] for s in Project.PROJECT_STAGES],
     }
+    if mi_only:
+        data['count_all'] = len(full)
+        data['left'] = left_the_list(commodity, min_ounces, no_mi, below_minimum)
 
     cache.set(cached_key, data, 600)
     return Response(data)

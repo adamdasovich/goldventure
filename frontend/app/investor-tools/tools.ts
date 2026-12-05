@@ -254,7 +254,7 @@ export const TOOLS: Tool[] = [
   {
     title: "Grade, With the Fine Print",
     literal: "Resource Grade Ranker",
-    descriptor: "Resource grade and size ranked, by metal and stage",
+    descriptor: "Resource grade and size ranked, by category",
     slug: "grade-ranker",
     description:
       "Rank all companies by resource grade and size. Filter by commodity, stage, and minimum resource. Find the highest-grade deposits at a glance.",

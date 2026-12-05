@@ -191,6 +191,17 @@ export default function LiquidityScreenerPage() {
                 </li>
                 <li>
                   <strong className="text-slate-100">
+                    A session here is a session with a trade.
+                  </strong>{" "}
+                  The median is taken over the sessions in which the stock
+                  traded, and many juniors miss some. Select a row&apos;s days
+                  to exit to read its note: one sentence on the exit, in the
+                  currency the stock trades in, and under it the count of
+                  sessions with a trade beside the sessions held in the same
+                  stretch.
+                </li>
+                <li>
+                  <strong className="text-slate-100">
                     It depends on market data being present.
                   </strong>{" "}
                   Companies without recent trading history cannot be scored and

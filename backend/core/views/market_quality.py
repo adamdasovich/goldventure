@@ -16,6 +16,7 @@ Two endpoints:
       news is drill, resource or study results.
 """
 
+import bisect
 from datetime import timedelta
 
 from django.core.cache import cache
@@ -27,7 +28,9 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from ..entitlements import tier_gated
+from ..liquidity_notes import EXCHANGE_CURRENCY, annotate
 from ..models import Company, MarketData, NewsRelease
+from ..trading_calendar import is_trading_day
 
 # Trailing sessions used for the liquidity median. Long enough to survive a
 # quiet fortnight, short enough to reflect a stock that has recently woken up.
@@ -67,6 +70,26 @@ def _median(values):
     return (float(ordered[mid - 1]) + float(ordered[mid])) / 2
 
 
+def _sessions_by_exchange(traded_dates: dict, companies: dict) -> dict:
+    """The sessions each exchange held in the lookback, as the bars on file
+    show them: every weekday on which a company listed there traded (for the
+    Canadian exchanges, less the TSX holidays, since a few bars are stamped
+    with a fetch day that was one). Sorted, for a count from a date on."""
+    by_exchange = {}
+    for company_id, dates in traded_dates.items():
+        company = companies.get(company_id)
+        if company is not None:
+            by_exchange.setdefault(company.exchange or '', set()).update(dates)
+    sessions = {}
+    for exchange, dates in by_exchange.items():
+        canadian = EXCHANGE_CURRENCY.get(exchange) == 'CAD'
+        sessions[exchange] = sorted(
+            d for d in dates
+            if d.weekday() < 5 and not (canadian and not is_trading_day(d))
+        )
+    return sessions
+
+
 def liquidity_data(position: float, participation: float, band_filter: str = '') -> dict:
     """The Liquidity Screener's payload, also read by Socrates' `insights_liquidity`
     (2026-11-28): every company with five or more traded sessions in the
@@ -79,21 +102,31 @@ def liquidity_data(position: float, participation: float, band_filter: str = '')
     bars = (
         MarketData.objects
         .filter(date__gte=cutoff, volume__gt=0, company__is_active=True)
-        .values_list('company_id', 'date', 'close_price', 'volume')
+        .values_list('company_id', 'date', 'close_price', 'volume', 'currency')
         .order_by('company_id', '-date')
     )
 
     per_company = {}
-    for company_id, _date, close, volume in bars:
+    # For the liquidity note (core/liquidity_notes.py, 2026-12-04): the
+    # currency the sampled bars are in, the oldest of them, and every day
+    # each company traded, from which the exchange's own sessions are read.
+    currencies = {}
+    sampled_from = {}
+    traded_dates = {}
+    for company_id, bar_date, close, volume, currency in bars:
+        traded_dates.setdefault(company_id, set()).add(bar_date)
         series = per_company.setdefault(company_id, [])
         if len(series) < LIQUIDITY_LOOKBACK:
             series.append(float(close) * float(volume))
+            currencies.setdefault(company_id, set()).add((currency or '').upper())
+            sampled_from[company_id] = bar_date
 
     companies = {
         c.id: c for c in Company.objects.filter(
             id__in=per_company.keys(), is_active=True, is_deleted=False
         )
     }
+    exchange_sessions = _sessions_by_exchange(traded_dates, companies)
 
     results = []
     for company_id, dollar_volumes in per_company.items():
@@ -108,14 +141,24 @@ def liquidity_data(position: float, participation: float, band_filter: str = '')
             round(position / tradeable_per_day, 1) if tradeable_per_day > 0 else None
         )
 
+        # Sessions the exchange held from the oldest sampled bar on: the
+        # stock's own count against it says how often it trades.
+        held = exchange_sessions.get(company.exchange or '', [])
+        in_span = len(held) - bisect.bisect_left(held, sampled_from[company_id])
+        bar_currencies = currencies.get(company_id) or set()
+
         results.append({
             'company_id': company.id,
             'company_slug': company.slug,
             'company_name': company.name,
             'ticker': company.ticker_symbol,
             'exchange': company.exchange,
+            # The currency the dollar volume is in; None when the sample
+            # holds bars in more than one.
+            'currency': next(iter(bar_currencies)) if len(bar_currencies) == 1 else None,
             'median_daily_dollar_volume': round(median_dv, 2),
             'sessions_sampled': len(dollar_volumes),
+            'sessions_in_span': max(in_span, len(dollar_volumes)),
             'tradeable_per_day': round(tradeable_per_day, 2),
             'days_to_exit': days_to_exit,
             'band': _band(median_dv),
@@ -194,12 +237,14 @@ def liquidity_screener(request):
     band_filter = request.GET.get('band', '').strip()
 
     # Keyed on the parsed parameters, not the raw query string (2026-10-24).
-    cache_key = f"liquidity_screener_{position}_{participation}_{band_filter[:20]}"
+    cache_key = f"liquidity_screener_v2_{position}_{participation}_{band_filter[:20]}"
     cached = cache.get(cache_key)
     if cached:
         return Response(cached)
 
-    data = liquidity_data(position, participation, band_filter)
+    # The page's rows carry their note (core/liquidity_notes.py); Socrates'
+    # tool reads liquidity_data itself and gets none.
+    data = annotate(liquidity_data(position, participation, band_filter))
     cache.set(cache_key, data, 1800)
     return Response(data)
 

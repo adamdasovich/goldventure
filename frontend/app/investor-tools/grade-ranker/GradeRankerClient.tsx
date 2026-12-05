@@ -35,14 +35,42 @@ interface GradeResult {
   aisc: number;
   stock_price: number;
   currency: string;
+  /** Its place in the list as sorted. */
+  rank?: number;
+  /** Without the Inferred: its place in the full list, and the difference
+   *  (positive: it stands higher without the Inferred). */
+  rank_all?: number;
+  rank_change?: number;
+  /** The cut-off of each estimate counted, as the report states it. */
+  cutoff_text?: string;
+  measured_indicated_oz?: number;
+  inferred_oz?: number;
 }
 
 interface GradeRankerResponse {
   results: GradeResult[];
   count: number;
+  /** Without the Inferred: the full list's length under the same filters. */
+  count_all?: number;
+  filters?: { commodity?: string; basis?: string };
+  basis_label?: string;
+  basis_tooltip?: string;
+  cutoff_note?: string;
+  /** Without the Inferred: what the list lost, as sentences made by the API. */
+  left?: { rows: number; lines: string[] };
   commodities: string[];
   stages: string[];
 }
+
+/* "Without the Inferred" (the personality layer, 2026-12-04). The label is
+   the toggle's; the sentence beside it says what it does, since a tooltip
+   cannot be reached on a phone. The API sends the same two strings
+   (core/views/investor_tools.py pins them in a test); these stand until the
+   first answer arrives. */
+const MI_ONLY_TOGGLE = "Without the Inferred";
+const MI_ONLY_LABEL = "Measured and Indicated only";
+const MI_ONLY_TOOLTIP =
+  "Ranks on Measured and Indicated only: the categories drilled closely enough to support a mine plan.";
 
 const SORT_OPTIONS = [
   { value: "grade", label: "Grade (Highest)" },
@@ -85,10 +113,29 @@ function gradeColorClass(grade: number, maxGrade: number): string {
   return "text-slate-400";
 }
 
+/** A row's move against the full list: ▲3, ▼12, or nothing when it kept
+ *  its place. Arithmetic only: the two ranks are the API's. */
+function RankChange({ change, was }: { change: number; was?: number }) {
+  if (!change) return null;
+  const up = change > 0;
+  const places = Math.abs(change);
+  return (
+    <span
+      data-testid="rank-change"
+      title={was != null ? `#${was} with the Inferred` : undefined}
+      aria-label={`${up ? "up" : "down"} ${places} place${places !== 1 ? "s" : ""} against the full list`}
+      className={`ml-1.5 ${up ? "text-emerald-400" : "text-slate-400"}`}
+    >
+      {up ? "▲" : "▼"}
+      {places}
+    </span>
+  );
+}
+
 function SkeletonRow() {
   return (
     <tr className="border-b border-slate-700/50">
-      {Array.from({ length: 9 }).map((_, i) => (
+      {Array.from({ length: 10 }).map((_, i) => (
         <td key={i} className="px-4 py-3">
           <div className="h-4 bg-slate-700/60 rounded animate-pulse" />
         </td>
@@ -106,6 +153,7 @@ export default function GradeRankerClient() {
   const [sortBy, setSortBy] = useState("grade");
   const [stage, setStage] = useState("");
   const [minOunces, setMinOunces] = useState("");
+  const [miOnly, setMiOnly] = useState(false);
 
   const [availableCommodities, setAvailableCommodities] =
     useState<string[]>(DEFAULT_COMMODITIES);
@@ -125,6 +173,7 @@ export default function GradeRankerClient() {
     if (st) setStage(st);
     const oz = p.get("min_oz");
     if (oz && /^\d{1,9}$/.test(oz)) setMinOunces(oz);
+    if (oneOf(p.get("basis"), ["mi"])) setMiOnly(true);
   });
   useToolView(
     {
@@ -132,6 +181,7 @@ export default function GradeRankerClient() {
       sort: sortBy !== "grade" ? sortBy : null,
       stage: stage || null,
       min_oz: minOunces || null,
+      basis: miOnly ? "mi" : null,
     },
     [
       commodity,
@@ -140,6 +190,7 @@ export default function GradeRankerClient() {
         : "",
       stage.replace(/_/g, " "),
       minOunces ? `${Number(minOunces).toLocaleString("en-CA")}+ oz` : "",
+      miOnly ? MI_ONLY_LABEL : "",
     ]
       .filter(Boolean)
       .join(", ") || null,
@@ -153,7 +204,7 @@ export default function GradeRankerClient() {
   // A filter change shows the spinner and clears the old error in the same
   // render; the effect below only starts the request (the page starts
   // loading).
-  const fetchKey = `${commodity}|${sortBy}|${stage}|${minOunces}`;
+  const fetchKey = `${commodity}|${sortBy}|${stage}|${minOunces}|${miOnly}`;
   const [fetchedKey, setFetchedKey] = useState(fetchKey);
   if (fetchedKey !== fetchKey) {
     setFetchedKey(fetchKey);
@@ -170,6 +221,7 @@ export default function GradeRankerClient() {
     if (sortBy) params.sort = sortBy;
     if (stage) params.stage = stage;
     if (minOunces) params.min_ounces = minOunces;
+    if (miOnly) params.basis = "mi";
 
     return toolsAPI
       .gradeRanker(params)
@@ -189,7 +241,7 @@ export default function GradeRankerClient() {
       .finally(() => {
         if (seq === fetchSeq.current) setLoading(false);
       });
-  }, [commodity, sortBy, stage, minOunces]);
+  }, [commodity, sortBy, stage, minOunces, miOnly]);
 
   const reload = () => {
     setLoading(true);
@@ -204,6 +256,12 @@ export default function GradeRankerClient() {
   const maxGrade = data?.results?.length
     ? Math.max(...data.results.map((r) => r.grade ?? 0))
     : 0;
+
+  // What the size column holds: for a copper list the API ranks tonnes.
+  const sizeLabel = data?.filters?.commodity === "copper" ? "Tonnes" : "Ounces";
+  // The list the answer on screen was built for (the toggle moves first).
+  const shownMiOnly = data?.filters?.basis === "mi";
+  const leftLines = shownMiOnly ? (data?.left?.lines ?? []) : [];
 
   return (
     <>
@@ -294,6 +352,36 @@ export default function GradeRankerClient() {
                 </Button>
               </div>
             </div>
+
+            {/* Without the Inferred */}
+            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-700/50 pt-3">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={miOnly}
+                onClick={() => setMiOnly((on) => !on)}
+                title={data?.basis_tooltip ?? MI_ONLY_TOOLTIP}
+                data-testid="without-inferred"
+                className="inline-flex min-h-11 items-center gap-2.5 rounded-lg pr-2 text-sm font-medium text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-500/60"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-block h-6 w-11 shrink-0 rounded-full transition-colors ${
+                    miOnly ? "bg-gold-500" : "bg-slate-600"
+                  }`}
+                >
+                  <span
+                    className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+                      miOnly ? "translate-x-5" : "translate-x-0"
+                    }`}
+                  />
+                </span>
+                {MI_ONLY_TOGGLE}
+              </button>
+              <p className="min-w-0 text-xs leading-relaxed text-slate-400">
+                {data?.basis_tooltip ?? MI_ONLY_TOOLTIP}
+              </p>
+            </div>
           </div>
         </div>
       </section>
@@ -302,15 +390,22 @@ export default function GradeRankerClient() {
       <section className="px-4 sm:px-6 lg:px-8 pb-16">
         <div className="max-w-7xl mx-auto">
           {/* Count */}
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-3">
             <p className="text-sm text-slate-400">
               {loading
                 ? "Loading results..."
                 : data
-                  ? `${data.count} project${data.count !== 1 ? "s" : ""} found`
+                  ? shownMiOnly && data.count_all != null
+                    ? `${data.count} of ${data.count_all} project${data.count_all !== 1 ? "s" : ""}`
+                    : `${data.count} project${data.count !== 1 ? "s" : ""} found`
                   : ""}
             </p>
             {commodity && <Badge variant="gold">{commodity}</Badge>}
+            {!loading && shownMiOnly && (
+              <Badge variant="slate">
+                {data?.basis_label || MI_ONLY_LABEL}
+              </Badge>
+            )}
             <ExportButton
               className="ml-auto"
               filename="grade-ranker"
@@ -325,7 +420,22 @@ export default function GradeRankerClient() {
                 { label: "Commodity", value: (r) => r.commodity },
                 { label: "Grade", value: (r) => r.grade },
                 { label: "Grade unit", value: (r) => r.grade_unit },
-                { label: "Ounces", value: (r) => r.ounces },
+                { label: "Cut-off (as reported)", value: (r) => r.cutoff_text },
+                {
+                  label: shownMiOnly
+                    ? `${sizeLabel} (Measured and Indicated)`
+                    : sizeLabel,
+                  value: (r) => r.ounces,
+                },
+                {
+                  label: "Measured and Indicated oz",
+                  value: (r) => r.measured_indicated_oz,
+                },
+                { label: "Inferred oz", value: (r) => r.inferred_oz },
+                {
+                  label: "Rank with the Inferred",
+                  value: (r) => r.rank_all,
+                },
                 { label: "Tonnes", value: (r) => r.tonnes },
                 { label: "Gold oz", value: (r) => r.gold_oz },
                 { label: "Silver oz", value: (r) => r.silver_oz },
@@ -337,6 +447,18 @@ export default function GradeRankerClient() {
               ]}
             />
           </div>
+
+          {/* Without the Inferred: what the list lost, counted by the API */}
+          {!loading && !error && leftLines.length > 0 && (
+            <div
+              data-testid="left-the-list"
+              className="mb-3 space-y-1 rounded-lg border border-slate-700/60 bg-slate-800/30 px-4 py-3 text-sm text-slate-300"
+            >
+              {leftLines.map((line) => (
+                <p key={line}>{line}</p>
+              ))}
+            </div>
+          )}
 
           {/* Error */}
           {error && (
@@ -371,7 +493,10 @@ export default function GradeRankerClient() {
                         Grade
                       </th>
                       <th className="px-4 py-3 text-right text-xs font-medium text-slate-400 uppercase tracking-wider">
-                        Ounces
+                        Cut-off
+                      </th>
+                      <th className="px-4 py-3 text-right text-xs font-medium text-slate-400 uppercase tracking-wider">
+                        {sizeLabel}
                       </th>
                       <th className="px-4 py-3 text-right text-xs font-medium text-slate-400 uppercase tracking-wider">
                         NPV ($M)
@@ -396,9 +521,15 @@ export default function GradeRankerClient() {
                           key={`${row.company_id}-${row.project_name}-${idx}`}
                           className="border-b border-slate-700/50 hover:bg-slate-800/40 transition-colors"
                         >
-                          {/* Rank */}
-                          <td className="px-4 py-3 text-slate-500 font-mono text-xs">
-                            {idx + 1}
+                          {/* Rank, and its move against the full list */}
+                          <td className="px-4 py-3 text-slate-500 font-mono text-xs whitespace-nowrap">
+                            {row.rank ?? idx + 1}
+                            {shownMiOnly && row.rank_change != null && (
+                              <RankChange
+                                change={row.rank_change}
+                                was={row.rank_all}
+                              />
+                            )}
                           </td>
 
                           {/* Company */}
@@ -460,6 +591,11 @@ export default function GradeRankerClient() {
                             )}
                           </td>
 
+                          {/* Cut-off, as the report states it */}
+                          <td className="px-4 py-3 text-right text-slate-400 font-mono whitespace-nowrap">
+                            {row.cutoff_text || "--"}
+                          </td>
+
                           {/* Ounces */}
                           <td className="px-4 py-3 text-right text-slate-300 font-mono">
                             {formatNumber(row.ounces, 0)}
@@ -489,7 +625,7 @@ export default function GradeRankerClient() {
                     {!loading && data?.results?.length === 0 && (
                       <tr>
                         <td
-                          colSpan={9}
+                          colSpan={10}
                           className="px-4 py-12 text-center text-slate-500"
                         >
                           No results found. Try adjusting your filters.
@@ -499,6 +635,11 @@ export default function GradeRankerClient() {
                   </tbody>
                 </table>
               </div>
+              {data?.cutoff_note && (
+                <p className="border-t border-slate-700/50 px-4 py-3 text-xs leading-relaxed text-slate-500">
+                  {data.cutoff_note}
+                </p>
+              )}
             </div>
           )}
         </div>

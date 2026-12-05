@@ -3430,12 +3430,102 @@ item. Shipped that day: rollouts 1 to 5.
     as many lines as it takes (`LONG_FOLLOW_UP` in `frontend/lib/socrates.ts`):
     a tap sends it, and cut at one line a counter-question showed its figure
     and lost its question. `tests/mobile/follow-up.spec.ts`.
+  - The answer's room in the pop-up and a company's dock (2026-12-04,
+    evening). Their list is what the frame leaves under the header and over
+    the chip, the box and the line under it. Measured on production with an
+    answer on screen: on a 320x568 phone and on a phone held sideways the
+    pop-up's list was 24px, all of it padding, with any chip; a
+    counter-question's chip (five or six lines on a phone) pushed the box
+    61px past the pop-up's frame at 320x568 and left none of the answer in
+    view at 375x667, and the dock's list was 34px at 320x568. Four changes:
+    - the pop-up's frame is `max(70dvh, min(100dvh - 2rem, 36rem))` for every
+      conversation, as it was for the first-question offer and the cap panel
+      (70dvh from a screen 823px tall; `frame` in `ChatInterface`); the dock
+      takes its taller height once a question is asked (`CompanyChatbot`);
+    - during a conversation the empty box's hint in those two is one line
+      (`FOLLOW_UP_HINT`, "Ask a follow-up…"): the box is as tall as its hint,
+      and the first-question hint is four lines there on a 320px phone;
+    - the box can shrink. It could not: it carried `transition: all`, so the
+      height read back right after the auto-size reset it to 0 was the
+      transition's first frame, the old height, and a box that had held a
+      four-line hint or question stayed that tall (124px over a one-line
+      hint). Its transition is on colours only. This was so on the full page
+      too;
+    - on a screen 600px tall or less the chip (any length) stands under the
+      answer, in the list; a taller screen keeps it over the box. Both are in
+      the page and the screen's height shows one, so a test asks for
+      `[data-testid="follow-up-chip"]:visible`.
+    After: 78px (the dock on a phone held sideways) to 215px of the answer in
+    view on those screens, the box inside the frame at every width. The
+    spec's pop-up and dock cases stream their answer from a wrapped `fetch`
+    (a saved dialogue opens on the full page only).
   - Found on the way: the blocking client added a block's `text` to the
     answer whatever it was, and twice in the trials a block came back with
     `text` None (the web tools were on; which block was not traced), which
     raised TypeError on a finished answer; `_chat_impl` now joins text
     blocks only. Readers' answers are streamed and were not affected.
   - Tests: `core/tests_socrates_wit.py` (42).
+- **Without the Inferred, and the liquidity notes** (after the first five,
+  1 of 7; doc section 6; 2026-12-04, evening).
+  - The Grade Ranker's switch "Without the Inferred" (`basis=mi` on
+    `tools/grade-ranker/`, in the address through `useToolView`, so a saved
+    view reads "Measured and Indicated only"): grade, tonnes and contained
+    metal from the Measured and Indicated rows alone
+    (`summarize_resources(include_inferred=False)`: the combined row when the
+    report has one, never added to its parts), each row's place against the
+    full list under the same filters and sort (`rank_all`, `rank_change`,
+    drawn ▲3 / ▼12), and `left`, what the list lost, as sentences made in
+    Python (`left_the_list`).
+  - The doc's sentence, "{n} companies left the list: every ounce they
+    report is Inferred.", is said only of a company whose every estimate on
+    file is Inferred (`_companies_all_inferred`: each active project's
+    newest estimate, any metal, no reserve). A project that left while its
+    company reports Measured, Indicated or reserves somewhere is counted in
+    a second sentence ("{m} other projects left it: no Measured or Indicated
+    ounces on file for them."), and a row that falls under the reader's
+    minimum without its Inferred in a third; a copper list says tonnes. Gold
+    on 2026-12-04: 49 rows to 43, three companies and three other projects.
+  - The cut-off column (both lists) is each counted estimate's
+    `cutoff_grade` as stated, "0.5 / 2.5" where a project's estimates carry
+    two. **No unit is stored**: gold's run 0.17 to 4, silver's 40 to 200
+    beside gold-domain 0.17 and 0.35, copper's 0.05 to 0.4 beside 9 to 110
+    (dollars a tonne). So the page claims none (`CUTOFF_NOTE` under the
+    table). On file for 56 of the 75 gold, silver and copper rows.
+  - The tool's catalogue descriptor is now the doc's ("ranked, by
+    category"), and a copper list heads its size column "Tonnes" (the API
+    ranks tonnes there; it read "Ounces").
+  - The liquidity note (`core/liquidity_notes.py`): the doc's five templates
+    by days to exit, word for word, on every row of the Liquidity Screener's
+    endpoint (`note`, `note_small`; `annotate` in the view, so Socrates'
+    `insights_liquidity` rows carry none). The page opens a row's note from
+    its days-to-exit figure; a list of five rows or fewer shows them open.
+    Its conditions:
+    - the symbol is the listing's own (C$, A$, US$), from the currency of
+      the sampled bars (`currency` on each row), and only when that is the
+      currency its exchange trades in;
+    - only at the 20% planning rate ("a fifth of each day's trading");
+    - a session is a session with a trade. `sessions_in_span` is the
+      sessions the stock's exchange held from its oldest sampled bar on, as
+      the bars on file show them. The small print counts both where they
+      differ ("Median of 39 sessions with a trade, of the last 48."),
+      "about N weeks" is worked out at the stock's own rate (CUEX: 37
+      sessions, about 23 weeks), and "Liquidity is not the constraint at
+      this size" is said only of a stock that traded on nine sessions in
+      ten. Of the 56 companies 20 to 63 days from an exit that day, 24 had;
+    - a figure between 63 and 64 sessions is rounded up, so 63 sessions are
+      never "longer than a quarter".
+    The brief's "Plan accordingly." closes the 20-to-63 row only, as the doc
+    allows. Every distinct note of that day's 404 rows was read (98 texts),
+    and the A$ and US$ rows at three position sizes.
+  - Volume has been stored since 2026-09-29, so most samples hold 48
+    sessions, not the lookback's 60; the page's "Sessions sampled" tile is
+    the lookback.
+  - Tests: `core/tests_grade_ranker.py` (12), `core/tests_liquidity_notes.py`
+    (19), `tests/mobile/tool-fine-print.spec.ts`. A trial of an edited view
+    beside the deployed code imports `core.views` first, then loads the
+    edited modules over it by name (`r5_trial.py`): loaded cold, the view's
+    relative imports pull in the package, which imports the half-loaded
+    module back.
 
 ---
 

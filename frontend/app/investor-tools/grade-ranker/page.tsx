@@ -134,7 +134,9 @@ export default function GradeRankerPage() {
                 >
                   inferred vs indicated vs measured
                 </Link>
-                .
+                . The &ldquo;Without the Inferred&rdquo; switch over the table
+                ranks on Measured and Indicated alone, and marks how far each
+                project moves against the full list.
               </p>
             </>
           ),
@@ -147,10 +149,13 @@ export default function GradeRankerPage() {
               <p>
                 Rankings are built from resource estimates in filed NI 43-101
                 technical reports, taking the most recent estimate for each
-                project and preferring measured and indicated categories where
-                available. Filters apply to the project&apos;s primary
-                commodity, its development stage, and a minimum contained-ounce
-                threshold.
+                project. Each row counts its Measured, Indicated and Inferred
+                material together; with &ldquo;Without the Inferred&rdquo;
+                switched on, grade and size are worked out again from the
+                Measured and Indicated rows alone, a project with none leaves
+                the list, and a line over the table counts those that left.
+                Filters apply to the project&apos;s primary commodity, its
+                development stage, and a minimum contained-ounce threshold.
               </p>
               <ul className="list-disc pl-6 flex flex-col gap-3">
                 <li>
@@ -179,10 +184,21 @@ export default function GradeRankerPage() {
                 </li>
                 <li>
                   <strong className="text-slate-100">
-                    Resource categories are mixed.
+                    Resource categories are mixed, unless you leave the Inferred
+                    out.
                   </strong>{" "}
-                  Figures may combine measured, indicated and inferred material
-                  of quite different confidence.
+                  By default a figure combines measured, indicated and inferred
+                  material of quite different confidence.
+                </li>
+                <li>
+                  <strong className="text-slate-100">
+                    The cut-off is the report&apos;s own figure.
+                  </strong>{" "}
+                  A high grade on a high cut-off is a different claim from the
+                  same grade on a low one, so each row shows the cut-off its
+                  estimate states. The unit is the report&apos;s (a grade of the
+                  metal or its equivalent, or a dollar value a tonne) and is not
+                  stored here; where an estimate states none, the cell is empty.
                 </li>
               </ul>
             </>

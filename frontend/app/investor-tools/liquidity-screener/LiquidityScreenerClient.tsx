@@ -1,7 +1,7 @@
 "use client";
 
 import { exchangeLabel } from "@/lib/companySeo";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import ExportButton from "@/components/ui/ExportButton";
 import EmptyState from "@/components/ui/EmptyState";
 import { toolsAPI } from "@/lib/api";
@@ -24,7 +24,18 @@ interface Row {
   band: string;
   market_cap_usd: number | null;
   current_price: number | null;
+  /** The currency the dollar volume is in (the listing's own). */
+  currency?: string | null;
+  sessions_in_span?: number;
+  /** One sentence on this row's days to exit, and its small print: fixed
+   *  templates filled by the API (backend core/liquidity_notes.py). Null
+   *  where a condition for saying it fails, and on a withheld row. */
+  note?: string | null;
+  note_small?: string | null;
 }
+
+/** With this many rows or fewer, the notes stand open. */
+const FEW_ROWS = 5;
 
 interface Data {
   results: Row[];
@@ -81,6 +92,8 @@ export default function LiquidityScreenerClient() {
   const [position, setPosition] = useState(DEFAULT_POSITION);
   const [band, setBand] = useState("");
   const [search, setSearch] = useState("");
+  // Rows whose note the reader opened (or, in a short list, closed).
+  const [toggled, setToggled] = useState<Set<number>>(new Set());
 
   // The filters in the address, read once and written back, for "Save
   // this view" (lib/savedViews.ts, 2026-12-02); defaults are left out.
@@ -147,6 +160,19 @@ export default function LiquidityScreenerClient() {
         (r.ticker || "").toLowerCase().includes(q),
     );
   }, [data, search]);
+
+  // A short list (a search, a narrow band) shows its notes; a long one
+  // keeps them one tap away, under each row's days to exit.
+  const few = rows.length <= FEW_ROWS;
+  const noteOpen = (id: number) => few !== toggled.has(id);
+  const toggleNote = (id: number) =>
+    setToggled((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const anyNote = rows.some((r) => r.note);
 
   const pctThin = data
     ? Math.round(
@@ -281,7 +307,9 @@ export default function LiquidityScreenerClient() {
                     { label: "Days to exit", value: (r) => r.days_to_exit },
                     { label: "Band", value: (r) => r.band },
                     { label: "Sessions", value: (r) => r.sessions_sampled },
+                    { label: "Currency", value: (r) => r.currency },
                     { label: "Market cap USD", value: (r) => r.market_cap_usd },
+                    { label: "Note", value: (r) => r.note },
                   ]}
                 />
               </div>
@@ -297,6 +325,11 @@ export default function LiquidityScreenerClient() {
                   <p className="lg:hidden px-4 pt-3 text-xs text-slate-500">
                     Swipe the table sideways to see all columns.
                   </p>
+                  {anyNote && !few && (
+                    <p className="px-4 pt-3 text-xs text-slate-500">
+                      Select a row&apos;s days to exit to read its note.
+                    </p>
+                  )}
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm min-w-[720px]">
                       <thead>
@@ -316,53 +349,119 @@ export default function LiquidityScreenerClient() {
                         </tr>
                       </thead>
                       <tbody>
-                        {rows.map((r) => (
-                          <tr
-                            key={r.company_id}
-                            className="border-b border-slate-800/60 hover:bg-slate-800/30"
-                          >
-                            <td className="px-4 py-3">
-                              <div className="font-medium text-slate-200">
-                                {r.company_name}
-                              </div>
-                              <div className="text-xs text-slate-500">
-                                {r.ticker}
-                                {r.exchange
-                                  ? ` · ${exchangeLabel(r.exchange)}`
-                                  : ""}
-                              </div>
-                            </td>
-                            <td className="px-3 py-3 text-right tabular-nums text-slate-300">
-                              {r.current_price === null
-                                ? "—"
-                                : `$${r.current_price.toFixed(3)}`}
-                            </td>
-                            <td className="px-3 py-3 text-right tabular-nums text-slate-300">
-                              {money(r.median_daily_dollar_volume)}
-                            </td>
-                            <td className="px-3 py-3 text-right tabular-nums text-slate-400">
-                              {money(r.tradeable_per_day)}
-                            </td>
-                            <td className="px-3 py-3 text-right tabular-nums">
-                              <span
-                                className={
-                                  r.days_to_exit !== null && r.days_to_exit > 20
-                                    ? "text-red-300"
-                                    : "text-slate-200"
-                                }
+                        {rows.map((r) => {
+                          const open = !!r.note && noteOpen(r.company_id);
+                          const days = (
+                            <span
+                              className={
+                                r.days_to_exit !== null && r.days_to_exit > 20
+                                  ? "text-red-300"
+                                  : "text-slate-200"
+                              }
+                            >
+                              {exitLabel(r.days_to_exit)}
+                            </span>
+                          );
+                          return (
+                            <Fragment key={r.company_id}>
+                              <tr
+                                className={`hover:bg-slate-800/30 ${
+                                  open ? "" : "border-b border-slate-800/60"
+                                }`}
                               >
-                                {exitLabel(r.days_to_exit)}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3 text-right">
-                              <span
-                                className={`inline-block text-[10px] uppercase tracking-wider px-2 py-0.5 rounded border ${BAND_STYLE[r.band] ?? ""}`}
-                              >
-                                {BAND_LABEL[r.band] ?? r.band}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
+                                <td className="px-4 py-3">
+                                  <div className="font-medium text-slate-200">
+                                    {r.company_name}
+                                  </div>
+                                  <div className="text-xs text-slate-500">
+                                    {r.ticker}
+                                    {r.exchange
+                                      ? ` · ${exchangeLabel(r.exchange)}`
+                                      : ""}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-3 text-right tabular-nums text-slate-300">
+                                  {r.current_price === null
+                                    ? "—"
+                                    : `$${r.current_price.toFixed(3)}`}
+                                </td>
+                                <td className="px-3 py-3 text-right tabular-nums text-slate-300">
+                                  {money(r.median_daily_dollar_volume)}
+                                </td>
+                                <td className="px-3 py-3 text-right tabular-nums text-slate-400">
+                                  {money(r.tradeable_per_day)}
+                                </td>
+                                <td className="px-3 py-1 text-right tabular-nums">
+                                  {r.note ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleNote(r.company_id)}
+                                      aria-expanded={open}
+                                      aria-controls={`liquidity-note-${r.company_id}`}
+                                      title={
+                                        open ? "Hide the note" : "Read the note"
+                                      }
+                                      data-testid="liquidity-note-toggle"
+                                      className="-mr-2 inline-flex min-h-11 min-w-11 items-center justify-end gap-1.5 rounded-lg px-2 hover:bg-slate-700/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-500/60"
+                                    >
+                                      {days}
+                                      <svg
+                                        className={`h-3 w-3 shrink-0 text-slate-500 transition-transform ${
+                                          open ? "rotate-180" : ""
+                                        }`}
+                                        viewBox="0 0 12 12"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="1.5"
+                                        aria-hidden="true"
+                                      >
+                                        <path
+                                          d="M2.5 4.5 6 8l3.5-3.5"
+                                          strokeLinecap="round"
+                                          strokeLinejoin="round"
+                                        />
+                                      </svg>
+                                    </button>
+                                  ) : (
+                                    days
+                                  )}
+                                </td>
+                                <td className="px-4 py-3 text-right">
+                                  <span
+                                    className={`inline-block text-[10px] uppercase tracking-wider px-2 py-0.5 rounded border ${BAND_STYLE[r.band] ?? ""}`}
+                                  >
+                                    {BAND_LABEL[r.band] ?? r.band}
+                                  </span>
+                                </td>
+                              </tr>
+                              {open && (
+                                <tr
+                                  id={`liquidity-note-${r.company_id}`}
+                                  className="border-b border-slate-800/60"
+                                >
+                                  <td colSpan={6} className="px-4 pb-3 pt-0">
+                                    {/* The table is wider than a phone:
+                                        the note stays at the visible left
+                                        edge while the row scrolls. */}
+                                    <div
+                                      data-testid="liquidity-note"
+                                      className="sticky left-4 w-fit max-w-[min(44rem,calc(100vw-5rem))] rounded-lg border border-slate-700/50 bg-slate-800/40 px-3 py-2"
+                                    >
+                                      <p className="text-sm leading-relaxed text-slate-200">
+                                        {r.note}
+                                      </p>
+                                      {r.note_small && (
+                                        <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                                          {r.note_small}
+                                        </p>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
+                            </Fragment>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
