@@ -58,6 +58,8 @@ import SocratesMarkdown from "./SocratesMarkdown";
 import CapActions from "./CapActions";
 import CapPanel from "./CapPanel";
 import EvidencePanel from "./EvidencePanel";
+import { ReceiptSheet } from "./ReceiptCard";
+import type { SocratesReceipt } from "@/lib/receipts";
 import CompanyScope from "./CompanyScope";
 import SocratesEmptyState from "./SocratesEmptyState";
 import SocratesWelcome from "./SocratesWelcome";
@@ -71,6 +73,10 @@ interface SocratesConversationProps {
    *  conversation opens its own. */
   onSignIn?: () => void;
   onRegister?: () => void;
+  /** A marker in an answer was pressed. The full page shows the receipt in
+   *  its Evidence panel when that is in view and answers true; anywhere
+   *  else (and when this answers false) it opens as a sheet here. */
+  onReceipt?: (receipt: SocratesReceipt) => boolean;
   /** Sources under each answer (the modal and the dock; the page has the
    *  Evidence panel and shows them inline only below lg). */
   inlineSources?: "always" | "mobile" | "never";
@@ -193,6 +199,7 @@ export default function SocratesConversation({
   glossary,
   onSignIn,
   onRegister,
+  onReceipt,
   inlineSources = "mobile",
   className = "",
   autoFocus = false,
@@ -771,6 +778,19 @@ export default function SocratesConversation({
      examination). Taught in place instead of a tour before the first
      question; marked seen the moment it shows. */
   const [hintFor, setHintFor] = useState<string | null>(null);
+
+  /* Show me the receipts: the marker pressed, open as a sheet. */
+  const [receiptOpen, setReceiptOpen] = useState<SocratesReceipt | null>(null);
+  const openReceipt = (receipts: SocratesReceipt[], n: number) => {
+    const receipt = receipts.find((r) => r.n === n);
+    if (!receipt) return;
+    trackSocrates("receipt_open", {
+      surface: variant,
+      kind: receipt.refs[0]?.kind,
+    });
+    if (onReceipt?.(receipt)) return;
+    setReceiptOpen(receipt);
+  };
   /* Only an answer this page waited for: a saved dialogue opened from the
      rail (or ?dialogue=) also ends on an assistant turn, and the hint used
      to land under that old answer and spend its one showing there. */
@@ -1059,6 +1079,12 @@ export default function SocratesConversation({
                         <SocratesMarkdown
                           text={m.content}
                           glossary={glossary}
+                          receipts={m.receipts}
+                          onReceipt={
+                            m.receipts?.length
+                              ? (n) => openReceipt(m.receipts ?? [], n)
+                              : undefined
+                          }
                         />
                       )}
                       {/* An answer that was never written gave its
@@ -1301,6 +1327,12 @@ export default function SocratesConversation({
         )}
       </div>
 
+      {receiptOpen && (
+        <ReceiptSheet
+          receipt={receiptOpen}
+          onClose={() => setReceiptOpen(null)}
+        />
+      )}
       {showLogin && (
         <LoginModal
           onClose={() => setShowLogin(false)}

@@ -1,3 +1,4 @@
+import type { SocratesReceipt } from "@/lib/receipts";
 import type { SignupOffer } from "./signupOffer";
 import type {
   Company,
@@ -609,6 +610,9 @@ export interface ChatStreamResult {
   };
   follow_up?: string | null;
   sources?: SocratesSource[];
+  /** Markers in the answer's text (lib/receipts.ts). Absent from servers
+   *  before 2026-12-04 and with receipts switched off. */
+  receipts?: SocratesReceipt[];
   tools_called?: string[];
   dialogue_id?: number | null;
   dialogue?: SocratesDialogueBrief | null;
@@ -832,6 +836,7 @@ export interface SocratesTurnRow {
   content: string;
   mode: string;
   sources: SocratesSource[];
+  receipts?: SocratesReceipt[];
   follow_up: string | null;
   tools_called: string[];
   created_at: string;

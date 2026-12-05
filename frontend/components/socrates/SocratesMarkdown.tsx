@@ -2,6 +2,13 @@ import React from "react";
 import Link from "next/link";
 import type { SocratesGlossaryRow } from "@/lib/api";
 import { isInternalHref } from "@/lib/internalHref";
+import {
+  hasMarkers,
+  splitMarkers,
+  stripMarkers,
+  withMarkers,
+  type SocratesReceipt,
+} from "@/lib/receipts";
 
 /**
  * Markdown for Socrates' answers, rendered without a dependency.
@@ -17,6 +24,11 @@ import { isInternalHref } from "@/lib/internalHref";
  * known term in the text gets a dotted underline with the definition as its
  * title and a link to the glossary. Capped so a long answer is not a rash
  * of underlines.
+ *
+ * Receipts: when `receipts` and `onReceipt` are given, each receipt's
+ * numbered marker is set into the text at its offset (lib/receipts.ts) and
+ * drawn as a small button that opens it. Without a handler (the public
+ * page, which is rendered on the server) no marker is drawn.
  */
 
 interface Props {
@@ -25,6 +37,9 @@ interface Props {
   className?: string;
   /** Links to the glossary when a term matches; off for the public page. */
   glossaryLinks?: boolean;
+  /** The answer's receipts, and what a tap on a marker does. */
+  receipts?: SocratesReceipt[];
+  onReceipt?: (n: number) => void;
 }
 
 const MAX_GLOSSARY_HITS = 10;
@@ -68,7 +83,30 @@ type InlineCtx = {
   hits: { n: number };
   glossaryLinks: boolean;
   keyBase: string;
+  onReceipt?: (n: number) => void;
 };
+
+/** A receipt's marker: its number, raised, the size of a line of text. */
+function ReceiptMark({
+  n,
+  onOpen,
+}: {
+  n: number;
+  onOpen: (n: number) => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-testid="receipt-mark"
+      onClick={() => onOpen(n)}
+      aria-label={`Receipt ${n}: where this comes from`}
+      title="Show me the receipts"
+      className="relative -top-0.5 mx-0.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full border border-gold-500/40 bg-gold-500/10 px-1 align-baseline font-mono text-[11px] font-semibold leading-none text-gold-300 transition-colors hover:bg-gold-500/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-500/60"
+    >
+      {n}
+    </button>
+  );
+}
 
 /* No lookbehind (Safari < 16.4). Underscore italics capture the character
    before them (group 2) and the span itself (group 3); the prefix is
@@ -77,6 +115,25 @@ const INLINE_RE =
   /(\*\*[^*\n]+\*\*|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|\/(?!\/))[^)\s]+\)|\*(?!\*)[^*\n]+\*|(^|[\s(\[])(_[^_\n]+_)(?=[\s).,;:!?\]]|$))/g;
 
 function renderText(text: string, ctx: InlineCtx): React.ReactNode[] {
+  if (!hasMarkers(text)) return renderGloss(text, ctx);
+  const out: React.ReactNode[] = [];
+  splitMarkers(text).forEach((part, i) => {
+    if (typeof part === "string") {
+      out.push(...renderGloss(part, ctx));
+    } else if (ctx.onReceipt) {
+      out.push(
+        <ReceiptMark
+          key={`${ctx.keyBase}r${part}-${i}`}
+          n={part}
+          onOpen={ctx.onReceipt}
+        />,
+      );
+    }
+  });
+  return out;
+}
+
+function renderGloss(text: string, ctx: InlineCtx): React.ReactNode[] {
   if (!ctx.glossary || ctx.hits.n >= MAX_GLOSSARY_HITS) return [text];
   const out: React.ReactNode[] = [];
   let last = 0;
@@ -152,13 +209,13 @@ function renderInline(text: string, ctx: InlineCtx): React.ReactNode[] {
           key={key}
           className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[0.85em] text-gold-200"
         >
-          {tok.slice(1, -1)}
+          {stripMarkers(tok.slice(1, -1))}
         </code>,
       );
     } else if (tok.startsWith("[")) {
       const close = tok.indexOf("](");
-      const label = tok.slice(1, close);
-      const href = tok.slice(close + 2, -1);
+      const label = stripMarkers(tok.slice(1, close));
+      const href = stripMarkers(tok.slice(close + 2, -1));
       const internal = isInternalHref(href);
       parts.push(
         internal ? (
@@ -330,6 +387,8 @@ export default function SocratesMarkdown({
   glossary,
   className = "",
   glossaryLinks = true,
+  receipts,
+  onReceipt,
 }: Props) {
   const ctx: InlineCtx = {
     glossary: glossary && glossary.length ? glossaryIndex(glossary) : null,
@@ -337,8 +396,11 @@ export default function SocratesMarkdown({
     hits: { n: 0 },
     glossaryLinks,
     keyBase: "",
+    onReceipt,
   };
-  const blocks = parseBlocks(text || "");
+  const blocks = parseBlocks(
+    onReceipt ? withMarkers(text || "", receipts) : text || "",
+  );
   return (
     <div
       className={`space-y-3 text-[15px] leading-relaxed text-slate-200 ${className}`}
@@ -402,7 +464,7 @@ export default function SocratesMarkdown({
                 key={idx}
                 className="overflow-x-auto rounded-lg bg-slate-800/80 p-3 font-mono text-[13px] text-slate-200"
               >
-                {b.lines.join("\n")}
+                {stripMarkers(b.lines.join("\n"))}
               </pre>
             );
           case "hr":

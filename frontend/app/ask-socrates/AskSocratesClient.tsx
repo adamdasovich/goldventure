@@ -25,6 +25,7 @@ import {
 import { trackSocrates } from "@/lib/analytics";
 import SocratesConversation from "@/components/socrates/SocratesConversation";
 import EvidencePanel from "@/components/socrates/EvidencePanel";
+import type { SocratesReceipt } from "@/lib/receipts";
 import DialoguesRail from "@/components/socrates/DialoguesRail";
 import SocratesMascot from "@/components/socrates/SocratesMascot";
 
@@ -51,6 +52,8 @@ export default function AskSocratesClient() {
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [showLogin, setShowLogin] = useState(false);
+  // The receipt the reader opened from a marker ("Show me the receipts").
+  const [cited, setCited] = useState<SocratesReceipt | null>(null);
   const [showRegister, setShowRegister] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
   /* The dialogue list, fetched once here and handed to both rails (the
@@ -365,6 +368,12 @@ export default function AskSocratesClient() {
   };
 
   const receipt = receiptLine(lastAssistant?.toolsCalled);
+  // Shown only while the answer it belongs to is on screen: another
+  // dialogue, or a new one, has other receipts.
+  const citedLive =
+    cited && chat.messages.some((m) => m.receipts?.includes(cited))
+      ? cited
+      : null;
 
   return (
     /* From lg the page is exactly the viewport under the beta banner (its
@@ -582,6 +591,14 @@ export default function AskSocratesClient() {
               hint={composerHint}
               onSignIn={() => setShowLogin(true)}
               onRegister={() => setShowRegister(true)}
+              onReceipt={(r) => {
+                // The Evidence panel shows from lg; below it the
+                // conversation opens the receipt as a sheet.
+                if (!window.matchMedia("(min-width: 1024px)").matches)
+                  return false;
+                setCited(r);
+                return true;
+              }}
               className="px-3 sm:px-4"
             />
           </main>
@@ -591,6 +608,8 @@ export default function AskSocratesClient() {
             sources={allSources}
             receipt={receipt}
             working={isLoading}
+            cited={citedLive}
+            onCloseCited={() => setCited(null)}
           />
         </div>
       </div>

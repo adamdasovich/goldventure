@@ -3526,6 +3526,64 @@ item. Shipped that day: rollouts 1 to 5.
     edited modules over it by name (`r5_trial.py`): loaded cold, the view's
     relative imports pull in the package, which imports the half-loaded
     module back.
+- **Show me the receipts** (after the first five, 2 of 7; doc section 7;
+  2026-12-05; `claude_integration/receipts.py`, migration 0165): a numbered
+  marker after a cited claim of an answer, and the receipt it opens. Not the
+  Dilution Receipt (rollout 3), which is a picture of a company's rounds.
+  - Built on the Claude API's own citations, not on markers the model
+    writes: a tool result goes to the model as `search_result` blocks with
+    citations on (each quoted passage, a `<source>` string of 200 characters
+    or more, its own result split into paragraph blocks; the rest of the
+    result one more, scalar fields first and every row of every list a
+    block of its own), and a text block of the answer that draws on them
+    comes back with `search_result_location` citations, which can only
+    point at what this answer's tools returned. Asked on production both
+    ways before choosing (14 billed answers, US$1.31, no web): the same
+    tools and time, about 1% more prompt tokens, no prompt change. Not
+    cited: a markdown table, and the result of a tool that computes; the
+    spans with a figure and no citation are counted (`uncited`).
+  - A receipt (`build`): where the marker stands (`at`, a character offset
+    in the text the reader was sent: the stream keeps `shown_parts`, the
+    blocking path the message, both without the follow-up line), and up to
+    three references of four kinds: `passage` (the cited paragraphs with a
+    little before and after; kept only when a figure of the claim is in
+    them, or the claim has none), `document` ("From this document": the
+    figures are not in the paragraphs pointed at, no passage shown),
+    `record` ("From the record": a row of the platform's tables, opening
+    the row's own release or filing), `computed` ("Computed", opening the
+    tool's page). 60 an answer at most. The answer's text holds no marker,
+    so the Saturday email, an excerpt and the history sent back to the
+    model are unchanged.
+  - No document chunk has a page number (0 of 456,399): a PDF opens at the
+    document, an HTML page at the passage through a text fragment
+    (`open_link`, "Open at this passage").
+  - Carried as `receipts` (and `receipt_stats`) on the stream's done event
+    and the blocking response, stored on `SocratesTurn.receipts`
+    (`{'items': [...], 'uncited': n}`, nullable: null before 2026-12-05 and
+    with receipts off) and served on a dialogue's turns. The Monday quality
+    mail has a "Receipts:" line (answers with a marker, markers by kind,
+    uncited spans an answer). `SOCRATES_RECEIPTS=0` in `.env` serves tool
+    results as the JSON string again (reload gunicorn; restart Celery for
+    the Saturday re-ask).
+  - Frontend: `lib/receipts.ts` sets each marker into the text as
+    private-use characters just before drawing (`withMarkers`), moved out of
+    a link, a code span and a pair of asterisks and kept inside a table
+    row's last cell (`safePlace`); `SocratesMarkdown` draws each as a 24px
+    button (`ReceiptMark`) only when given `onReceipt`, so the published
+    page, rendered on the server, has none. `components/socrates/ReceiptCard.tsx`:
+    the card, and `ReceiptSheet`, a dialog through a portal to `body`
+    (z-60, above the pop-up and the dock, whose backdrop filters would
+    otherwise contain it), a sheet from the bottom below 640px. On the full
+    page from 1024px the card stands at the head of the Evidence panel
+    instead, which scrolls back to its top. GA4 `socrates_receipt_open`
+    (`surface`, `kind`).
+  - Tests: `core/tests_socrates_receipts.py` (26),
+    `tests/unit/receipts.test.mjs` (9), `tests/mobile/receipts.spec.ts`
+    (the pop-up, a dock and the full page at every width: markers in a bold
+    run, a table's last cell and list items, the table still a table, the
+    sheet inside the screen and above its surface, closing on X, Escape and
+    the backdrop with the surface left open; a saved dialogue; the Evidence
+    panel at 1366px).
 
 ---
 

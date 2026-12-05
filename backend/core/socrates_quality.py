@@ -115,6 +115,7 @@ def quality_stats(days: int = 7) -> Dict[str, Any]:
         growth = None
     return {
         **demand,
+        'receipts': _receipt_stats(turns),
         'growth': growth,
         'costs': costs,
         'anthropic': anthropic,
@@ -134,6 +135,37 @@ def quality_stats(days: int = 7) -> Dict[str, Any]:
     }
 
 
+def _receipt_stats(turns) -> Dict[str, Any]:
+    """Show me the receipts (claude_integration/receipts.py, 2026-12-04):
+    of the answers written with it on, how many carry a marker, the markers
+    by kind, and the spans that hold a figure and carry none (the doc's "no
+    passage on file": tables, and what a tool computed)."""
+    answers = marked = markers = uncited = 0
+    kinds: Counter = Counter()
+    for data in turns.exclude(receipts__isnull=True).values_list('receipts', flat=True):
+        answers += 1
+        items = (data or {}).get('items') or []
+        marked += bool(items)
+        markers += len(items)
+        uncited += int((data or {}).get('uncited') or 0)
+        for item in items:
+            for ref in item.get('refs') or []:
+                kinds[ref.get('kind') or '?'] += 1
+    return {'answers': answers, 'with_a_marker': marked, 'markers': markers,
+            'kinds': dict(kinds), 'uncited_spans': uncited}
+
+
+def render_receipt_lines(data) -> List[str]:
+    if not data or not data.get('answers'):
+        return []
+    kinds = ', '.join(f"{k} {v}" for k, v in sorted(data['kinds'].items(), key=lambda kv: -kv[1])) or 'none'
+    return [
+        f"Receipts: {data['with_a_marker']} of {data['answers']} answers carry a marker; "
+        f"{data['markers']} markers ({kinds}); spans with a figure and no receipt: {data['uncited_spans']} "
+        f"({data['uncited_spans'] / data['answers']:.1f} an answer)",
+    ]
+
+
 def render_report(stats: Dict[str, Any]) -> str:
     lines = [
         f"Ask Socrates, last {stats['days']} days",
@@ -146,6 +178,7 @@ def render_report(stats: Dict[str, Any]) -> str:
             f"Asked to be told when unlimited questions are available: "
             f"{stats['unlimited_interest_period']} in the period, {stats['unlimited_interest_total']} in all; "
             f"accounts seen signed in: {stats['accounts_seen']} (both recorded since 2026-12-02)")
+    lines += render_receipt_lines(stats.get('receipts'))
     from core.socrates_costs import render_cost_lines
     lines += render_cost_lines(stats.get('costs'), stats.get('anthropic'))
     from core.growth_cohorts import render_lines as render_growth_lines

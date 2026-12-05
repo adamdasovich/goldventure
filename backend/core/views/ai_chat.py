@@ -613,6 +613,10 @@ def _turn_stats(started: float, done: dict) -> dict:
         'usage': done.get('usage') or {},
         'tool_log': done.get('tool_log') or [],
         'partial': bool(done.get('partial')),
+        # None with receipts switched off (the client sends no key then).
+        'receipts': ({'items': done.get('receipts') or [],
+                      'uncited': int((done.get('receipt_stats') or {}).get('uncited') or 0)}
+                     if 'receipts' in done else None),
     }
 
 

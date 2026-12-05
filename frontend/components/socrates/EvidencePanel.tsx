@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import {
   BookOpen,
@@ -26,6 +27,8 @@ import {
 import { trackSocrates } from "@/lib/analytics";
 import { isInternalHref } from "@/lib/internalHref";
 import WatchButton from "@/components/WatchButton";
+import { ReceiptCard } from "./ReceiptCard";
+import type { SocratesReceipt } from "@/lib/receipts";
 
 interface EvidencePanelProps {
   sources: SocratesSource[];
@@ -35,6 +38,10 @@ interface EvidencePanelProps {
   working?: boolean;
   compact?: boolean;
   className?: string;
+  /** The receipt of the marker the reader pressed in the answer, shown at
+   *  the head of the panel ("Show me the receipts"). */
+  cited?: SocratesReceipt | null;
+  onCloseCited?: () => void;
 }
 
 const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -79,9 +86,17 @@ export default function EvidencePanel({
   working = false,
   compact = false,
   className = "",
+  cited,
+  onCloseCited,
 }: EvidencePanelProps) {
   // A Watch button is not a source.
   const sourceCount = sources.filter((s) => s.kind !== "action").length;
+  // The receipt stands at the head of the list: bring it into view when a
+  // marker is pressed with the list scrolled down to the sources.
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (cited) listRef.current?.scrollTo({ top: 0 });
+  }, [cited]);
   return (
     <aside
       aria-label="Evidence"
@@ -101,7 +116,18 @@ export default function EvidencePanel({
           </span>
         </div>
       )}
-      <div className={`${compact ? "" : "p-3"} flex-1 overflow-y-auto`}>
+      <div
+        ref={listRef}
+        className={`${compact ? "" : "p-3"} flex-1 overflow-y-auto`}
+      >
+        {cited && (
+          <ReceiptCard
+            key={cited.n}
+            receipt={cited}
+            onClose={onCloseCited}
+            className="mb-3 rounded-xl border border-gold-500/40 bg-slate-900/60 p-3 animate-fade-in"
+          />
+        )}
         {sources.length === 0 ? (
           <p className="px-1 py-2 text-sm leading-relaxed text-slate-500">
             {working

@@ -122,6 +122,13 @@ class SocratesTurn(models.Model):
     input_tokens = models.IntegerField(null=True, blank=True)
     output_tokens = models.IntegerField(null=True, blank=True)
     tool_log = models.JSONField(default=list, blank=True)
+    # Show me the receipts (claude_integration/receipts.py, 2026-12-04):
+    # {'items': [...], 'uncited': n}. Each item is a marker's place in
+    # `content` (a character offset) and what it points at; `uncited` is the
+    # spans that hold a figure and carry no citation. Null on every turn
+    # answered before it, and when receipts are switched off. Nullable so an
+    # old worker's INSERT between `migrate` and the reload still lands.
+    receipts = models.JSONField(null=True, blank=True)
     negative = models.BooleanField(default=False)
     # The reader left before the stream finished: content is what was
     # streamed, not the whole answer (2026-10-24; such turns were dropped).

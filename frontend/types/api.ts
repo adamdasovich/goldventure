@@ -168,6 +168,8 @@ export interface ChatResponse {
    *  written). Absent from servers before 2026-12-04. */
   counted?: boolean;
   sources?: SocratesSource[];
+  /** Markers in the answer's text (lib/receipts.ts). */
+  receipts?: import("@/lib/receipts").SocratesReceipt[];
   /** The saved dialogue this exchange was appended to (null when not saved). */
   dialogue_id?: number | null;
   dialogue?: {

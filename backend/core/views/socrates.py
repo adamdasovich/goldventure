@@ -141,6 +141,7 @@ def persist_turns(user, options: dict, company, question: str, answer: str,
                 input_tokens=usage.get('input_tokens'),
                 output_tokens=usage.get('output_tokens'),
                 tool_log=list(stats.get('tool_log') or [])[:40],
+                receipts=stats.get('receipts'),
                 negative=is_negative(answer or ''),
                 partial=bool(stats.get('partial')),
             )
@@ -207,6 +208,8 @@ def _turn_row(t):
         'content': t.content,
         'mode': t.mode,
         'sources': t.sources or [],
+        # Markers in `content`, by character offset (receipts.py).
+        'receipts': (t.receipts or {}).get('items') or [],
         'follow_up': t.follow_up or None,
         'tools_called': t.tools_called or [],
         'partial': t.partial,

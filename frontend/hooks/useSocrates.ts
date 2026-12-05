@@ -314,6 +314,7 @@ export function useSocrates(options: UseSocratesOptions) {
           applyAssistant({
             content: outcome.text.trimEnd(),
             sources: outcome.sources,
+            receipts: outcome.receipts,
             followUp: outcome.followUp,
             toolsCalled: outcome.toolsCalled,
             // Said under the answer only when the server gave the question
@@ -483,6 +484,7 @@ export function useSocrates(options: UseSocratesOptions) {
           content: t.content,
           mode: (t.mode as SocratesMessage["mode"]) || "",
           sources: t.sources,
+          receipts: t.receipts,
           followUp: t.follow_up,
           toolsCalled: t.tools_called,
         })),

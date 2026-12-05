@@ -106,6 +106,9 @@ export type SocratesEvent =
   | "follow_up"
   | "cross_examine"
   | "source_click"
+  /* A marker in an answer was pressed ("Show me the receipts"); `kind` is
+     what it pointed at: passage, document, record or computed. */
+  | "receipt_open"
   | "dialogue_open"
   /* The page prefills the composer on a pick instead of sending, so these
      are not questions asked; the funnel counts "question" separately. */

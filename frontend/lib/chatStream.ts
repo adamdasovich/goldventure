@@ -30,6 +30,7 @@ import type {
   SocratesDialogueBrief,
 } from "@/lib/api";
 import type { ChatMode, SocratesSource } from "@/types/api";
+import type { SocratesReceipt } from "@/lib/receipts";
 
 export type UsageRemaining = NonNullable<ChatStreamResult["usage_remaining"]>;
 
@@ -40,6 +41,8 @@ export type ChatOutcome =
       usageRemaining?: UsageRemaining;
       followUp: string | null;
       sources: SocratesSource[];
+      /** Markers in the answer's text (lib/receipts.ts). */
+      receipts: SocratesReceipt[];
       toolsCalled: string[];
       dialogueId: number | null;
       dialogue: SocratesDialogueBrief | null;
@@ -205,6 +208,7 @@ export async function sendChatMessage(
       usageRemaining: response.usage_remaining,
       followUp: response.follow_up ?? null,
       sources,
+      receipts: response.receipts ?? [],
       toolsCalled: (response.tool_calls ?? []).map((t) => t.tool),
       dialogueId: response.dialogue_id ?? null,
       dialogue: response.dialogue ?? null,
@@ -221,6 +225,7 @@ export async function sendChatMessage(
     // The done event carries the de-duplicated list; the streamed ones are
     // the fallback for a stream that ended without it.
     sources: result.sources ?? streamedSources.slice(),
+    receipts: result.receipts ?? [],
     toolsCalled: result.tools_called ?? [],
     dialogueId: result.dialogue_id ?? null,
     dialogue: result.dialogue ?? null,

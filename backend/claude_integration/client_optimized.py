@@ -31,6 +31,7 @@ import json
 
 from mcp_servers.tool_registry import get_registry, ToolCategory, DetailLevel
 from mcp_servers.data_filter import DataFilter, FilterConfig, TokenEstimator, check_prompt_injection
+from claude_integration import receipts
 from claude_integration.socrates import (
     FOLLOW_UP_MARKER,
     FollowUpSplitter,
@@ -723,6 +724,7 @@ class OptimizedClaudeClient:
         messages = conversation_history + [user_turn(message, turn_context)]
 
         tools = self._get_chat_tools()
+        self._open_book()
 
         # Track token usage for optimization metrics
         initial_tool_tokens = TokenEstimator.estimate_tokens(tools)
@@ -744,6 +746,7 @@ class OptimizedClaudeClient:
         all_tool_calls = self._spend_calls = []
         tools_loaded_dynamically = []
         self._meter_add(response.usage)
+        self._note_citations(response)
         total_input_tokens = _prompt_tokens(response.usage)
         total_output_tokens = response.usage.output_tokens
 
@@ -790,6 +793,7 @@ class OptimizedClaudeClient:
                 **self._round_cap_kwargs(rounds),
             )
             self._meter_add(response.usage)
+            self._note_citations(response)
             total_input_tokens += _prompt_tokens(response.usage)
             total_output_tokens += response.usage.output_tokens
             _drain(self._web_round(response, all_tool_calls))
@@ -826,6 +830,7 @@ class OptimizedClaudeClient:
             'partial': cut_off,
             'sources': merge_sources((tc.get('sources') or [] for tc in all_tool_calls),
                                      cited=getattr(self, '_cited_urls', None)),
+            **self._receipts_for(final_message, response),
             'tool_calls': all_tool_calls,
             'rounds': rounds,
             'tool_log': [{'tool': tc.get('tool'), 'seconds': tc.get('seconds'), 'found': tc.get('found'),
@@ -861,6 +866,36 @@ class OptimizedClaudeClient:
     MAX_TOOL_ROUNDS = 8
     NUDGE_TEXT = ("Two tool rounds remain. Answer from the results you already have unless one more "
                   "call is decisive; say plainly what the platform does not hold.")
+
+    # ── Show me the receipts (claude_integration/receipts.py) ──
+    def _open_book(self) -> None:
+        """A fresh book for this answer: what its tools hand the model, and
+        the cited spans its responses come back with."""
+        self._book = receipts.ReceiptBook() if receipts.enabled() else None
+        self._cited_spans = []
+
+    def _tool_content(self, tool_name: str, result, sources: List[Dict]):
+        """A tool_result's content: citable search results when receipts
+        are on, the JSON string otherwise."""
+        book = getattr(self, '_book', None)
+        if book is None:
+            return serialize_tool_result(result)
+        return book.serialize(tool_name, result, sources)
+
+    def _note_citations(self, response) -> None:
+        if getattr(self, '_book', None) is not None:
+            self._cited_spans.extend(receipts.cited_spans(response.content))
+
+    def _receipts_for(self, answer: str, final_response) -> Dict:
+        """The answer's receipts and its counts ({} with receipts off)."""
+        book = getattr(self, '_book', None)
+        if book is None:
+            return {}
+        items = receipts.build(answer, self._cited_spans, book)
+        stats = receipts.summary(items, receipts.figure_spans(final_response.content))
+        if items or stats.get('uncited'):
+            logger.info("[RECEIPTS] %s", stats)
+        return {'receipts': items, 'receipt_stats': stats}
 
     def _round_cap_kwargs(self, rounds: int) -> Dict:
         if rounds >= self.MAX_TOOL_ROUNDS:
@@ -929,7 +964,7 @@ class OptimizedClaudeClient:
                 trail['injection_flag'] = True
                 if isinstance(result, dict):
                     result['injection_flag'] = True
-            serialized = serialize_tool_result(result)
+            serialized = self._tool_content(tool_name, result, [trail] + list(sources))
             all_tool_calls.append({
                 'tool': tool_name,
                 'input': content_block.input,
@@ -1083,6 +1118,10 @@ class OptimizedClaudeClient:
 
         messages = conversation_history + [user_turn(message, turn_context)]
         tools = self._get_chat_tools()
+        self._open_book()
+        # Every piece of text sent to the reader, in order: the receipts'
+        # markers are placed by offset in exactly this text.
+        shown_parts: List[str] = []
 
         all_tool_calls = self._spend_calls = []
         tools_loaded_dynamically = []
@@ -1136,8 +1175,10 @@ class OptimizedClaudeClient:
                         # then tools, then the answer); without a break they would
                         # concatenate mid-sentence in the client's single bubble.
                         if emitted_any_text and not emitted_this_round:
+                            shown_parts.append("\n\n")
                             yield {"type": "text", "text": "\n\n"}
                         emitted_any_text = emitted_this_round = True
+                        shown_parts.append(shown)
                         yield {"type": "text", "text": shown}
                 except BaseException:
                     # The reader left mid-answer (GeneratorExit), or the
@@ -1149,6 +1190,7 @@ class OptimizedClaudeClient:
                 response = stream.get_final_message()
 
             self._meter_add(response.usage)
+            self._note_citations(response)
             total_input_tokens += _prompt_tokens(response.usage)
             total_output_tokens += response.usage.output_tokens
             yield from self._web_round(response, all_tool_calls)
@@ -1171,6 +1213,7 @@ class OptimizedClaudeClient:
             rest, _dropped = splitter.finish()
             if rest:
                 # Text the splitter was holding as a possible marker start.
+                shown_parts.append(rest)
                 yield {"type": "text", "text": rest}
             splitter = FollowUpSplitter()
 
@@ -1187,6 +1230,7 @@ class OptimizedClaudeClient:
         in_follow_up = splitter.capturing
         rest, follow_up = splitter.finish()
         if rest:
+            shown_parts.append(rest)
             yield {"type": "text", "text": rest}
             emitted_any_text = emitted_this_round = True
 
@@ -1227,6 +1271,9 @@ class OptimizedClaudeClient:
             "follow_up": follow_up,
             "sources": merge_sources((tc.get('sources') or [] for tc in all_tool_calls),
                                      cited=getattr(self, '_cited_urls', None)),
+            # The fallback and cut-off notes come after every cited span, so
+            # the offsets hold in the text the reader has.
+            **self._receipts_for("".join(shown_parts), response),
         }
 
     def _get_optimized_system_prompt(self) -> str:

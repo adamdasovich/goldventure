@@ -7,6 +7,7 @@
  * backend/claude_integration/socrates.py.
  */
 
+import type { SocratesReceipt } from "@/lib/receipts";
 import type { ChatMode, SocratesSource } from "@/types/api";
 
 export type { SocratesSource };
@@ -20,6 +21,8 @@ export interface SocratesMessage {
    *  every Saturday"); only ever loaded, never sent. */
   mode?: ChatMode | "recurring";
   sources?: SocratesSource[];
+  /** Markers in `content`, by character offset (lib/receipts.ts). */
+  receipts?: SocratesReceipt[];
   followUp?: string | null;
   toolsCalled?: string[];
   /** The answer could not be completed; rendered with the interruption. */
