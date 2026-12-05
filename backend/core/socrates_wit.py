@@ -220,7 +220,8 @@ def offer_text(lines: Sequence[Line]) -> str:
     by handing over to the question: without that sentence, on a question
     that names no company (no resolved block between the two), the model
     took the note for the whole message and answered that it saw no question,
-    in 3 of 4 live trials on 2026-12-04; with it, 4 of 4 answered."""
+    in 3 of 4 live trials on 2026-12-04; with it, every trial answered (3 of
+    3 before the deploy, 2 of 2 through the deployed pipeline)."""
     rows = '\n'.join(f'- {line.text} (only if {line.condition})' for line in lines)
     return (
         "Closing line. This answer, and only this one, may end with one closing line from the list below: "

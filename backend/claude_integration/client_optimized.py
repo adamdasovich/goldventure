@@ -795,9 +795,10 @@ class OptimizedClaudeClient:
             _drain(self._web_round(response, all_tool_calls))
 
         # Extract final response
-        # Text blocks only, and a block with no text adds nothing: a block of
-        # a type this SDK does not know is parsed with `text` None, and
-        # adding that raised TypeError on a finished answer (2026-12-04).
+        # Text blocks only, and a block with no text adds nothing: a block
+        # came back with `text` None twice on 2026-12-04 (the web tools were
+        # on; which block was not traced), and adding it raised TypeError on
+        # a finished answer.
         final_message = paused_text + "".join(
             getattr(b, "text", "") or "" for b in response.content if getattr(b, "type", "") == "text")
 

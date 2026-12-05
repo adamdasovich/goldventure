@@ -79,8 +79,8 @@ class PausedTurnTextTests(TestCase):
         self.assertEqual(out['message'], 'Gold Corp was halted on Monday because it missed a filing.')
 
     def test_a_block_with_no_text_does_not_break_the_blocking_answer(self):
-        # A block of a type the SDK does not know comes back with `text`
-        # None; on 2026-12-04 a finished answer raised TypeError over one.
+        # A block can come back with `text` None (seen twice on 2026-12-04,
+        # the block not traced): a finished answer raised TypeError over it.
         c = _client()
         c.client.messages.create.side_effect = [
             _resp('end_turn', SimpleNamespace(type='unknown_block', text=None), _text('The answer.'),

@@ -3380,9 +3380,19 @@ item. Shipped that day: rollouts 1 to 5.
   - The offer block ends "The reader's question follows." Without that
     sentence, on a question that names no company (nothing between the note
     and the question), the model took the note for the whole message and
-    answered that it saw no question, in 3 of 4 live trials; with it, 4 of 4
-    answered. Any new block added to the turn context wants the same trial
-    on a question with no company in it.
+    answered that it saw no question, in 3 of 4 live trials; with it, 5 of 5
+    answered (3 before the deploy, 2 through the deployed pipeline). Any new
+    block added to the turn context wants the same trial on a question with
+    no company in it.
+  - Asked live after the deploy (`wit_after.py`, both chat paths, the real
+    counters): an offered answer ended on its line word for word; the next
+    on-topic answer, not offered, carried none; a streamed answer in a
+    conversation whose last answer ended on a line, on topic and not
+    offered, carried none; a hyped question about Strike Point got the
+    insider question (C$416,350 of C$2.0M, four filings of the closing day)
+    and the same question again got the model's own follow-up. Offered a
+    line, the model took one in 13 of 14 answers: the rate in practice is
+    the cap.
   - A counter-question takes the place of the model's follow-up after a
     hyped question about exactly one company (`counter_question`): a hype
     marker (`core_shack.BANNED_PHRASES` plus "how high", "undervalued",
@@ -3421,9 +3431,10 @@ item. Shipped that day: rollouts 1 to 5.
     a tap sends it, and cut at one line a counter-question showed its figure
     and lost its question. `tests/mobile/follow-up.spec.ts`.
   - Found on the way: the blocking client added a block's `text` to the
-    answer whatever it was, and a block of a type the SDK does not know
-    (seen beside `web_fetch`) comes back with `text` None, which raised
-    TypeError on a finished answer; `_chat_impl` now joins text blocks only.
+    answer whatever it was, and twice in the trials a block came back with
+    `text` None (the web tools were on; which block was not traced), which
+    raised TypeError on a finished answer; `_chat_impl` now joins text
+    blocks only. Readers' answers are streamed and were not affected.
   - Tests: `core/tests_socrates_wit.py` (42).
 
 ---
