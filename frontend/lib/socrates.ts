@@ -403,6 +403,23 @@ export function examplePromptsFor(userType?: string | null): ExamplePrompt[] {
   return (userType && ROLE_EXAMPLE_PROMPTS[userType]) || EXAMPLE_PROMPTS;
 }
 
+/* Cross-Examine My Thesis (2026-12-05; the personality doc, section 7). The
+   profile's button opens the dock with this in the box and the reader
+   writes their reasons after it; the server reads "I'm looking at X
+   because ..." as a thesis (backend core/socrates_thesis.py), so the same
+   words typed anywhere get the same answer. "The Confession Booth" is a
+   nickname for copy, never the button. */
+export const THESIS_BUTTON = "Cross-examine my thesis";
+export function thesisPrefill(name: string): string {
+  return `I'm looking at ${name} because `;
+}
+/** The chip under a thesis answer: his clarifying question, one tap away. */
+export const THESIS_CHIP_LABEL = "One question back";
+/** Over the reader's own message once the server answered it as a thesis. */
+export const THESIS_TURN_LABEL = "Thesis, cross-examined";
+/** On a public page whose owner kept the reasons private. */
+export const THESIS_REASONS_HIDDEN = "The reader's reasons are not shown.";
+
 /** The questions about one company: the dock's chips and, the first four,
  *  the question box at the top of a profile's Overview tab. */
 export function companyPrompts(

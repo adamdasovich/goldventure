@@ -311,6 +311,17 @@ export function useSocrates(options: UseSocratesOptions) {
         });
 
         if (outcome.kind === "answer") {
+          if (outcome.mode === "thesis") {
+            // The server read the question as a thesis (Cross-Examine My
+            // Thesis): the reader's message is labelled so, and the chip
+            // under the answer is his one question back.
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === userMessage.id ? { ...m, mode: "thesis" } : m,
+              ),
+            );
+            trackSocrates("thesis_answer", { surface: options.surface });
+          }
           applyAssistant({
             content: outcome.text.trimEnd(),
             sources: outcome.sources,

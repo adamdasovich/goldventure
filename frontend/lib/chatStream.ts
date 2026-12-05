@@ -51,6 +51,8 @@ export type ChatOutcome =
       /** False when the server gave the question back (an answer that was
        *  never written). True when it did not say. */
       counted: boolean;
+      /** "thesis" when the server answered the question as one. */
+      mode: string;
     }
   | { kind: "session-expired" }
   | {
@@ -214,6 +216,7 @@ export async function sendChatMessage(
       dialogue: response.dialogue ?? null,
       firstQuestion: response.first_question === true,
       counted: response.counted !== false,
+      mode: response.mode ?? "",
     };
   };
 
@@ -231,6 +234,7 @@ export async function sendChatMessage(
     dialogue: result.dialogue ?? null,
     firstQuestion: result.first_question === true,
     counted: result.counted !== false,
+    mode: result.mode ?? "",
   });
 
   const aborted = (): ChatOutcome => ({ kind: "aborted", partialText: text });

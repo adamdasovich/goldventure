@@ -1,9 +1,10 @@
 "use client";
 
+import { Scale } from "lucide-react";
 import AskBox from "@/components/socrates/AskBox";
 import { trackSocrates } from "@/lib/analytics";
-import { askCompanyDock } from "@/lib/companyDock";
-import { companyPrompts } from "@/lib/socrates";
+import { askCompanyDock, prefillCompanyDock } from "@/lib/companyDock";
+import { THESIS_BUTTON, companyPrompts, thesisPrefill } from "@/lib/socrates";
 
 interface CompanyAskBoxProps {
   companyId: number;
@@ -55,6 +56,29 @@ export default function CompanyAskBox({
         }}
         className="max-w-3xl"
       />
+      {/* Cross-Examine My Thesis (2026-12-05): the reader writes why they
+          are looking at the company and Socrates answers with what the
+          filings add to those reasons. The dock opens with the sentence
+          begun; it spends one of the day's questions only when sent. */}
+      <div className="mt-3 flex max-w-3xl flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-400">
+        <span>Your reasons, against the filings:</span>
+        <button
+          type="button"
+          data-testid="thesis-button"
+          onClick={() => {
+            trackSocrates("thesis_open", {
+              surface: "dock",
+              via: "profile_thesis",
+              company_id: companyId,
+            });
+            prefillCompanyDock(thesisPrefill(companyName));
+          }}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-gold-500/40 px-3 py-1.5 font-medium text-gold-300 transition-colors hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-200"
+        >
+          <Scale className="h-4 w-4" aria-hidden="true" />
+          {THESIS_BUTTON}
+        </button>
+      </div>
     </section>
   );
 }

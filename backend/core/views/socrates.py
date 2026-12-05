@@ -22,6 +22,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from .. import socrates_publishing as publishing
+from .. import socrates_thesis
 from ..models import Company, GlossaryTerm, NewsRelease, SocratesDialogue, SocratesTurn
 
 logger = logging.getLogger(__name__)
@@ -85,11 +86,14 @@ def _title_from(question: str) -> str:
 
 def dialogue_brief(d) -> dict:
     """The flags the page's dialogue menu needs; rides on every answer."""
+    first = d.turns.filter(role='user').order_by('created_at', 'id').values_list('mode', flat=True).first()
     return {
         'id': d.id,
         'title': d.title,
         'listed_in_agora': d.listed_in_agora,
         'publish_consent': d.publish_consent,
+        'thesis': first == socrates_thesis.THESIS_MODE,
+        'thesis_reasons_public': d.thesis_reasons_public,
         'is_public': d.is_public,
         'public_slug': d.public_slug or None,
         'recurring_weekly': d.recurring_weekly,
@@ -166,13 +170,22 @@ def _company_brief(c):
     return {'id': c.id, 'name': c.name, 'slug': c.slug, 'ticker': c.ticker_symbol, 'exchange': c.exchange}
 
 
-def _dialogue_row(d, turn_count=None):
+def _dialogue_row(d, turn_count=None, thesis=None):
+    if thesis is None:
+        thesis = getattr(d, 'has_thesis', None)
+    if thesis is None:
+        first = d.turns.filter(role='user').order_by('created_at', 'id').values_list('mode', flat=True).first()
+        thesis = first == socrates_thesis.THESIS_MODE
     return {
         'id': d.id,
         'title': d.title,
         'company': _company_brief(d.company),
         'listed_in_agora': d.listed_in_agora,
         'publish_consent': d.publish_consent,
+        # Cross-Examine My Thesis: the dialogue opens with one, and whether
+        # its public page may show the reader's reasons.
+        'thesis': bool(thesis),
+        'thesis_reasons_public': d.thesis_reasons_public,
         'is_public': d.is_public,
         'public_slug': d.public_slug or None,
         'recurring_weekly': d.recurring_weekly,
@@ -240,11 +253,14 @@ def socrates_dialogues(request):
         )
         return Response(_dialogue_row(d, 0), status=status.HTTP_201_CREATED)
 
-    from django.db.models import Count
+    from django.db.models import Count, OuterRef, Subquery
+    first_mode = (SocratesTurn.objects.filter(dialogue=OuterRef('pk'), role='user')
+                  .order_by('created_at', 'id').values('mode')[:1])
     qs = (SocratesDialogue.objects.filter(user=request.user)
-          .select_related('company').annotate(n=Count('turns'))
+          .select_related('company').annotate(n=Count('turns'), first_mode=Subquery(first_mode))
           .order_by('-updated_at')[:100])
-    return Response({'results': [_dialogue_row(d, d.n) for d in qs]})
+    return Response({'results': [_dialogue_row(d, d.n, thesis=d.first_mode == socrates_thesis.THESIS_MODE)
+                                 for d in qs]})
 
 
 @api_view(['GET', 'PATCH', 'DELETE'])
@@ -252,7 +268,8 @@ def socrates_dialogues(request):
 def socrates_dialogue_detail(request, dialogue_id):
     """
     GET    one dialogue with its turns
-    PATCH  {title?, listed_in_agora?, publish_consent?, recurring_weekly?}
+    PATCH  {title?, listed_in_agora?, publish_consent?, recurring_weekly?,
+            thesis_reasons_public?}
     DELETE remove it (and its turns)
 
     ``recurring_weekly`` ("Ask this every Saturday"): at most
@@ -308,6 +325,12 @@ def socrates_dialogue_detail(request, dialogue_id):
         if 'publish_consent' in request.data:
             d.publish_consent = _as_bool(request.data.get('publish_consent'))
             fields.append('publish_consent')
+        if 'thesis_reasons_public' in request.data:
+            # "Show my reasons if published" (core/socrates_thesis.py). The
+            # public page reads it on every request, so a page already up
+            # shows or hides them at once.
+            d.thesis_reasons_public = _as_bool(request.data.get('thesis_reasons_public'))
+            fields.append('thesis_reasons_public')
         consent_off = 'publish_consent' in fields and not d.publish_consent
         # One transaction, so the count of the owner's recurring dialogues
         # and the save cannot interleave with a second PATCH switching on
@@ -356,7 +379,7 @@ def socrates_dialogue_detail(request, dialogue_id):
             cache.delete('socrates:agora')
 
     turns = list(d.turns.all())
-    row = _dialogue_row(d, len(turns))
+    row = _dialogue_row(d, len(turns), thesis=socrates_thesis.is_thesis_dialogue(turns))
     row['turns'] = [_turn_row(t) for t in turns]
     # Whether a Saturday re-ask's answer reaches the owner's inbox.
     row['saturday_email'] = bool(request.user.email_briefing_enabled)
@@ -575,8 +598,21 @@ def socrates_public_detail(request, slug):
         'asked_at': d.created_at.isoformat(),
         'published_at': d.published_at.isoformat() if d.published_at else None,
         'updated_at': _public_updated_at(d),
-        'turns': [_turn_row(t) for t in turns],
+        'thesis': socrates_thesis.is_thesis_dialogue(turns),
+        'turns': [_public_turn_row(d, t) for t in turns],
     })
+
+
+def _public_turn_row(d, t):
+    """A turn as the public page shows it: a thesis's reasons only when its
+    owner allowed them (core/socrates_thesis.py), else no text and
+    ``reasons_hidden``."""
+    row = _turn_row(t)
+    content = socrates_thesis.public_turn_content(d, t)
+    if content is not None:
+        row['content'] = content
+        row['reasons_hidden'] = True
+    return row
 
 
 # --------------------------------------------------------------------------

@@ -34,6 +34,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
 from .. import socrates_publishing as publishing
+from .. import socrates_thesis
 from ..models import SocratesDialogue, SocratesTurn
 from ..permissions import IsSuperUser
 from .socrates import _as_bool, _company_brief, _turn_row
@@ -87,7 +88,12 @@ def _row(d, user, turns, published_keys):
         'id': d.id,
         'title': d.title,
         'public_title': d.public_title,
-        'heading': publishing.heading(d),
+        # A thesis's title is the reader's reasons; its page will be "A
+        # thesis on {company}, cross-examined" (core/socrates_thesis.py).
+        'heading': d.public_title or socrates_thesis.public_heading(d, turns) or d.title,
+        'thesis': socrates_thesis.is_thesis_dialogue(turns),
+        # Off: the public page leaves the reader's reasons out.
+        'thesis_reasons_public': d.thesis_reasons_public,
         'company': _company_brief(d.company),
         'own': d.user_id == user.id,
         'publish_consent': d.publish_consent,

@@ -37,6 +37,8 @@ import {
   QUESTION_SAVED_MEMBER_LINE,
   SIGN_IN_LINE,
   SIGN_IN_MEMBER_LINE,
+  THESIS_CHIP_LABEL,
+  THESIS_TURN_LABEL,
   READING_TIME_LINE,
   THINKING_LINES,
   pickOne,
@@ -570,8 +572,14 @@ export default function SocratesConversation({
     !isLoading &&
     messages[messages.length - 1]?.role === "assistant";
 
+  /* A thesis answer is a cross-examination already (Cross-Examine My
+     Thesis): no second one under it. */
   const canCrossExamine =
-    lastIsAnswer && !limitReached && lastUserMode !== "cross_examine";
+    lastIsAnswer &&
+    !limitReached &&
+    lastUserMode !== "cross_examine" &&
+    lastUserMode !== "thesis";
+  const afterThesis = lastUserMode === "thesis";
 
   /* The Socratic follow-up: the question the model ended its answer with,
      offered where the reader's eyes go next (the composer), and gone the
@@ -587,7 +595,10 @@ export default function SocratesConversation({
      or less the chip stands under the answer, in the list, where the
      reading ends; a taller screen keeps it over the box. Both are in the
      page and the screen's height shows one. */
-  const followUpIsLong = !!followUp && followUp.length > LONG_FOLLOW_UP;
+  // A thesis's one question back is the point of the answer: whole, never
+  // cut at one line behind its longer label.
+  const followUpIsLong =
+    !!followUp && (afterThesis || followUp.length > LONG_FOLLOW_UP);
   const followUpInList = !!followUp && variant !== "page";
   const followUpChip = (where: "box" | "list") =>
     followUp ? (
@@ -599,7 +610,7 @@ export default function SocratesConversation({
         }}
         title="Ask this next (↑ in the empty box puts it there first)"
         data-testid="follow-up-chip"
-        className={`group min-h-10 w-full items-center gap-2 rounded-lg border border-slate-700/60 px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:border-gold-500/50 hover:bg-gold-500/5 hover:text-gold-200 animate-fade-in ${
+        className={`group min-h-10 w-full items-center gap-2 rounded-lg ${afterThesis ? "flex-wrap max-sm:gap-y-1" : ""} border border-slate-700/60 px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:border-gold-500/50 hover:bg-gold-500/5 hover:text-gold-200 animate-fade-in ${
           where === "list"
             ? "hidden [@media(max-height:600px)]:flex"
             : followUpInList
@@ -607,8 +618,14 @@ export default function SocratesConversation({
               : "mb-2 flex"
         }`}
       >
-        <span className="shrink-0 font-mono text-[10px] uppercase tracking-widest text-gold-500">
-          Next
+        {/* "One question back" is three words: on a phone it stands over
+            the question, which keeps the row's width. */}
+        <span
+          className={`shrink-0 font-mono text-[10px] uppercase tracking-widest text-gold-500 ${
+            afterThesis ? "max-sm:basis-full" : ""
+          }`}
+        >
+          {afterThesis ? THESIS_CHIP_LABEL : "Next"}
         </span>
         {/* A counter-question is a figure and then its question:
             shown whole (lib/socrates LONG_FOLLOW_UP). */}
@@ -1042,6 +1059,14 @@ export default function SocratesConversation({
                           Asked again on Saturday
                         </div>
                       )}
+                      {m.mode === "thesis" && (
+                        <div
+                          data-testid="thesis-label"
+                          className="mb-0.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-white/80"
+                        >
+                          <Scale className="h-3 w-3" /> {THESIS_TURN_LABEL}
+                        </div>
+                      )}
                       <div className="whitespace-pre-wrap text-[15px] leading-relaxed">
                         {m.content}
                       </div>
@@ -1102,6 +1127,16 @@ export default function SocratesConversation({
                           {receiptLine(m.toolsCalled)}
                         </p>
                       )}
+                      {/* The not-advice line stays under a thesis answer
+                          (the doc's guardrail), on every surface. */}
+                      {!m.error && messages[idx - 1]?.mode === "thesis" && (
+                        <p
+                          data-testid="thesis-not-advice"
+                          className="mt-2 text-[11px] italic text-slate-500"
+                        >
+                          {CITES_NOT_RECOMMENDS}
+                        </p>
+                      )}
                       {inlineSources !== "never" && (
                         <InlineSources message={m} className={inlineClass} />
                       )}
@@ -1112,8 +1147,13 @@ export default function SocratesConversation({
                         {variant === "page"
                           ? "Every source he checked is listed under Evidence; open one to read it yourself. "
                           : "Every source he checked is listed under the answer; open one to read it yourself. "}
-                        <span className="text-gold-300">Cross-examine</span>{" "}
-                        asks him what the evidence does not support.
+                        {/* A thesis answer has no Cross-examine button. */}
+                        {messages[idx - 1]?.mode !== "thesis" && (
+                          <>
+                            <span className="text-gold-300">Cross-examine</span>{" "}
+                            asks him what the evidence does not support.
+                          </>
+                        )}
                       </p>
                     )}
 

@@ -136,6 +136,14 @@ export type SocratesEvent =
   | "answer_click"
   /* A reader switched "Allow the editor to publish this dialogue" (`on`). */
   | "publish_consent"
+  /* Cross-Examine My Thesis (2026-12-05). `thesis_open`: the profile's
+     "Cross-examine my thesis" put "I'm looking at {company} because " in
+     the dock (`company_id`). `thesis_answer`: the server answered a
+     question as a thesis (`surface`). `thesis_reasons_public`: the owner
+     switched "Show my reasons if published" (`on`). */
+  | "thesis_open"
+  | "thesis_answer"
+  | "thesis_reasons_public"
   /* An owner took their dialogue's public page down from the menu. */
   | "public_page_taken_down"
   /* The answer that took an account's lifetime count from 0 to 1. The

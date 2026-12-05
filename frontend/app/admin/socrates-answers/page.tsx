@@ -55,6 +55,10 @@ interface Row {
   title: string;
   public_title: string;
   heading: string;
+  /** Opens with a thesis (Cross-Examine My Thesis): published as "A thesis
+   *  on {company}, cross-examined", the reasons left out unless allowed. */
+  thesis?: boolean;
+  thesis_reasons_public?: boolean;
   company: { id: number; name: string } | null;
   own: boolean;
   publish_consent: boolean;
@@ -441,6 +445,11 @@ export default function SocratesAnswersAdminPage() {
                       {" · "}
                       {plural(r.sources, "source")}
                       {r.cross_examined ? " · cross-examined" : ""}
+                      {r.thesis
+                        ? r.thesis_reasons_public
+                          ? " · thesis, reasons shown"
+                          : " · thesis, reasons private"
+                        : ""}
                       {r.is_public && r.published_at
                         ? ` · published ${day(r.published_at)}`
                         : ""}
@@ -611,7 +620,11 @@ export default function SocratesAnswersAdminPage() {
                                 <span className="mr-2 font-mono text-[10px] uppercase tracking-widest text-gold-500">
                                   {t.mode === "cross_examine"
                                     ? "Cross-examination"
-                                    : "Question"}
+                                    : t.mode === "thesis"
+                                      ? detail.thesis_reasons_public
+                                        ? "Thesis (shown on the page)"
+                                        : "Thesis (not on the page)"
+                                      : "Question"}
                                 </span>
                                 {t.content}
                               </p>

@@ -3650,6 +3650,65 @@ item. Shipped that day: rollouts 1 to 5.
   - Tests: `core/tests_adjective_assay.py` (19),
     `tests/unit/adjectiveAssay.test.mjs` (5), `tests/mobile/assay.spec.ts`
     (/news on a deploy: the bar, the sheet inside the screen).
+- **Cross-Examine My Thesis** (after the first five, 4 of 7; doc section 7;
+  2026-12-05; `core/socrates_thesis.py`, migration 0167): the reader says
+  why they are looking at a company and Socrates answers with what the
+  filings add to those reasons. "The Confession Booth" is a nickname for
+  copy only.
+  - A question is a thesis when it reads as one ("I'm thinking of buying /
+    looking at / bullish on / I like X because" and three words of reasons
+    after "because", or "my thesis") and names exactly one company with the
+    scope (`mode_for`, `the_one_company`). The server decides; no request
+    sends the mode. It is stored as `SocratesTurn.mode` `thesis`, rides on
+    the done event and the blocking response as `mode`, and like a
+    cross-examination gets no closing line and no counter-question (the wit
+    layer leaves any non-empty mode alone). The Agora lists mode '' only. The
+    Saturday re-ask of a dialogue that opened with a thesis carries the
+    directive too (`mode` `recurring` and the text reads as one).
+  - `THESIS_DIRECTIVE` in `claude_integration/socrates.py` (turn context,
+    ends "The reader's thesis follows."): first line "What the filings add
+    to your reasons:", one to three items each "Your reason: ..." or "Not in
+    your reasons: ...", one or two sentences an item, no adjectives of his
+    own, no verdict on the thesis, nothing about the reader's money, account
+    or timing, a reason alleging wrongdoing left out; the follow-up line is
+    the "one question back". `turn_notes` adds a line when the message holds
+    an allegation or the reader's own money. Asked before the deploy through
+    the deployed client (`r8_thesis_trial.py`): three theses took 50, 91 and
+    33 s, followed the shape, and the third left out "the CEO is a crook"
+    and "$20k in my TFSA"; with "one or two calls beyond the dossier" and the
+    no-adjectives line the 91 s one took 51 s.
+  - The three moderation flags (`privacy_flags`, regular expressions over
+    every reader question of a dialogue, thesis or not): an allegation about
+    a person (a wrongdoing word with a role, a pronoun or a given name in the
+    sentence; "Is X a scam?" about a company and "insider trading" do not
+    count), the reader's own money (`my RRSP`, a position, an amount held or
+    put in), a named third party (a relation with a name, an @handle, "a guy
+    named", or a given name and a verb of saying or holding, unless the name
+    is a company or a person on the management table or in the SEDI filings).
+    Each shows in the editor's queue with `blocks` and the publish is
+    refused (`socrates_publishing.refusal`). Replayed over the 271 stored
+    reader questions before the deploy (`r8_thesis_replay.py`): no hit, none
+    of the 23 published dialogues' questions.
+  - Public page: a dialogue that opens with a thesis is published as "A
+    thesis on {company}, cross-examined" unless the editor types a heading,
+    and its thesis turns carry no text and `reasons_hidden` unless the owner
+    switched `thesis_reasons_public` on ("Show my reasons if published" in
+    the dialogue menu on /ask-socrates). The queue's row heading is the same.
+  - Frontend: "Cross-examine my thesis" under the Overview tab's question
+    box (`CompanyAskBox`) opens the dock with "I'm looking at {company}
+    because " in the box and the caret after it (`prefillCompanyDock` in
+    `lib/companyDock.ts`); nothing is sent until the reader sends it. A
+    thesis turn is labelled "Thesis, cross-examined", the chip reads "One
+    question back" with its question whole, no Cross-examine button stands
+    under the answer, and "Socrates cites. He does not recommend." stands
+    under it on every surface. GA4 `socrates_thesis_open`, `_thesis_answer`,
+    `_thesis_reasons_public`. The Monday quality mail has a "Theses
+    cross-examined:" line.
+  - Found on the way: a numbered list whose items a blank line separates is
+    one list per item, and `SocratesMarkdown` drew each as "1."; an `ol` now
+    starts at its first item's number.
+  - Tests: `core/tests_socrates_thesis.py` (21), `tests/mobile/thesis.spec.ts`
+    (a profile on a deploy: the button, the begun sentence, the answer).
 
 ---
 

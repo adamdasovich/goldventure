@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { ExternalLink } from "lucide-react";
@@ -11,7 +11,7 @@ import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
 import { socratesAPI } from "@/lib/api";
 import { trackSocrates } from "@/lib/analytics";
 import { usePublishPageCompany } from "@/lib/pageCompany";
-import { onCompanyDockAsk } from "@/lib/companyDock";
+import { onCompanyDockAsk, onCompanyDockPrefill } from "@/lib/companyDock";
 import SocratesConversation from "@/components/socrates/SocratesConversation";
 
 interface CompanyChatbotProps {
@@ -46,7 +46,7 @@ export default function CompanyChatbot({
 
   // A question put in the Overview tab's box (lib/companyDock.ts): the dock
   // opens and sends it, as if it had been typed here.
-  const { send } = chat;
+  const { send, setInput } = chat;
   useEffect(
     () =>
       onCompanyDockAsk((question) => {
@@ -54,6 +54,26 @@ export default function CompanyChatbot({
         void send(question);
       }),
     [send],
+  );
+
+  // "Cross-examine my thesis" (CompanyAskBox): the dock opens with "I'm
+  // looking at {company} because " in its box and the caret after it, for
+  // the reader to write their reasons. Nothing is sent.
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(
+    () =>
+      onCompanyDockPrefill((text) => {
+        setIsOpen(true);
+        setInput(text);
+        // After the open and the box's own autofocus have landed.
+        window.setTimeout(() => {
+          const box = composerRef.current;
+          if (!box) return;
+          box.focus();
+          box.setSelectionRange(text.length, text.length);
+        }, 60);
+      }),
+    [setInput],
   );
 
   /* Published answers about this company, readable without an account:
@@ -191,6 +211,7 @@ export default function CompanyChatbot({
               glossary={glossary}
               inlineSources="always"
               autoFocus
+              composerRef={composerRef}
             />
           </div>
         </CardContent>

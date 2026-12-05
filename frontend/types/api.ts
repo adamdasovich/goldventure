@@ -187,9 +187,14 @@ export interface ChatResponse {
   };
   /** True on the answer that was this account's first ever. */
   first_question?: boolean;
+  /** The mode the question was answered in: "thesis" when the server read
+   *  it as one (core/socrates_thesis.py). Absent before 2026-12-05. */
+  mode?: string;
 }
 
-export type ChatMode = "" | "cross_examine";
+/** What a send asks for. "thesis" is never sent: the server decides it
+ *  from the words and says so on the answer (`mode`). */
+export type ChatMode = "" | "cross_examine" | "thesis";
 
 export interface ChatRequest {
   message: string;

@@ -257,7 +257,7 @@ type Block =
   | { t: "p"; lines: string[] }
   | { t: "h"; level: number; text: string }
   | { t: "ul"; items: string[] }
-  | { t: "ol"; items: string[] }
+  | { t: "ol"; items: string[]; start: number }
   | { t: "quote"; lines: string[] }
   | { t: "code"; lines: string[] }
   | { t: "table"; head: string[]; rows: string[][] }
@@ -337,6 +337,10 @@ function parseBlocks(src: string): Block[] {
       continue;
     }
     if (/^\s*\d+[.)]\s+/.test(line)) {
+      // The number the list opens with: an answer that puts a blank line
+      // between its items is one list per item, and each read "1." until
+      // 2026-12-05 (a thesis answer's three facts showed 1, 1, 1).
+      const start = parseInt(/^\s*(\d+)/.exec(line)?.[1] ?? "1", 10);
       const items: string[] = [];
       while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
         let item = lines[i].replace(/^\s*\d+[.)]\s+/, "");
@@ -351,7 +355,7 @@ function parseBlocks(src: string): Block[] {
         }
         items.push(item);
       }
-      blocks.push({ t: "ol", items });
+      blocks.push({ t: "ol", items, start });
       continue;
     }
     if (/^\s*>\s?/.test(line)) {
@@ -440,6 +444,7 @@ export default function SocratesMarkdown({
             return (
               <ol
                 key={idx}
+                start={b.start !== 1 ? b.start : undefined}
                 className="list-decimal space-y-1 pl-5 marker:text-gold-500/70"
               >
                 {b.items.map((it, j) => (

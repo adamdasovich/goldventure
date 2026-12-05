@@ -17,6 +17,27 @@ export function askCompanyDock(question: string): void {
   window.dispatchEvent(new CustomEvent<string>(EVENT, { detail: question }));
 }
 
+const PREFILL_EVENT = "jmi:company-dock-prefill";
+
+/** Open the dock with ``text`` in its box, sent by nobody: the reader
+ *  finishes it. "Cross-examine my thesis" (CompanyAskBox) puts "I'm
+ *  looking at {company} because " there (lib/socrates THESIS_PREFILL). */
+export function prefillCompanyDock(text: string): void {
+  window.dispatchEvent(
+    new CustomEvent<string>(PREFILL_EVENT, { detail: text }),
+  );
+}
+
+/** Listen for prefills; returns the unsubscribe. */
+export function onCompanyDockPrefill(handler: (text: string) => void) {
+  const listener = (e: Event) => {
+    const text = (e as CustomEvent<string>).detail;
+    if (typeof text === "string" && text.trim()) handler(text);
+  };
+  window.addEventListener(PREFILL_EVENT, listener);
+  return () => window.removeEventListener(PREFILL_EVENT, listener);
+}
+
 /** Listen for questions; returns the unsubscribe. */
 export function onCompanyDockAsk(handler: (question: string) => void) {
   const listener = (e: Event) => {

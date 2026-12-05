@@ -74,6 +74,14 @@ class SocratesDialogue(models.Model):
     # names no such column (the 0143 trap in BACKLOG.md).
     x_post_id = models.CharField(max_length=40, blank=True, default='', db_default='')
     x_posted_at = models.DateTimeField(null=True, blank=True)
+    # Cross-Examine My Thesis (2026-12-05, core/socrates_thesis.py): the
+    # owner's "Show my reasons if published". Off, the public page shows a
+    # thesis turn's facts and not the reader's own reasons. db_default for
+    # the same reason as x_post_id.
+    thesis_reasons_public = models.BooleanField(
+        default=False, db_default=False,
+        help_text="The owner allows the public page to show the reasons of a thesis.",
+    )
     # "Ask this every Saturday": the dialogue's first question is asked again
     # early Saturday and the answer goes into the Saturday briefing email.
     # Counts against the owner's daily question cap like any other question.

@@ -272,7 +272,9 @@ class RefusalTests(PublishingBase):
         d = dialogue(self.reader, publish_consent=True)
         seen = self.ed.get(f'/api/admin/socrates-answers/{d.pk}/').json()['last_turn_id']
         self.assertEqual(self.ed.get('/api/admin/socrates-answers/').json()['results'][0]['last_turn_id'], seen)
-        add_turns(d, 'I hold 40,000 shares, should I average down?', 'That is for you to judge.')
+        # Not a personal amount: "I hold 40,000 shares" here keeps the page off
+        # the queue since 2026-12-05 (core/socrates_thesis.py).
+        add_turns(d, 'And what did the next hole return?', 'Hole AG-2 returned 4 m at 1 g/t gold.')
         url = f'/api/admin/socrates-answers/{d.pk}/publish/'
         r = self.ed.post(url, {'publish': True, 'seen_turn_id': seen}, format='json')
         self.assertEqual(r.status_code, 409)

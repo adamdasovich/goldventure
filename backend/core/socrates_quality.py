@@ -116,6 +116,7 @@ def quality_stats(days: int = 7) -> Dict[str, Any]:
     return {
         **demand,
         'receipts': _receipt_stats(turns),
+        'theses': _thesis_stats(since),
         'growth': growth,
         'costs': costs,
         'anthropic': anthropic,
@@ -155,6 +156,26 @@ def _receipt_stats(turns) -> Dict[str, Any]:
             'kinds': dict(kinds), 'uncited_spans': uncited}
 
 
+def _thesis_stats(since) -> Dict[str, Any]:
+    """Cross-Examine My Thesis (core/socrates_thesis.py, 2026-12-05):
+    questions answered as a thesis, the readers who asked them, and the
+    dialogues opened with one that the publish screen keeps off the public
+    page (an allegation, a personal amount, a named third party)."""
+    from core.models.socrates import SocratesTurn
+    from core.socrates_thesis import THESIS_MODE, privacy_flags
+    rows = list(SocratesTurn.objects.filter(role='user', mode=THESIS_MODE, created_at__gte=since)
+                .values_list('dialogue_id', 'dialogue__user_id', 'content'))
+    flagged = {d for d, _u, text in rows if privacy_flags([text or ''])}
+    return {'questions': len(rows), 'readers': len({u for _d, u, _t in rows}), 'flagged_dialogues': len(flagged)}
+
+
+def render_thesis_lines(data) -> List[str]:
+    if not data or not data.get('questions'):
+        return []
+    return [f"Theses cross-examined: {data['questions']} from {data['readers']} readers; "
+            f"kept off the public page by the screen: {data['flagged_dialogues']} dialogues"]
+
+
 def render_receipt_lines(data) -> List[str]:
     if not data or not data.get('answers'):
         return []
@@ -179,6 +200,7 @@ def render_report(stats: Dict[str, Any]) -> str:
             f"{stats['unlimited_interest_period']} in the period, {stats['unlimited_interest_total']} in all; "
             f"accounts seen signed in: {stats['accounts_seen']} (both recorded since 2026-12-02)")
     lines += render_receipt_lines(stats.get('receipts'))
+    lines += render_thesis_lines(stats.get('theses'))
     from core.socrates_costs import render_cost_lines
     lines += render_cost_lines(stats.get('costs'), stats.get('anthropic'))
     from core.growth_cohorts import render_lines as render_growth_lines

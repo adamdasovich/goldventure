@@ -245,6 +245,7 @@ export default function AskSocratesClient() {
         listed_in_agora?: boolean;
         recurring_weekly?: boolean;
         publish_consent?: boolean;
+        thesis_reasons_public?: boolean;
         is_public?: boolean;
         public_slug?: string | null;
       },
@@ -342,6 +343,41 @@ export default function AskSocratesClient() {
     trackSocrates("publish_consent", { on: next ? 1 : 0 });
     setMenuBusy(false);
     if (!next && !d.is_public) await dropPublicRender(d.public_slug);
+  };
+
+  /* Cross-Examine My Thesis: "Show my reasons if published". Off by
+     default; a public page reads it on every request, so a page already up
+     shows or hides the reasons as soon as its cached copy is dropped. */
+  const isThesis =
+    dialogueMeta?.thesis ??
+    rows.find((r) => r.id === dialogueId)?.thesis ??
+    false;
+  const reasonsOn =
+    dialogueMeta?.thesis_reasons_public ??
+    rows.find((r) => r.id === dialogueId)?.thesis_reasons_public ??
+    false;
+  const toggleReasons = async () => {
+    if (!dialogueId || !dialogueMeta || menuBusy) return;
+    const id = dialogueId;
+    const next = !reasonsOn;
+    setMenuBusy(true);
+    patchMeta(id, { thesis_reasons_public: next });
+    let d: Awaited<ReturnType<typeof socratesAPI.updateDialogue>>;
+    try {
+      d = await socratesAPI.updateDialogue(id, { thesis_reasons_public: next });
+    } catch {
+      patchMeta(id, { thesis_reasons_public: !next });
+      setMenuBusy(false);
+      return;
+    }
+    setRows((prev) =>
+      prev.map((r) =>
+        r.id === id ? { ...r, thesis_reasons_public: next } : r,
+      ),
+    );
+    trackSocrates("thesis_reasons_public", { on: next ? 1 : 0 });
+    setMenuBusy(false);
+    if (d.is_public) await dropPublicRender(d.public_slug);
   };
 
   /* "Take down the public page": the owner's, whoever published it. Until
@@ -520,6 +556,32 @@ export default function AskSocratesClient() {
                           Socrates&apos; answers go on the Published answers
                           page, never who asked. Switch this off or delete the
                           dialogue to take the page down.
+                        </span>
+                      </button>
+                    )}
+                    {isThesis && (
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={reasonsOn}
+                        disabled={menuBusy}
+                        onClick={toggleReasons}
+                        data-testid="thesis-reasons-switch"
+                        className="block w-full border-t border-slate-800 px-4 py-2.5 text-left text-sm text-slate-200 hover:bg-slate-800 disabled:cursor-wait disabled:opacity-60"
+                      >
+                        <span className="flex items-center justify-between gap-2">
+                          Show my reasons if published
+                          {reasonsOn && (
+                            <Check
+                              className="h-4 w-4 shrink-0 text-gold-400"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </span>
+                        <span className="block text-xs text-slate-500">
+                          Off, a published page shows &ldquo;A thesis on the
+                          company, cross-examined&rdquo; and Socrates&apos;
+                          facts, not your own reasons.
                         </span>
                       </button>
                     )}

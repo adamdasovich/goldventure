@@ -8,7 +8,12 @@ import SocratesMarkdown from "@/components/socrates/SocratesMarkdown";
 import EvidencePanel from "@/components/socrates/EvidencePanel";
 import { AskQuestionLink } from "@/components/socrates/AskSocratesLink";
 import AnswerShareRow from "@/components/socrates/AnswerShareRow";
-import { CITES_NOT_RECOMMENDS, receiptLine } from "@/lib/socrates";
+import {
+  CITES_NOT_RECOMMENDS,
+  THESIS_REASONS_HIDDEN,
+  THESIS_TURN_LABEL,
+  receiptLine,
+} from "@/lib/socrates";
 import type { SocratesSource } from "@/types/api";
 import { jsonLd } from "@/lib/jsonLd";
 import { fmtDayToronto } from "@/lib/format";
@@ -43,6 +48,9 @@ interface PublicTurn {
   follow_up: string | null;
   tools_called: string[];
   created_at: string;
+  /** A thesis whose owner kept the reasons private: no text (Cross-Examine
+   *  My Thesis, backend core/socrates_thesis.py). */
+  reasons_hidden?: boolean;
 }
 
 interface PublicDialogue {
@@ -140,6 +148,8 @@ export default async function PublicAnswerPage({
   const firstQ = d.turns.find((t) => t.role === "user");
   const firstA = d.turns.find((t) => t.role === "assistant");
   const askedAt = d.asked_at ?? firstQ?.created_at ?? null;
+  // A thesis with its reasons kept private is asked as its heading.
+  const question = firstQ?.reasons_hidden ? d.title : (firstQ?.content ?? "");
   const qaJsonLd =
     firstQ && firstA
       ? {
@@ -147,8 +157,8 @@ export default async function PublicAnswerPage({
           "@type": "QAPage",
           mainEntity: {
             "@type": "Question",
-            name: plain(firstQ.content).slice(0, 200),
-            text: plain(firstQ.content),
+            name: plain(question).slice(0, 200),
+            text: plain(question),
             answerCount: 1,
             dateCreated: firstQ.created_at,
             acceptedAnswer: {
@@ -236,9 +246,20 @@ export default async function PublicAnswerPage({
                       Asked again on Saturday
                     </div>
                   )}
-                  <p className="whitespace-pre-wrap text-[15px] leading-relaxed">
-                    {t.content}
-                  </p>
+                  {t.mode === "thesis" && (
+                    <div className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-white/80">
+                      {THESIS_TURN_LABEL}
+                    </div>
+                  )}
+                  {t.reasons_hidden ? (
+                    <p className="text-[15px] italic leading-relaxed text-white/85">
+                      {THESIS_REASONS_HIDDEN}
+                    </p>
+                  ) : (
+                    <p className="whitespace-pre-wrap text-[15px] leading-relaxed">
+                      {t.content}
+                    </p>
+                  )}
                 </div>
               </div>
             ) : (

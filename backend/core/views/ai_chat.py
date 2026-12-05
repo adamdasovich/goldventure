@@ -54,7 +54,7 @@ from ..models import (
 from claude_integration import billing
 from claude_integration.client_optimized import OptimizedClaudeClient
 from claude_integration.socrates import merge_sources, socrates_system_prompt, socrates_turn_context
-from core import socrates_wit
+from core import socrates_thesis, socrates_wit
 from core.socrates_publishing import text_unwritten
 # The injection patterns moved to mcp_servers.data_filter on 2026-10-24 so the
 # chat client can run the same check over tool results (flagging, never
@@ -246,6 +246,10 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
     views pass none and keep the SDK's defaults.
     """
     started = time.monotonic()
+    # A plain question that reads as a thesis about one company is answered
+    # as one (core/socrates_thesis.py): stored with the mode, and like a
+    # cross-examination it gets no closing line and no counter-question.
+    options = dict(options, mode=socrates_thesis.mode_for(message, options.get('mode') or '', company))
     # Whether this answer may end on a closing line, and the counter-question
     # that may take its follow-up's place (core/socrates_wit.py). Never
     # raises; a cross-examination and the Saturday re-ask get neither.
@@ -290,6 +294,9 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
         _log_assistant_turn(log_tag, user.id, tools_called, result.get('usage', {}))
 
         result['usage_remaining'] = _usage_remaining(usage)
+        # The mode the question was answered in ('thesis' when it read as
+        # one): the page labels the turn and the chip by it.
+        result['mode'] = options.get('mode') or ''
         # False when the question was given back: the page may then say
         # "this one did not count" and be telling the truth.
         result['counted'] = not unwritten
@@ -633,7 +640,7 @@ def _company_system_prompt(company, mode: str = '', message: str = '') -> str:
 
 def _sse_chat_response(client, usage, message, conversation_history,
                        system_prompt, user_id, log_tag, persist=None,
-                       turn_context=None, wit=None):
+                       turn_context=None, wit=None, mode=''):
     """
     Shared body of the streaming chat views: run the client's chat_stream
     generator and frame its events as SSE, recording usage on completion.
@@ -646,6 +653,9 @@ def _sse_chat_response(client, usage, message, conversation_history,
     ``wit`` (socrates_wit.Turn) settles the closing-line and counter-question
     counters once the answer is whole, and may put a counter-question in
     place of the done event's follow-up before the turn is saved.
+
+    ``mode`` rides on the done event: 'thesis' when the question was
+    answered as one (core/socrates_thesis.py), so the page labels the turn.
     """
     def event_stream():
         answer_parts = []
@@ -716,6 +726,7 @@ def _sse_chat_response(client, usage, message, conversation_history,
                     _log_assistant_turn(log_tag, user_id, tools_called,
                                         event.get('usage', {}))
                     event['usage_remaining'] = _usage_remaining(usage)
+                    event['mode'] = mode or ''
                     event['counted'] = not unwritten
                     event['first_question'] = not unwritten and _is_first_question(usage)
                     if wit is not None:
@@ -802,6 +813,7 @@ def claude_chat_stream(request):
     if error_response is not None:
         return error_response
     options = chat_options(request)
+    options['mode'] = socrates_thesis.mode_for(message, options['mode'])
     user = request.user
 
     started = time.monotonic()
@@ -828,6 +840,7 @@ def claude_chat_stream(request):
         log_tag='claude_chat_stream',
         persist=persist,
         wit=wit,
+        mode=options['mode'],
     )
 
 
@@ -853,6 +866,7 @@ def company_chat_stream(request, company_id):
             status=status.HTTP_404_NOT_FOUND
         )
 
+    options['mode'] = socrates_thesis.mode_for(message, options['mode'], company)
     user = request.user
 
     started = time.monotonic()
@@ -878,6 +892,7 @@ def company_chat_stream(request, company_id):
         log_tag=f'company_chat_stream[{company_id}]',
         persist=persist,
         wit=wit,
+        mode=options['mode'],
     )
 
 

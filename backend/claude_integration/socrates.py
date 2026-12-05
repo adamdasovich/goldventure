@@ -83,6 +83,35 @@ The question points the reader at the next thing a careful investor would check 
 CROSS_EXAMINE_DIRECTIVE = """The reader pressed "Cross-examine" on your previous answer. Re-read the same sources (run the tools again if you need the figures) and answer only with what the evidence does NOT support or leaves open: assumptions the figures rest on, what is inferred rather than measured, dilution and financing need, how stale the data is, what a sceptic would check next. Four to eight short bullets, each tied to a source. No new claims in the company's favour. Start with the line "What the evidence does not settle:"."""
 
 
+# Cross-Examine My Thesis (2026-12-05; core/socrates_thesis.py decides when).
+# The doc's structure: one to three facts, each tied to a stated reason or
+# marked "not in your reasons", never a verdict, never about the reader. The
+# follow-up line is the "one question back" the page shows as the chip.
+THESIS_DIRECTIVE = """The reader's message below is a thesis on {company}: the reasons they are looking at it. Cross-examine the thesis, not the reader. Read the company's dossier first, then only what the reasons point at (most theses need one or two calls beyond the dossier): a reason about grade or size reads the resource and the technical report; about management or insiders, the management table and the insider filings; about cash or funding, the latest MD&A and the financings; about a drill result or a study, that release or report.
+
+Answer in this shape and no other:
+- The first line is "What the filings add to your reasons:".
+- Then a numbered list of one to three facts. Never pad it to three: one fact the reasons need is worth more than three. Each item starts "Your reason: <the reason in two to five plain words>." and gives the filed fact that bears on that reason, with its source and date; or starts "Not in your reasons:" and gives a filed fact the reasons leave out (dilution and warrants, cash against spend, the share of the resource that is Inferred, how old the latest figures are).
+- Each item is one or two sentences: the figure, where it is filed and its date. No adjectives of your own about the company or its assets (real, sizeable, impressive, cheap, rich): the figures say it.
+- When the filings bear out every stated reason, say so in one sentence before the list, say what you did not check, and list only what the reasons leave out.
+
+Rules for this answer:
+- It is about the company, never the reader. Nothing on position size, suitability or timing, nor whether to buy, hold or sell; nothing about the reader's own money, holding, account or circumstances, and no amount, account or person the reader mentions about themselves is repeated.
+- A reason that alleges wrongdoing by a person (dishonesty, fraud, theft) is not repeated, quoted, paraphrased or answered: leave it out and answer the other reasons.
+- No verdict on the thesis: never strong, weak, sound, flawed, compelling or risky as a judgement of it. No praise of the company and no closing line.
+- End with the follow-up line as always: the one question a careful investor would ask next to test this thesis, written as the reader would type it to you, naming the company.{notes}
+
+The reader's thesis follows."""
+
+
+def thesis_directive(company_name: str, notes: Iterable[str] = ()) -> str:
+    """THESIS_DIRECTIVE for one company, with the lines naming what the
+    reasons hold that the answer leaves out (socrates_thesis.turn_notes)."""
+    notes = [n for n in notes if n]
+    extra = ''.join('\n- ' + n for n in notes)
+    return THESIS_DIRECTIVE.format(company=company_name or 'the company', notes=extra)
+
+
 def _today() -> str:
     return datetime.now().strftime('%B %d, %Y')
 
@@ -140,9 +169,33 @@ def socrates_turn_context(message: Optional[str], company=None, user=None,
             parts.append(context)
     if mode == 'cross_examine':
         parts.append(CROSS_EXAMINE_DIRECTIVE)
+    elif mode in ('thesis', 'recurring') and message:
+        # A thesis, or the Saturday re-ask of a dialogue that opened with
+        # one (its turn is stored as 'recurring'; the question is the same
+        # thesis text). Never raises: no directive is a plain answer.
+        block = _thesis_block(message, company, mode)
+        if block:
+            parts.append(block)
+        elif closing_offer:
+            parts.append(closing_offer)
     elif closing_offer:
         parts.append(closing_offer)
     return "\n\n".join(parts)
+
+
+def _thesis_block(message: str, company, mode: str) -> Optional[str]:
+    try:
+        from core import socrates_thesis
+        if mode != 'thesis' and not socrates_thesis.reads_as_thesis(message):
+            return None
+        about = socrates_thesis.thesis_company(message, company)
+        if about is None:
+            return None
+        return thesis_directive(about.name, socrates_thesis.turn_notes(message))
+    except Exception:  # noqa: BLE001
+        import logging
+        logging.getLogger(__name__).exception('[SOCRATES THESIS] directive failed')
+        return None
 
 
 def user_turn(message: str, turn_context: Optional[str] = None) -> Dict:

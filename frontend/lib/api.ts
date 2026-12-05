@@ -622,6 +622,9 @@ export interface ChatStreamResult {
   /** False when the question was given back (the answer was never
    *  written). Absent from servers before 2026-12-04. */
   counted?: boolean;
+  /** "thesis" when the question was answered as one (Cross-Examine My
+   *  Thesis, 2026-12-05); "" otherwise. */
+  mode?: string;
 }
 
 /** The saved dialogue's flags, returned with every answer. */
@@ -631,6 +634,10 @@ export interface SocratesDialogueBrief {
   listed_in_agora: boolean;
   /** The owner lets the editor publish it. Absent before 2026-11-22. */
   publish_consent?: boolean;
+  /** It opens with a thesis (Cross-Examine My Thesis, 2026-12-05). */
+  thesis?: boolean;
+  /** "Show my reasons if published": off, a public page leaves them out. */
+  thesis_reasons_public?: boolean;
   is_public: boolean;
   public_slug: string | null;
   /** "Ask this every Saturday". Absent from servers before 2026-11-03. */
@@ -823,6 +830,8 @@ export interface SocratesDialogueRow {
   company: SocratesCompanyBrief | null;
   listed_in_agora: boolean;
   publish_consent?: boolean;
+  thesis?: boolean;
+  thesis_reasons_public?: boolean;
   is_public: boolean;
   public_slug: string | null;
   recurring_weekly?: boolean;
@@ -918,6 +927,8 @@ export const socratesAPI = {
       listed_in_agora?: boolean;
       /** Lets the editor publish the dialogue; off takes its page down. */
       publish_consent?: boolean;
+      /** A thesis's "Show my reasons if published". */
+      thesis_reasons_public?: boolean;
       /** "Ask this every Saturday" (answered into the Saturday email). */
       recurring_weekly?: boolean;
       /** With `recurring_weekly: true`, also switches the owner's Saturday

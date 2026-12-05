@@ -39,7 +39,15 @@ The rules:
   it) nor the Saturday re-ask: a re-ask's new turns stay off the page like
   any other turn added after publication.
 - ``screen()`` is advice to the editor, read off the stored turns with no
-  model call. Only the refusals above block.
+  model call. Only the refusals above block, and since 2026-12-05 the three
+  flags of Cross-Examine My Thesis (core/socrates_thesis.py) over the
+  reader's questions: an allegation about a person, the reader's own money
+  or account, a named third party. Any of them keeps the dialogue off the
+  public page ("Moderation" in the personality doc, section 7).
+- A dialogue that opens with a thesis is published under "A thesis on
+  {company}, cross-examined" unless the editor types a heading, and its
+  reasons stay off the page unless the owner switched
+  ``thesis_reasons_public`` on.
 """
 
 import re
@@ -224,7 +232,17 @@ def refusal(d, user, turns: Optional[Iterable] = None,
         return ('Nothing to publish yet', 400)
     if any(answer_unwritten(t) for t in answers):
         return ('One of the answers in this dialogue is empty, so it cannot be published.', 400)
+    flags = privacy_flags(turns)
+    if flags:
+        return (f"{flags[0]['label']}, so it cannot be published.", 400)
     return None
+
+
+def privacy_flags(turns) -> List[dict]:
+    """The three moderation flags of core/socrates_thesis.py over the
+    reader's questions in ``turns``."""
+    from .socrates_thesis import privacy_flags as flags_of
+    return flags_of(t.content or '' for t in turns if t.role == 'user')
 
 
 def publish(d, user, public_title=None) -> None:
@@ -245,8 +263,10 @@ def publish(d, user, public_title=None) -> None:
         # The heading is fixed at publication: with public_title blank the
         # page took the dialogue's title, which its owner can rename at any
         # time, so a reader could retitle a page the editor had published
-        # (review of 2026-11-23).
-        d.public_title = clean_public_title(d.title)
+        # (review of 2026-11-23). A thesis's title is the reader's reasons:
+        # its page is "A thesis on {company}, cross-examined" instead.
+        from .socrates_thesis import public_heading
+        d.public_title = clean_public_title(public_heading(d) or d.title)
     if not d.public_slug:
         # From the heading as it stands at the first publish; a later change
         # of heading keeps the address.
@@ -324,4 +344,6 @@ def screen(d, turns: List, published_keys=frozenset()) -> List[dict]:
         add('opinion', 'Reads like a view on a stock: read it first')
     if not d.is_public and question_key(heading(d)) in published_keys:
         add('repeat', 'The same question is already published')
+    for f in privacy_flags(turns):
+        add(f['code'], f['label'], True)
     return flags
