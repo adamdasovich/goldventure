@@ -3857,6 +3857,76 @@ item. Shipped that day: rollouts 1 to 5.
     390 and 1366 px, no overflow; the "…" fault above was found there.
   - Tests: `core/tests_release_record.py` (16); `/release-record` is in the
     mobile suite's overflow routes.
+- **The Unimpressed mark** (after the first five, 7 of 7, last; doc
+  section 1; 2026-12-05; `core/terms_mark.py`, migration 0170): a grey mark
+  on ONE financing's terms, never on a company, when two or more published
+  triggers hold for the same round; it states what fired and links the
+  release. The owner's decision that day: the same triggers for every
+  company, paid or not (a Core Shack or company-plan company is read like
+  any other; the code never reads who pays).
+  - The triggers, each from the round's terms on file: (1) a private
+    placement priced at the maximum discount, TSX-V Policy 1.1's
+    "Discounted Market Price" (as at March 31, 2026) and CSE Policy 6,
+    6.2(2)(a) (as of July 30, 2026), the same table: 25% under a close to
+    C$0.50, 20% to C$2.00, 15% above, never under C$0.05; read on the
+    hard-dollar price against the last close on file before the
+    announcement, TSX-V and CSE only (the TSX Company Manual's host refused
+    the fetch), within 2% or a half cent above the floor and no more than a
+    point of discount past it, not where the C$0.05 minimum sets the price,
+    not for a bought deal or prospectus offering (priced by its
+    underwriters: Mayfair's marketed offering had read as one), and only
+    when the announcement is on file (announced before it closed, or open:
+    a round recorded from its closing release carries the closing day, and
+    the close before it is the wrong close: Targa's round of 2026-02-19 was
+    announced 2026-01-30); (2) a full warrant per unit with a strike under
+    25% over the unit price (a flow-through unit on the hard-dollar price
+    beside it; a strike under the unit price reads as an error); (3) the
+    third or later equity raise in 12 months, rounds within 7 days one
+    raise; (4) a closed round adding more than 30% to the count before it:
+    the exchange's latest count less this round's and later rounds'
+    restated shares, an upper bound (options, warrants, acquisitions not
+    subtracted), so the text says "or more"; a round closed within
+    `COUNT_LAG_DAYS` (30) of the count's date is neither read nor
+    subtracted (TMX lags a closing: Legacy Gold's round of 2026-12-03
+    against a count of 2026-12-05), and nothing is read where the Dilution
+    Receipt would be held or the count has no date. Not read: the doc's
+    broker warrants above 8% (no field; the 38 release texts that state a
+    percentage give 6% to 8%) and the signal-to-noise ratio. A round needs a
+    release behind it and counts that agree with its amount and price.
+  - Measured first (`r12_mark_guards.py`, `r12_mark_trial.py`,
+    `r12_mark_read.py` in `c:/tmp/decisions/personality_layer_2026_12_04/`):
+    596 live equity rounds; every mark read against its rows and release
+    text. Two of the first twelve rested on rows recorded wrong, fixed that
+    day (`r12_fin_fixes.py`, backup `terms_mark_fixes-20261205-125140.json`):
+    Axo's bought deal twice (#959 soft-deleted, its flag linked to #823) and
+    Niobay #81 recorded as one class of 60,699,929 units at C$0.14 with a
+    warrant at C$0.16 (three classes and a concurrent placement, 53,594,930
+    units, every warrant at C$0.20 to 2028-12-18, C$8,865,390.20). After
+    them and the rules above: 9 marks, none open, none at a paid company.
+    A mark repeats the row: the Monday quality mail lists every mark first
+    shown in the period (`new_marks`, `since` kept on the mark) to be read
+    against its release.
+  - Stored on the round (`Financing.terms_mark`, `terms_mark_version`,
+    `terms_mark_checked_at`) by `terms_mark.refresh`: hourly at :40
+    (`tasks_terms_mark.refresh_terms_marks_task`, `default`, about 10 s,
+    a queryset update so `updated_at` stays the round's;
+    `TERMS_MARK_SWEEP=0` stops it); a deleted or cancelled round loses its
+    mark; a mark of another `VERSION` is not served. `manage.py terms_marks
+    [--apply | --financing ID]` is the dry run. Every word is made in
+    Python (`label`, `round`, each trigger's `text` and `detail`, `release`,
+    `tooltip`, `aria`, `method`); `FinancingSerializer.terms_mark`, null on
+    a locked row (`LOCKED_FIELDS`).
+  - Frontend: `components/financing/TermsMark.tsx`, the face in grey line
+    art (one brow raised), 16 px on a neutral chip (44 px target on a
+    phone), on the round's badge row of /open-financings and
+    /closed-financings and beside the selected round's type on
+    `/companies/<id>/financing`; hover gives the doc's tooltip (label, the
+    facts, "[Release, Nov 18]"), a tap a sheet with the figures, the
+    release and "How the mark works" (the method). Label: the doc's Medium
+    pick, "Socrates has read these terms before." GA4 `terms_mark_open`
+    (`surface`, `triggers`). Not in an email, not on the Core Shack card,
+    not handed to Socrates.
+  - Tests: `core/tests_terms_mark.py` (16), `tests/mobile/terms-mark.spec.ts`.
 
 ---
 
