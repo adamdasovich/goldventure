@@ -176,8 +176,11 @@ export default function CompanyChatbot({
           <div
             className={`flex min-h-0 flex-col ${
               // The cap panel too (CapPanel): it is taller than the box it
-              // stands in for, and the answer above it needs the room.
-              chat.needsAccount || chat.limitReached
+              // stands in for, and the answer above it needs the room. And
+              // any conversation under way (2026-12-04): at 55dvh, with an
+              // answer and a counter-question's chip over the box, the list
+              // was 34px on a 320x568 phone and none of the answer showed.
+              chat.needsAccount || chat.limitReached || chat.messages.length > 0
                 ? "h-[min(26rem,max(55dvh,calc(100dvh-7rem)))]"
                 : "h-[min(26rem,55dvh)]"
             }`}

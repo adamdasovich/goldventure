@@ -71,27 +71,26 @@ export default function ChatInterface({
   const accountCard =
     chat.needsAccount ||
     (Boolean(initialPrompt) && !chat.isSignedIn && !chat.authLoading);
-  /* The card's frame. Normally a fixed 70dvh, so answers of any length
-     scroll inside one steady box. With the first-question offer up, a short
-     screen gets a taller one (up to 36rem, never past the modal's own cap):
-     at 70dvh a 375x667 phone left the list 222px and the offer's button sat
-     below it; it keeps that height once the question is sent, so nothing
-     jumps. With the account card up the frame ends where the card ends, up
-     to that same cap: the card is all there is (its composer is hidden),
-     and at a fixed height a 1366x900 screen showed 220px of blank panel
-     under it (the owner, 2026-11-26: "get rid of the empty space"). On a
-     phone the card is taller than the cap, so the frame is the cap and the
-     list scrolls, as measured in SocratesConversation. */
-  /* With the day's questions used, the cap panel stands where the box was
-     and is taller than it on a narrow phone: at 70dvh a 320x568 screen cut
-     the panel by 21px and left the answer no room at all, so a short screen
-     gets the offer's taller frame (a screen 823px tall or more keeps 70dvh). */
-  const frame =
-    welcome || chat.limitReached
-      ? "h-[max(70dvh,min(calc(100dvh-2rem),36rem))] max-h-[calc(100dvh-2rem)]"
-      : accountCard
-        ? "max-h-[max(70dvh,min(calc(100dvh-2rem),36rem))]"
-        : "h-[70dvh] max-h-[70dvh]";
+  /* The card's frame: one steady box, so answers of any length scroll
+     inside it. 70dvh on a screen 823px tall or more; a shorter one gets up
+     to 36rem, never past the modal's own cap. It was a fixed 70dvh at every
+     height until the first-question offer (at 70dvh a 375x667 phone left the
+     list 222px and the offer's button sat below it) and the cap panel (cut
+     by 21px on a 320x568 screen) each took the taller frame; since
+     2026-12-04 an ordinary conversation has it too. Measured that day at
+     70dvh, with an answer and its "Next" chip: the list was 24px on a
+     320x568 phone and on a phone held sideways, all of it padding, so none
+     of the answer was in view, and a counter-question's chip pushed the box
+     61px past the frame's lower edge.
+     With the account card up the frame ends where the card ends, up to
+     that same cap: the card is all there is (its composer is hidden), and
+     at a fixed height a 1366x900 screen showed 220px of blank panel under
+     it (the owner, 2026-11-26: "get rid of the empty space"). On a phone
+     the card is taller than the cap, so the frame is the cap and the list
+     scrolls, as measured in SocratesConversation. */
+  const frame = accountCard
+    ? "max-h-[max(70dvh,min(calc(100dvh-2rem),36rem))]"
+    : "h-[max(70dvh,min(calc(100dvh-2rem),36rem))] max-h-[calc(100dvh-2rem)]";
 
   return (
     <Card

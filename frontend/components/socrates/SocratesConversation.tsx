@@ -32,6 +32,7 @@ import {
   notCountedNote,
   MEMBER_CARD_BODY,
   QUESTION_SAVED_LINE,
+  FOLLOW_UP_HINT,
   LONG_FOLLOW_UP,
   QUESTION_SAVED_MEMBER_LINE,
   SIGN_IN_LINE,
@@ -570,6 +571,53 @@ export default function SocratesConversation({
      moment they start typing their own. */
   const followUp =
     lastIsAnswer && !limitReached && !input ? lastAssistant?.followUp : null;
+  /* Over the box the chip is taken out of the answer's room, and in the
+     pop-up and the dock that room is only what the frame leaves. Measured
+     on 2026-12-04 with the chip over the box: on a 320x568 phone and on a
+     phone held sideways the list was 24px, all of it padding, and a long
+     one (a counter-question, shown whole: five or six lines on a phone)
+     pushed the box 61px past the pop-up's frame. So on a screen 600px tall
+     or less the chip stands under the answer, in the list, where the
+     reading ends; a taller screen keeps it over the box. Both are in the
+     page and the screen's height shows one. */
+  const followUpIsLong = !!followUp && followUp.length > LONG_FOLLOW_UP;
+  const followUpInList = !!followUp && variant !== "page";
+  const followUpChip = (where: "box" | "list") =>
+    followUp ? (
+      <button
+        type="button"
+        onClick={() => {
+          trackSocrates("follow_up");
+          send(followUp);
+        }}
+        title="Ask this next (↑ in the empty box puts it there first)"
+        data-testid="follow-up-chip"
+        className={`group min-h-10 w-full items-center gap-2 rounded-lg border border-slate-700/60 px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:border-gold-500/50 hover:bg-gold-500/5 hover:text-gold-200 animate-fade-in ${
+          where === "list"
+            ? "hidden [@media(max-height:600px)]:flex"
+            : followUpInList
+              ? "mb-2 flex [@media(max-height:600px)]:hidden"
+              : "mb-2 flex"
+        }`}
+      >
+        <span className="shrink-0 font-mono text-[10px] uppercase tracking-widest text-gold-500">
+          Next
+        </span>
+        {/* A counter-question is a figure and then its question:
+            shown whole (lib/socrates LONG_FOLLOW_UP). */}
+        <span
+          className={`min-w-0 flex-1 ${
+            followUpIsLong ? "leading-snug" : "truncate"
+          }`}
+        >
+          {followUp}
+        </span>
+        <kbd className="hidden shrink-0 rounded border border-slate-700 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 group-hover:text-slate-400 sm:inline">
+          ↑
+        </kbd>
+        <CornerDownLeft className="hidden h-3.5 w-3.5 shrink-0 text-slate-600 group-hover:text-gold-400 sm:inline" />
+      </button>
+    ) : null;
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (scopePicking) return; // CompanyScope owns Enter/Escape while open
@@ -601,13 +649,18 @@ export default function SocratesConversation({
     ? "Socrates is paused until the account is topped up"
     : isLoading
       ? "Socrates is reading…"
-      : scope
-        ? `Ask about ${scope.companyName}…`
-        : scopeLocked
-          ? "Ask a question…"
-          : hint && messages.length === 0
-            ? hint
-            : "Ask about a company, a financing, a report… (@ to scope to a company)";
+      : variant !== "page" && messages.length > 0
+        ? // A conversation under way in the pop-up or the dock: one line.
+          // The box grows to its hint, and the default one is four lines
+          // (128px) in a pop-up on a 320px phone, taken from the answer.
+          FOLLOW_UP_HINT
+        : scope
+          ? `Ask about ${scope.companyName}…`
+          : scopeLocked
+            ? "Ask a question…"
+            : hint && messages.length === 0
+              ? hint
+              : "Ask about a company, a financing, a report… (@ to scope to a company)";
 
   /* ── The day's questions are used (lib/capCopy.ts) ──
      The box steps aside for the cap panel: when they are back, the
@@ -683,6 +736,12 @@ export default function SocratesConversation({
   // too: an empty box is as tall as its placeholder, and "New dialogue"
   // swaps the one-line "reading" placeholder for the two-line default
   // without changing the (empty) text.
+  // The box has to be able to shrink as well. Until 2026-12-04 it could
+  // not: it carried `transition: all`, so the height read back right after
+  // the reset to 0 was the transition's first frame, the old height, and a
+  // box that had held a four-line hint or question stayed four lines tall
+  // (124px over a one-line hint, measured). Its transition is on colours
+  // only now.
   useEffect(() => {
     const el = composer.current;
     if (!el) return;
@@ -784,37 +843,7 @@ export default function SocratesConversation({
                 </span>
               </div>
             )}
-            {followUp && (
-              <button
-                type="button"
-                onClick={() => {
-                  trackSocrates("follow_up");
-                  send(followUp);
-                }}
-                title="Ask this next (↑ in the empty box puts it there first)"
-                data-testid="follow-up-chip"
-                className="group mb-2 flex min-h-10 w-full items-center gap-2 rounded-lg border border-slate-700/60 px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:border-gold-500/50 hover:bg-gold-500/5 hover:text-gold-200 animate-fade-in"
-              >
-                <span className="shrink-0 font-mono text-[10px] uppercase tracking-widest text-gold-500">
-                  Next
-                </span>
-                {/* A counter-question is a figure and then its question:
-                    shown whole (lib/socrates LONG_FOLLOW_UP). */}
-                <span
-                  className={`min-w-0 flex-1 ${
-                    followUp.length > LONG_FOLLOW_UP
-                      ? "leading-snug"
-                      : "truncate"
-                  }`}
-                >
-                  {followUp}
-                </span>
-                <kbd className="hidden shrink-0 rounded border border-slate-700 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 group-hover:text-slate-400 sm:inline">
-                  ↑
-                </kbd>
-                <CornerDownLeft className="hidden h-3.5 w-3.5 shrink-0 text-slate-600 group-hover:text-gold-400 sm:inline" />
-              </button>
-            )}
+            {followUpChip("box")}
             {keptChip && (
               <div
                 data-testid="kept-chip"
@@ -883,7 +912,7 @@ export default function SocratesConversation({
                 placeholder={placeholder}
                 disabled={isLoading || paused}
                 aria-label="Your question for Socrates"
-                className="glass-light min-h-11 flex-1 resize-none rounded-[var(--radius-sm)] border border-slate-600 px-4 py-2.5 text-[15px] text-slate-100 placeholder-slate-500 transition-smooth focus:border-gold-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                className="glass-light min-h-11 flex-1 resize-none rounded-[var(--radius-sm)] border border-slate-600 px-4 py-2.5 text-[15px] text-slate-100 placeholder-slate-500 transition-colors focus:border-gold-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
               />
               <Button
                 onClick={() => send(input)}
@@ -1181,6 +1210,8 @@ export default function SocratesConversation({
                   </span>
                 </div>
               )}
+
+            {followUpInList && followUpChip("list")}
 
             {needsAccount && (
               <div

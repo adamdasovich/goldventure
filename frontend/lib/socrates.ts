@@ -166,6 +166,13 @@ export function questionsADay(limit: number): string {
  *  model's own follow-ups run 60 to 110 characters. */
 export const LONG_FOLLOW_UP = 120;
 
+/** The empty box's grey hint once a conversation is under way in the pop-up
+ *  or a company's dock. One line at every width: the box is as tall as its
+ *  hint, and the first-question hint ("Ask about a company, a financing, a
+ *  report… (@ to scope to a company)") is four lines in a pop-up on a 320px
+ *  phone, 84px taken from the answer above it. */
+export const FOLLOW_UP_HINT = "Ask a follow-up…";
+
 export const ERROR_LINE = "Socrates has been handed the hemlock.";
 export const RETRY_HINT = "Try again in a moment.";
 /** A failure after the tools ran: he had the material and no answer. */
