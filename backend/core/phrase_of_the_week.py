@@ -476,7 +476,7 @@ PRACTICES: Dict[str, Practice] = {p.key: p for p in (
         closing='"Up to" is the size asked for on the day a round is announced. '
                 'The closing release has the amount raised.',
         x_line='Phrase of the week: "up to". Of the {closed} "up to" rounds that closed in the past 90 days, '
-               '{below} closed below the amount first announced and {above} above it.',
+               '{below} closed below the amount first announced, {at} at it and {above} above it.',
         example='Northern Bluff Resources announces "up to C$5,000,000" on a Monday. On Wednesday it upsizes '
                 'to "up to C$6,500,000" on "strong demand". Three weeks later it closes C$6,180,000. All three '
                 'releases are accurate. They describe different weeks.',

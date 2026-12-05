@@ -502,7 +502,7 @@ export default function PhraseOfTheWeekAdminPage() {
             )}
           </div>
           {entry.x_text && (
-            <p className="text-xs text-slate-400">
+            <p className="break-words text-xs text-slate-400">
               {entry.x_post_id
                 ? `Posted on X (${entry.x_post_id}): `
                 : "The post on X (under the Friday post when it has gone out): "}
@@ -592,7 +592,10 @@ export default function PhraseOfTheWeekAdminPage() {
                   {fmtWeek(h.week_ending)}
                 </button>{" "}
                 <span className="text-slate-400">
-                  {h.practice} · {h.status}
+                  “
+                  {data.candidates.find((c) => c.key === h.practice)?.phrase ??
+                    h.practice}
+                  ” · {h.status}
                 </span>
               </li>
             ))}

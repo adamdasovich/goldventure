@@ -3455,10 +3455,10 @@ item. Shipped that day: rollouts 1 to 5.
       answer, in the list; a taller screen keeps it over the box. Both are in
       the page and the screen's height shows one, so a test asks for
       `[data-testid="follow-up-chip"]:visible`.
-    After: 78px (the dock on a phone held sideways) to 215px of the answer in
-    view on those screens, the box inside the frame at every width. The
-    spec's pop-up and dock cases stream their answer from a wrapped `fetch`
-    (a saved dialogue opens on the full page only).
+      After: 78px (the dock on a phone held sideways) to 215px of the answer in
+      view on those screens, the box inside the frame at every width. The
+      spec's pop-up and dock cases stream their answer from a wrapped `fetch`
+      (a saved dialogue opens on the full page only).
   - Found on the way: the blocking client added a block's `text` to the
     answer whatever it was, and twice in the trials a block came back with
     `text` None (the web tools were on; which block was not traced), which
@@ -3514,9 +3514,9 @@ item. Shipped that day: rollouts 1 to 5.
       ten. Of the 56 companies 20 to 63 days from an exit that day, 24 had;
     - a figure between 63 and 64 sessions is rounded up, so 63 sessions are
       never "longer than a quarter".
-    The brief's "Plan accordingly." closes the 20-to-63 row only, as the doc
-    allows. Every distinct note of that day's 404 rows was read (98 texts),
-    and the A$ and US$ rows at three position sizes.
+      The brief's "Plan accordingly." closes the 20-to-63 row only, as the doc
+      allows. Every distinct note of that day's 404 rows was read (98 texts),
+      and the A$ and US$ rows at three position sizes.
   - Volume has been stored since 2026-09-29, so most samples hold 48
     sessions, not the lookback's 60; the page's "Sessions sampled" tile is
     the lookback.
@@ -3779,8 +3779,16 @@ item. Shipped that day: rollouts 1 to 5.
     production's rows (`r9_mock_payloads.py`, `mock_phrase_api.mjs`,
     `phrase_shots.mjs`): the entry, its rows (9 behind "below", 23 behind
     "above", by address and by click) and the Snapshot block at 320, 390 and
-    1366 px, no overflow. The admin page was not drawn (the stand-in sign-in
-    ended on the login dialog three times); its API is tested.
+    1366 px, no overflow. The admin page was drawn on 2026-12-05 (run 11,
+    shots in `shots_run11/`), against the deployed views' own payloads
+    (`r11_admin_payloads.py`: called in process as a superuser, the week's
+    draft made in a rolled-back transaction) served by `mock_admin_api.mjs`.
+    Why the stand-in had ended on the login dialog: it passed `/watchlist/`
+    to production with no token (401), and the app's refresh (POST
+    `/token/refresh/`) went on as a GET (405), which the app reads as an
+    expired session. The stand-in now answers both. Fixed after drawing: the
+    X line states the rounds closed at the amount as well, the history list
+    names the phrase (it printed `up_to`), and the X text wraps at 390 px.
   - Tests: `core/tests_phrase_of_the_week.py` (18); `/phrase-of-the-week` is
     in the mobile suite's overflow and touch-target routes.
 - **The Release and the Record** ("Socrates and the Press Release"; after
@@ -3797,7 +3805,16 @@ item. Shipped that day: rollouts 1 to 5.
     paragraphs of the stored text (the Assay's cleaner, lines of 8 words or
     more), the sentence when it has 28 words or fewer, else its clause;
     `verbatim` checks it against the stored text when built and again at
-    publish. One quote per kind, three at most.
+    publish. One quote per kind, three at most. The card prints "…" where
+    words of the quote's sentence are left out (`cuts`, 2026-12-05 run 11):
+    inside its place by the words around it; at a headline's edges never;
+    at an opening line's start when it opens in lower case, at its end when
+    the next line goes on with the sentence (`_goes_on`: it opens in lower
+    case, this one ends on "the" / "of" / "from" ..., both are in capitals,
+    or the next is a stray superscript). Until then "…" followed any quote
+    not ending in a full stop: 95 whole headlines and 26 whole subtitle
+    lines of the 241 quotes in 90 days. Replay: `r11_cuts_replay.py` in
+    `c:/tmp/decisions/personality_layer_2026_12_04/`.
   - Facts (templates over rows, or figures read from the release's own
     text): results, the highest grade the release states and the highest
     grade times width (both: one alone misleads), of the metal the quote
@@ -3835,9 +3852,10 @@ item. Shipped that day: rollouts 1 to 5.
     (`r10_mock_payloads.py`, `mock_record_api.mjs`, `record_shots.mjs`,
     shots in `shots_run10/`) at 320, 390 and 1366 px; one fault fixed (the
     funding facts linked `/companies/<id>/financings`, which is
-    `/financing`). The member's private view and the admin page were not
-    drawn (the stand-in sign-in, as for Phrase of the Week).
-  - Tests: `core/tests_release_record.py` (14); `/release-record` is in the
+    `/financing`). The member's private view and the admin page were drawn
+    on 2026-12-05 (run 11, as for Phrase of the Week's admin page) at 320,
+    390 and 1366 px, no overflow; the "…" fault above was found there.
+  - Tests: `core/tests_release_record.py` (16); `/release-record` is in the
     mobile suite's overflow routes.
 
 ---

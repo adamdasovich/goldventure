@@ -51,6 +51,45 @@ class QuoteTests(SimpleTestCase):
         self.assertEqual(qs[0]["quote"], "Northern Bluff Reports Exceptional High-Grade Results at Bluff Creek")
         self.assertTrue(all(rr.verbatim(q["quote"], r) for q in qs))
 
+    def test_an_ellipsis_marks_only_words_left_out(self):
+        # A whole headline has no full stop: it was printed with "…" after it.
+        r = self.R("Northern Bluff Reports Exceptional High-Grade Results at Bluff Creek", "")
+        q = rr.find_quotes(r)[0]
+        self.assertEqual((q["cut_before"], q["cut_after"]), (False, False))
+        # The clause before a semicolon: its sentence goes on after it.
+        long_sentence = ("Drilling has returned exceptional high-grade results at the Main Zone across all eleven "
+                         "holes completed during the summer program at the property; assays from the remaining "
+                         "four holes drilled in the autumn are expected in January next year.")
+        q = rr.find_quotes(self.R("Drill update", long_sentence))[0]
+        self.assertTrue(q["quote"].endswith("at the property"))
+        self.assertEqual((q["cut_before"], q["cut_after"]), (False, True))
+        # The clause after it: the sentence began before it.
+        long_sentence = ("The Company completed eleven holes at the Main Zone during the summer program at the "
+                         "property; the program has returned exceptional high-grade results from every hole "
+                         "drilled to date across the three zones.")
+        q = rr.find_quotes(self.R("Drill update", long_sentence))[0]
+        self.assertTrue(q["quote"].startswith("the program has returned"))
+        self.assertEqual((q["cut_before"], q["cut_after"]), (True, False))
+
+    def test_a_paragraph_line_is_whole_unless_the_next_line_goes_on(self):
+        # A subtitle line under the headline, then the dateline: whole.
+        q = rr.find_quotes(self.R("Drill update", "Drilling Extends High-Grade Zones at the Main Zone and Bluff Creek\n"
+                                                  "VANCOUVER, BC, Dec 2, 2026 - Northern Bluff reports drilling."))[0]
+        self.assertEqual((q["cut_before"], q["cut_after"]), (False, False))
+        # A PDF's line wrapped mid-sentence: it goes on in the next line.
+        for first, second in (("Northern Bluff is pleased to report high-grade silver drill results from the",
+                               "Europa and Quintera veins at the property."),
+                              ("Northern Bluff reports high-grade silver drill results across its property of",
+                               "and the Europa vein at the property."),
+                              ("NORTHERN BLUFF REPORTS HIGH-GRADE SILVER RESULTS AND DISTRICT-SCALE",
+                               "STRUCTURAL CONTROLS AT BLUFF CREEK")):
+            q = rr.find_quotes(self.R("Drill update", f"{first}\n{second}"))[0]
+            self.assertTrue(q["cut_after"], first)
+        # A bullet's dash opens its line whole.
+        q = rr.find_quotes(self.R("Update", "– High-grade silver property with historic artisanal mining in Chihuahua\n"
+                                            "– Road access and a camp on site"))[0]
+        self.assertEqual((q["cut_before"], q["cut_after"]), (False, False))
+
     def test_a_program_scoped_funding_claim_is_left_out(self):
         r = self.R("Drill update", "The fully-funded for a minimum 20,000 m drilling program begins in spring "
                                    "at the Carmacks property with two rigs on site.")

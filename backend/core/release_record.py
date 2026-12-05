@@ -119,11 +119,20 @@ def opening_paragraphs(text: str) -> List[str]:
     """The first OPENING_PARAGRAPHS lines of the release, its boilerplate
     left out (the Adjective Assay's cleaner), a line of fewer than
     PARAGRAPH_MIN_WORDS words not counted (a dateline, a heading)."""
+    return [line for line, _ in opening_lines(text)]
+
+
+def opening_lines(text: str) -> List[tuple]:
+    """opening_paragraphs, each with the line after it in the text ('' at
+    the end): a line wrapped mid-sentence (a PDF's) goes on in a line that
+    opens in lower case."""
     from .adjective_assay import clean
+    lines = [ln.strip() for ln in clean(text or '').body.split('\n')]
     out = []
-    for line in clean(text or '').body.split('\n'):
+    for i, line in enumerate(lines):
         if len(line.split()) >= PARAGRAPH_MIN_WORDS:
-            out.append(line.strip())
+            nxt = next((ln for ln in lines[i + 1:] if ln), '')
+            out.append((line, nxt))
         if len(out) >= OPENING_PARAGRAPHS:
             break
     return out
@@ -175,10 +184,10 @@ def verbatim(quote: str, release) -> bool:
 def find_quotes(release) -> List[dict]:
     """Up to MAX_QUOTES quotes, one per kind of claim, headline first, then
     the opening paragraphs in order."""
-    places = [('headline', norm(release.title))] + [
-        (f'paragraph {i + 1}', p) for i, p in enumerate(opening_paragraphs(release.full_text))]
+    places = [('headline', norm(release.title), None)] + [
+        (f'paragraph {i + 1}', p, nxt) for i, (p, nxt) in enumerate(opening_lines(release.full_text))]
     found, kinds = [], set()
-    for where, text in places:
+    for where, text, next_line in places:
         for claim in CLAIMS:
             if claim.kind in kinds:
                 continue
@@ -200,11 +209,70 @@ def find_quotes(release) -> List[dict]:
             if 0 <= k < 60:
                 quote = quote[k + 2:]
             kinds.add(claim.kind)
+            cut_before, cut_after = cuts(text, quote, next_line)
             found.append({'kind': claim.kind, 'quote': quote, 'where': where, 'phrase': best.group(0),
-                          'cut_before': bool(quote) and not (quote[0].isupper() or quote[0].isdigit()
-                                                             or quote[0] in '"“\'('),
-                          'cut_after': bool(quote) and quote[-1] not in '.!?"”\')'})
+                          'cut_before': cut_before, 'cut_after': cut_after})
     return found
+
+
+_ENDS_SENTENCE = '.!?"”\')'
+
+
+def cuts(text: str, quote: str, next_line=None) -> tuple:
+    """Whether words of the quote's sentence are left out before it and after
+    it (the card prints "…" there). Inside its place, judged by the words
+    around it there. At the edges of a headline (`next_line` None), nothing
+    is left out: a whole headline has no full stop, and was printed with "…"
+    after it. At the edges of an opening paragraph, which is a line of the
+    stored text and may be a PDF's line wrapped mid-sentence: at its start by
+    the quote's first character (lower case is a sentence begun earlier), at
+    its end by its last character and the line after it (one that opens in
+    lower case goes on with the sentence). A quote not found in its place is
+    judged by its own first and last characters."""
+    if not quote:
+        return False, False
+    # A bullet's dash opens a line whole ("– High-grade silver property ...").
+    starts_whole = quote[0].isupper() or quote[0].isdigit() or quote[0] in '"“\'(-–—•'
+    ends_whole = quote[-1] in _ENDS_SENTENCE
+    i = text.find(quote)
+    if i < 0:
+        return not starts_whole, not ends_whole
+    before = text[:i].rstrip()
+    after = text[i + len(quote):].lstrip()
+    if before:
+        core = before.rstrip('"”\')')
+        cut_before = not core or core[-1] not in '.!?'
+    else:
+        cut_before = next_line is not None and not starts_whole
+    if after:
+        cut_after = not ends_whole and after[0] not in '.!?'
+    elif next_line is None or ends_whole:
+        cut_after = False
+    else:
+        cut_after = quote[-1] in ',;:(“"\'-–—' or _goes_on(quote, next_line)
+    return cut_before, cut_after
+
+
+# A line that ends on one of these goes on in the next ("... results from
+# the" / "Europa, Quintera ...").
+_LINE_ENDS_MIDWAY = {'a', 'an', 'the', 'of', 'and', 'or', 'to', 'in', 'at', 'from', 'with', 'for', 'on',
+                     'by', 'as', 'into', 'its', 'their', 'that', 'which'}
+
+
+def _goes_on(line: str, next_line: str) -> bool:
+    """The sentence at the end of `line` goes on in `next_line` (a PDF's
+    wrap): the next line opens in lower case; or this one ends on a word no
+    heading ends on; or both are in capitals (a headline set on two lines);
+    or the next is a stray superscript ("630 km" then "2"). Measured over the
+    quotes of 90 days (run 11): the subtitle lines under a headline, which
+    end on a noun and are followed by the dateline, are whole."""
+    if not next_line:
+        return False
+    words = line.split()
+    return (next_line[:1].islower()
+            or (bool(words) and words[-1] in _LINE_ENDS_MIDWAY)
+            or (line[-30:].isupper() and next_line[:30].isupper())
+            or (len(next_line) <= 3 and next_line[:1].isdigit()))
 
 
 # ---------------------------------------------------------------------------
