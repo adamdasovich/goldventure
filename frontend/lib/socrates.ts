@@ -158,6 +158,14 @@ export function questionsADay(limit: number): string {
     : "Unlimited questions";
 }
 
+/** A follow-up longer than this is shown whole in the "Next" chip, on as
+ *  many lines as it takes; a shorter one keeps its single line. The long
+ *  ones are counter-questions (backend core/socrates_wit.py): a figure from
+ *  the platform's rows, then the question it raises, and a chip that cut
+ *  the text at one line showed the figure and lost the question. The
+ *  model's own follow-ups run 60 to 110 characters. */
+export const LONG_FOLLOW_UP = 120;
+
 export const ERROR_LINE = "Socrates has been handed the hemlock.";
 export const RETRY_HINT = "Try again in a moment.";
 /** A failure after the tools ran: he had the material and no answer. */

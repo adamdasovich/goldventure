@@ -668,6 +668,17 @@ class UserAIUsage(models.Model):
     daily_message_limit = models.IntegerField(default=50, help_text="Max messages per day (0 = unlimited)")
     daily_token_limit = models.IntegerField(default=300000, help_text="Max tokens per day (0 = unlimited; real API totals are recorded since 2026-09-12)")
 
+    # Socrates' closing lines and counter-questions (core/socrates_wit.py,
+    # 2026-12-04): the rate is these two counters, never the model's choice.
+    # Both have a database default, so the code deployed before the migration
+    # goes on inserting rows without naming them.
+    wit_answers_since_line = models.IntegerField(
+        default=4, db_default=4,
+        help_text="Answers since the last closing line (one may follow from 4: one answer in five)")
+    wit_qualifying_since_counter = models.IntegerField(
+        default=3, db_default=3,
+        help_text="Hyped single-company answers since the last counter-question (one may follow from 3: one in four)")
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

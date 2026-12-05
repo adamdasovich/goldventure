@@ -116,7 +116,7 @@ def socrates_system_prompt(company=None, mode: Optional[str] = None, message: Op
 
 
 def socrates_turn_context(message: Optional[str], company=None, user=None,
-                          mode: Optional[str] = None) -> str:
+                          mode: Optional[str] = None, closing_offer: Optional[str] = None) -> str:
     """
     The per-question block that opens the current user turn: today's date,
     the verified data on the companies, projects, people and metals the
@@ -125,6 +125,10 @@ def socrates_turn_context(message: Optional[str], company=None, user=None,
     reader pressed that button. Sent as its own text block before the
     question, so the history stays byte-identical and the model still
     starts with the entities in hand.
+
+    ``closing_offer`` is the block that allows this one answer a closing
+    line (core/socrates_wit.py decides when; the lines are nowhere else in
+    the prompt, so an answer with no offer has none to use).
     """
     parts = [
         f"Today's date is {_today()}. All dates in the database are real and current — do NOT treat any dates as test data or futuristic.",
@@ -136,6 +140,8 @@ def socrates_turn_context(message: Optional[str], company=None, user=None,
             parts.append(context)
     if mode == 'cross_examine':
         parts.append(CROSS_EXAMINE_DIRECTIVE)
+    elif closing_offer:
+        parts.append(closing_offer)
     return "\n\n".join(parts)
 
 

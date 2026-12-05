@@ -795,10 +795,11 @@ class OptimizedClaudeClient:
             _drain(self._web_round(response, all_tool_calls))
 
         # Extract final response
-        final_message = paused_text
-        for content_block in response.content:
-            if hasattr(content_block, "text"):
-                final_message += content_block.text
+        # Text blocks only, and a block with no text adds nothing: a block of
+        # a type this SDK does not know is parsed with `text` None, and
+        # adding that raised TypeError on a finished answer (2026-12-04).
+        final_message = paused_text + "".join(
+            getattr(b, "text", "") or "" for b in response.content if getattr(b, "type", "") == "text")
 
         # The Socratic follow-up rides on the last line of the answer; the
         # client shows it as a chip, not as text (see claude_integration.socrates).

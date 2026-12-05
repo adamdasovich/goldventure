@@ -78,6 +78,17 @@ class PausedTurnTextTests(TestCase):
         out = c.chat('Why the halt?', system_prompt='S', turn_context='')
         self.assertEqual(out['message'], 'Gold Corp was halted on Monday because it missed a filing.')
 
+    def test_a_block_with_no_text_does_not_break_the_blocking_answer(self):
+        # A block of a type the SDK does not know comes back with `text`
+        # None; on 2026-12-04 a finished answer raised TypeError over one.
+        c = _client()
+        c.client.messages.create.side_effect = [
+            _resp('end_turn', SimpleNamespace(type='unknown_block', text=None), _text('The answer.'),
+                  SimpleNamespace(type='text', text=None)),
+        ]
+        out = c.chat('What is a PEA?', system_prompt='S', turn_context='')
+        self.assertEqual(out['message'], 'The answer.')
+
     def test_a_tool_round_still_drops_the_intermediate_text(self):
         c = _client()
         c.client.messages.create.side_effect = [

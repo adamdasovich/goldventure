@@ -54,6 +54,7 @@ from ..models import (
 from claude_integration import billing
 from claude_integration.client_optimized import OptimizedClaudeClient
 from claude_integration.socrates import merge_sources, socrates_system_prompt, socrates_turn_context
+from core import socrates_wit
 from core.socrates_publishing import text_unwritten
 # The injection patterns moved to mcp_servers.data_filter on 2026-10-24 so the
 # chat client can run the same check over tool results (flagging, never
@@ -245,6 +246,11 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
     views pass none and keep the SDK's defaults.
     """
     started = time.monotonic()
+    # Whether this answer may end on a closing line, and the counter-question
+    # that may take its follow-up's place (core/socrates_wit.py). Never
+    # raises; a cross-examination and the Saturday re-ask get neither.
+    wit = socrates_wit.begin(user, usage, message, company=company, mode=options.get('mode') or '',
+                             history=conversation_history)
     try:
         extra = client_options or {}
         client = (OptimizedClaudeClient(company_id=company.id, user=user, **extra) if company is not None
@@ -257,9 +263,11 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
             message=message,
             conversation_history=conversation_history or [],
             system_prompt=_company_system_prompt(company) if company is not None else socrates_system_prompt(),
-            turn_context=socrates_turn_context(message, company=company, user=user, mode=options.get('mode')),
+            turn_context=socrates_turn_context(message, company=company, user=user, mode=options.get('mode'),
+                                               closing_offer=wit.offer),
         )
     except Exception:
+        wit.finish('', counted=False)
         _release_if_unrecorded(usage, False)
         raise
 
@@ -286,6 +294,10 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
         # "this one did not count" and be telling the truth.
         result['counted'] = not unwritten
         result['first_question'] = not unwritten and _is_first_question(usage)
+        counter_question = wit.finish(result.get('message', ''), counted=not unwritten,
+                                      partial=bool(result.get('partial')))
+        if counter_question:
+            result['follow_up'] = counter_question
         saved = persist_turns(
             user, options, company, message, result.get('message', ''),
             result.get('sources'), result.get('follow_up'), tools_called,
@@ -617,7 +629,7 @@ def _company_system_prompt(company, mode: str = '', message: str = '') -> str:
 
 def _sse_chat_response(client, usage, message, conversation_history,
                        system_prompt, user_id, log_tag, persist=None,
-                       turn_context=None):
+                       turn_context=None, wit=None):
     """
     Shared body of the streaming chat views: run the client's chat_stream
     generator and frame its events as SSE, recording usage on completion.
@@ -626,6 +638,10 @@ def _sse_chat_response(client, usage, message, conversation_history,
     and its return value (the dialogue id, or None) rides on that event.
     When the reader disconnects mid-answer it is called from the finally
     instead with ``{'partial': True, ...}`` and the text streamed so far.
+
+    ``wit`` (socrates_wit.Turn) settles the closing-line and counter-question
+    counters once the answer is whole, and may put a counter-question in
+    place of the done event's follow-up before the turn is saved.
     """
     def event_stream():
         answer_parts = []
@@ -698,6 +714,11 @@ def _sse_chat_response(client, usage, message, conversation_history,
                     event['usage_remaining'] = _usage_remaining(usage)
                     event['counted'] = not unwritten
                     event['first_question'] = not unwritten and _is_first_question(usage)
+                    if wit is not None:
+                        counter_question = wit.finish(''.join(answer_parts), counted=not unwritten,
+                                                      partial=bool(event.get('partial')))
+                        if counter_question:
+                            event['follow_up'] = counter_question
                     saved = persist(''.join(answer_parts), event) if persist else None
                     persisted = True
                     event['dialogue'] = saved
@@ -715,6 +736,12 @@ def _sse_chat_response(client, usage, message, conversation_history,
             logger.error(f"{log_tag} error for user {user_id}: {str(e)}")
             yield f"data: {json.dumps(_stream_error(GENERIC_ERROR, 500, answer_parts, tools_called))}\n\n"
         finally:
+            if wit is not None:
+                # No done event (an error, or the reader left): a closing-line
+                # slot the answer did not use goes back; no counter-question.
+                # A no-op after the done event.
+                text = ''.join(answer_parts)
+                wit.finish(text, counted=delivered and not failed and bool(text.strip()), partial=True)
             if delivered and failed and not ''.join(answer_parts).strip():
                 # A tool round was announced, then the stream failed before
                 # any answer text: nothing to read, so nothing charged.
@@ -782,6 +809,7 @@ def claude_chat_stream(request):
             stats=_turn_stats(started, done),
         )
 
+    wit = socrates_wit.begin(request.user, usage, message, mode=options['mode'], history=conversation_history)
     return _sse_chat_response(
         client=OptimizedClaudeClient(user=request.user),
         usage=usage,
@@ -790,10 +818,12 @@ def claude_chat_stream(request):
         # Server-built prompt only; the body's system_prompt is ignored, see
         # the comment above _validate_chat_request.
         system_prompt=socrates_system_prompt(),
-        turn_context=socrates_turn_context(message, user=request.user, mode=options['mode']),
+        turn_context=socrates_turn_context(message, user=request.user, mode=options['mode'],
+                                           closing_offer=wit.offer),
         user_id=request.user.id,
         log_tag='claude_chat_stream',
         persist=persist,
+        wit=wit,
     )
 
 
@@ -830,16 +860,20 @@ def company_chat_stream(request, company_id):
             stats=_turn_stats(started, done),
         )
 
+    wit = socrates_wit.begin(request.user, usage, message, company=company, mode=options['mode'],
+                             history=conversation_history)
     return _sse_chat_response(
         client=OptimizedClaudeClient(company_id=company_id, user=request.user),
         usage=usage,
         message=message,
         conversation_history=conversation_history,
         system_prompt=_company_system_prompt(company),
-        turn_context=socrates_turn_context(message, company=company, user=request.user, mode=options['mode']),
+        turn_context=socrates_turn_context(message, company=company, user=request.user, mode=options['mode'],
+                                           closing_offer=wit.offer),
         user_id=request.user.id,
         log_tag=f'company_chat_stream[{company_id}]',
         persist=persist,
+        wit=wit,
     )
 
 

@@ -32,6 +32,7 @@ import {
   notCountedNote,
   MEMBER_CARD_BODY,
   QUESTION_SAVED_LINE,
+  LONG_FOLLOW_UP,
   QUESTION_SAVED_MEMBER_LINE,
   SIGN_IN_LINE,
   SIGN_IN_MEMBER_LINE,
@@ -791,12 +792,23 @@ export default function SocratesConversation({
                   send(followUp);
                 }}
                 title="Ask this next (↑ in the empty box puts it there first)"
+                data-testid="follow-up-chip"
                 className="group mb-2 flex min-h-10 w-full items-center gap-2 rounded-lg border border-slate-700/60 px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:border-gold-500/50 hover:bg-gold-500/5 hover:text-gold-200 animate-fade-in"
               >
                 <span className="shrink-0 font-mono text-[10px] uppercase tracking-widest text-gold-500">
                   Next
                 </span>
-                <span className="min-w-0 flex-1 truncate">{followUp}</span>
+                {/* A counter-question is a figure and then its question:
+                    shown whole (lib/socrates LONG_FOLLOW_UP). */}
+                <span
+                  className={`min-w-0 flex-1 ${
+                    followUp.length > LONG_FOLLOW_UP
+                      ? "leading-snug"
+                      : "truncate"
+                  }`}
+                >
+                  {followUp}
+                </span>
                 <kbd className="hidden shrink-0 rounded border border-slate-700 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 group-hover:text-slate-400 sm:inline">
                   ↑
                 </kbd>

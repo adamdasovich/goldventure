@@ -3139,7 +3139,7 @@ everything: the personality goes in labels, frames and empty states, never
 inside a claim about an issuer; a data line with personality is a fixed
 template filled with verified numbers, never free text from a model; figures,
 never reasons; periods are named. BACKLOG.md has the rollout, one line an
-item. Shipped that day: rollouts 1, 2, 3 and 4.
+item. Shipped that day: rollouts 1 to 5.
 
 - **The "What moved the JMI" card** (rollout 1, doc section 4;
   `core/index_card.py`, `GET indexes/<code>/moved/`): the seven days to the
@@ -3350,6 +3350,81 @@ item. Shipped that day: rollouts 1, 2, 3 and 4.
     again). Asked live after the deploy, Socrates wrote "Can I Actually
     Sell? (the Liquidity & Days to Exit screener)" and "Shares That Don't
     Exist Yet (the Warrant Overhang Radar)".
+- **Closing lines and counter-questions** (rollout 5, doc section 1;
+  `core/socrates_wit.py`, migration 0164). Code decides when either may end
+  an answer; the model never decides alone.
+  - A closing line is one of the doc's nine sentences (`CLOSING_LINES`,
+    pinned word for word by a test), the last paragraph before the follow-up
+    chip. The nine are NOT in the system prompt. A turn that is allowed one
+    gets the eligible lines in its turn context (`Turn.offer`, the
+    `closing_offer` argument of `socrates_turn_context`), each with its
+    condition (the doc's "use after"), and the model uses one word for word
+    or none.
+  - The rate is `UserAIUsage.wit_answers_since_line` (starts at 4): a slot
+    is taken with a conditional UPDATE before the model is called (at least
+    four answers since the last line, and never a reader's first answer), so
+    two requests cannot both take it, and goes back when the answer used no
+    line. At most one answer in five.
+  - Offered only when the question's words are on one of the line's topics
+    (`_TOPIC_PATTERNS`: release, PEA, study, funding, dilution, warrants,
+    "fully funded", resource categories, a request for a recommendation).
+    The two Bold lines (warrant schedule, fully funded) only when neither
+    the question, the scope nor the conversation's earlier questions name a
+    company (the doc's tone key). A line already used in the conversation is
+    not offered again.
+  - A line in an earlier answer is taken out of the history the model is
+    sent (`strip_history`, in place, in `begin()`), so a turn with no offer
+    has no line to copy; the reader's saved dialogue keeps what was shown.
+    A line found in an answer that was offered none is logged
+    (`[SOCRATES WIT] closing line with no offer`) and resets the counter.
+  - The offer block ends "The reader's question follows." Without that
+    sentence, on a question that names no company (nothing between the note
+    and the question), the model took the note for the whole message and
+    answered that it saw no question, in 3 of 4 live trials; with it, 4 of 4
+    answered. Any new block added to the turn context wants the same trial
+    on a question with no company in it.
+  - A counter-question takes the place of the model's follow-up after a
+    hyped question about exactly one company (`counter_question`): a hype
+    marker (`core_shack.BANNED_PHRASES` plus "how high", "undervalued",
+    "next big", "ten-bagger"; the company's own name and ticker are taken
+    out first, "Blue Moon Metals" is not "moon"), the scope and the
+    question's names coming to one company, and a template that fills. The
+    rate is `wit_qualifying_since_counter` (starts at 3): at most one
+    qualifying answer in four, never a first question, never beside a
+    closing line. No model writes any of it; it is put on the blocking
+    result and the stream's done event before the turn is saved.
+  - Three of the doc's six templates are built, each naming the company
+    (the doc's warrant and insider wordings did not, and the chip is also
+    shown on a published answer's page, where no conversation carries the
+    company): the largest live class of warrants with a strike above the
+    last close (`warrant_question`: Canadian listings, a close within 7
+    days, rounds the Dilution Receipt counts with the ratio on file and no
+    consolidation since, nothing while the receipt is held, no strike of
+    more than three decimals, which is another currency's converted);
+    insiders' take-up of the last closed placement (`insider_question`:
+    `participation_by_financing`, a Prospector reader only, closed 10 days
+    to 24 months ago with no newer placement open, all filings in C$);
+    the Inferred share of a gold company's resource (`inferred_question`:
+    the newest estimate of each active project through
+    `summarize_resources`, the dossier's own total, from 10% Inferred).
+    Not built, no field: cash and quarterly spend, a share-count history,
+    the headline intercept.
+  - Read-only replay before the deploy (`wit_trial.py replay` in
+    `c:/tmp/decisions/personality_layer_2026_12_04/`): of 263 questions on
+    file 64 were on a closing-line topic and 2 carried a hype marker,
+    neither about one company on file; of 416 active companies 238 fill at
+    least one template (warrants 186, insiders 92, Inferred 27).
+  - A cross-examination and the Saturday re-ask get neither, and move no
+    counter. `begin()` and `Turn.finish()` never raise.
+  - The "Next" chip shows a follow-up of more than 120 characters whole, on
+    as many lines as it takes (`LONG_FOLLOW_UP` in `frontend/lib/socrates.ts`):
+    a tap sends it, and cut at one line a counter-question showed its figure
+    and lost its question. `tests/mobile/follow-up.spec.ts`.
+  - Found on the way: the blocking client added a block's `text` to the
+    answer whatever it was, and a block of a type the SDK does not know
+    (seen beside `web_fetch`) comes back with `text` None, which raised
+    TypeError on a finished answer; `_chat_impl` now joins text blocks only.
+  - Tests: `core/tests_socrates_wit.py` (42).
 
 ---
 
