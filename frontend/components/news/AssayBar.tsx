@@ -234,7 +234,17 @@ function AssaySheet({
           </button>
         </div>
         {data ? (
-          <Counted data={data} />
+          <>
+            <Counted data={data} />
+            {/* The Release and the Record (core/release_record.py): the
+                release's claims quoted beside the figures on file. */}
+            <a
+              href={`/release-record/${releaseId}`}
+              className="mt-3 inline-flex min-h-11 items-center rounded-lg border border-slate-700 px-3 text-sm text-gold-300 hover:border-gold-500/50 hover:text-gold-200"
+            >
+              The release and the record &rarr;
+            </a>
+          </>
         ) : failed ? (
           <p className="text-sm text-slate-400">
             The count could not be loaded. Try again in a moment.

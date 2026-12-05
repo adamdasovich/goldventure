@@ -234,6 +234,12 @@ export function trackAssay(band: number, surface: string): void {
   track("assay_open", { band, surface });
 }
 
+/** A share of a published Release and the Record (2026-12-05):
+ *  `record_share` with `method` and the release id. */
+export function trackRecordShare(method: string, releaseId: string): void {
+  track("record_share", { method, release_id: releaseId });
+}
+
 /** Phrase of the Week (2026-12-05): `phrase_rows_open` when a reader opens
  *  the rows behind a figure, with the figure's key. */
 export function trackPhraseRows(figure: string): void {

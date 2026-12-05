@@ -68,6 +68,9 @@ export const PUBLIC_ROUTES = [
   // 2026-12-05: Phrase of the Week, the latest entry and the column's rules
   // (an entry's own page, with its rows, once one is published).
   "/phrase-of-the-week",
+  // 2026-12-05: The Release and the Record's index (each card's page, once
+  // the editor publishes one).
+  "/release-record",
 ];
 
 /**

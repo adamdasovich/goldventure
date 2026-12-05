@@ -2,7 +2,11 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Check, Link2, Share2 } from "lucide-react";
-import { trackCardShare, trackReceiptShare } from "@/lib/analytics";
+import {
+  trackCardShare,
+  trackReceiptShare,
+  trackRecordShare,
+} from "@/lib/analytics";
 
 /**
  * The share row of the "What moved the JMI" card (/indexes/<code>/moved,
@@ -36,7 +40,7 @@ export default function CardShareRow({
   url: string;
   /** The caption: a period and figures, never a reason. */
   text: string;
-  kind?: "jmi_card" | "receipt";
+  kind?: "jmi_card" | "receipt" | "release_record";
 }) {
   const [copied, setCopied] = useState(false);
   // Known only in the browser (false on the server, so the server's HTML
@@ -56,7 +60,9 @@ export default function CardShareRow({
   const note = (method: Method) =>
     kind === "receipt"
       ? trackReceiptShare(method, code)
-      : trackCardShare(method, code);
+      : kind === "release_record"
+        ? trackRecordShare(method, code)
+        : trackCardShare(method, code);
   const tagged = (source: string) =>
     `${url}?utm_source=${source}&utm_medium=social&utm_campaign=${kind}`;
   const xHref = `https://x.com/intent/post?text=${encodeURIComponent(

@@ -208,6 +208,14 @@ urlpatterns = [
     path('admin/phrase-of-the-week/<int:entry_id>/withdraw/', views.phrase_week_admin_withdraw, name='phrase_week_admin_withdraw'),
     path('admin/phrase-of-the-week/<int:entry_id>/corrections/', views.phrase_week_admin_correction, name='phrase_week_admin_correction'),
     path('admin/phrase-of-the-week/<int:entry_id>/post-x/', views.phrase_week_admin_post_x, name='phrase_week_admin_post_x'),
+    # The Release and the Record (core/views/release_record.py)
+    path('news-releases/<int:release_id>/record/', views.release_record_member, name='release_record_member'),
+    path('release-record/', views.release_record_list, name='release_record_list'),
+    path('release-record/<int:release_id>/', views.release_record_public, name='release_record_public'),
+    path('admin/release-record/', views.release_record_admin, name='release_record_admin'),
+    path('admin/release-record/<int:release_id>/publish/', views.release_record_publish, name='release_record_publish'),
+    path('admin/release-record/<int:release_id>/withdraw/', views.release_record_withdraw, name='release_record_withdraw'),
+    path('admin/release-record/<int:release_id>/corrections/', views.release_record_correction, name='release_record_correction'),
 
     # News Scraping endpoints
     path('companies/<int:company_id>/scrape-news/', views.scrape_company_news, name='scrape_company_news'),

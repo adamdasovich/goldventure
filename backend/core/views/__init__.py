@@ -90,6 +90,15 @@ from .phrase_week import (  # noqa: F401
     phrase_week_admin_correction,
     phrase_week_admin_post_x,
 )
+from .release_record import (  # noqa: F401
+    release_record_member,
+    release_record_list,
+    release_record_public,
+    release_record_admin,
+    release_record_publish,
+    release_record_withdraw,
+    release_record_correction,
+)
 from .company_news import (  # noqa: F401
     scrape_company_news,
     check_scrape_status,

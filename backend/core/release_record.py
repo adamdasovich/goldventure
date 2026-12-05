@@ -1,0 +1,532 @@
+"""
+Socrates and the Press Release: "The Release and the Record" (the Socrates
+Personality Layer doc, section 4; built 2026-12-05).
+
+Two columns for one release. The left holds up to three verbatim quotes from
+its headline and first three paragraphs; the right holds the figures that
+bear on each, from the release's own text and the platform's rows, each with
+its source. No verdict, no score; the footer is fixed text.
+
+Built by code, not by a model. The doc's rules, and where each is kept:
+
+- "The left column is verbatim or it does not ship": a quote is a clause of
+  the headline or of one of the release's first three paragraphs (the stored
+  text, its boilerplate left out), found by a claim pattern (`CLAIMS`), and
+  `verbatim` checks it against the stored text again when the card is built
+  and when it is published.
+- "The right column takes only the release's own figures and the platform's
+  rows, never a model's paraphrase": every fact is a template over a row
+  (`ResourceEstimate`, `EconomicStudy`, `Project.project_stage`,
+  `Financing`, `FinancialDocument`) or a figure read from the release's own
+  text by a pattern (`intercepts`), with its source.
+- A claim the record has nothing on is not shown: a quote stands only with at
+  least one fact beside it.
+- Funding facts stop at the release's date: rounds before it and open on it,
+  never a round after it (the doc's risk review: "fully funded" read against
+  a later raise implies hypocrisy where the claim was accurate).
+- Any member can open it (private); the editor publishes it, one at a time,
+  and only then has it a public page and a picture (core/views/release_record.py).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Dict, List, Optional, Tuple
+
+HEADER_LABEL = 'Socrates puts the release beside the record'
+FOOTER = 'Quotes are verbatim. Each figure links to its page. Not advice.'
+MAX_QUOTES = 3
+OPENING_PARAGRAPHS = 3
+PARAGRAPH_MIN_WORDS = 8
+QUOTE_MAX_WORDS = 28
+SITE = 'https://juniorminingintelligence.com'
+
+# ---------------------------------------------------------------------------
+# Claims: what a quote says, and which facts bear on it
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Claim:
+    kind: str
+    patterns: Tuple[re.Pattern, ...]
+
+
+def _rx(*ps):
+    return tuple(re.compile(p, re.I) for p in ps)
+
+
+CLAIMS: Tuple[Claim, ...] = (
+    Claim('results', _rx(
+        r'\b(?:exceptional|outstanding|impressive|excellent|spectacular|remarkable|robust|stellar|'
+        r'extraordinary|very strong|extremely high|very high)[- ]grade\b',
+        r'\b(?:exceptional|outstanding|impressive|excellent|spectacular|remarkable|stellar|extraordinary)\s+'
+        r'(?:\w+[- ])?(?:results?|intercepts?|intersections?|assays?|values?|drill(?:ing)?(?: results)?|'
+        r'mineralization|mineralisation|widths?|grades?)\b',
+        r'\bbonanza(?:[- ]grade)?\b',
+        r'\bhigh[- ]grade\b',
+    )),
+    Claim('funding', _rx(
+        r'\bfully[- ]funded\b(?!\s+(?:\S+\s+){0,8}?(?:programs?|programmes?|campaigns?|drill(?:ing)?|'
+        r'exploration|budget|work|phase|season))',
+        r'\bwell[- ](?:funded|financed|capitali[sz]ed)\b',
+        r'\bstrong (?:treasury|balance sheet|cash position|financial position)\b',
+        r'\bfunded (?:through|into|until|for (?:the )?(?:next|20\d\d))\b',
+        r'\bcashed[- ]up\b',
+    )),
+    Claim('scale', _rx(
+        r'\bworld[- ]class\b',
+        r'\btier[- ](?:one|1)\b(?!["”]?\s+(?:of\b|issuer|company|listing|status|mining issuer))',
+        r'\bdistrict[- ]scale\b',
+        r'\b(?:large|major|significant)[- ]scale\b',
+        r'\bmulti[- ]million[- ]ounce\b',
+    )),
+)
+
+# Not shown: a claim about the stage ("toward production", "shovel-ready").
+# The study table is incomplete and the project's stage carries no date, so
+# the record set beside such a claim was wrong as often as right in the
+# replay (NexGold's Goldboro, which has a feasibility study, read "no study
+# on file"; Bunker Hill, ramping up, read "PFS Completed"). Kept for when the
+# table can bear it.
+STAGE_CLAIM = Claim('stage', _rx(
+    r'\b(?:toward|towards|path to|road to|step (?:closer )?(?:to|toward|towards)|on track (?:to|for)|'
+    r'advanc\w+ (?:\w+ ){0,3}(?:to|toward|towards))\s+(?:near[- ]term |future |commercial |gold |silver |'
+    r'copper )?production\b',
+    r'\bnear[- ]term (?:production|producer|cash[- ]flow)\b',
+    r'\bproduction decision\b',
+    r'\b(?:shovel|construction)[- ]ready\b',
+    r'\bfast[- ]track\w*\b',
+    r'\bnext (?:\w+ )?producer\b',
+    r'\bmine (?:restart|re-?start)\b',
+))
+
+# ---------------------------------------------------------------------------
+# The text: headline and the first three paragraphs
+# ---------------------------------------------------------------------------
+
+_WS = re.compile(r'\s+')
+
+
+def norm(s: str) -> str:
+    return _WS.sub(' ', (s or '').replace(' ', ' ')).strip()
+
+
+def opening_paragraphs(text: str) -> List[str]:
+    """The first OPENING_PARAGRAPHS lines of the release, its boilerplate
+    left out (the Adjective Assay's cleaner), a line of fewer than
+    PARAGRAPH_MIN_WORDS words not counted (a dateline, a heading)."""
+    from .adjective_assay import clean
+    out = []
+    for line in clean(text or '').body.split('\n'):
+        if len(line.split()) >= PARAGRAPH_MIN_WORDS:
+            out.append(line.strip())
+        if len(out) >= OPENING_PARAGRAPHS:
+            break
+    return out
+
+
+_SENTENCE_SPLIT = re.compile(r'(?<=[.!?])\s+(?=[A-Z"“(])')
+_CLAUSE_SPLIT = re.compile(r'(?<=[;:])\s+|\s+[–—]\s+|(?<=[.!?])\s+(?=[A-Z"“(])')
+
+
+def clause_around(text: str, start: int, end: int) -> str:
+    """The sentence of `text` that holds [start, end) when it has at most
+    QUOTE_MAX_WORDS words; else its clause (between ; : or a dash), cut
+    around the match when still longer. Verbatim: always a substring of
+    `text`."""
+    lo, hi = 0, len(text)
+    for m in _SENTENCE_SPLIT.finditer(text):
+        if m.end() <= start:
+            lo = m.end()
+        elif m.start() >= end:
+            hi = m.start()
+            break
+    sentence = text[lo:hi].strip()
+    if len(sentence.split()) <= QUOTE_MAX_WORDS:
+        return sentence
+    lo, hi = 0, len(text)
+    for m in _CLAUSE_SPLIT.finditer(text):
+        if m.end() <= start:
+            lo = m.end()
+        elif m.start() >= end:
+            hi = m.start()
+            break
+    clause = text[lo:hi].strip(' ,;:')
+    words = clause.split()
+    if len(words) <= QUOTE_MAX_WORDS:
+        return clause
+    rel = text[lo:start].count(' ')
+    a = max(0, rel - 8)
+    piece = words[a:a + QUOTE_MAX_WORDS]
+    return ' '.join(piece).strip(' ,;:')
+
+
+def verbatim(quote: str, release) -> bool:
+    """The quote is in the headline or the stored text, as written
+    (whitespace aside)."""
+    q = norm(quote)
+    return bool(q) and (q in norm(release.title) or q in norm(release.full_text))
+
+
+def find_quotes(release) -> List[dict]:
+    """Up to MAX_QUOTES quotes, one per kind of claim, headline first, then
+    the opening paragraphs in order."""
+    places = [('headline', norm(release.title))] + [
+        (f'paragraph {i + 1}', p) for i, p in enumerate(opening_paragraphs(release.full_text))]
+    found, kinds = [], set()
+    for where, text in places:
+        for claim in CLAIMS:
+            if claim.kind in kinds:
+                continue
+            best = None
+            for rx in claim.patterns:
+                m = rx.search(text)
+                if m and (best is None or m.start() < best.start()):
+                    best = m
+            if best is None:
+                continue
+            quote = text if where == 'headline' and len(text.split()) <= QUOTE_MAX_WORDS else \
+                clause_around(text, best.start(), best.end())
+            if not verbatim(quote, release):
+                continue
+            quote = quote.strip(' ,;:')
+            # A quote that begins after a ticker's bracket starts at the
+            # words after it ("SICOF) is pleased to report" read badly).
+            k = quote.rfind(') ', 0, max(quote.find(best.group(0)), 0))
+            if 0 <= k < 60:
+                quote = quote[k + 2:]
+            kinds.add(claim.kind)
+            found.append({'kind': claim.kind, 'quote': quote, 'where': where, 'phrase': best.group(0),
+                          'cut_before': bool(quote) and not (quote[0].isupper() or quote[0].isdigit()
+                                                             or quote[0] in '"“\'('),
+                          'cut_after': bool(quote) and quote[-1] not in '.!?"”\')'})
+    return found
+
+
+# ---------------------------------------------------------------------------
+# The release's own figures: intercepts
+# ---------------------------------------------------------------------------
+
+_N = r'(\d{1,4}(?:[.,]\d{1,3})?)'
+_LEN = r'\s?(?:m|metres|meters)\b'
+_GRADE_UNIT = (r'\s?(g/t|gpt|g/tonne|%|ppm)\s*((?:Au|Ag|Cu|Zn|Pb|Ni|Mo|Li2O|U3O8|eU3O8|Sb|WO3|Co|TREO)'
+               r'(?:\s?Eq)?\b|gold(?:[- ]equivalent)?|silver(?:[- ]equivalent)?|copper(?:[- ]equivalent)?|'
+               r'zinc|lead|nickel|uranium|antimony|tungsten|lithium oxide)?')
+_METAL_NAMES = {'gold': 'Au', 'silver': 'Ag', 'copper': 'Cu', 'zinc': 'Zn', 'lead': 'Pb', 'nickel': 'Ni',
+                'uranium': 'U3O8', 'antimony': 'Sb', 'tungsten': 'WO3', 'lithium oxide': 'Li2O',
+                'gold-equivalent': 'AuEq', 'gold equivalent': 'AuEq', 'silver-equivalent': 'AgEq',
+                'silver equivalent': 'AgEq', 'copper-equivalent': 'CuEq', 'copper equivalent': 'CuEq'}
+
+
+def _metal(raw: str) -> str:
+    raw = (raw or '').strip()
+    if not raw:
+        return ''
+    low = raw.lower()
+    if low in _METAL_NAMES:
+        return _METAL_NAMES[low]
+    m = re.match(r'(?i)(eU3O8|U3O8|Li2O|TREO|WO3|[A-Z][a-z]?)\s?(eq)?$', raw)
+    if not m:
+        return raw
+    sym = {'EU3O8': 'eU3O8', 'U3O8': 'U3O8', 'LI2O': 'Li2O', 'TREO': 'TREO', 'WO3': 'WO3'}.get(
+        m.group(1).upper(), m.group(1)[0].upper() + m.group(1)[1:].lower())
+    return sym + ('Eq' if m.group(2) else '')
+_LEN_THEN_GRADE = re.compile(_N + _LEN + r'\s+(?:of|grading|at|@|averaging)\s+' + _N + _GRADE_UNIT, re.I)
+_GRADE_THEN_LEN = re.compile(_N + _GRADE_UNIT + r'\)?\s+(?:\w+\s+){0,2}?(?:over|across)\s+' + _N + _LEN, re.I)
+# A length after "at", "from", "to" or "depth of" is a depth ("a photo of
+# KLM26-030 at 361 m grading 121.75 g/t Au"), not the interval's width.
+_DEPTH_BEFORE = re.compile(r'(?:\bat|\bfrom|\bto|\bdepth of|\bbelow|\bdownhole)\s*$', re.I)
+
+
+def _num(s: str) -> Optional[float]:
+    try:
+        return float(s.replace(',', '.') if s.count(',') == 1 and '.' not in s and len(s.split(',')[1]) <= 2
+                     else s.replace(',', ''))
+    except (TypeError, ValueError):
+        return None
+
+
+def intercepts(text: str) -> List[dict]:
+    """Length-and-grade pairs the release states ("14.0 m of 0.62 g/t Au",
+    "0.62 g/t Au over 14 m"), as written."""
+    out = []
+    for m in _LEN_THEN_GRADE.finditer(text or ''):
+        if _DEPTH_BEFORE.search((text or '')[max(0, m.start() - 14):m.start()]):
+            continue
+        length, grade, unit, metal = _num(m.group(1)), _num(m.group(2)), m.group(3), m.group(4) or ''
+        if length and grade:
+            out.append({'length': length, 'grade': grade, 'unit': unit.lower().replace('gpt', 'g/t'),
+                        'metal': _metal(metal), 'text': norm(m.group(0))})
+    for m in _GRADE_THEN_LEN.finditer(text or ''):
+        grade, unit, metal, length = _num(m.group(1)), m.group(2), m.group(3) or '', _num(m.group(4))
+        if length and grade:
+            out.append({'length': length, 'grade': grade, 'unit': unit.lower().replace('gpt', 'g/t'),
+                        'metal': _metal(metal), 'text': norm(m.group(0))})
+    # Implausible pairs are the pattern's misreadings: a hole length, a
+    # percentage of something else.
+    # A percentage needs its metal: "10.99 % over 14 m" says nothing a
+    # reader can check.
+    return [i for i in out if 0 < i['length'] <= 1500 and (i['unit'] != '%' or (i['grade'] <= 60 and i['metal']))]
+
+
+def best_intercept(text: str, headline: str = '') -> Optional[dict]:
+    """The highest grade times width among the intercepts of one unit and
+    metal (gram-metres, or %-metres): the headline's when it states one
+    (Torr's headline is copper, its text states silver more often), else the
+    most-stated."""
+    found = intercepts(text)
+    if not found:
+        return None
+    lead = intercepts(headline)
+    counts: Dict[Tuple[str, str], int] = {}
+    for i in found:
+        counts[(i['unit'], i['metal'])] = counts.get((i['unit'], i['metal']), 0) + 1
+    if lead and (lead[0]['unit'], lead[0]['metal']) in counts:
+        unit, metal = lead[0]['unit'], lead[0]['metal']
+    else:
+        unit, metal = max(counts, key=counts.get)
+    same = [i for i in found if (i['unit'], i['metal']) == (unit, metal)]
+    best = max(same, key=lambda i: i['grade'] * i['length'])
+    return {**best, 'stated': len(found)}
+
+
+def _g(x: float) -> str:
+    return f'{x:,.2f}'.rstrip('0').rstrip('.') if x < 100 else f'{x:,.0f}'
+
+
+# ---------------------------------------------------------------------------
+# Facts from the rows
+# ---------------------------------------------------------------------------
+
+def _fact(text: str, label: str, url: str = '') -> dict:
+    return {'text': text, 'source': label, 'url': url}
+
+
+def _company_url(company_id: int) -> str:
+    return f'/companies/{company_id}'
+
+
+_QUOTE_METALS = (('gold', ('Au', 'AuEq')), ('silver', ('Ag', 'AgEq')), ('copper', ('Cu', 'CuEq')),
+                 ('uranium', ('U3O8', 'eU3O8')), ('zinc', ('Zn',)), ('nickel', ('Ni',)), ('tungsten', ('WO3',)),
+                 ('antimony', ('Sb',)), ('lithium', ('Li2O',)))
+
+
+def _intercept_text(i: dict) -> str:
+    metal = f" {i['metal']}" if i['metal'] else ''
+    return f"{_g(i['grade'])} {i['unit']}{metal} over {_g(i['length'])} m"
+
+
+def results_facts(release, quote: str = '') -> List[dict]:
+    """The release's own intercepts: the highest grade it states and the
+    highest grade times width (both, or a long low-grade interval stands
+    alone beside "high-grade": Arizona Gold's 12.65 m at 5.22 g/t sat behind
+    101 m at 1.2 g/t), of the metal the quote names when it names one (Silver
+    One's "High Grade Silver Target" had been set beside a copper interval);
+    then the resource on file for the project the release is about."""
+    out = []
+    found = intercepts(release.full_text)
+    wanted = next((syms for word, syms in _QUOTE_METALS if re.search(r'\b' + word, quote, re.I)), None)
+    if wanted:
+        found = [i for i in found if i['metal'] in wanted]
+    elif found:
+        best = best_intercept(release.full_text, release.title)
+        found = [i for i in found if (i['unit'], i['metal']) == (best['unit'], best['metal'])]
+    if found:
+        top = max(found, key=lambda i: (i['grade'], i['length']))
+        wide = max(found, key=lambda i: i['grade'] * i['length'])
+        out.append(_fact(f'Highest grade stated in the release: {_intercept_text(top)}.',
+                         "the release's own text", release.url or ''))
+        if wide is not top:
+            out.append(_fact(f'Highest grade times width: {_intercept_text(wide)} '
+                             f'({len(found)} intercepts stated).', "the release's own text", release.url or ''))
+    out.extend(resource_facts(release, grade_only=True))
+    return out
+
+
+_METAL_FIELDS = {
+    'gold': ('gold_grade_gpt', 'gold_ounces', 'g/t Au', 'oz Au'),
+    'silver': ('silver_grade_gpt', 'silver_ounces', 'g/t Ag', 'oz Ag'),
+    'copper': ('copper_grade_pct', None, '% Cu', None),
+}
+_MI = ('measured', 'indicated', 'measured_indicated', 'mi', 'm&i')
+
+
+def _project_resources(project):
+    """The project's latest report vintage: {'mi': (tonnes, rows), 'inferred': (...)}."""
+    rows = list(project.resources.all())
+    if not rows:
+        return None, None
+    latest = max(r.report_date for r in rows)
+    rows = [r for r in rows if r.report_date == latest]
+    return latest, rows
+
+
+def _project_words(name: str) -> str:
+    return re.sub(r'\s*\(.*?\)\s*', ' ', name or '').replace(' Project', '').replace(' Property', '').strip()
+
+
+def release_projects(release, fallback_flagship: bool):
+    """The projects the release is about: its own project, else those whose
+    name its headline or opening paragraphs state, else (when asked) the
+    flagship. OceanaGold's Wharekirauponga release had been set beside the
+    resource of Haile, another project."""
+    from .models import Project
+    projects = list(Project.objects.filter(company_id=release.company_id, is_active=True)
+                    .prefetch_related('resources').order_by('-is_flagship', 'id'))
+    if release.project_id:
+        own = [p for p in projects if p.id == release.project_id]
+        if own:
+            return own
+    text = norm(release.title) + ' ' + ' '.join(opening_paragraphs(release.full_text))
+    named = [p for p in projects if len(_project_words(p.name)) >= 4
+             and re.search(r'(?<!\w)' + re.escape(_project_words(p.name)) + r'(?!\w)', text, re.I)]
+    if named:
+        return named
+    return [p for p in projects if p.is_flagship][:1] if fallback_flagship else []
+
+
+def resource_facts(release, grade_only: bool = False) -> List[dict]:
+    """The resource on file for the projects the release is about (latest
+    report each, at most two), M&I and Inferred apart."""
+    out = []
+    projects = release_projects(release, fallback_flagship=not grade_only)
+    for p in projects:
+        latest, rows = _project_resources(p)
+        if not rows:
+            continue
+        metal = p.primary_commodity if p.primary_commodity in _METAL_FIELDS else 'gold'
+        gfield, ofield, gunit, ounit = _METAL_FIELDS[metal]
+        parts = []
+        for label, cats in (('M&I', _MI), ('Inferred', ('inferred',))):
+            sel = [r for r in rows if (r.category or '').lower() in cats]
+            tonnes = sum(float(r.tonnes or 0) for r in sel)
+            graded = [(float(getattr(r, gfield)), float(r.tonnes or 0)) for r in sel if getattr(r, gfield)]
+            if not tonnes or not graded:
+                continue
+            grade = sum(g * t for g, t in graded) / (sum(t for _, t in graded) or 1)
+            text = f'{label} {tonnes / 1e6:,.1f} Mt at {_g(grade)} {gunit}'
+            if not grade_only and ofield:
+                oz = sum(float(getattr(r, ofield) or 0) for r in sel)
+                if oz:
+                    text += f' ({oz:,.0f} {ounit})'
+            parts.append(text)
+        if parts:
+            url = next((r.report_url for r in rows if r.report_url), '') or _company_url(release.company_id)
+            out.append(_fact(f'Resource on file, {p.name} ({latest:%b %Y}): ' + '; '.join(parts) + '.',
+                             'the resource estimate on file', url))
+        if len(out) >= 2:
+            break
+    # Nothing is said of a resource not on file: the table's coverage, not
+    # the company's work, would be speaking.
+    return out
+
+
+def stage_facts(release) -> List[dict]:
+    """The studies on file before the release, by type and date. Not the
+    project's stage: the field carries no date and lags (Bunker Hill, in
+    production ramp-up, read "PFS Completed")."""
+    from .models import EconomicStudy
+    out = []
+    projects = release_projects(release, fallback_flagship=True)
+    rows = list(EconomicStudy.objects.filter(project__in=projects, release_date__lte=release.release_date)
+                .select_related('project').order_by('-release_date'))
+    seen = []
+    for s in rows:
+        # The same study entered twice (Bunker Hill's 2022 PFS, a month apart).
+        if any(t.project_id == s.project_id and t.study_type == s.study_type
+               and abs((t.release_date - s.release_date).days) <= 90 for t in seen):
+            continue
+        seen.append(s)
+        out.append(_fact(f'{s.get_study_type_display()} on file, {s.project.name}: {s.release_date:%b %d, %Y}.',
+                         'the study on file', _company_url(release.company_id)))
+        if len(out) >= 2:
+            break
+    return out
+
+
+def _money(x) -> str:
+    x = float(x or 0)
+    return f'C${x / 1e6:,.1f}M' if x >= 1e6 else f'C${x / 1e3:,.0f}K'
+
+
+def funding_facts(release) -> List[dict]:
+    """Equity rounds closed in the 12 months to the release and open on its
+    date; the latest MD&A on file before it. Nothing after the release."""
+    from .models import FinancialDocument, Financing
+    day = release.release_date
+    out = []
+    eq = Financing.objects.filter(company_id=release.company_id, is_deleted=False,
+                                  financing_type__in=Financing.EQUITY_TYPES)
+    closed = list(eq.filter(status='closed', closing_date__gt=day - timedelta(days=365), closing_date__lte=day)
+                  .order_by('-closing_date'))
+    if closed:
+        last = closed[0]
+        total = sum(float(f.amount_raised_usd or 0) for f in closed)
+        out.append(_fact(
+            f'Equity rounds closed in the 12 months to the release: {len(closed)}, {_money(total)} in all; '
+            f'the last {_money(last.amount_raised_usd)} on {last.closing_date:%b %d, %Y}.',
+            'the financings on file', f'/companies/{release.company_id}/financing'))
+    open_rounds = list(eq.filter(announced_date__lte=day).exclude(status__in=('closed', 'cancelled'))
+                       .exclude(closing_date__lt=day - timedelta(days=60)))
+    for f in open_rounds[:2]:
+        out.append(_fact(f'Open on the release date: {_money(f.amount_raised_usd)} announced '
+                         f'{f.announced_date:%b %d, %Y}.', 'the financings on file',
+                         f'/companies/{release.company_id}/financing'))
+    mda = (FinancialDocument.objects.filter(company_id=release.company_id,
+                                            doc_kind__in=('annual_mda', 'interim_mda', 'mda'),
+                                            period_end__lte=day)
+           .order_by('-period_end').first())
+    # Only a recent one: an older MD&A on file says more about the hunt's
+    # coverage than about the company (a 2024 MD&A beside a 2026 release).
+    if mda is not None and (day - mda.period_end).days <= 270:
+        out.append(_fact(f'Latest MD&A on file before the release: period ended {mda.period_end:%b %d, %Y}.',
+                         'the filing on file', getattr(mda, 'source_url', '') or
+                         f'/companies/{release.company_id}'))
+    return out
+
+
+def scale_facts(release) -> List[dict]:
+    return resource_facts(release, grade_only=False)
+
+
+FACTS = {'results': results_facts, 'funding': funding_facts, 'scale': scale_facts}
+
+
+# ---------------------------------------------------------------------------
+# The card
+# ---------------------------------------------------------------------------
+
+def build(release) -> Optional[dict]:
+    """The card for `release`, or None when no quote has a fact beside it."""
+    pairs = []
+    for q in find_quotes(release):
+        facts = results_facts(release, q['quote']) if q['kind'] == 'results' else FACTS[q['kind']](release)
+        if facts:
+            pairs.append({**q, 'facts': facts[:3]})
+        if len(pairs) >= MAX_QUOTES:
+            break
+    if not pairs:
+        return None
+    company = release.company
+    return {
+        'label': HEADER_LABEL,
+        'release': {'id': release.id, 'title': norm(release.title), 'date': release.release_date.isoformat(),
+                    'url': release.url or ''},
+        'company': {'id': company.id, 'name': company.name, 'ticker': company.ticker_symbol or '',
+                    'exchange': (company.exchange or '').upper()},
+        'pairs': pairs,
+        'footer': FOOTER,
+    }
+
+
+def card_hash(card: Optional[dict]) -> str:
+    return hashlib.sha256(json.dumps(card, sort_keys=True, default=str).encode()).hexdigest() if card else ''
+
+
+def still_verbatim(card: dict, release) -> List[str]:
+    """Quotes no longer in the stored text (the text was read again since)."""
+    return [p['quote'] for p in (card or {}).get('pairs') or [] if not verbatim(p['quote'], release)]

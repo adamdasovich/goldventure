@@ -193,6 +193,17 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     console.error("Failed to fetch Phrase of the Week for sitemap:", error);
   }
 
+  // Published Release and the Record cards (core/release_record.py).
+  let recordCards: { release_id: number; published_at: string | null }[] = [];
+  try {
+    const response = await fetch(`${API_BASE_URL}/release-record/`, {
+      next: { revalidate: 300 },
+    });
+    if (response.ok) recordCards = (await response.json()).results || [];
+  } catch (error) {
+    console.error("Failed to fetch release records for sitemap:", error);
+  }
+
   // Fetch ALL property listings using pagination
   let properties: { slug: string; updated_at?: string | null }[] = [];
   let propPage = 1;
@@ -830,6 +841,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         ]
       : [];
 
+  const recordRoutes: MetadataRoute.Sitemap = recordCards.map((r) => ({
+    url: `${baseUrl}/release-record/${r.release_id}`,
+    lastModified: safeLastModified(r.published_at),
+    changeFrequency: "monthly" as const,
+    priority: 0.5,
+  }));
+
   const publicAnswerRoutes: MetadataRoute.Sitemap = publicAnswers.map((a) => ({
     url: `${baseUrl}/ask-socrates/q/${a.slug}`,
     lastModified: safeLastModified(a.updated_at),
@@ -882,6 +900,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...directoryRoutes,
     ...publicAnswerRoutes,
     ...phraseRoutes,
+    ...recordRoutes,
     ...commodityFacetRoutes,
     ...glossaryCategoryRoutes,
     ...glossaryTermRoutes,

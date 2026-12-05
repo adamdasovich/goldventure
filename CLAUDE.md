@@ -3783,6 +3783,62 @@ item. Shipped that day: rollouts 1 to 5.
     ended on the login dialog three times); its API is tested.
   - Tests: `core/tests_phrase_of_the_week.py` (18); `/phrase-of-the-week` is
     in the mobile suite's overflow and touch-target routes.
+- **The Release and the Record** ("Socrates and the Press Release"; after
+  the first five, 6 of 7; doc section 4; 2026-12-05;
+  `core/release_record.py`, migration 0169): a release's claims quoted word
+  for word on the left, the figures that bear on each on the right with
+  their sources, no verdict, no score, a fixed footer ("Quotes are verbatim.
+  Each figure links to its page. Not advice."). Built by code, no model.
+  - Quotes: a claim pattern (`CLAIMS`: results, "high-grade",
+    "exceptional ... results", "bonanza"; funding, "fully funded" unless
+    scoped to a program within eight words, "well funded", "strong
+    treasury"; scale, "world-class", "tier one" but not "Tier 1 of" the
+    exchange, "district-scale") in the headline or the first three
+    paragraphs of the stored text (the Assay's cleaner, lines of 8 words or
+    more), the sentence when it has 28 words or fewer, else its clause;
+    `verbatim` checks it against the stored text when built and again at
+    publish. One quote per kind, three at most.
+  - Facts (templates over rows, or figures read from the release's own
+    text): results, the highest grade the release states and the highest
+    grade times width (both: one alone misleads), of the metal the quote
+    names (`intercepts`: length-and-grade in either order, a bracketed
+    equivalent grade read, a length after "at / from / to" taken for a depth
+    and skipped, a percentage only with its metal); then the resource on
+    file for the project the release is about (its own project, else one its
+    headline or opening names; `release_projects`). Funding: equity rounds
+    closed in the 12 months to the release and open on its date, and an
+    MD&A on file within 270 days before it; nothing after the release.
+    Scale: the resource on file. A quote with no fact beside it is dropped.
+  - Left out on the evidence of three read-only replays over the 2,033
+    releases of 90 days (`r10_record_replay.py`, `r10_intercept_check.py`):
+    stage claims ("toward production"; `STAGE_CLAIM` kept, unused), because
+    the study table is incomplete and the project stage carries no date
+    (NexGold's Goldboro, which has a feasibility study, read "no study on
+    file"; Bunker Hill, ramping up, read "PFS Completed"); every "nothing on
+    file" line, for the same reason; "significant ..." (Aldebaran's "where
+    significant mineralization was not expected" read as a claim). After
+    them: 144 cards (7%), 141 results, 3 funding, 2 scale, every quote
+    verbatim.
+  - Who sees what: any member opens a card (`news-releases/<id>/record/`,
+    private, built when asked; the row counts the requests); the editor
+    publishes it on `/admin/release-record`, one at a time (rebuilt first:
+    a changed card is stored and refused, 409; a quote no longer in the
+    stored text refuses it, 400), withdraws it, prints corrections. Only a
+    published card has a public page (`/release-record/<release id>`, in the
+    sitemap, ISR 60 s), the picture (`/embed/release-record/<release id>`,
+    1200x630, two quotes and two figures each at most; 404 unpublished) and
+    a share row (GA4 `record_share`, campaign `release_record`). An
+    unpublished card's page is noindex and shows a visitor the sign-up
+    panel. The entry point is the Adjective Assay's sheet ("The release and
+    the record"); `/release-record` lists the published. No X post button.
+  - Drawn locally against a stand-in API filled from production's rows
+    (`r10_mock_payloads.py`, `mock_record_api.mjs`, `record_shots.mjs`,
+    shots in `shots_run10/`) at 320, 390 and 1366 px; one fault fixed (the
+    funding facts linked `/companies/<id>/financings`, which is
+    `/financing`). The member's private view and the admin page were not
+    drawn (the stand-in sign-in, as for Phrase of the Week).
+  - Tests: `core/tests_release_record.py` (14); `/release-record` is in the
+    mobile suite's overflow routes.
 
 ---
 
