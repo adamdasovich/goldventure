@@ -447,13 +447,18 @@ def compute(rounds: Optional[List] = None, today: Optional[date] = None) -> Dict
             rel_day = rel_day or fin.announced_date
             release = {'url': url, 'date': rel_day.isoformat(),
                        'text': f"Release, {_short_day(rel_day, today)}"}
-            closed = (f", closed {_long_day(fin.closing_date)}"
-                      if fin.status == 'closed' and fin.closing_date else '')
+            kind = TYPE_LABELS.get(fin.financing_type, 'Financing')
+            if fin.status == 'closed' and fin.closing_date and not announcement_on_file(fin):
+                # Recorded from its closing release: the one day on file is the closing.
+                when = f"closed {_long_day(fin.closing_date)}"
+            elif fin.status == 'closed' and fin.closing_date:
+                when = f"announced {_long_day(fin.announced_date)}, closed {_long_day(fin.closing_date)}"
+            else:
+                when = f"announced {_long_day(fin.announced_date)}"
             out[fin.id] = {
                 'version': VERSION,
                 'label': LABEL,
-                'round': (f"{company.name}: {TYPE_LABELS.get(fin.financing_type, 'Financing')}, announced "
-                          f"{_long_day(fin.announced_date)}{closed}"),
+                'round': f"{company.name}: {kind}, {when}",
                 'triggers': fired,
                 'release': release,
                 'tooltip': ' '.join([LABEL] + [t['text'] for t in fired] + [f"[{release['text']}]"]),

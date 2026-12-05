@@ -33,17 +33,18 @@ export function UnimpressedFace({ className = "" }: { className?: string }) {
     >
       {/* Bald dome to the cheeks, then the beard to the chin. */}
       <path d="M6.5 12.5C6.5 7.3 9 4 12 4s5.5 3.3 5.5 8.5" />
-      <path d="M6.5 12.5c.2 4.6 2.6 8 5.5 8s5.3-3.4 5.5-8" />
+      <path d="M6.5 12.5c.2 4.8 2.6 8.5 5.5 8.5s5.3-3.7 5.5-8.5" />
       {/* The hair that is left, above each ear. */}
       <path d="M6.7 9.6c-.9.2-1.3 1-1 1.9" />
       <path d="M17.3 9.6c.9.2 1.3 1 1 1.9" />
       {/* One brow level, one raised. */}
-      <path d="M8.9 9.9h2.1" />
-      <path d="M13 9.1c.7-.9 1.6-1.1 2.3-.6" />
-      <circle cx="10" cy="11.6" r=".55" fill="currentColor" stroke="none" />
-      <circle cx="14.1" cy="11.6" r=".55" fill="currentColor" stroke="none" />
-      {/* Moustache, flat. */}
-      <path d="M10.1 15.2h3.8" />
+      <path d="M8.8 9.7h2.2" />
+      <path d="M13 8.9c.7-.9 1.7-1.1 2.4-.6" />
+      <circle cx="9.9" cy="11.5" r=".65" fill="currentColor" stroke="none" />
+      <circle cx="14.1" cy="11.5" r=".65" fill="currentColor" stroke="none" />
+      {/* The beard's edge, cheek to cheek, and a flat mouth inside it. */}
+      <path d="M6.7 13.6c1.6 1.2 3.4 1.6 5.3 1.6s3.7-.4 5.3-1.6" />
+      <path d="M10.6 17.3h2.8" />
     </svg>
   );
 }

@@ -191,6 +191,8 @@ class MarkTests(TestCase):
         c, f = self._marked_company()
         m = _marks()[f.id]
         self.assertEqual(m["label"], "Socrates has read these terms before.")
+        self.assertEqual(m["round"], "Northern Bluff Resources: Private placement, announced June 1, 2026, "
+                                     "closed June 30, 2026")
         self.assertEqual([t["key"] for t in m["triggers"]], ["raises", "count"])
         count = m["triggers"][1]
         self.assertEqual(count["text"], "Adds 40% or more to the share count.")

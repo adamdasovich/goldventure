@@ -53,6 +53,15 @@ test.describe("the Unimpressed mark on a financing's terms", () => {
     );
 
     await visit(page, `/companies/${companyId}/financing`);
+    // The page asks a visitor to sign in on arrival; the round is behind it.
+    const login = page.getByRole("heading", { name: "Login" });
+    if (await login.isVisible().catch(() => false)) {
+      await page.keyboard.press("Escape");
+      if (await login.isVisible().catch(() => false)) {
+        await page.locator('button[aria-label="Close"]').first().click();
+      }
+      await expect(login).toHaveCount(0);
+    }
     const mark = page.locator('[data-testid="terms-mark"]');
     await expect(mark).toBeVisible({ timeout: 20_000 });
     await expect(mark).toHaveAttribute("title", tooltip);
