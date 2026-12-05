@@ -3554,9 +3554,37 @@ item. Shipped that day: rollouts 1 to 5.
     tool's page). 60 an answer at most. The answer's text holds no marker,
     so the Saturday email, an excerpt and the history sent back to the
     model are unchanged.
-  - No document chunk has a page number (0 of 456,399): a PDF opens at the
-    document, an HTML page at the passage through a text fragment
-    (`open_link`, "Open at this passage").
+  - A PDF opens at the chunk's page (`#page=N`, "Open at this page") when the
+    chunk has one, else at the document; an HTML page at the passage through
+    a text fragment (`open_link`, "Open at this passage"). Until 2026-12-05
+    no chunk had a page (0 of 456,399). Since then the GPU worker records
+    one (`DocumentChunk.page_number`, in Chroma's metadata through
+    `chroma_payload`): `gpu_worker.docling_page_anchors` takes each Docling
+    item's opening text and `prov[0].page_no`, `markdown_line_pages` finds
+    the items in the markdown export (letters and digits only; the longest
+    chain of places that keeps their order, so one misplaced item costs only
+    itself; a map that finds under half of them is not used) and gives each
+    line the page of the first item that starts in it, and
+    `assign_chunk_pages` gives a chunk the page of its first word (word
+    chunker) or first own line (structured chunker, whose lines carry their
+    index as `_Line`, a `str` subclass: the chunk texts are byte-identical,
+    checked against the deployed chunker over 2,000 generated texts and
+    241,058 chunks). A chunk that runs onto the next page opens at its first.
+    Every step is fenced: a failure stores no page and the job goes on. The
+    three passage search rows (`_format_visible_results`, the financial
+    search, the circular search) carry `page_number` beside `text`
+    (`data_filter.page_of`, no key when there is none), where the receipt
+    book reads it. Tried locally on a real conversion (OCR off) under the
+    droplet's docling-core 2.104.0: MMG Silver's 56-slide deck, 484 of 486
+    items found, 17 of 17 chunks paged; Bluejay's Q1 2025 statements, 87 of
+    87, 33 of 33 paged, 32 of the 32 with text to compare on the same page
+    in pypdf's reading. A forward cursor was tried first and lost the deck
+    from slide 22 on (a table's cells longer than its markdown; a footer on
+    every slide). Chunks stored before 2026-12-07's batch keep no page (a
+    page needs the GPU's reprocessing). The day's read-back:
+    `c:/tmp/decisions/personality_layer_2026_12_04/r13_page_check.py`
+    (server, as the service user, from /tmp). Tests:
+    `core/tests_chunk_pages.py`.
   - Carried as `receipts` (and `receipt_stats`) on the stream's done event
     and the blocking response, stored on `SocratesTurn.receipts`
     (`{'items': [...], 'uncited': n}`, nullable: null before 2026-12-05 and
