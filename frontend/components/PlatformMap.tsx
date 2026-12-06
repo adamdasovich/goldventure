@@ -304,7 +304,7 @@ const HOW_IT_WORKS: { lead: string; body: string }[] = [
   },
   {
     lead: "He reads the source before he speaks.",
-    body: "Socrates is built on Claude and only answers from what is in the library. Every answer cites the release or report it came from, so you can check him yourself. No other mining site works this way.",
+    body: "Socrates is built on Claude and only answers from what is in the library. Every answer cites the release or report it came from, so you can check him yourself.",
   },
   {
     lead: "Ask the hard questions.",
@@ -402,8 +402,8 @@ export default function PlatformMap({
               financings and technical reports, in one library refreshed every
               morning. Ask Socrates is the site&apos;s research assistant. Ask
               about any junior miner and he answers from the releases, filings
-              and insider reports, with his sources listed. Nothing else in the
-              sector can do that. An answer usually takes 10 to 40 seconds.
+              and insider reports, with his sources listed. An answer usually takes
+              10 to 40 seconds.
             </p>
 
             {/* One live line proves the library is real. Read from the API,

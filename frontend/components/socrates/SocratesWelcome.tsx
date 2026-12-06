@@ -1,19 +1,15 @@
 "use client";
 
 import { Button } from "@/components/ui/Button";
-import {
-  WELCOME_HEADLINE,
-  WELCOME_SUBLINE,
-  questionsADay,
-} from "@/lib/socrates";
+import { WELCOME_HEADLINE, WELCOME_SUBLINE } from "@/lib/socrates";
 
 interface SocratesWelcomeProps {
   /** The question on offer, written out in full: the new member reads what
    *  one tap will send. */
   question: string;
-  /** The account's daily limit; 0 or less is no limit and the line under
-   *  the question then says nothing of a count. */
-  dailyLimit: number;
+  /** The account's daily limit. Not printed here since 2026-12-06: the
+   *  count stands once, in the line under the question box. */
+  dailyLimit?: number;
   onAsk: () => void;
 }
 
@@ -36,7 +32,6 @@ interface SocratesWelcomeProps {
  */
 export default function SocratesWelcome({
   question,
-  dailyLimit,
   onAsk,
 }: SocratesWelcomeProps) {
   return (
@@ -79,9 +74,6 @@ export default function SocratesWelcome({
 
       <p className="text-center text-xs text-slate-500 [@media(max-height:600px)]:hidden">
         One tap sends it.
-        {dailyLimit > 0 && dailyLimit <= 100
-          ? ` ${questionsADay(dailyLimit)}.`
-          : ""}
       </p>
     </div>
   );
