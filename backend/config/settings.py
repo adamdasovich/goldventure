@@ -635,6 +635,9 @@ CELERY_TASK_ROUTES = {
     'core.tasks_news_bodies.fetch_missing_release_bodies_task': {'queue': 'scrape'},
     'core.tasks_news_bodies.refresh_chunk_sources_task':        {'queue': 'scrape'},
     'core.tasks_news_bodies.embed_stored_bodies_task':          {'queue': 'scrape'},
+    # Resource and study figures from technical reports (core/tasks_resources.py):
+    # a few Claude calls a night, no browser and no embedding.
+    'core.tasks_resources.extract_resources_nightly_task':      {'queue': 'scrape'},
     # Runs the news crawler over 12 months for a dozen companies a day.
     'core.tasks_news_health.check_news_crawl_health_task':      {'queue': 'scrape'},
     # The Adjective Assay's sweep (core/adjective_assay.py): regex over
@@ -1145,6 +1148,14 @@ CELERY_BEAT_SCHEDULE = {
     'embed-stored-bodies-daily': {
         'task': 'core.tasks_news_bodies.embed_stored_bodies_task',
         'schedule': crontab(hour=3, minute=50),  # 3:50 AM ET
+    },
+    # Resource and economic-study figures from the technical reports no one has read for
+    # them yet (core/tasks_resources.py, 2026-12-06): `RESOURCE_EXTRACT_NIGHTLY` reports
+    # a night (12 by default, about US$0.20 each), newest first. After the 2 AM / 3 AM
+    # embeds, before the 3:50 AM stored-body embed and the 4 AM hunts.
+    'extract-resources-nightly': {
+        'task': 'core.tasks_resources.extract_resources_nightly_task',
+        'schedule': crontab(hour=3, minute=20),  # 3:20 AM ET
     },
     # The Adjective Assay (core/adjective_assay.py): every release whose
     # text is new or was read again since it was scored. Off the :00 / :30

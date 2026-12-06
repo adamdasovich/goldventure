@@ -724,6 +724,11 @@ class Document(models.Model):
     # Access control
     is_public = models.BooleanField(default=True)
 
+    # When `extract_resources` last read this technical report for its
+    # resource and study figures (2026-12-06), whether or not it found any:
+    # the nightly task takes the reports with none. Null: never read.
+    resources_extracted_at = models.DateTimeField(null=True, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

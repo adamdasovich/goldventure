@@ -144,6 +144,11 @@ class Command(BaseCommand):
                             help="Process a single document, for debugging.")
         parser.add_argument('--redo', action='store_true',
                             help="Re-extract documents that already produced a resource estimate.")
+        parser.add_argument('--unmarked', action='store_true',
+                            help="Only reports `extract_resources` has never read (resources_extracted_at "
+                                 "empty), whether or not they produced a row: the nightly task's selection.")
+        parser.add_argument('--newest-first', action='store_true',
+                            help="Take the newest documents first (with --limit).")
 
     # ------------------------------------------------------------------
 
@@ -209,6 +214,10 @@ class Command(BaseCommand):
             already = {int(u.split(':', 1)[1]) for u in done if u.split(':', 1)[1].isdigit()}
             qs = qs.exclude(id__in=already)
 
+        if opts.get('unmarked'):
+            qs = qs.filter(resources_extracted_at__isnull=True)
+        if opts.get('newest_first'):
+            qs = qs.order_by('-id')
         documents = list(qs)
         if opts['limit']:
             documents = documents[:opts['limit']]
@@ -291,6 +300,13 @@ class Command(BaseCommand):
             raise ValueError(f"Claude did not return JSON: {cleaned[:160]!r}")
 
     def _extract_one(self, document, label, stats):
+        """Read one report; when the model answered (rows or none), mark the
+        report read (Document.resources_extracted_at). A failed call raises
+        before the mark, so the report is tried again."""
+        if self._extract_one_inner(document, label, stats) is not False and not self.dry_run:
+            Document.objects.filter(id=document.id).update(resources_extracted_at=timezone.now())
+
+    def _extract_one_inner(self, document, label, stats):
         context, used, available = self._select_context(document)
         if not context:
             stats['empty'] += 1
@@ -324,7 +340,7 @@ class Command(BaseCommand):
             project = self._resolve_project(document, data)
             if not project:
                 self.stderr.write(f"{label} could not resolve a project — skipped")
-                return
+                return False        # figures were read but not saved: not marked, so tried again
             stats['resources'] += self._save_resources(document, project, data, resources)
             if has_study:
                 stats['studies'] += self._save_study(document, project, study)
