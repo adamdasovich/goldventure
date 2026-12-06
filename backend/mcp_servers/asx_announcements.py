@@ -82,12 +82,28 @@ FORM_TITLE_RE = re.compile(
     re.IGNORECASE)
 # The feed's type for the holder and director notices; every one is a form.
 FORM_TYPES = frozenset({"SECURITY HOLDER DETAILS"})
+# A deck lodged as an announcement ("Investor Presentation", "Corporate
+# Presentation - March 2026", "Precious Metals Summit Zurich Presentation",
+# "AGM Presentation"), 2026-12-06, the owner's word: a deck is not a news
+# release and has its own pipeline (core/company_decks.py). The word must end
+# the title or its first clause, or the title is short (nine words or fewer:
+# "Zurich PM Summit Presentation Nov 9-11", "Investor Presentation June
+# 2022"), so "Presentation of ..." and a longer release that mentions a
+# presentation mid-sentence are not caught.
+DECK_TITLE_RE = re.compile(r"\bpresentations?\b\s*(?:$|[-–—:,(|])", re.IGNORECASE)
+DECK_WORD_RE = re.compile(r"\bpresentations?\b", re.IGNORECASE)
+DECK_SHORT_TITLE_WORDS = 9
 
 
 def is_form(title, kind: str = "") -> bool:
-    """True for one of ASX's forms (FORM_TITLE_RE), or any announcement the
-    feed types as a holder's or director's notice."""
-    return str(kind or "").strip().upper() in FORM_TYPES or bool(FORM_TITLE_RE.match(str(title or "")))
+    """True for one of ASX's forms (FORM_TITLE_RE) or a deck announcement
+    (DECK_TITLE_RE), or any announcement the feed types as a holder's or
+    director's notice."""
+    title = str(title or "")
+    return (str(kind or "").strip().upper() in FORM_TYPES or bool(FORM_TITLE_RE.match(title))
+            or bool(DECK_TITLE_RE.search(title))
+            or (len(title.split()) <= DECK_SHORT_TITLE_WORDS and bool(DECK_WORD_RE.search(title)
+                                                                      and not re.match(r"\s*presentation of\b", title, re.I))))
 
 
 def feed_code(url) -> Optional[str]:

@@ -130,7 +130,7 @@ class AsxMeetingPapersAreForms(SimpleTestCase):
     ]
     NOT_FORMS = [
         "Results of Annual General Meeting", "Annual Report to shareholders", "Half Yearly Report and Accounts",
-        "Investor Presentation", "Mawson Announces Filing and Mailing of Proxy Materials",
+        "Mawson Announces Filing and Mailing of Proxy Materials",
         "Notice of Change of Financial Year", "Announces Closing of Placement",
         "Quarterly Activities Report", "Orosur Mining Inc - Notice of AGM and Investor Q&A Session",
     ]
@@ -179,3 +179,29 @@ class OwnerConfirmedCopies(SimpleTestCase):
         self.assertEqual(duplicate_ids(rows), {26768})
         # Another company's filing with that transaction number is not it.
         self.assertEqual(duplicate_ids([row(1, 4773122, company=5)]), set())
+
+
+class AsxDecksAreForms(SimpleTestCase):
+    """Deck announcements are not releases (2026-12-06, the owner's word)."""
+
+    DECKS = [
+        "Investor Presentation", "Corporate Presentation - March 2026", "Updated Corporate Presentation - September 2025",
+        "Precious Metals Summit Zurich Presentation", "NME AGM Presentation", "Zurich PM Summit Presentation Nov 9-11",
+        "Investor Presentation Precious Metals Summit Zurich", "Precious Metals Summit Presentation UPDATED",
+        "2025 TD Mining Conference Presentation, Toronto, Canada", "Resouro Tiros PEA Presentation",
+        "Diaguili Copper Gold Project Presentation - Drill Rig Onsite", "Investor Presentation - Diggers and Dealers",
+    ]
+    NOT_DECKS = [
+        "Presentation of Annual Report to Shareholders",
+        "Intersects 40 m at 2.1 g/t Au and Releases an Updated Presentation Describing the Planned 2027 Programme",
+        "Annual Report to shareholders", "Half Yearly Report and Accounts", "Results of Annual General Meeting",
+        "Completion of Placement",
+    ]
+
+    def test_decks_are_forms(self):
+        for title in self.DECKS:
+            self.assertTrue(is_form(title), title)
+
+    def test_a_long_release_or_a_presentation_of_something_is_not(self):
+        for title in self.NOT_DECKS:
+            self.assertFalse(is_form(title), title)

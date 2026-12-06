@@ -72,7 +72,7 @@ class AsxFormTests(SimpleTestCase):
                       "Successful $5m Placement to Fund Drilling", "Completion of Placement",
                       "Quarterly Activities Report - September 2026", "Appendix 4C - Quarterly Cashflow Report",
                       "Annual Report to Shareholders", "Half Yearly Report and Accounts",
-                      "Results of Annual General Meeting", "Investor Presentation",
+                      "Results of Annual General Meeting",
                       "Southern Cross Gold Welcomes the Launch of 'From Mine to Prime', Case Study"):
             self.assertFalse(asx.is_form(title), title)
 
