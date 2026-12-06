@@ -1011,11 +1011,18 @@ def fetch_base_metals_prices_task(self):
     """
     try:
         from mcp_servers.base_metals_scraper import (
-            fetch_daily_copper, fetch_daily_tradingeconomics_metals,
+            fetch_daily_copper, fetch_daily_nickel, fetch_daily_tradingeconomics_metals,
         )
 
         copper_result = fetch_daily_copper()
         te_result = fetch_daily_tradingeconomics_metals()
+        # Nickel from Westmetall since 2026-12-06 (Trading Economics is behind a bot challenge).
+        nickel_result = fetch_daily_nickel()
+        if nickel_result.get('success'):
+            if nickel_result['saved']:
+                logger.info(f"Nickel: stored {len(nickel_result['saved'])} LME settlement(s)")
+        else:
+            logger.error(f"Nickel fetch failed: {nickel_result.get('error', 'Unknown error')}")
 
         if copper_result.get('success'):
             logger.info(f"Stored daily copper price: ${copper_result['price']}/lb "
@@ -1030,11 +1037,17 @@ def fetch_base_metals_prices_task(self):
         for err in te_result.get('errors', []):
             logger.warning(f"Trading Economics: {err}")
 
-        # Retry only if BOTH sources failed (likely a transient network issue).
-        if not copper_result.get('success') and not te_result.get('success'):
+        # A metal whose newest price is old is named once a week (core/metal_staleness.py).
+        from core.metal_staleness import alert_stale_metals
+        alert_stale_metals()
+
+        # Retry only if the sources all failed (likely a transient network issue).
+        if (not copper_result.get('success') and not te_result.get('success')
+                and not nickel_result.get('success')):
             raise Exception('All base-metal sources failed')
 
-        return {'success': True, 'copper': copper_result, 'trading_economics': te_result}
+        return {'success': True, 'copper': copper_result, 'trading_economics': te_result,
+                'nickel': nickel_result}
 
     except Exception as e:
         logger.error(f"Error in base metals fetch task: {str(e)}")
