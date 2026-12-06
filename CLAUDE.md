@@ -635,7 +635,14 @@ page's spec (Hercules' `qmodStoryID` page, id swapped). Tests:
   (15 copies of 14 reports removed that day). Strict on purpose, the
   morning audit's twin rule: an amended report keeps its cover and length,
   so a near match is not enough; two SEDAR+ copies whose contents page
-  differed by a comma or an extraction artifact are not caught. Decks and
+  differed by a comma or an extraction artifact are not caught. Nor is one
+  file processed twice at two addresses: two Docling runs of the same bytes
+  differ (chunk texts alike 0.90 to 0.96 by word 8-grams, the opening chunk
+  with or without an image's caption), so a pair found later is judged by
+  the files themselves, the same sha256 or the same page count and pypdf
+  text layer (six copies removed 2026-12-05,
+  `c:/tmp/decisions/backlog_run_2026_12_05/fix2_report_copies.py`;
+  Silvercorp's two Chaarat files of 222 pages differ and both stay). Decks and
   filings are not checked (updated figures, same cover). The orchestrator
   `scp`s `gpu_worker.py` from the server's checkout onto each droplet it
   starts, so a `git pull` on the server ships a worker change.
@@ -1263,7 +1270,20 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   (`shares_outstanding_as_of`) on or before `through`. Before a
   restatement that touches index members, play the next run in a rolled-back
   transaction and `verify`; until the run that restates closed spells,
-  `index_verify` reports their days as differences, which is expected. An accept is dated to the day whose divisor it adjusted and a
+  `index_verify` reports their days as differences, which is expected.
+  Since 2026-12-05 the two restatement steps (`restate_closed_spells`,
+  `apply_split_adjustments`, events dated the next trading day) are run
+  right after the prices are restated and kept when `verify` is clean
+  (`c:/tmp/decisions/backlog_run_2026_12_05/restate_two.py`: Sirios 15:1
+  through 2026-12-02, Nevada King 5:1 through 2026-05-06, 0 differences on
+  all five indexes before and after). Left to the next daily run, an open
+  spell holds its old-share count against restated closes until 4:30 PM:
+  Sirios at fifteen times its weight on the members list and in the Monday
+  8:30 AM post's contributions. Neither step needs the divisor when the
+  previous close in use is dated on or before `through`. A consolidation
+  under 5x is stored by the feed and reported by nothing (Nevada King's
+  0.245 to 1.17 of 2026-05-07, a 4.78x step, sat unrestated for seven
+  months: the price-jump mail lists 5x and over). An accept is dated to the day whose divisor it adjusted and a
   forced recompute of that day replays it. An accepted share count is
   snapshotted at the pending review's reference date and is the baseline
   there. Moves inside 5x flow. Since C29 (2026-10-31) a no-trade day has no
@@ -3778,8 +3798,10 @@ item. Shipped that day: rollouts 1 to 5.
     `default`), the practice due in rotation (`choose`: qualifying, least
     recently published, catalogue order; "up to" first), and one plain-text
     notice with the text and the checks to the Monday quality mail's
-    recipients (`report_recipients`: `ADMIN_EMAIL` is the settings default,
-    admin@example.com, on the server). Publish
+    recipients (`report_recipients`: `ADMIN_EMAIL` was the settings default,
+    admin@example.com, on the server until 2026-12-05, when it was set to
+    the same address in `backend/.env` and `gpu_orchestrator.env`; every
+    `send_admin_notice` before then went nowhere). Publish
     (`publish(entry, seen_hash)`) runs every query again: a figure that moved
     is stored and refused (409) until the editor has read it; the refusal is
     raised after the transaction, or the new figures were rolled back (found
@@ -3940,7 +3962,7 @@ item. Shipped that day: rollouts 1 to 5.
     a queryset update so `updated_at` stays the round's;
     `TERMS_MARK_SWEEP=0` stops it); a deleted or cancelled round loses its
     mark; a mark of another `VERSION` is not served. `manage.py terms_marks
-    [--apply | --financing ID]` is the dry run. Every word is made in
+[--apply | --financing ID]` is the dry run. Every word is made in
     Python (`label`, `round`, each trigger's `text` and `detail`, `release`,
     `tooltip`, `aria`, `method`); `FinancingSerializer.terms_mark`, null on
     a locked row (`LOCKED_FIELDS`).
@@ -4477,7 +4499,32 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
   a history written already restated (`fix_listing`, `backfill_price_history`
   take Yahoo's split-adjusted series) leaves no marker, and Sunday Lake
   Gold's two Wallbridge rounds read 788.5% of today's shares. Never write a
-  marker onto price rows to say so: the index then restates closed spells
+  marker onto price rows to say so: the index then restates closed spells.
+  A row is right only where the stored closes of the round's day are in new
+  shares or absent (`priced_in_new_shares` compares the round's price with
+  its day's close): a history still in old shares wants
+  `adjust_price_history` instead (Nevada King, 2026-12-05). The receipt's
+  hold reads release headlines (`consolidation_headlines`): a ratio is whole
+  numbers ("0.85 Km2 To 1.17 Km2" read as "2 To 1"), and a later headline
+  that calls the consolidation off ("Not To Proceed With Consolidation",
+  "Consolidation Cancelled") settles the ones before it (Goliath's proposal
+  of 2025-12-16 held its receipt and marks until 2026-12-05). Taking a
+  company off hold lets its rounds be read for the Unimpressed mark for the
+  first time: read any mark that appears against its release (VR Resources
+  #387, that day)
+- A round's live warrants are every unit class with an expiry still ahead
+  (`warrant_radar.live_warrant_terms`), not the flat `has_warrants` /
+  `warrant_expiry_date`, which are the first unit class: the Dilution
+  Tracker's "active warrant tranches" and Socrates' dilution history counted
+  a round of two classes once until 2026-12-05 (43 live rounds), where the
+  Warrant Radar lists each class
+- A warrant exercise carries no structure rows: its count is the flat
+  `shares_issued` (what `securities_issued` reads for it) and, when every
+  warrant had one strike, the strike in `price_per_share`. Recorded with an
+  amount alone, the Dilution Receipt prints the round and leaves it out of
+  the totals ("count not on file"; 13 rounds given their release's count on
+  2026-12-05, `fix3_exercise_counts.py` in
+  `c:/tmp/decisions/backlog_run_2026_12_05/`)
 - Seven financing rows (ids 2 to 8: Aston Bay 3, 1911 Gold 4) were created
   on 2025-11-16 with no release behind them and were quoted by Socrates as
   those companies' history until 2026-11-27, when they were marked deleted

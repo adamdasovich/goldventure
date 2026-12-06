@@ -1539,6 +1539,7 @@ def dilution_tracker(request):
     # total and the share of today's count are in today's shares
     # (core/share_terms.py). Strike Point read 123% until 2026-11-28.
     from ..share_terms import current_counts, describe
+    from .warrant_radar import live_warrant_terms
     in_current_terms, known = current_counts(company.id, financings)
 
     rows = []
@@ -1556,13 +1557,16 @@ def dilution_tracker(request):
         cumulative_shares += current_terms
         total_shares += current_terms
         total_raised += float(f.amount_raised_usd or 0)
-        warrant_active = bool(
-            f.has_warrants
-            and f.warrant_expiry_date
-            and f.warrant_expiry_date >= today
-        )
-        if warrant_active:
-            active_warrant_tranches += 1
+        # Every unit class with warrants still outstanding, as the Warrant
+        # Radar counts them (live_warrant_terms); the flat columns are the
+        # round's first unit class alone.
+        live = live_warrant_terms(f, today)
+        warrant_active = bool(live)
+        active_warrant_tranches += len(live)
+        strike, expiry = f.warrant_strike_price, f.warrant_expiry_date
+        if live and not (expiry and expiry >= today):
+            # The first class has lapsed and a later one has not: show that one.
+            strike, expiry = live[0]
         rows.append({
             'id': f.id,
             'announced_date': f.announced_date.isoformat(),
@@ -1574,12 +1578,8 @@ def dilution_tracker(request):
             'cumulative_shares': cumulative_shares,
             'price_per_share': float(f.price_per_share) if f.price_per_share else None,
             'has_warrants': f.has_warrants,
-            'warrant_strike_price': (
-                float(f.warrant_strike_price) if f.warrant_strike_price else None
-            ),
-            'warrant_expiry_date': (
-                f.warrant_expiry_date.isoformat() if f.warrant_expiry_date else None
-            ),
+            'warrant_strike_price': float(strike) if strike else None,
+            'warrant_expiry_date': expiry.isoformat() if expiry else None,
             'warrant_active': warrant_active,
             'insider_participation': participation_json(participation.get(f.id)),
         })

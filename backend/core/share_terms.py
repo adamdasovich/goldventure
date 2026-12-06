@@ -73,10 +73,31 @@ def priced_in_new_shares(price, close, a: Decimal, b: Decimal) -> bool:
 
 # A release headline that names a share consolidation, not a land package
 # ("Waratah Consolidates Spur Gold District", "Consolidates District-Scale
-# Position at Sixtymile").
+# Position at Sixtymile"). A ratio is whole numbers: "Expands Golden Gate
+# Zone From 0.85 Km2 To 1.17 Km2" read as "2 To 1" until 2026-12-05.
 CONSOLIDATION_TITLE = re.compile(
     r'share consolidation|consolidation of (its |the )?(common )?shares|post-consolidation|'
-    r'\d+[- ](to|for)[- ](1|one)\b|reverse (stock )?split', re.I)
+    r'\b\d+[- ](to|for)[- ](1|one)\b(?![.,]\d)|reverse (stock )?split', re.I)
+
+# A headline that says the consolidation will not go ahead settles the
+# headlines before it: Goliath proposed "up to 1:7" on 2025-12-16 and on
+# 2026-01-15 announced "BOD Exercised Its Discretion Not To Proceed With
+# Consolidation"; its receipt and its marks were held on the proposal alone.
+CONSOLIDATION_CALLED_OFF = re.compile(
+    r'not (to )?proceed(ing)? with (the |its |a )?((proposed|share) )*consolidation|'
+    r'consolidation (is |has been |was )?(cancel|withdraw|abandon|terminat)|'
+    r'(cancel|withdraw|abandon|terminat)\w* (the |its |of )*((proposed|share) )*consolidation', re.I)
+
+
+def consolidation_headlines(rows) -> list:
+    """Of (id, date, title) rows, oldest first, those whose headline names a
+    share consolidation and that no later headline calls off."""
+    rows = list(rows)
+    called_off = [day for _id, day, title in rows if CONSOLIDATION_CALLED_OFF.search(title or '')]
+    settled = max(called_off) if called_off else None
+    return [(rid, day, title) for rid, day, title in rows
+            if CONSOLIDATION_TITLE.search(title or '') and not CONSOLIDATION_CALLED_OFF.search(title or '')
+            and (settled is None or day > settled)]
 
 
 def unrecorded_consolidation_releases(company_id: int, start: date, end: date) -> list:
@@ -86,15 +107,16 @@ def unrecorded_consolidation_releases(company_id: int, start: date, end: date) -
     `fix_listing` and `backfill_price_history`, which write Yahoo's
     split-adjusted series: the history they write carries no marker, so
     nothing else would record the consolidation (Sunday Lake Gold, 2026-11-28).
+    Headlines a later one calls off are left out (consolidation_headlines).
     [(release id, date, title)]."""
     from core.models import NewsRelease
     known = consolidations([company_id]).get(company_id, [])
     if any(start <= through <= end for _a, _b, through in known):
         return []
-    return [(r.id, r.release_date, r.title) for r in
-            NewsRelease.objects.filter(company_id=company_id, release_date__gte=start, release_date__lte=end)
-            .order_by('release_date').only('id', 'release_date', 'title')
-            if CONSOLIDATION_TITLE.search(r.title or '')]
+    return consolidation_headlines(
+        (r.id, r.release_date, r.title) for r in
+        NewsRelease.objects.filter(company_id=company_id, release_date__gte=start, release_date__lte=end)
+        .order_by('release_date', 'id').only('id', 'release_date', 'title'))
 
 
 def to_current_terms(count: Optional[int], on: Optional[date], known: List[Consolidation],

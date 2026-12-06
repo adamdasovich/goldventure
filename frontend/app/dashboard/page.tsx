@@ -693,7 +693,8 @@ export default function DashboardPage() {
             )}
           </h1>
           <p className="text-slate-400">
-            Here&apos;s an overview of your activity on GoldVenture
+            Here&apos;s an overview of your activity on Junior Mining
+            Intelligence
           </p>
         </div>
 
@@ -1765,7 +1766,8 @@ export default function DashboardPage() {
       <footer className="py-8 px-4 border-t border-slate-800 mt-auto">
         <div className="max-w-7xl mx-auto text-center text-slate-400 text-sm">
           <p>
-            &copy; {new Date().getFullYear()} GoldVenture. All rights reserved.
+            &copy; {new Date().getFullYear()} Junior Mining Intelligence. All
+            rights reserved.
           </p>
         </div>
       </footer>

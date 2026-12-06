@@ -571,6 +571,90 @@ class IndexAndFinancingDetailTests(TestCase):
         ShareConsolidation.objects.create(company=c, old_shares=Decimal('10'), last_old_day=date(2026, 5, 29))
         self.assertEqual(unrecorded_consolidation_releases(c.id, date(2026, 1, 1), date(2026, 11, 27)), [])
 
+    def test_a_called_off_consolidation_and_a_decimal_range_are_not_named(self):
+        """Goliath, 2026-12-05: a proposal the board did not proceed with and
+        "0.85 Km2 To 1.17 Km2" held its receipt and its marks."""
+        from core.models import Company, NewsRelease
+        from core.share_terms import consolidation_headlines, unrecorded_consolidation_releases
+        rows = [
+            (1, date(2024, 9, 18), 'Upsizes Placement As Investor Increases Share Purchase From 1,000,000 To 1,100,000'),
+            (2, date(2025, 12, 16), 'Goliath Resources Proposes Potential Share Consolidation'),
+            (3, date(2026, 1, 15), 'Announces Results of Shareholder Meeting, BOD Exercised Its Discretion Not To '
+                                   'Proceed With Consolidation'),
+            (4, date(2026, 8, 24), 'Drilling Expands Golden Gate Zone From 0.85 Km2 To 1.17 Km2'),
+        ]
+        self.assertEqual(consolidation_headlines(rows), [])
+        # Without the later headline the proposal stands; one made after it does too.
+        self.assertEqual([r[0] for r in consolidation_headlines(rows[:2])], [2])
+        later = rows + [(5, date(2026, 10, 1), 'Announces 5 for 1 Share Consolidation')]
+        self.assertEqual([r[0] for r in consolidation_headlines(later)], [5])
+        self.assertEqual([r[0] for r in consolidation_headlines(
+            [(6, date(2024, 8, 1), 'Proposed 10-for-1 Consolidation'),
+             (7, date(2024, 8, 8), 'Update: Consolidation Cancelled; Property Purchase to Proceed')])], [])
+        # Whole-number ratios still count, whatever joins them.
+        for title in ('Completes 10 to 1 Consolidation', 'Announces 3-for-one Rollback', 'Reverse Stock Split'):
+            self.assertEqual(len(consolidation_headlines([(8, date(2026, 1, 1), title)])), 1, title)
+
+        c = Company.objects.create(name='Called Off Corp', ticker_symbol='COC', exchange='tsxv', is_active=True,
+                                   status='public')
+        for rid, day, title in rows:
+            NewsRelease.objects.create(company=c, title=title, url=f'https://calledoff.example/{rid}',
+                                       release_date=day)
+        self.assertEqual(unrecorded_consolidation_releases(c.id, date(2024, 1, 1), date(2026, 12, 5)), [])
+
+    def test_live_warrant_classes_count_every_unit_class(self):
+        """The Dilution Tracker and Socrates' dilution history read the flat
+        columns (the first unit class) until 2026-12-05."""
+        from core.models import Company
+        from core.views.warrant_radar import live_warrant_terms
+        from mcp_servers.insights_tools import InsightsToolsServer
+        cache.clear()
+        today = timezone.now().date()
+        later, lapsed = today + timedelta(days=300), today - timedelta(days=30)
+        c = Company.objects.create(name='Tranche Corp', ticker_symbol='TRC', exchange='tsxv', is_active=True,
+                                   status='public', shares_outstanding=100_000_000)
+        # Two unit classes, both live: two tranches, as the radar lists them.
+        both = self._round(c, [('wc_units', 10_000_000, '0.10'), ('ft_units', 5_000_000, '0.12')],
+                           today - timedelta(days=60), '1600000', later)
+        # The first class has lapsed, the second has not.
+        second = self._round(c, [('wc_units', 4_000_000, '0.10'), ('ft_units', 2_000_000, '0.12')],
+                             today - timedelta(days=400), '640000', lapsed)
+        second.structures.filter(kind='ft_units').update(warrant_expiry_date=later,
+                                                         warrant_strike_price=Decimal('0.20'))
+        # Shares only, and a round whose warrants have all lapsed.
+        shares = self._round(c, [('ft_shares', 1_000_000, '0.25')], today - timedelta(days=90), '250000')
+        gone = self._round(c, [('wc_units', 3_000_000, '0.10')], today - timedelta(days=800), '300000', lapsed)
+
+        self.assertEqual(len(live_warrant_terms(both, today)), 2)
+        self.assertEqual(live_warrant_terms(second, today), [(Decimal('0.20'), later)])
+        self.assertEqual(live_warrant_terms(shares, today), [])
+        self.assertEqual(live_warrant_terms(gone, today), [])
+
+        tool = InsightsToolsServer()._dilution_history({'company_name': 'Tranche Corp'})
+        self.assertEqual(tool['active_warrant_tranches'], 3)
+        by_day = {r['announced_date']: r for r in tool['financings']}
+        row = by_day[second.announced_date.isoformat()]
+        self.assertTrue(row['warrant_still_outstanding'])
+        self.assertEqual((row['warrant_strike_price'], row['warrant_expiry_date']), (0.2, later.isoformat()))
+        self.assertFalse(by_day[gone.announced_date.isoformat()]['warrant_still_outstanding'])
+
+        user = get_user_model().objects.create_superuser(username='owner-lw', email='lw@example.com',
+                                                         password='a-long-password-1')
+        client = APIClient()
+        client.force_authenticate(user)
+        data = client.get('/api/tools/dilution-tracker/', {'company_id': c.id}).json()
+        self.assertEqual(data['summary']['active_warrant_tranches'], 3)
+        rows = {r['id']: r for r in data['financings']}
+        self.assertTrue(rows[second.id]['warrant_active'])
+        self.assertEqual((rows[second.id]['warrant_strike_price'], rows[second.id]['warrant_expiry_date']),
+                         (0.2, later.isoformat()))
+        # The newest round is past the free rows for this reader (tier_gated);
+        # the summary above counts its two classes all the same.
+        self.assertFalse(rows[gone.id]['warrant_active'])
+        self.assertFalse(rows[shares.id]['warrant_active'])
+        self.assertTrue(by_day[both.announced_date.isoformat()]['warrant_still_outstanding'])
+        self.assertEqual(by_day[both.announced_date.isoformat()]['live_warrant_classes'], 2)
+
     def _round(self, company, classes, announced, amount, expiry=None, strike='0.15'):
         """A closed placement sold in `classes`: (kind, count, price) each."""
         from core.models import Financing, FinancingStructure

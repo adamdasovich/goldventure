@@ -31,6 +31,8 @@ interface FinancingRow {
   status: string;
   amount_raised_usd: number;
   shares_issued: number | null;
+  // The same count in today's shares, after any consolidation since.
+  shares_in_current_terms?: number | null;
   cumulative_shares: number;
   price_per_share: number | null;
   has_warrants: boolean;

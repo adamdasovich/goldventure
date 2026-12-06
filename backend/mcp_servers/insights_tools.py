@@ -1333,6 +1333,7 @@ class InsightsToolsServer(BaseMCPServer):
             }
 
         from core.share_terms import current_counts, describe
+        from core.views.warrant_radar import live_warrant_terms
         in_current_terms, known = current_counts(company.id, financings)
 
         today = timezone.localdate()
@@ -1349,13 +1350,14 @@ class InsightsToolsServer(BaseMCPServer):
             current_terms = in_current_terms.get(f.id)
             total_shares += current_terms or 0
             total_raised += float(f.amount_raised_usd or 0)
-            warrant_active = bool(
-                f.has_warrants
-                and f.warrant_expiry_date
-                and f.warrant_expiry_date >= today
-            )
-            if warrant_active:
-                active_warrant_tranches += 1
+            # Every unit class with warrants still outstanding, as the Warrant
+            # Radar counts them; the flat columns are the first class alone.
+            live = live_warrant_terms(f, today)
+            warrant_active = bool(live)
+            active_warrant_tranches += len(live)
+            strike, expiry = f.warrant_strike_price, f.warrant_expiry_date
+            if live and not (expiry and expiry >= today):
+                strike, expiry = live[0]
             rows.append({
                 "announced_date": f.announced_date.isoformat(),
                 "financing_type": f.get_financing_type_display(),
@@ -1366,12 +1368,10 @@ class InsightsToolsServer(BaseMCPServer):
                 "shares_in_current_terms": current_terms,
                 "price_per_share": _f(f.price_per_share),
                 "has_warrants": f.has_warrants,
-                "warrant_strike_price": _f(f.warrant_strike_price),
-                "warrant_expiry_date": (
-                    f.warrant_expiry_date.isoformat()
-                    if f.warrant_expiry_date else None
-                ),
+                "warrant_strike_price": _f(strike),
+                "warrant_expiry_date": expiry.isoformat() if expiry else None,
                 "warrant_still_outstanding": warrant_active,
+                "live_warrant_classes": len(live),
             })
 
         shares_outstanding = company.shares_outstanding

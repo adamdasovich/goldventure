@@ -112,6 +112,31 @@ def _warrant_classes(fin, coverage, today):
     return out
 
 
+def live_warrant_terms(fin, today):
+    """[(strike, expiry)] for each class of the round whose warrants have not
+    expired on `today`, earliest expiry first: every unit class with its own
+    expiry (the round's flat column where the class has none), or the flat
+    columns for a round with no unit class. For the Dilution Tracker and
+    Socrates' dilution history, whose "active warrant tranches" read the flat
+    columns until 2026-12-05: the round's first unit class alone, so a round
+    of two classes counted as one tranche (43 live rounds that day; the radar
+    lists each class) and a round whose first class had lapsed would have
+    read as expired with a later class live. Unlike _warrant_classes it asks
+    for no unit count or strike: it says whether warrants are outstanding,
+    not what they are worth."""
+    units = [s for s in fin.structures.all() if s.is_units]
+    if not units:
+        if fin.has_warrants and fin.warrant_expiry_date and fin.warrant_expiry_date >= today:
+            return [(fin.warrant_strike_price, fin.warrant_expiry_date)]
+        return []
+    live = []
+    for s in units:
+        expiry = s.warrant_expiry_date or fin.warrant_expiry_date
+        if expiry and expiry >= today:
+            live.append((s.warrant_strike_price or fin.warrant_strike_price, expiry))
+    return sorted(live, key=lambda t: t[1])
+
+
 def _build_tranches(financings, coverage, today):
     """Expand financings into priced warrant tranches against the latest close:
     one per unit class (_warrant_classes)."""

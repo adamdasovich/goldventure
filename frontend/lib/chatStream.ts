@@ -279,9 +279,10 @@ export async function sendChatMessage(
 
     try {
       const result = await streamOnce(opts.accessToken);
-      // A completed stream with no text is a server-side oddity; the message
-      // was already charged there, so surfacing beats a re-post that would
-      // charge it twice.
+      // A completed stream with no text is a server-side oddity. The server
+      // gives the question back (since 2026-12-02; `counted` on the done
+      // event says so), and a re-post here would ask it a second time
+      // unseen, so it is surfaced instead.
       return text ? answer(result) : emptyAnswer();
     } catch (error) {
       if (opts.signal?.aborted) return aborted();
