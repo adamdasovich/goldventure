@@ -617,3 +617,61 @@ class ScreenWordsTests(SimpleTestCase):
     def test_question_key(self):
         self.assertEqual(publishing.question_key('What is Acme Gold worth?'),
                          publishing.question_key('what is acme gold worth'))
+
+
+class PublicQuestionTests(PublishingBase):
+    """The editor corrects the wording of a question for the public page
+    (2026-12-06, the owner): a typo stays in the first bubble when only the
+    heading can be changed. The reader's own dialogue is never altered."""
+
+    def setUp(self):
+        super().setUp()
+        self.d = dialogue(self.editor, question='What did Acme Gold just reprot from the drill bit?')
+        self.q = self.d.turns.get(role='user')
+        self.a = self.d.turns.get(role='assistant')
+
+    def patch(self, **body):
+        return self.ed.patch(f'/api/admin/socrates-answers/{self.d.pk}/', body, format='json')
+
+    def public(self):
+        return self.anon.get(f'/api/socrates/public/{self.d.public_slug}/').json()
+
+    def test_the_public_page_shows_the_corrected_wording_and_the_owner_keeps_the_typed_one(self):
+        self.assertEqual(self.publish(self.ed, self.d).status_code, 200)
+        self.d.refresh_from_db()
+        r = self.patch(public_questions={str(self.q.id): 'What did Acme Gold just report from the drill bit?'})
+        self.assertEqual(r.status_code, 200)
+        shown = [t for t in self.public()['turns'] if t['role'] == 'user'][0]['content']
+        self.assertEqual(shown, 'What did Acme Gold just report from the drill bit?')
+        self.q.refresh_from_db()
+        self.assertEqual(self.q.content, 'What did Acme Gold just reprot from the drill bit?')
+        row = [t for t in r.json()['turns'] if t['id'] == self.q.id][0]
+        self.assertEqual(row['public_question'], 'What did Acme Gold just report from the drill bit?')
+        self.assertEqual(row['content'], self.q.content)
+
+    def test_blank_or_the_typed_question_puts_it_back_and_a_stranger_turn_is_refused(self):
+        self.assertEqual(self.publish(self.ed, self.d).status_code, 200)
+        self.patch(public_questions={str(self.q.id): 'Something else entirely?'})
+        self.assertEqual(self.patch(public_questions={str(self.q.id): ''}).status_code, 200)
+        self.q.refresh_from_db()
+        self.assertEqual(self.q.public_question, '')
+        self.patch(public_questions={str(self.q.id): 'Corrected?'})
+        self.patch(public_questions={str(self.q.id): self.q.content})
+        self.q.refresh_from_db()
+        self.assertEqual(self.q.public_question, '')
+        # An answer's id, or another dialogue's turn, is not a question of this one.
+        other = dialogue(self.reader)
+        for bad in (self.a.id, other.turns.get(role='user').id):
+            self.assertEqual(self.patch(public_questions={str(bad): 'x'}).status_code, 400)
+        self.assertEqual(self.patch(public_questions=['not', 'a', 'map']).status_code, 400)
+
+    def test_only_the_editor_may_correct_it(self):
+        r = self.rd.patch(f'/api/admin/socrates-answers/{self.d.pk}/',
+                          {'public_questions': {str(self.q.id): 'x'}}, format='json')
+        self.assertIn(r.status_code, (403, 404))
+        self.q.refresh_from_db()
+        self.assertEqual(self.q.public_question, '')
+
+    def test_clean_public_question_collapses_spaces_and_caps_the_length(self):
+        self.assertEqual(publishing.clean_public_question('  a   b \n c  '), 'a b \n c')
+        self.assertEqual(len(publishing.clean_public_question('x' * 5000)), publishing.PUBLIC_QUESTION_MAX)

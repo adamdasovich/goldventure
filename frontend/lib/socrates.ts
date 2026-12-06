@@ -421,11 +421,16 @@ export const THESIS_TURN_LABEL = "Thesis, cross-examined";
 export const THESIS_REASONS_HIDDEN = "The reader's reasons are not shown.";
 
 /** The questions about one company: the dock's chips and, the first four,
- *  the question box at the top of a profile's Overview tab. */
+ *  the question box at the top of a profile's Overview tab. "Against its
+ *  index" is for an index member only since 2026-12-06 (the owner: 119 of
+ *  414 active companies are in no JMI index, and the answer for them is
+ *  "not a constituent"); `inIndex` defaults to true so the presets list
+ *  still holds the chip. */
 export function companyPrompts(
   name: string,
+  inIndex: boolean = true,
 ): { label: string; prompt: string }[] {
-  return [
+  const all = [
     {
       label: "Full dossier",
       prompt: `Give me the dossier on ${name}: projects, resource, cash, financings, insider trades and latest news.`,
@@ -455,6 +460,7 @@ export function companyPrompts(
       prompt: `How has ${name} done against its JMI index?`,
     },
   ];
+  return inIndex ? all : all.filter((c) => c.label !== "Against its index");
 }
 
 export function pickOne<T>(items: T[], seed?: number): T {

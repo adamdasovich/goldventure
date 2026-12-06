@@ -23,6 +23,7 @@ import {
   pickOne,
 } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
+import { indexesAPI } from "@/lib/indexes";
 import { useAuth } from "@/contexts/AuthContext";
 
 interface SocratesEmptyStateProps {
@@ -41,6 +42,9 @@ interface SocratesEmptyStateProps {
   full?: boolean;
   /** Company scope, if any: the chips become company questions. */
   companyName?: string | null;
+  /** The scoped company's id: its "Against its index" chip shows only for
+   *  an index member, which the benchmark endpoint says. */
+  companyId?: number | null;
   /** The pop-up's chips alone, without the aphorism or the centring, under
    *  the capabilities message (SocratesConversation). */
   chipsOnly?: boolean;
@@ -149,6 +153,7 @@ export default function SocratesEmptyState({
   sends = false,
   full = false,
   companyName,
+  companyId,
   chipsOnly = false,
 }: SocratesEmptyStateProps) {
   /* Picked once per mount, after it: the server render and the browser's
@@ -205,8 +210,34 @@ export default function SocratesEmptyState({
   // A reader's examples follow the role they chose at sign-up (item 17):
   // a prospector or a mining company had an investor's six.
   const { user } = useAuth();
+  // Membership is asked for once per company; until it is known the chip
+  // stays out (it joins a member's row a moment later, and never shows
+  // for the 119 companies in no index).
+  const [membership, setMembership] = useState<{
+    id: number;
+    member: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (!companyId) return;
+    let cancelled = false;
+    indexesAPI
+      .benchmark(companyId)
+      .then((r) => {
+        if (!cancelled) {
+          setMembership({
+            id: companyId,
+            member: !!r.benchmark && r.benchmark.windows.length > 0,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId]);
+  const inIndex = !!companyId && membership?.id === companyId && membership.member;
   const chips: ExamplePrompt[] = companyName
-    ? companyPrompts(companyName)
+    ? companyPrompts(companyName, inIndex)
     : examplePromptsFor(user?.user_type);
 
   const chip = (c: { label: string; prompt: string }) => (

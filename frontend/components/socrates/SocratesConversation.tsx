@@ -1027,6 +1027,7 @@ export default function SocratesConversation({
               onAsk={pickExample}
               sends={pickSends}
               companyName={scope?.companyName}
+              companyId={scope?.companyId}
               chipsOnly
             />
           </div>
@@ -1036,6 +1037,7 @@ export default function SocratesConversation({
             sends={pickSends}
             full={variant === "page"}
             companyName={scope?.companyName}
+            companyId={scope?.companyId}
           />
         ) : (
           <div className="space-y-4">

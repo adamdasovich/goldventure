@@ -29,6 +29,18 @@ import { useAuth } from "./AuthContext";
 const loadChatInterface = () => import("@/components/ChatInterface");
 const ChatInterface = dynamic(loadChatInterface, {
   ssr: false,
+  // The pop-up's code is 13 kB, and on a slow connection it took up to 3.9 s
+  // to arrive (measured 2026-11-27) with the screen dimmed and empty. Since
+  // 2026-12-06 (the owner) it is fetched when the page is idle, and until it
+  // is here the pop-up says so.
+  loading: () => (
+    <div
+      role="status"
+      className="flex min-h-[12rem] items-center justify-center p-8 text-sm text-slate-400"
+    >
+      Opening Socrates&hellip;
+    </div>
+  ),
 });
 
 /** Fetch the pop-up's code ahead of opening it, so a pop-up that opens by
@@ -98,6 +110,29 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
   const [capabilities, setCapabilities] = useState(false);
 
   const { accessToken } = useAuth();
+
+  /* Fetch the pop-up's code once the page is idle, so the first open does
+     not wait for it. Not on the full page (it does not use the pop-up),
+     and not for a reader who asked the browser to save data. */
+  useEffect(() => {
+    if (pathname === ASK_SOCRATES_PATH) return;
+    const connection = (
+      navigator as Navigator & { connection?: { saveData?: boolean } }
+    ).connection;
+    if (connection?.saveData) return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (win.requestIdleCallback) {
+      const id = win.requestIdleCallback(() => void preloadAssistant(), {
+        timeout: 5000,
+      });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const t = window.setTimeout(() => void preloadAssistant(), 3000);
+    return () => window.clearTimeout(t);
+  }, [pathname]);
 
   const warm = useCallback(() => {
     if (accessToken) {

@@ -283,7 +283,15 @@ export default function AskSocratesClient() {
     setMenuBusy(true);
     patchMeta(id, { recurring_weekly: next });
     try {
-      await socratesAPI.updateDialogue(id, { recurring_weekly: next });
+      // Since 2026-12-06 (the owner) the menu does what the button under the
+      // answer does: switching it on also switches the Saturday email on,
+      // the words under the item being the consent. Off leaves the email.
+      await socratesAPI.updateDialogue(
+        id,
+        next
+          ? { recurring_weekly: true, saturday_email: true }
+          : { recurring_weekly: false },
+      );
       setRows((prev) =>
         prev.map((r) => (r.id === id ? { ...r, recurring_weekly: next } : r)),
       );
@@ -519,8 +527,9 @@ export default function AskSocratesClient() {
                       </span>
                       <span className="block text-xs text-slate-500">
                         Asked again early each Saturday. The answer is added
-                        here and to your Saturday email if you get it. Counts
-                        toward that day&apos;s questions.
+                        here and mailed in your Saturday email: turning this
+                        on switches that email on. Counts toward that
+                        day&apos;s questions.
                       </span>
                     </button>
                     {recurringError && (

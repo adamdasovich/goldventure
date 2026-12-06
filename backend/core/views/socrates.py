@@ -612,6 +612,9 @@ def _public_turn_row(d, t):
     if content is not None:
         row['content'] = content
         row['reasons_hidden'] = True
+    elif t.role == 'user' and t.public_question:
+        # The editor's corrected wording (a typo in the first bubble).
+        row['content'] = t.public_question
     return row
 
 

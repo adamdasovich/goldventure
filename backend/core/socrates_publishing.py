@@ -199,6 +199,17 @@ def clean_public_title(value) -> str:
     return text[:PUBLIC_TITLE_MAX]
 
 
+PUBLIC_QUESTION_MAX = 2000
+
+
+def clean_public_question(value) -> str:
+    """The editor's wording of a question for the public page: spaces
+    collapsed, at most PUBLIC_QUESTION_MAX characters; '' puts back the
+    question as typed."""
+    text = re.sub(r'[ \t]+', ' ', str(value or '').replace('\r\n', '\n')).strip()
+    return text[:PUBLIC_QUESTION_MAX]
+
+
 def question_key(text: str) -> str:
     """A question reduced to its words, to spot the same one asked twice."""
     return re.sub(r'[^a-z0-9]+', ' ', (text or '').lower()).strip()

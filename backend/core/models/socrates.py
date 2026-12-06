@@ -120,6 +120,12 @@ class SocratesTurn(models.Model):
     # Assistant turns only: the Evidence panel rows and the follow-up chip.
     sources = models.JSONField(default=list, blank=True)
     follow_up = models.CharField(max_length=300, blank=True, default='')
+    # The editor's corrected wording of a reader's question for the public
+    # page (a typo in the first bubble; 2026-12-06, migration 0171). Blank:
+    # the question as typed. The reader's own dialogue is never changed.
+    # db_default: an old worker's INSERT between `migrate` and the reload
+    # names no such column (the 0143 trap).
+    public_question = models.TextField(blank=True, default='', db_default='')
     tools_called = models.JSONField(default=list, blank=True)
     # Per-answer metrics (core/socrates_quality.py): wall time of the whole
     # tool loop, tool rounds, tokens, one log entry per tool call

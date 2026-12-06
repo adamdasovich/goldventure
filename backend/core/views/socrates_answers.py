@@ -172,6 +172,7 @@ def _detail(d, user):
     shown, _ = publishing.split_turns(d, turns)
     on_page = {t.id for t in shown}
     row['turns'] = [dict(_turn_row(t), negative=t.negative,
+                         public_question=t.public_question if t.role == 'user' else '',
                          on_public_page=bool(d.is_public and t.id in on_page),
                          cited_sources=len(publishing.cited_sources(t)))
                     for t in turns]
@@ -198,6 +199,26 @@ def socrates_answers_detail(request, dialogue_id):
                 # follow the title its owner can rename (publishing.publish).
                 d.public_title = publishing.clean_public_title(d.title)
             fields.append('public_title')
+        corrected = False
+        if 'public_questions' in request.data:
+            raw = request.data.get('public_questions')
+            if not isinstance(raw, dict):
+                return Response({'error': 'public_questions must map a turn id to its wording'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            mine = {str(t.id): t for t in d.turns.filter(role='user')}
+            for key, value in raw.items():
+                t = mine.get(str(key))
+                if t is None:
+                    return Response({'error': f'Turn {key} is not a question of this dialogue'},
+                                    status=status.HTTP_400_BAD_REQUEST)
+                new = publishing.clean_public_question(value)
+                # Wording the editor typed that is the question as typed is no correction.
+                if new == ' '.join(t.content.split()) or new == t.content.strip():
+                    new = ''
+                if new != t.public_question:
+                    t.public_question = new
+                    t.save(update_fields=['public_question'])
+                    corrected = True
         if 'passed' in request.data:
             d.publish_passed_at = timezone.now() if _as_bool(request.data.get('passed')) else None
             fields.append('publish_passed_at')
@@ -207,6 +228,8 @@ def socrates_answers_detail(request, dialogue_id):
             d.save(update_fields=fields)
             if 'public_title' in fields and d.is_public:
                 publishing.clear_public_cache()
+        if corrected and d.is_public:
+            publishing.clear_public_cache()
     return Response(_detail(d, request.user))
 
 

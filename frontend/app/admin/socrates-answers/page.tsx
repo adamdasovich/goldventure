@@ -48,6 +48,9 @@ interface Turn {
   partial: boolean;
   negative: boolean;
   on_public_page: boolean;
+  /** The editor's corrected wording of a question for the public page
+   *  ('' = as typed; 2026-12-06). */
+  public_question?: string;
   created_at: string;
 }
 interface Row {
@@ -124,6 +127,11 @@ export default function SocratesAnswersAdminPage() {
   const [openId, setOpenId] = useState<number | null>(null);
   const [detail, setDetail] = useState<Row | null>(null);
   const [headingDraft, setHeadingDraft] = useState("");
+  // The question being reworded for the public page (a turn id and its text).
+  const [questionDraft, setQuestionDraft] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   // The tab and the open row as of the last click, for replies that land
   // later: a reply for another tab or another row, or an older request for
@@ -616,18 +624,95 @@ export default function SocratesAnswersAdminPage() {
                               </p>
                             )}
                             {t.role === "user" ? (
-                              <p className="whitespace-pre-wrap rounded-lg bg-gold-500/10 px-3 py-2 text-[15px] text-gold-100">
-                                <span className="mr-2 font-mono text-[10px] uppercase tracking-widest text-gold-500">
-                                  {t.mode === "cross_examine"
-                                    ? "Cross-examination"
-                                    : t.mode === "thesis"
-                                      ? detail.thesis_reasons_public
-                                        ? "Thesis (shown on the page)"
-                                        : "Thesis (not on the page)"
-                                      : "Question"}
-                                </span>
-                                {t.content}
-                              </p>
+                              <>
+                                <p className="whitespace-pre-wrap rounded-lg bg-gold-500/10 px-3 py-2 text-[15px] text-gold-100">
+                                  <span className="mr-2 font-mono text-[10px] uppercase tracking-widest text-gold-500">
+                                    {t.mode === "cross_examine"
+                                      ? "Cross-examination"
+                                      : t.mode === "thesis"
+                                        ? detail.thesis_reasons_public
+                                          ? "Thesis (shown on the page)"
+                                          : "Thesis (not on the page)"
+                                        : "Question"}
+                                  </span>
+                                  {t.content}
+                                </p>
+                                {t.public_question ? (
+                                  <p className="mt-1 text-xs text-sky-300">
+                                    Shown on the page as: {t.public_question}
+                                  </p>
+                                ) : null}
+                                {t.mode !== "thesis" &&
+                                  (questionDraft?.id === t.id ? (
+                                    <div className="mt-2 space-y-2">
+                                      <label
+                                        htmlFor={`question-${t.id}`}
+                                        className="block text-xs text-slate-400"
+                                      >
+                                        Wording for the public page (the
+                                        reader&apos;s own dialogue keeps what
+                                        they typed; blank puts it back)
+                                      </label>
+                                      <textarea
+                                        id={`question-${t.id}`}
+                                        rows={3}
+                                        value={questionDraft.text}
+                                        onChange={(e) =>
+                                          setQuestionDraft({
+                                            id: t.id,
+                                            text: e.target.value,
+                                          })
+                                        }
+                                        className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-base text-slate-100"
+                                      />
+                                      <div className="flex gap-2">
+                                        <Button
+                                          size="sm"
+                                          variant="secondary"
+                                          disabled={working}
+                                          onClick={async () => {
+                                            await act(
+                                              r.id,
+                                              "",
+                                              "PATCH",
+                                              {
+                                                public_questions: {
+                                                  [String(t.id)]:
+                                                    questionDraft.text,
+                                                },
+                                              },
+                                              "Question wording saved.",
+                                              true,
+                                            );
+                                            setQuestionDraft(null);
+                                          }}
+                                        >
+                                          Save wording
+                                        </Button>
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          onClick={() => setQuestionDraft(null)}
+                                        >
+                                          Cancel
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="mt-1 min-h-[44px] text-xs text-slate-400 underline hover:text-gold-400"
+                                      onClick={() =>
+                                        setQuestionDraft({
+                                          id: t.id,
+                                          text: t.public_question || t.content,
+                                        })
+                                      }
+                                    >
+                                      Correct the wording for the public page
+                                    </button>
+                                  ))}
+                              </>
                             ) : (
                               <div className="rounded-lg border border-slate-700 px-3 py-2">
                                 <p className="mb-1 text-[11px] text-slate-500">
