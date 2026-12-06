@@ -72,6 +72,14 @@ interface OpenFinancingsClientProps {
   initialData?: OpenFinancingsResponse | null;
 }
 
+/** `Financing.EQUITY_TYPES` (backend/core/models/mining.py): the rounds sold
+ *  as securities an investor can join. */
+const OPEN_EQUITY_TYPES = [
+  "private_placement",
+  "bought_deal",
+  "rights_offering",
+];
+
 const STATUS_OPTIONS = [
   { value: "announced", label: "Announced" },
   { value: "closing", label: "Closing" },
@@ -385,7 +393,7 @@ export default function OpenFinancingsClient({
     });
   };
 
-  const filteredFinancings = (data?.results || []).filter((f) => {
+  const matchingFinancings = (data?.results || []).filter((f) => {
     if (!searchQuery) return true;
     const query = searchQuery.toLowerCase();
     return (
@@ -394,6 +402,20 @@ export default function OpenFinancingsClient({
       f.financing_type_display.toLowerCase().includes(query)
     );
   });
+  // Equity rounds an investor can join lead the list; debt, royalty sales,
+  // warrant exercises and "other" follow under their own heading
+  // (2026-12-06, the owner's choice). A stable split: each group keeps the
+  // order the server sent, and a list filtered to one type is one group.
+  const isEquityRound = (f: OpenFinancing) =>
+    OPEN_EQUITY_TYPES.includes(f.financing_type);
+  const filteredFinancings = [
+    ...matchingFinancings.filter(isEquityRound),
+    ...matchingFinancings.filter((f) => !isEquityRound(f)),
+  ];
+  const firstOtherIndex = filteredFinancings.findIndex(
+    (f) => !isEquityRound(f),
+  );
+  const showOtherHeading = firstOtherIndex > 0;
 
   const isPaid = data?.is_paid ?? false;
   const lockedCount = data?.locked_count ?? 0;
@@ -856,6 +878,20 @@ export default function OpenFinancingsClient({
             <div className="space-y-4">
               {filteredFinancings.map((financing, idx) => (
                 <div key={financing.id}>
+                  {showOtherHeading && idx === firstOtherIndex && (
+                    <div
+                      data-testid="open-other-facilities"
+                      className="pt-4 pb-1 border-t border-slate-700"
+                    >
+                      <h2 className="text-lg font-semibold text-white">
+                        Other facilities
+                      </h2>
+                      <p className="text-sm text-slate-400">
+                        Debt, royalty and stream sales, warrant exercises and
+                        other rounds: not placements an investor can join.
+                      </p>
+                    </div>
+                  )}
                   {/* Upgrade banner — inserted once, right before the first locked row */}
                   {!isPaid &&
                     idx === firstLockedIndex &&
