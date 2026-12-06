@@ -71,11 +71,24 @@ const BAND_STYLE: Record<string, string> = {
   liquid: "text-emerald-200 border-emerald-400/50 bg-emerald-400/10",
 };
 
-function money(v: number | null | undefined): string {
+/** The symbol a row's own currency is written with: the site's dollar is
+ *  Canadian, and a listing in Australian or US dollars says so. */
+function symbol(currency?: string | null): string {
+  const c = (currency || "").toUpperCase();
+  if (c === "AUD") return "A$";
+  if (c === "USD") return "US$";
+  return "$";
+}
+
+function money(
+  v: number | null | undefined,
+  currency?: string | null,
+): string {
   if (v === null || v === undefined) return "—";
-  if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(1)}M`;
-  if (v >= 1_000) return `$${(v / 1_000).toFixed(1)}K`;
-  return `$${Math.round(v).toLocaleString()}`;
+  const s = symbol(currency);
+  if (v >= 1_000_000) return `${s}${(v / 1_000_000).toFixed(1)}M`;
+  if (v >= 1_000) return `${s}${(v / 1_000).toFixed(1)}K`;
+  return `${s}${Math.round(v).toLocaleString()}`;
 }
 
 function exitLabel(days: number | null): string {
@@ -383,13 +396,13 @@ export default function LiquidityScreenerClient() {
                                 <td className="px-3 py-3 text-right tabular-nums text-slate-300">
                                   {r.current_price === null
                                     ? "—"
-                                    : `$${r.current_price.toFixed(3)}`}
+                                    : `${symbol(r.currency)}${r.current_price.toFixed(3)}`}
                                 </td>
                                 <td className="px-3 py-3 text-right tabular-nums text-slate-300">
-                                  {money(r.median_daily_dollar_volume)}
+                                  {money(r.median_daily_dollar_volume, r.currency)}
                                 </td>
                                 <td className="px-3 py-3 text-right tabular-nums text-slate-400">
-                                  {money(r.tradeable_per_day)}
+                                  {money(r.tradeable_per_day, r.currency)}
                                 </td>
                                 <td className="px-3 py-1 text-right tabular-nums">
                                   {r.note ? (
