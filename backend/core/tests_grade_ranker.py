@@ -187,3 +187,34 @@ class WordingTests(SimpleTestCase):
         self.assertEqual(tools._cutoff_text([]), '')
         # No unit is claimed for it.
         self.assertIn("The unit is not stored", tools.CUTOFF_NOTE)
+
+
+class DerivedGradeTests(SimpleTestCase):
+    """A row with contained ounces and tonnes and no stated grade is read at the
+    grade those imply (2026-12-06: Silver X and Bunker Hill ranked at 0.0)."""
+
+    class Row:
+        def __init__(self, category, tonnes, silver_ounces=None, silver_grade_gpt=None):
+            self.category, self.tonnes = category, tonnes
+            self.silver_ounces, self.silver_grade_gpt = silver_ounces, silver_grade_gpt
+            self.gold_ounces = self.gold_grade_gpt = self.copper_grade_pct = None
+            self.report_date = self.cutoff_grade = None
+
+    def test_silver_with_ounces_and_no_grade_is_read_at_the_implied_grade(self):
+        rows = [self.Row('indicated', 950_970, silver_ounces=6_395_890),
+                self.Row('inferred', 5_394_620, silver_ounces=27_602_910)]
+        out = tools.summarize_resources(rows, 'silver')
+        implied = (6_395_890 + 27_602_910) * tools.GRAMS_PER_TROY_OZ / (950_970 + 5_394_620)
+        self.assertAlmostEqual(out['grade'], implied, places=6)
+        self.assertTrue(out['grade_derived'])
+        self.assertGreater(out['grade'], 100)
+
+    def test_a_stated_grade_is_never_replaced(self):
+        rows = [self.Row('indicated', 1_000_000, silver_ounces=1_000_000, silver_grade_gpt=50)]
+        out = tools.summarize_resources(rows, 'silver')
+        self.assertEqual(out['grade'], 50.0)
+        self.assertFalse(out['grade_derived'])
+
+    def test_no_ounces_and_no_grade_stays_zero(self):
+        out = tools.summarize_resources([self.Row('indicated', 1_000_000)], 'silver')
+        self.assertIsNone(out)

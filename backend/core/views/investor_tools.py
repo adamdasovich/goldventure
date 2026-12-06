@@ -124,22 +124,35 @@ def summarize_resources(resources, commodity, include_inferred=True):
     if not counted:
         return None
 
-    def weighted(field):
-        """Tonnage-weighted grade. A plain Avg let a 140kt row outrank a 5Mt one."""
+    derived = []
+
+    def weighted(field, ounces_field=None):
+        """Tonnage-weighted grade. A plain Avg let a 140kt row outrank a 5Mt one.
+
+        A row with contained ounces and tonnes and no stated grade is read
+        at the grade those two figures imply (ounces x 31.1035 / tonnes):
+        Silver X's and Bunker Hill's silver rows carry ounces and no grade,
+        and ranked at 0.0 for want of one (2026-12-06).
+        """
         num = den = 0.0
         for r in counted:
             g, t = getattr(r, field, None), float(r.tonnes or 0)
+            if not g and ounces_field and t:
+                oz = getattr(r, ounces_field, None)
+                if oz:
+                    g = float(oz) * GRAMS_PER_TROY_OZ / t
+                    derived.append(r)
             if g and t:
                 num += float(g) * t
                 den += t
         return (num / den) if den else 0.0
 
     if commodity == 'silver':
-        grade, ounces, unit = weighted('silver_grade_gpt'), silver_oz, 'g/t Ag'
+        grade, ounces, unit = weighted('silver_grade_gpt', 'silver_ounces'), silver_oz, 'g/t Ag'
     elif commodity == 'copper':
         grade, ounces, unit = weighted('copper_grade_pct'), tonnes, '% Cu'
     else:
-        grade, ounces, unit = weighted('gold_grade_gpt'), gold_oz, 'g/t Au'
+        grade, ounces, unit = weighted('gold_grade_gpt', 'gold_ounces'), gold_oz, 'g/t Au'
 
     if not grade and not ounces:
         return None
@@ -155,6 +168,7 @@ def summarize_resources(resources, commodity, include_inferred=True):
         'inferred_oz': inf_au if commodity != 'silver' else inf_ag,
         'reserve_oz': res_au,
         'grade_unit': unit,
+        'grade_derived': bool(derived),
         'categories': sorted({(r.category or '').lower() for r in counted}),
         'report_date': max(dates) if dates else None,
         # The cut-off of each estimate counted, as the report states it. No
