@@ -23,7 +23,7 @@ export default function PeerComparisonPage() {
       related={["grade-ranker", "resource-growth", "warrant-radar"]}
       relatedNote={
         <>
-          A cheap-looking multiple usually has a reason. Check whether the
+          A low multiple usually has a reason worth checking. See whether the
           resource is genuinely growing with{" "}
           <Link
             href="/investor-tools/resource-growth"

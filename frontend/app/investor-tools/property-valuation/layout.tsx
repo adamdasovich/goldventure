@@ -3,7 +3,7 @@ import { Metadata } from "next";
 const url =
   "https://juniorminingintelligence.com/investor-tools/property-valuation";
 const description =
-  "Compare mining property listings with $/hectare benchmarks by mineral and jurisdiction. Find undervalued exploration properties on the marketplace.";
+  "Compare mining property listings with $/hectare benchmarks by mineral and jurisdiction. See where a listing's price stands against the benchmark on the marketplace.";
 
 export const metadata: Metadata = {
   title: "Property Valuation Tool - Mining Property Benchmarks",

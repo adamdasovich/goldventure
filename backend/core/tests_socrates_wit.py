@@ -408,6 +408,36 @@ class CounterQuestionTests(TestCase):
             self._take_up(c, 1, 400_000, "4.00", currency='USD')                    # a filing in US dollars
             self.assertIsNone(wit.insider_question(c, self.user, self.today))
 
+    def test_a_bought_deal_after_the_placement_is_the_last_placement(self):
+        # 2026-12-06, the owner's choice: Strike Point's question had quoted
+        # its small placement though a bought deal closed after it.
+        c = _company(name="Found Gold Test Corp", ticker_symbol="FGT", current_price=Decimal("4.10"))
+        self._placement(c, closed_days_ago=60)
+        self._take_up(c, 1, 400_000, "4.00", days_ago=58)
+        deal = self._placement(c, amount="20000000", price="5.00", closed_days_ago=21, financing_type='bought_deal')
+        with mock.patch('core.entitlements.meets_tier', return_value=True):
+            # The bought deal is the last one on file and no insider filing matches it: no question.
+            self.assertIsNone(wit.insider_question(c, self.user, self.today))
+            self._take_up(c, 2, 200_000, "5.00", days_ago=20)
+            question = wit.insider_question(c, self.user, self.today)
+        self.assertEqual(question, "Insiders took 5% of Found Gold Test's last bought deal, C$1.0M of C$20.0M. "
+                                   "How much of their own money is in the thesis?")
+        deal.delete()
+
+    def test_how_high_is_a_price_question_only(self):
+        for text in ("How high can it go?", "how high will FGT run from here", "How high could the stock climb?"):
+            self.assertIsNotNone(wit.hype_marker(text), text)
+        for text in ("How high is the grade at Hole 12?", "How high are the inferred ounces?"):
+            self.assertIsNone(wit.hype_marker(text), text)
+
+    def test_a_meaning_question_with_no_company_gets_no_closing_line(self):
+        for text in ("What does fully funded mean?", "What is a flow-through share?", "Define fully funded.",
+                     "What is the meaning of inferred resources?"):
+            self.assertEqual(wit.eligible_lines(text, about_company=False), (), text)
+        # A question that names a company, or that is not a request for a meaning, is judged as before.
+        self.assertTrue(wit.eligible_lines("Is a company that says it is fully funded really funded?",
+                                           about_company=False))
+
     def _resource(self, project, category, ounces, days_ago=200):
         from core.models import ResourceEstimate
         day = self.today - timedelta(days=days_ago)

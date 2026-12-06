@@ -100,7 +100,7 @@ test("no description goes back to the promotional lines", () => {
   for (const tool of lib.TOOLS) {
     assert.doesNotMatch(
       tool.description,
-      /mispriced|smart money|before the crowd|no other screener/i,
+      /mispriced|smart money|before the crowd|no other screener|undervalued|explorers from promoters/i,
       tool.slug,
     );
   }

@@ -135,7 +135,7 @@ export const TOOLS: Tool[] = [
       "Share of a company's releases that report drill, resource or study results",
     slug: "signal-to-noise",
     description:
-      "What share of a company's news reports an actual result — drill intercepts, resource updates, studies — versus corporate filler. Tells explorers from promoters.",
+      "What share of a company's news reports an actual result — drill intercepts, resource updates, studies — versus corporate filler, measured against the sector's norm.",
     href: "/investor-tools/signal-to-noise",
     badge: "Market Quality",
     icon: "M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3",
@@ -393,7 +393,7 @@ export const TOOLS: Tool[] = [
     title: "Property Valuation Tool",
     slug: "property-valuation",
     description:
-      "Compare property listings with $/hectare benchmarks by mineral and jurisdiction. Find undervalued exploration properties.",
+      "Compare property listings with $/hectare benchmarks by mineral and jurisdiction, and see where a listing's price stands against them.",
     href: "/investor-tools/property-valuation",
     badge: "Marketplace",
     icon: "M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z",
@@ -522,13 +522,13 @@ export const QUESTION_MAP: {
       "Enter your position size and see the days-to-exit at a realistic share of daily volume. On thin listings the answer is often measured in weeks.",
   },
   {
-    question: "Is this company exploring, or just promoting?",
+    question: "How much of this company's news reports a result?",
     slugs: ["signal-to-noise"],
     answer:
       "Compare the share of announcements that report drill results, resource updates or studies against the sector norm.",
   },
   {
-    question: "Is it cheap compared with its peers?",
+    question: "How does it compare with its peers?",
     slugs: ["peer-comparison"],
     answer:
       "Benchmark market capitalisation per contained ounce, price to NPV, grade and AISC against automatically detected comparables.",

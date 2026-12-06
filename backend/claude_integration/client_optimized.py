@@ -699,6 +699,7 @@ class OptimizedClaudeClient:
         own text block; built here from the message when not given.
         """
         self._begin_spend()
+        self._question = message or ''     # read by _status_label (the warrant line)
         outcome = 'error'
         try:
             result = self._chat_impl(message, conversation_history, system_prompt, max_tokens, turn_context)
@@ -929,7 +930,7 @@ class OptimizedClaudeClient:
         if not blocks:
             return tool_results
         for block in blocks:
-            yield {"type": "status", "tool": block.name, "text": self._status_label(block.name, block.input)}
+            yield {"type": "status", "tool": block.name, "text": self._status_label(block.name, block.input, getattr(self, '_question', ''))}
 
         def run(block):
             started = _time.monotonic()
@@ -951,7 +952,7 @@ class OptimizedClaudeClient:
             # panel. Streamed as their own event so the panel fills while the
             # model is still reading; chat() collects them from tool_calls.
             sources = extract_sources(tool_name, content_block.input, result)
-            trail = checked_row(tool_name, self._status_label(tool_name, content_block.input), result)
+            trail = checked_row(tool_name, self._status_label(tool_name, content_block.input, getattr(self, '_question', '')), result)
             # Instruction-shaped wording inside a result (a scraped release
             # or report telling "you" to ignore rules) is flagged on the
             # Evidence row and in the result's metadata; nothing is dropped.
@@ -1043,7 +1044,9 @@ class OptimizedClaudeClient:
         "indexes_constituents": "Doing the index arithmetic",
         "indexes_company_benchmark": "Doing the index arithmetic",
         "financial_get_market_data": "Pulling the price history",
-        "financial_list_financings": "Counting the warrants",
+        # "Counting the warrants" only for a question about warrants
+        # (_status_label); the list is of every kind of financing.
+        "financial_list_financings": "Listing the financings",
         "financial_get_company_financings": "Reading the financing terms",
         "mining_get_company_details": "Looking the company up",
         "mining_find_companies_by_description": "Searching the directory by meaning",
@@ -1066,8 +1069,14 @@ class OptimizedClaudeClient:
     _STUDY_QUERY = re.compile(
         r"\b(pea|pfs|dfs|feasibility|economic\w*|npv|irr|capex|payback|assumptions?)\b", re.IGNORECASE)
 
+    _WARRANT_QUESTION = re.compile(r"warrant", re.IGNORECASE)
+
     @classmethod
-    def _status_label(cls, tool_name: str, tool_input: Optional[Dict] = None) -> str:
+    def _status_label(cls, tool_name: str, tool_input: Optional[Dict] = None, question: str = "") -> str:
+        # 2026-12-06, the owner's choice: the doc's dry line for the financing
+        # list shows only when the reader asked about warrants.
+        if tool_name == "financial_list_financings" and cls._WARRANT_QUESTION.search(question or ""):
+            return "Counting the warrants"
         if tool_name == "documents_search" and isinstance(tool_input, dict):
             kind = str(tool_input.get("kind") or "all").lower()
             if kind in ("technical", "all") and cls._STUDY_QUERY.search(str(tool_input.get("query") or "")):
@@ -1094,6 +1103,7 @@ class OptimizedClaudeClient:
         the reader leaves and the view closes it (outcome 'closed').
         """
         self._begin_spend()
+        self._question = message or ''     # read by _status_label (the warrant line)
         outcome = 'error'
         try:
             yield from self._chat_stream_impl(message, conversation_history, system_prompt,

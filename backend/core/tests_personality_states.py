@@ -36,7 +36,14 @@ class StatusLabelTests(SimpleTestCase):
 
     def test_the_fixed_labels(self):
         self.assertEqual(self.label("company_dossier"), "Pulling the company file")
-        self.assertEqual(self.label("financial_list_financings"), "Counting the warrants")
+        # The financing list is of every kind of financing: the warrant line
+        # is the reader's own question about warrants (2026-12-06).
+        self.assertEqual(self.label("financial_list_financings"), "Listing the financings")
+        from claude_integration.client_optimized import OptimizedClaudeClient
+        self.assertEqual(OptimizedClaudeClient._status_label("financial_list_financings", None, "Which warrants expire soon?"),
+                         "Counting the warrants")
+        self.assertEqual(OptimizedClaudeClient._status_label("financial_list_financings", None, "Who raised money this week?"),
+                         "Listing the financings")
         self.assertEqual(self.label("news_read_release"), "Reading the release, cautionary statement included")
         self.assertEqual(self.label("insights_liquidity"), "Measuring the way out")
         for tool in ("indexes_levels", "indexes_constituents", "indexes_company_benchmark"):

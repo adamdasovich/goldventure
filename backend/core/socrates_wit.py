@@ -118,7 +118,17 @@ _TOPICS = {name: re.compile(pattern, re.I) for name, pattern in _TOPIC_PATTERNS.
 QUESTION_FOLLOWS = "The reader's question follows."
 
 # The doc's four markers beside the Core Shack's BANNED_PHRASES.
-EXTRA_HYPE = (r'\bhow high\b', r'\bundervalued\b', r'\bnext big\b', r'\bten[- ]bagger\b')
+# "how high" only as a price question ("how high can / will / could it go"),
+# not "how high is the grade" (2026-12-06, the owner's choice).
+EXTRA_HYPE = (r'\bhow high (?:can|will|could|would|might|may)\b[^?.!]{0,60}?\b(?:go|run|climb|rise|get)\b',
+              r'\bundervalued\b', r'\bnext big\b', r'\bten[- ]bagger\b')
+
+# A question that asks what a term means gets no closing line when it names
+# no company (2026-12-06, the owner's choice): "what does fully funded mean"
+# had ended on "I know that I know nothing. The MD&A knows the cash balance."
+MEANING_QUESTION = re.compile(
+    r"\bwhat\s+(?:does|do)\b.{0,60}\bmean\b|\bmeaning of\b|\bdefine\b|\bdefinition of\b|"
+    r"\bwhat\s*(?:'s|is|are)\s+(?:an?|the)\s+[\w\-/&' ]{1,40}\??\s*$", re.I | re.S)
 
 # Counter-question guards.
 CAD_EXCHANGES = ('tsx', 'tsxv', 'cse')
@@ -208,6 +218,8 @@ def eligible_lines(message: str, *, about_company: bool, used: Optional[Set[str]
     company without an editor's review)."""
     topics = topics_of(message)
     if not topics:
+        return ()
+    if not about_company and MEANING_QUESTION.search(message or ''):
         return ()
     used = used or set()
     return tuple(line for line in CLOSING_LINES
@@ -404,8 +416,11 @@ def insider_question(company, user, today: date) -> Optional[str]:
 
     if not meets_tier(user, 'prospector'):
         return None
+    # A bought deal counts as the last placement (2026-12-06, the owner's
+    # choice): Strike Point's question had quoted its C$2.0M placement of
+    # 2026-09-04 though a C$190M bought deal closed after it.
     placements = [f for f in (Financing.objects.filter(company=company, is_deleted=False,
-                                                       financing_type='private_placement')
+                                                       financing_type__in=('private_placement', 'bought_deal'))
                               .exclude(status='cancelled').prefetch_related('source_flag'))
                   if financing_day(f)]
     if not placements:
@@ -430,7 +445,8 @@ def insider_question(company, user, today: date) -> Optional[str]:
     share = min(value / amount, 1.0)
     if share < MIN_TAKE_UP:
         return None
-    return (f"Insiders took {percent(share)} of {possessive(short_name(company))} last placement, "
+    what = 'bought deal' if last.financing_type == 'bought_deal' else 'placement'
+    return (f"Insiders took {percent(share)} of {possessive(short_name(company))} last {what}, "
             f"{money(value)} of {money(amount)}. How much of their own money is in the thesis?")
 
 

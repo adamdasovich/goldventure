@@ -5,6 +5,28 @@ export const metadata: Metadata = {
   title: "Insider Buying & Selling",
   description:
     "Which junior mining insiders are buying their own stock. Open-market insider purchases and sales from SEDI filings, summed per TSX, TSX-V and CSE company.",
+  openGraph: {
+    title: "Who Bought, Who Sold: Junior Mining Insider Buying | Junior Mining Intelligence",
+    description:
+      "Open-market insider purchases and sales from SEDI filings, summed per TSX, TSX-V and CSE company, each trade counted once.",
+    type: "website",
+    url: "/insiders",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Who Bought, Who Sold: insider buying and selling at junior miners",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Who Bought, Who Sold: Junior Mining Insider Buying",
+    description:
+      "Open-market insider purchases and sales from SEDI filings, summed per TSX, TSX-V and CSE company, each trade counted once.",
+    images: ["/og-image.png"],
+  },
   alternates: { canonical: "/insiders" },
 };
 
