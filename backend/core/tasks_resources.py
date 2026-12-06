@@ -36,7 +36,7 @@ def extract_resources_nightly_task(self, limit=None):
     if limit <= 0:
         return {'skipped': 'RESOURCE_EXTRACT_NIGHTLY is 0'}
     try:
-        call_command('extract_resources', unmarked=True, newest_first=True, limit=limit)
+        call_command('extract_resources', unmarked=True, newest_first=True, limit=limit, max_cost=NIGHTLY_MAX_COST)
     except Exception:  # noqa: BLE001
         logger.exception('[RESOURCES] nightly extraction failed')
         return {'ok': False}

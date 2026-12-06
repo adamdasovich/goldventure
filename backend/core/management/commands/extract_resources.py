@@ -147,6 +147,9 @@ class Command(BaseCommand):
         parser.add_argument('--unmarked', action='store_true',
                             help="Only reports `extract_resources` has never read (resources_extracted_at "
                                  "empty), whether or not they produced a row: the nightly task's selection.")
+        parser.add_argument('--max-cost', type=float, default=0,
+                            help="Stop before the next report once the run's own cost (Opus 5 list rates) "
+                                 "reaches this many US dollars. 0 = no cap.")
         parser.add_argument('--newest-first', action='store_true',
                             help="Take the newest documents first (with --limit).")
 
@@ -170,13 +173,25 @@ class Command(BaseCommand):
                  'in_tokens': 0, 'out_tokens': 0}
         started = time.time()
 
+        in_a_row = 0
         for i, document in enumerate(documents, 1):
+            cost_now = stats['in_tokens'] / 1e6 * 5 + stats['out_tokens'] / 1e6 * 25
+            if opts.get('max_cost') and cost_now >= opts['max_cost']:
+                self.stdout.write(self.style.WARNING(
+                    f"Stopped at {i - 1}/{total}: the run has cost ~${cost_now:.2f}, its cap is ${opts['max_cost']:.2f}."))
+                break
             label = f"[{i}/{total}] {document.company.name[:26]:26s}"
             try:
                 self._extract_one(document, label, stats)
+                in_a_row = 0
             except Exception as exc:
                 stats['failed'] += 1
+                in_a_row += 1
                 self.stderr.write(self.style.ERROR(f"{label} FAILED: {type(exc).__name__}: {exc}"))
+                # Three in a row is a credit or an outage, not three bad reports (2026-12-06).
+                if in_a_row >= 3:
+                    self.stderr.write(self.style.ERROR(f"Stopped at {i}/{total}: three failures in a row."))
+                    break
 
         elapsed = time.time() - started
         self.stdout.write(self.style.SUCCESS(
