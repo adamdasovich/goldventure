@@ -1251,8 +1251,10 @@ def stock_comparison(request):
 
     With no company_ids, returns just the available-companies list (those
     that have price history) so the frontend can populate its picker.
-    Each series is normalized to its first day = 0% so curves are comparable
-    regardless of share price.
+    Each series is normalized to the close on or before the window's first
+    day = 0% (the briefing's window, core/briefing_prices, the one Socrates'
+    comparison tool reads) so curves are comparable regardless of share price
+    and every company is measured over the same span.
     """
     days = int_param(request.GET, 'days', default=90, lo=7, hi=400)
     company_ids = int_list_param(request.GET, 'company_ids', limit=10)
@@ -1276,20 +1278,39 @@ def stock_comparison(request):
         ).order_by('name')
     ]
 
+    # Every company over the same span, the briefing's (core/briefing_prices),
+    # as Socrates' comparison tool reads it: from the last close on or before
+    # `session - days` to the last close on or before the session. Until
+    # 2026-12-06 each was measured from its own first close inside the window,
+    # so a thinly traded name was compared over a shorter span than the rest
+    # and ranked differently here than in an answer (the owner's choice).
+    from core.briefing_prices import (
+        add_carried_bases, closes_by_company, index_session, move_pct, read_window,
+        session_date,
+    )
+    from core.trading_calendar import today_et
+
     series = []
     summary = []
-    start_date = timezone.now().date() - timedelta(days=days)
+    companies = {
+        c.id: c for c in Company.objects.filter(id__in=company_ids, is_active=True)
+    }
+    wanted = [cid for cid in company_ids if cid in companies]
+    closes = closes_by_company(wanted, today_et(), days)
+    session = session_date(closes, today_et(), index_session())
+    add_carried_bases(closes, session, days)
 
-    for cid in company_ids:
-        company = Company.objects.filter(id=cid, is_active=True).first()
-        if not company:
-            continue
-        prices = list(
-            StockPrice.objects.filter(
-                company=company, date__gte=start_date
-            ).order_by('date')
-        )
-        if len(prices) < 2:
+    for cid in wanted:
+        company = companies[cid]
+        rows = closes.get(cid, [])
+        window = read_window(rows, session, days)
+        base_row = window.base if window is not None else None
+        # Rows on or before the session, from the base on: the chart's points.
+        points_rows = [
+            r for r in rows
+            if base_row is not None and base_row.date <= r.date <= window.latest.date
+        ]
+        if window is None or base_row is None or len(points_rows) < 2:
             summary.append({
                 'company_id': cid,
                 'company_slug': company.slug,
@@ -1299,14 +1320,19 @@ def stock_comparison(request):
             })
             continue
 
-        base = float(prices[0].close_price)
+        base = float(base_row.close_price)
+        window_start = session - timedelta(days=days) if session else window.start
         points = []
         daily_returns = []
         prev_close = None
-        for p in prices:
+        for p in points_rows:
             close = float(p.close_price)
+            # The close carried into the window (the last one on or before its
+            # first day) is plotted on that day: the chart starts where the
+            # others start, and the summary names the close's own date.
+            plotted = max(p.date, window_start) if p is base_row else p.date
             points.append({
-                'date': p.date.isoformat(),
+                'date': plotted.isoformat(),
                 'close': round(close, 4),
                 'pct': round((close - base) / base * 100, 2) if base else 0,
             })
@@ -1314,12 +1340,13 @@ def stock_comparison(request):
                 daily_returns.append((close - prev_close) / prev_close)
             prev_close = close
 
-        first, last = prices[0], prices[-1]
+        last = window.latest
         end_close = float(last.close_price)
         volatility = (
             round(statistics.pstdev(daily_returns) * 100, 2)
             if len(daily_returns) >= 2 else None
         )
+        change = move_pct(last.close_price, base_row.close_price)
 
         series.append({
             'company_id': cid,
@@ -1334,13 +1361,18 @@ def stock_comparison(request):
             'company_name': company.name,
             'ticker': company.ticker_symbol,
             'currency': last.currency,
-            'start_date': first.date.isoformat(),
+            'start_date': base_row.date.isoformat(),
             'start_price': round(base, 4),
             'end_date': last.date.isoformat(),
             'end_price': round(end_close, 4),
-            'pct_change': round((end_close - base) / base * 100, 2) if base else 0,
+            # None outside the feed's 5x band: a feed error or an unrestated
+            # consolidation, not a move.
+            'pct_change': change,
             'daily_volatility_pct': volatility,
-            'data_points': len(prices),
+            'data_points': len(points_rows),
+            **({} if change is not None else {
+                'note': "The move is outside the feed's 5x band: a feed error "
+                        "or an unrestated consolidation, so no change is given."}),
         })
 
     # Rank best-to-worst by % change; rows with errors sink to the bottom.
@@ -1354,6 +1386,10 @@ def stock_comparison(request):
         'series': series,
         'summary': summary,
         'days': days,
+        # One span for every company: the close on or before `window_start`
+        # to the close on or before `session`.
+        'session': session.isoformat() if session else None,
+        'window_start': (session - timedelta(days=days)).isoformat() if session else None,
     }
     cache.set(cached_key, data, 600)
     return Response(data)

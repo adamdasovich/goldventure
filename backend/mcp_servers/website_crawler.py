@@ -7557,6 +7557,12 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
                                             if not title or not local_path:
                                                 continue
+                                            # ASX's own forms and meeting papers are not
+                                            # news (asx_announcements.is_form; the reader
+                                            # applied no rule until 2026-12-06, so Mithril
+                                            # and AuMEGA stored every notice of meeting).
+                                            if asx_announcements.is_form(title):
+                                                continue
 
                                             # Parse ISO date
                                             date_str = None

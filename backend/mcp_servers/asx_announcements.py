@@ -51,6 +51,17 @@ SYDNEY = ZoneInfo("Australia/Sydney")
 # company's constitution ("Updated Articles of Incorporation - SX2",
 # "Replacement Constitution"; not "Constitutional Court"). An IRM list puts
 # the ASX code before a headline ("SX2 - "), which until then hid a form.
+#
+# Since 2026-12-06 (the owner's word) the meeting papers, which are filed as
+# announcements and are not news: a notice of meeting (annual, general,
+# extraordinary, special; with or without its proxy form or notice of
+# access; an addendum or amendment to one), a form of proxy or voting
+# instruction form, a notice of access, a pro forma balance sheet, ASX's
+# Form 604 and the notice of an initial substantial holder. The periodic
+# reports (annual and half-year reports) stay, as the quarterlies do, and so
+# does a meeting's results. Investor presentations are not in the rule: the
+# owner was asked about one deck only, and the ASX companies' deck
+# announcements number in the dozens (BACKLOG).
 FORM_TITLE_RE = re.compile(
     r"^\s*(?:[a-z0-9]{2,5}\s*[-–—:]\s*)?"
     r"(?:change in substantial holding|becoming a substantial holder|ceasing to be a substantial holder"
@@ -61,7 +72,13 @@ FORM_TITLE_RE = re.compile(
     r"|(?:updated |revised )?distribution (?:schedule|summary)"
     r"|(?:updated |revised )?(?:statement of )?top (?:20|twenty)\b[^|]{0,40}?\bholders"
     r"|(?:updated |replacement |amended |new |adoption of (?:a |the )?(?:new )?)?"
-    r"(?:constitution\b|articles of (?:incorporation|association|continuance)))",
+    r"(?:constitution\b|articles of (?:incorporation|association|continuance))"
+    r"|(?:(?:addendum|amendment|supplement)\s+to\s+)?notice\s+of\s+(?:access\b|"
+    r"(?:\d{4}\s+)?(?:(?:annual|general|extraordinary|special|and|&|shareholders?|security ?holders?|members?)"
+    r"[\s/,]+)*(?:meeting|agm|egm)\b)"
+    r"|(?:sample\s+)?(?:proxy form|form of proxy|voting instruction form)"
+    r"|(?:reviewed |unaudited )?pro[- ]?forma (?:consolidated )?(?:balance sheet|statement of financial position)"
+    r"|form 604\b|notice of (?:an? )?(?:initial|final) substantial holder)",
     re.IGNORECASE)
 # The feed's type for the holder and director notices; every one is a form.
 FORM_TYPES = frozenset({"SECURITY HOLDER DETAILS"})

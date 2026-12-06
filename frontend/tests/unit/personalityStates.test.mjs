@@ -105,6 +105,15 @@ test("the insider line is said only where it is known", () => {
   // A placement taken up by an insider is a purchase too.
   assert.equal(empty.insidersNoPurchases({ ...base, placements: 1 }), false);
   assert.equal(empty.insidersNoPurchases({ ...base, buys: 2 }), false);
+  // So is a purchase from another holder (2026-12-06).
+  assert.equal(
+    empty.insidersNoPurchases({ ...base, privatePurchases: 1 }),
+    false,
+  );
+  assert.equal(
+    empty.insidersNoPurchases({ ...base, privatePurchases: 0 }),
+    true,
+  );
   // Not collected, or the 90-day window cut below Prospector: not known.
   assert.equal(empty.insidersNoPurchases({ ...base, covered: false }), false);
   assert.equal(empty.insidersNoPurchases({ ...base, locked: true }), false);

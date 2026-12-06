@@ -58,15 +58,24 @@ export const INSIDERS_NO_PURCHASES =
  * Said only when it is known: the company's SEDI filings are collected
  * (`covered`), the 90-day window is on the response (it is cut below
  * Prospector), and that window holds no open-market buy and no placement
- * take-up, which is a purchase too.
+ * take-up, which is a purchase too, and no private purchase from another
+ * holder.
  */
 export function insidersNoPurchases(o: {
   covered: boolean;
   locked: boolean;
   buys: number | null | undefined;
   placements: number | null | undefined;
+  /** Shares bought privately from another holder: a purchase too. */
+  privatePurchases?: number | null | undefined;
 }): boolean {
-  return o.covered && !o.locked && o.buys === 0 && (o.placements ?? 0) === 0;
+  return (
+    o.covered &&
+    !o.locked &&
+    o.buys === 0 &&
+    (o.placements ?? 0) === 0 &&
+    (o.privatePurchases ?? 0) === 0
+  );
 }
 
 /* ---- the dashboard: nothing watched ---- */

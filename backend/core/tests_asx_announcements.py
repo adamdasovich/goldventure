@@ -59,11 +59,20 @@ class AsxFormTests(SimpleTestCase):
                       "Top 20 Intercepts at Sunday Creek", "Notice of Articles Amendment Approved by Shareholders"):
             self.assertFalse(asx.is_form(title), title)
 
+    def test_meeting_papers(self):
+        # The owner's word, 2026-12-06: notices of meeting and their proxy forms, the pro forma balance
+        # sheet, Form 604 and an initial substantial holder's notice are forms (core/tests_run4_2026_12_06.py
+        # carries the full list); the periodic reports and a meeting's results are not.
+        for title in ("Notice of Annual General Meeting", "Notice of General Meeting/Proxy Form",
+                      "Reviewed Proforma Balance Sheet", "Notice of initial substantial holder - Farjoy", "Form 604"):
+            self.assertTrue(asx.is_form(title), title)
+
     def test_not_forms(self):
         for title in ("Results of Meeting", "Maiden Drilling at Diaguili High Grade Copper Gold Project",
                       "Successful $5m Placement to Fund Drilling", "Completion of Placement",
                       "Quarterly Activities Report - September 2026", "Appendix 4C - Quarterly Cashflow Report",
-                      "Notice of Annual General Meeting", "Annual Report to Shareholders",
+                      "Annual Report to Shareholders", "Half Yearly Report and Accounts",
+                      "Results of Annual General Meeting", "Investor Presentation",
                       "Southern Cross Gold Welcomes the Launch of 'From Mine to Prime', Case Study"):
             self.assertFalse(asx.is_form(title), title)
 

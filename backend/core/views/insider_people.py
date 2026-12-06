@@ -44,6 +44,11 @@ SELL = Q(category='open_market', amount__lt=0) & EQUITY_DESIGNATION
 PLACEMENT = Q(category='private', amount__gt=0) & EQUITY_DESIGNATION & ~PRIVATE_TRADE
 BUY_VALUE = BUY & CAD & PLAUSIBLE_PRICE
 SELL_VALUE = SELL & CAD & PLAUSIBLE_PRICE
+# The ranking counts a trade several insiders reported once
+# (`distinct_trades()`, core/insider_duplicates.py): Pan American's eleven
+# directors each showed C$7.0M bought in Galleon Gold. A person's own page
+# keeps every filing the person made (2026-12-06, the owner's choice).
+ONCE = Q(duplicate_report=False)
 
 
 def _latest_names(numbers):
@@ -57,17 +62,22 @@ def _latest_names(numbers):
     return dict(rows)
 
 
-def _person_rows(qs):
-    """Per insider_number aggregate over a filings queryset."""
+def _person_rows(qs, once=False):
+    """Per insider_number aggregate over a filings queryset. `once` leaves
+    the filings marked as a trade another filing stands for out of the
+    buy / sell counts and dollars (the people ranking); `filings` still
+    counts every filing the person made."""
+    buy, sell = (BUY & ONCE, SELL & ONCE) if once else (BUY, SELL)
+    buy_value, sell_value = (BUY_VALUE & ONCE, SELL_VALUE & ONCE) if once else (BUY_VALUE, SELL_VALUE)
     return (qs.order_by()
             .values('insider_number')
             .annotate(
                 filings=Count('id'),
                 companies=Count('company_id', distinct=True),
-                buy_count=Count('id', filter=BUY),
-                sell_count=Count('id', filter=SELL),
-                buy_value=Sum('market_value', filter=BUY_VALUE),
-                sell_value=Sum('market_value', filter=SELL_VALUE),
+                buy_count=Count('id', filter=buy),
+                sell_count=Count('id', filter=sell),
+                buy_value=Sum('market_value', filter=buy_value),
+                sell_value=Sum('market_value', filter=sell_value),
                 last_date=Max('transaction_date'),
                 first_date=Min('transaction_date'),
             ))
@@ -111,7 +121,7 @@ def _people_index_data(days, limit, sort):
     qs = (InsiderFiling.objects.by_people()
           .filter(transaction_date__gte=since, company__is_active=True, company__is_deleted=False)
           .exclude(insider_number=''))
-    rows = list(_person_rows(qs))
+    rows = list(_person_rows(qs, once=True))
     names = _latest_names([r['insider_number'] for r in rows])
     for r in rows:
         r['name'] = names.get(r['insider_number'], '')

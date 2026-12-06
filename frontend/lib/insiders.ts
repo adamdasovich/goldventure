@@ -61,6 +61,14 @@ export interface InsiderWindow {
     insiders: number | null;
     foreign_count: number | null;
   };
+  /** Shares an insider bought privately from another holder, not from the
+   *  issuer (not a placement). Absent on a locked window. */
+  private_purchases?: {
+    count: number | null;
+    value: string | number | null;
+    insiders: number | null;
+    foreign_count: number | null;
+  };
 }
 
 /** Two or more insiders buying on the open market within ten days. */

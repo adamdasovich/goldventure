@@ -324,6 +324,24 @@ export default function InsiderActivityPanel({
               </p>
             )}
 
+          {/* Shares bought from another holder, not from the issuer: not a
+              placement and not open market, so neither tile counts it
+              (2026-12-06; the API and Socrates already gave it). */}
+          {win &&
+            !locked &&
+            (win.private_purchases?.count ?? 0) > 0 && (
+              <p
+                data-testid="insiders-private-purchases"
+                className="-mt-3 mb-6 text-xs text-slate-400"
+              >
+                Also bought privately from another holder, not from the
+                company: {win.private_purchases?.count} filing
+                {win.private_purchases?.count === 1 ? "" : "s"},{" "}
+                {formatMoney(win.private_purchases?.value ?? null)} in this
+                window. Not a placement, so the tiles above leave it out.
+              </p>
+            )}
+
           {/* Nothing bought in 90 days, said only where it is known
               (lib/emptyStates.ts): a fact, and no guess at what it means. */}
           {insidersNoPurchases({
@@ -331,6 +349,8 @@ export default function InsiderActivityPanel({
             locked,
             buys: data.summary.windows?.["90"]?.buys.count,
             placements: data.summary.windows?.["90"]?.placements.count,
+            privatePurchases:
+              data.summary.windows?.["90"]?.private_purchases?.count,
           }) && (
             <p
               data-testid="insiders-no-purchases"

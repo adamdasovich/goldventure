@@ -80,6 +80,10 @@ an insider's first trade in a holding (the balance shown is the amount, no
 earlier balance); (C) `exercise_copy_ids`, a blank open-market filing of
 shares also filed with a balance under an exercise, placement or plan code.
 Each function's docstring has its case.
+
+A list, not a fourth rule (2026-12-06): `OWNER_CONFIRMED_COPIES` names the
+filings the owner read on SEDI and called copies (Nemesia's second Faraday
+filing). The nightly recompute would clear a mark made by hand.
 """
 
 import logging
@@ -121,7 +125,7 @@ def duplicate_ids(rows: Iterable) -> Set[int]:
     holder = holder_duplicate_ids(rows)
     standing_out = holder | repeat_ids(rows, holder)
     return (standing_out | day_chain_ids(rows, standing_out) | first_holding_ids(rows, standing_out)
-            | exercise_copy_ids(rows, standing_out))
+            | exercise_copy_ids(rows, standing_out) | confirmed_copy_ids(rows))
 
 
 def _holding(r):
@@ -337,6 +341,26 @@ def exercise_copy_ids(rows: Iterable, already: Set[int] = frozenset()) -> Set[in
                                 and _opt(r, 'balance_after') is not None for r in group):
             out.update(_get(r, 'id') for r in market_blank)
     return out
+
+
+# Filings the owner has read on SEDI and called copies of another filing,
+# keyed (company id, TMX transaction id): `mark()` recomputes the flag on
+# every nightly visit, so a hand mark would be cleared the next night.
+# Nemesia S.a.r.l.'s 3,344,500 Faraday Copper shares at C$5.57 of 2026-08-31
+# (code 5, both filed 2026-09-03) are 26767 with the balance 56,039,005
+# and 26768, transaction 4773122, with none; other trades that day move the
+# balance by 9,352,305, so no pass above can prove it. A general rule (a
+# blank filing beside one that shows its balance, all else equal) was
+# replayed over every filing on 2026-12-06 and would have marked 60 more, most
+# of them separate trades (Pan American's C$4.5M placement in New Pacific,
+# Wober's day of sales and exercises), so it is a list, not a rule.
+OWNER_CONFIRMED_COPIES = frozenset({(291, 4773122)})
+
+
+def confirmed_copy_ids(rows: Iterable) -> Set[int]:
+    """The ids among `rows` the owner called copies (OWNER_CONFIRMED_COPIES)."""
+    return {_get(r, 'id') for r in rows
+            if (_get(r, 'company_id'), _get(r, 'tmx_transaction_id')) in OWNER_CONFIRMED_COPIES}
 
 
 def holder_duplicate_ids(rows: Iterable) -> Set[int]:

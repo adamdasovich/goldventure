@@ -56,6 +56,7 @@ def profile_url(c: Company) -> str:
 
 
 def render(c: Company, email: str, source: str, sender_name: str, postal: str) -> tuple[str, str]:
+    # `sender_name` is the From name; the signature is "The Editor" (2026-12-06).
     website = (c.website or "").rstrip("/")
     site_line = f" It links back to {website} for the source documents." if website else ""
     first = (c.ir_contact_name or "").strip().split(" ")[0] if source == "ir_contact_email" else ""
@@ -65,7 +66,7 @@ def render(c: Company, email: str, source: str, sender_name: str, postal: str) -
         subject = f"{c.name} profile on Junior Mining Intelligence"
         body = f"""{greeting}
 
-I run Junior Mining Intelligence, a free research site for junior mining investors. {c.name} has a profile on it:
+Junior Mining Intelligence is a free research site for junior mining investors. {c.name} has a profile on it:
 
 {profile_url(c)}
 
@@ -79,7 +80,7 @@ Two small asks:
 You can also claim the profile and manage it directly. Happy to set that up.
 
 Thanks,
-{sender_name}
+The Editor
 Junior Mining Intelligence
 {SITE}
 """
@@ -96,7 +97,7 @@ Junior Mining Intelligence is a free research site for junior mining investors. 
 It brings together your projects, financings, resource estimates and news in one place.{site_line} If anything on it is wrong, I will fix it the same day. If you list investor resources on your site, a link to the profile helps investors find it.
 
 Thanks,
-{sender_name}
+The Editor
 Junior Mining Intelligence
 {SITE}
 """
@@ -135,7 +136,11 @@ class Command(BaseCommand):
         parser.add_argument("--limit", type=int, default=20, help="companies per run (default 20)")
         parser.add_argument("--company", type=int, help="only this company id")
         parser.add_argument("--from-email", default=os.getenv("OUTREACH_FROM_EMAIL", "info@juniorminingintelligence.com"))
-        parser.add_argument("--from-name", default=os.getenv("OUTREACH_FROM_NAME", "Adam Dasovich"))
+        # Signed by the editor, not a person (owner, 2026-12-06, as the claim
+        # outreach since 2026-12-02 and the directory outreach since
+        # 2026-11-10): the From name is the site's and OUTREACH_FROM_NAME is
+        # no longer read.
+        parser.add_argument("--from-name", default="Junior Mining Intelligence")
         parser.add_argument("--reply-to", default=os.getenv("OUTREACH_REPLY_TO", ""))
         parser.add_argument("--postal", default=os.getenv("OUTREACH_POSTAL_ADDRESS", ""))
 

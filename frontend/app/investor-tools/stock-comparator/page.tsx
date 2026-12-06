@@ -142,17 +142,18 @@ export default function StockComparatorPage() {
               <p>
                 Up to ten companies can be charted at once over a window between
                 one week and roughly thirteen months, defaulting to 90 days.
-                Each series is normalised to its first available day in the
-                window as zero percent, and only companies with price history
-                appear in the picker.
+                Each series is normalised to the close on or before the
+                window&apos;s first day as zero percent, so every company is
+                measured over the same span, and only companies with price
+                history appear in the picker.
               </p>
               <ul className="list-disc pl-6 flex flex-col gap-3">
                 <li>
                   <strong className="text-slate-100">
                     The start date determines the story.
                   </strong>{" "}
-                  Normalising to day one means every conclusion depends on which
-                  day that is. This is the single easiest way to mislead
+                  Normalising to the first day means every conclusion depends on
+                  which day that is. This is the single easiest way to mislead
                   yourself with this tool.
                 </li>
                 <li>
@@ -179,10 +180,13 @@ export default function StockComparatorPage() {
                 </li>
                 <li>
                   <strong className="text-slate-100">
-                    Gaps in price history shift the baseline.
+                    A stock that does not trade has an old baseline.
                   </strong>{" "}
-                  Normalisation uses the first available day, which for a stock
-                  with sparse data may not be the window start.
+                  A company with no close on the window&apos;s first day is
+                  measured from its last close before it, which for a thinly
+                  traded stock can be weeks older; the Start date column shows
+                  the day used. A company with no close before the window is
+                  measured from its first close inside it.
                 </li>
               </ul>
             </>
