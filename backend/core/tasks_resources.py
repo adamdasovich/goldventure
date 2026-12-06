@@ -20,6 +20,7 @@ from django.core.management import call_command
 logger = logging.getLogger(__name__)
 
 DEFAULT_PER_NIGHT = 12
+NIGHTLY_MAX_COST = 6.0      # US dollars: a night's own cap, about three times what 12 reports cost
 
 
 def per_night() -> int:
