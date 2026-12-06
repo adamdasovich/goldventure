@@ -129,7 +129,7 @@ export default function StoreClient() {
       {/* Hero Section */}
       <section className="text-center py-12">
         <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-semibold text-gold-400 mb-4 tracking-tight italic">
-          The GoldVenture Store
+          The Junior Mining Intelligence Store
         </h1>
         <p className="text-xl text-slate-400 max-w-2xl mx-auto">
           Rare specimens, essential gear, and premium resources for the

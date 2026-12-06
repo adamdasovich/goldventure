@@ -20,7 +20,7 @@ const COPY: Record<
   { heading: string; paras: string[]; faqs: { q: string; a: string }[] }
 > = {
   store: {
-    heading: "About the GoldVenture Store",
+    heading: "About the Junior Mining Intelligence Store",
     paras: [
       "The store carries three kinds of thing: mineral specimens and collectible bullion, field equipment for people who actually go into the bush, and reference material for anyone learning to read a drill result or a technical report.",
       "It exists because the audience for a junior mining research platform overlaps almost entirely with the audience for a decent hand lens. Prospectors, geologists, collectors and investors tend to be the same people at different times of the week.",
@@ -28,7 +28,7 @@ const COPY: Record<
     ],
     faqs: [
       {
-        q: "What does the GoldVenture Store sell?",
+        q: "What does the Junior Mining Intelligence Store sell?",
         a: "Three categories: The Vault holds mineral specimens and collectible bullion, Field Gear covers equipment and apparel for prospecting and geological work, and the Resource Library carries reference material on mining, geology and resource investing.",
       },
     ],

@@ -348,7 +348,7 @@ Flow-through shares are particularly attractive for high-income investors seekin
       {/* Footer */}
       <footer className="py-8 px-4 border-t border-slate-800">
         <div className="max-w-7xl mx-auto text-center text-slate-400 text-sm">
-          <p>&copy; {new Date().getFullYear()} GoldVenture. All rights reserved.</p>
+          <p>&copy; {new Date().getFullYear()} Junior Mining Intelligence. All rights reserved.</p>
           <p className="mt-2 text-xs">
             This information is for educational purposes only and does not constitute legal or financial advice.
             Always consult with qualified professionals before making investment decisions.

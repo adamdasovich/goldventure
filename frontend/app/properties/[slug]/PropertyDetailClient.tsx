@@ -1143,7 +1143,8 @@ export default function PropertyDetailClient({
       <footer className="py-8 px-4 border-t border-slate-800 mt-12">
         <div className="max-w-7xl mx-auto text-center text-slate-400 text-sm">
           <p>
-            &copy; {new Date().getFullYear()} GoldVenture. All rights reserved.
+            &copy; {new Date().getFullYear()} Junior Mining Intelligence. All
+            rights reserved.
           </p>
         </div>
       </footer>
