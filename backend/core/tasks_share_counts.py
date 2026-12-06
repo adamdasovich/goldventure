@@ -428,7 +428,7 @@ def refresh_share_counts_task(self, company_ids=None, dry_run=False):
         emailed = _email_admin(
             f"Share counts: {report['updated'] + report['filled']} updated, {report['flagged']} flagged, "
             f"{len(report['mismatch'])} mismatches, {len(report['filing_disagrees'])} filings disagree, "
-            f"{len(report['price_jumps'])} 5x price steps", text)
+            f"{len(report['price_jumps'])} price steps", text)
     return {'checked': report['checked'], 'updated': report['updated'], 'filled': report['filled'],
             'flagged': report['flagged'], 'held': report['held'], 'mismatch': len(report['mismatch']),
             'no_data': len(report['no_data']), 'errors': len(report['errors']), 'emailed': emailed,

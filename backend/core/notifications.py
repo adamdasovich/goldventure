@@ -512,10 +512,10 @@ Message the Editor
 
 def _report_digest_recipient():
     """
-    ADMIN_EMAIL, the admin-notice recipient; while that is unset, the
-    technical-report alert mailbox. On 2026-09-29 production's .env had no
-    ADMIN_EMAIL, so it read the settings default admin@example.com and an
-    admin-only digest would have reached no one.
+    ADMIN_EMAIL, the admin-notice recipient; when that is the placeholder
+    or unset, the technical-report alert mailbox. Production's .env had no
+    ADMIN_EMAIL until 2026-12-05, so it read the settings default
+    admin@example.com and an admin-only digest would have reached no one.
     """
     for name in ('ADMIN_EMAIL', 'NI43101_NOTIFICATION_EMAIL'):
         address = (getattr(settings, name, '') or '').strip()

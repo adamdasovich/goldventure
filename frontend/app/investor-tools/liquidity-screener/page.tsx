@@ -159,8 +159,9 @@ export default function LiquidityScreenerPage() {
                 short enough to reflect a stock that has recently woken up.
                 Sellable-per-day assumes you can be 20% of a session&apos;s
                 volume, the conventional planning figure for thin listings. Days
-                to exit is simply your position divided by that figure, and the
-                participation rate is adjustable if your own assumption differs.
+                to exit is simply your position divided by that figure. The
+                screen uses 20% throughout; at 10% of volume, for instance, the
+                days to exit would double.
               </p>
               <p>The limits worth knowing:</p>
               <ul className="list-disc pl-6 flex flex-col gap-3">

@@ -42,8 +42,8 @@ def draft_phrase_of_the_week_task(self):
     subject = (f'Phrase of the Week: a draft for {week:%B} {week.day} waits'
                if entry is not None and entry.status == 'draft'
                else f'Phrase of the Week: nothing drafted for {week:%B} {week.day}')
-    # To the Monday quality mail's recipients: ADMIN_EMAIL is the settings
-    # default (admin@example.com) on the server (2026-12-05).
+    # To the Monday quality mail's recipients: ADMIN_EMAIL was the settings
+    # default (admin@example.com) on the server until 2026-12-05, when it was set.
     from .socrates_quality import report_recipients
     text = _notice_text(entry, week)
     for to in report_recipients():

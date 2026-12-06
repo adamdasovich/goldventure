@@ -425,9 +425,10 @@ FINANCING_NOTIFICATION_EMAIL = os.getenv('FINANCING_NOTIFICATION_EMAIL', 'notifi
 # question is never silently dropped just because the specific var is unset.
 EDITOR_NOTIFICATION_EMAIL = os.getenv('EDITOR_NOTIFICATION_EMAIL', ADMIN_EMAIL)
 # Where credential-liveness failures are emailed (core/credential_checks.py).
-# NOTE: ADMIN_EMAIL still defaults to the placeholder admin@example.com and has
-# never been set in production, so alert_recipient() deliberately skips
-# @example.com addresses rather than posting failures into a black hole.
+# NOTE: ADMIN_EMAIL defaults to the placeholder admin@example.com. Production
+# had it unset until 2026-12-05 (every admin notice before then went to the
+# placeholder); it is set in backend/.env now, and alert_recipient() still
+# skips @example.com addresses rather than posting failures into a black hole.
 CREDENTIAL_ALERT_EMAIL = os.getenv('CREDENTIAL_ALERT_EMAIL', EDITOR_NOTIFICATION_EMAIL)
 
 # ============================================================================

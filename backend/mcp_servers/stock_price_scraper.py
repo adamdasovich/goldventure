@@ -1337,9 +1337,9 @@ def format_price_feed_report(stale: List[Dict], moves: List[Dict]) -> str:
 def _email_admin(subject: str, body: str) -> bool:
     """
     Plain-text alert to the operator. Uses the credential checks' recipient
-    rule rather than EmailService.send_admin_notice: ADMIN_EMAIL is unset in
-    production and falls back to the admin@example.com placeholder, so a
-    notice sent there never reaches anyone.
+    rule rather than EmailService.send_admin_notice: ADMIN_EMAIL was unset in
+    production until 2026-12-05 and fell back to the admin@example.com
+    placeholder, where a notice reaches no one; the rule still skips it.
     """
     try:
         from core.credential_checks import alert_recipient

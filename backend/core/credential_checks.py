@@ -334,9 +334,10 @@ def format_report(results):
 
 def alert_recipient():
     """
-    ADMIN_EMAIL defaults to the placeholder 'admin@example.com' and has never
-    been set in production, so anything addressed there is silently discarded.
-    Prefer an explicitly configured address and skip placeholder domains.
+    ADMIN_EMAIL defaults to the placeholder 'admin@example.com', which was
+    all production had until 2026-12-05 (it is set in .env now), and anything
+    addressed there is silently discarded. Prefer an explicitly configured
+    address and skip placeholder domains.
     """
     for name in ('CREDENTIAL_ALERT_EMAIL', 'ADMIN_EMAIL', 'EDITOR_NOTIFICATION_EMAIL'):
         value = (getattr(settings, name, '') or '').strip()
