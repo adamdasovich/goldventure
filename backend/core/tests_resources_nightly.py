@@ -74,7 +74,7 @@ class NightlyTask(TestCase):
     def test_the_task_asks_the_command_for_unmarked_newest_first(self):
         with mock.patch('core.tasks_resources.call_command') as call:
             result = extract_resources_nightly_task(limit=3)
-        call.assert_called_once_with('extract_resources', unmarked=True, newest_first=True, limit=3)
+        call.assert_called_once_with('extract_resources', unmarked=True, newest_first=True, limit=3, max_cost=6.0)
         self.assertTrue(result['ok'])
 
     def test_zero_switches_it_off_and_a_failure_raises_nothing(self):
