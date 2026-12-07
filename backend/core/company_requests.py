@@ -26,12 +26,12 @@ What happens now:
   rag_utils.resolve_company asks before giving up.
 - ``closest_on_file`` is a hint only. Nothing is corrected by spelling
   alone: the closest name on file to "Aris Mining" is Karus Mining.
-- ``refresh_open`` settles requests whose name now resolves (the company was
-  onboarded, or the look-up reads the form it was typed in), and
-  ``notify_watchers`` then mails the readers who asked to be told ("Email me
-  when it is added"), once each.
-- ``merge`` makes two requests one when they are one company asked under
-  spellings no rule joins ("Barrick Gold", "American Barrick").
+- ``refresh_open`` settles requests whose company is on file under the name
+  asked (it was onboarded), and ``notify_watchers`` then mails the readers
+  who asked to be told ("Email me when it is added"), once each. What the
+  look-up finds for any other request today is only a hint for the owner.
+- ``merge`` makes two waiting requests one when they are one company asked
+  under spellings no rule joins ("Barrick Gold", "American Barrick").
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ logger = logging.getLogger(__name__)
 # processor) and 'No company matches "X"' (indexes, insiders).
 MISS_RE = re.compile(r"No company match(?:ed|es) ['\"](.+?)['\"](?:[.\s]|$)")
 # An exchange suffix on a ticker: "LAM.TO", "WGX.TO", "ABC.V", "XYZ:CNX".
-TICKER_SUFFIX_RE = re.compile(r'^([A-Za-z][A-Za-z0-9]{0,5})[.\-:](TO|V|VN|CN|CNX|NE|T|TSX|TSXV|CSE)$', re.I)
+TICKER_SUFFIX_RE = re.compile(r'^([A-Za-z][A-Za-z0-9]{0,5})[.\-:](TO|V|VN|CN|CNX|NE|T|TSX|TSXV|CSE|AX)$', re.I)
 _LEGAL = re.compile(r'\b(incorporated|inc|ltd|limited|corp|corporation|plc|llc|co|company|nl|sa|ag)\b\.?', re.I)
 _BRACKETS = re.compile(r'\([^)]*\)')
 HINT_CUTOFF = 0.82
@@ -91,27 +91,31 @@ _EXCHANGE = r'(?:TSX-?V|TSX|CSE|NEO|NYSE(?:\s+AMERICAN)?|NASDAQ|ASX|AIM|OTC(?:QB
 _LISTED = re.compile(
     rf'^(?:{_EXCHANGE}\s*[:\-]\s*|{_EXCHANGE}\s+)?'
     r'(?P<ticker>[A-Za-z][A-Za-z0-9]{0,5}(?:[.\-:][A-Za-z]{1,4})?)$', re.I)
-_EXCHANGE_WORDS = frozenset({'TSX', 'TSXV', 'CSE', 'NEO', 'NYSE', 'NASDAQ', 'ASX', 'AIM', 'OTC', 'OTCQB',
-                             'OTCQX', 'FSE'})
+# A bracket that names only an exchange or a market tier, letters alone
+# compared: "(TSXV)", "(TSX-V)", "(OTC Pink)", "(OTC-QB)", "(NYSE American)".
+_EXCHANGE_ONLY = frozenset({'TSX', 'TSXV', 'CSE', 'NEO', 'NYSE', 'NYSEAMERICAN', 'NASDAQ', 'ASX', 'AIM', 'OTC',
+                            'OTCQB', 'OTCQX', 'OTCPINK', 'PINK', 'FSE'})
 
 
 def bracket_parts(term: str) -> Optional[Tuple[str, Optional[str]]]:
     """(name, ticker) for a name typed with a bracket after it; the ticker is
-    None when the bracket holds no listing ("(the uranium one)"). None when
-    the term has no such bracket."""
+    None when the bracket holds no listing ("(the uranium one)") or only an
+    exchange ("(TSX-V)"). A ticker loses any exchange suffix ("(WGX.AX)" is
+    WGX). None when the term has no such bracket."""
     m = _BRACKETED.match((term or '').strip())
     if not m:
         return None
     name = m.group('name').strip()
     if not name_key(name):
         return None
-    listed = _LISTED.match(m.group('inside').strip())
+    inside = m.group('inside').strip()
+    if re.sub(r'[^A-Z]', '', inside.upper()) in _EXCHANGE_ONLY:
+        return name, None
+    listed = _LISTED.match(inside)
     ticker = None
     if listed:
         raw = listed.group('ticker')
-        ticker = bare_ticker(raw) or raw.upper()
-        if ticker in _EXCHANGE_WORDS:
-            ticker = None
+        ticker = bare_ticker(raw) or re.split(r'[.:\-]', raw)[0].upper()
     return name, ticker
 
 
@@ -120,8 +124,11 @@ def listing_agrees(name: str, company) -> bool:
     share-count check's rule (a distinctive word in common): a ticker in
     brackets is taken only beside a name that agrees, since a listing written
     after another issuer's name is how Karus Mining was filed as Vizsla
-    Copper (2026-12-03)."""
+    Copper (2026-12-03). A name with no word of two letters or more cannot be
+    judged and does not agree (``names_agree`` lets such a name pass)."""
     from .tasks_share_counts import company_names, names_agree
+    if not re.search(r'[A-Za-z0-9]{2,}', name or ''):
+        return False
     return any(names_agree(name, known) for known in company_names(company))
 
 
@@ -273,10 +280,14 @@ def _record(user, question: str, labels: List[str], tool_calls: List[Dict[str, A
     new_request = None
     with transaction.atomic():
         keys = [name_key(s) for s in labels]
-        found = (CompanyRequestSpelling.objects.select_related('request')
+        # The spelling row is locked, and its request read after the lock: a
+        # merge moves spellings under their lock and then deletes the source,
+        # so a look-up recorded meanwhile waits and lands on the request the
+        # spelling belongs to once the merge is done (``merge``).
+        found = (CompanyRequestSpelling.objects.select_for_update()
                  .filter(key__in=keys).order_by('id').first())
         if found is not None:
-            request = found.request
+            request = CompanyRequest.objects.get(pk=found.request_id)
         else:
             request = CompanyRequest.objects.create(
                 label=_primary(labels), first_asked_at=now, last_asked_at=now,
@@ -384,8 +395,10 @@ def notice_text(request) -> Tuple[str, str]:
         if first.question:
             lines.append(f"Their question: {first.question}")
     if request.hint_company_id:
-        kind = ('the same ticker without its exchange suffix' if request.hint_kind == 'ticker_suffix'
-                else 'the closest name on file by spelling; a hint only, nothing was changed')
+        kind = {
+            'ticker_suffix': 'the same ticker without its exchange suffix',
+            RESOLVES_NOW: 'what Socrates finds for it now; confirm it on the page, nothing was changed',
+        }.get(request.hint_kind, 'the closest name on file by spelling; a hint only, nothing was changed')
         lines += ['', f"On file: {request.hint_company.name} ({kind})."]
     else:
         lines += ['', 'Nothing on file is close to that name.']
@@ -449,10 +462,13 @@ def decline(request, *, by=None, note: str = '') -> None:
     request.refresh_from_db()
 
 
-def reopen(request) -> None:
+def reopen(request, *, by=None) -> None:
+    """Back to Waiting, and kept there: a request the owner reopened has a
+    ``decided_at`` while it is new, and ``refresh_open`` leaves it alone, or
+    the next load of the page would settle it again."""
     from .models import CompanyRequest
     CompanyRequest.objects.filter(pk=request.pk).update(
-        status='new', company=None, decided_at=None, decided_by=None)
+        status='new', company=None, decided_at=timezone.now(), decided_by=by, note='Reopened')
     request.refresh_from_db()
 
 
@@ -463,13 +479,24 @@ def merge(source, into) -> None:
     source is deleted; ``into`` keeps its status and its decision. Into a
     request settled as a company, the moved spellings resolve to it from then
     on and anyone waiting who has not been mailed is mailed once. A reader
-    waiting on both keeps one row, the one already on ``into``."""
+    waiting on both keeps one row, the one already on ``into``.
+
+    Only a waiting request is merged: a settled one carries a decision, and
+    moving its spellings would drop it without a word (ValueError). The
+    spellings are locked before the requests, as ``_record`` locks them, so a
+    look-up recorded meanwhile waits and lands on ``into``. Raises
+    CompanyRequest.DoesNotExist when either request is gone."""
     from .models import CompanyLookupMiss, CompanyRequest, CompanyRequestSpelling, CompanyRequestWatcher
     if source.pk == into.pk:
         raise ValueError('A request cannot be merged into itself.')
     with transaction.atomic():
+        list(CompanyRequestSpelling.objects.select_for_update()
+             .filter(request_id__in=[source.pk, into.pk]).only('id'))
         source = CompanyRequest.objects.select_for_update().get(pk=source.pk)
         into = CompanyRequest.objects.select_for_update().get(pk=into.pk)
+        if source.status != 'new':
+            raise ValueError('Only a waiting request can join another: this one is already decided. '
+                             'Reopen it first.')
         CompanyRequestSpelling.objects.filter(request=source).update(request=into)
         CompanyLookupMiss.objects.filter(request=source).update(request=into)
         waiting = CompanyRequestWatcher.objects.filter(request=into).values_list('user_id', flat=True)
@@ -499,66 +526,102 @@ def _queue_watchers(request_id: int) -> None:
 
 
 def refresh_open(report=None) -> Dict[str, int]:
-    """Settle the open requests whose name now resolves to a company on
-    file: it was onboarded since, or the look-up now reads the form it was
-    typed in (``_resolves_now``). Called by the page's list and nightly."""
+    """Settle the open requests whose company is on file now under the name
+    asked, and point the rest at what the look-up finds for them today.
+    Called by the page's list and nightly.
+
+    Settled by itself, as 'onboarded' (``_on_file_now``): a spelling that is
+    a company's exact name, or a plain ticker whose company's name agrees
+    with the request's names. Nothing else is settled by code. What
+    rag_utils.resolve_company now finds for a spelling (a ticker with its
+    exchange suffix, a name with its listing in brackets, a looser match)
+    becomes the request's hint, "Socrates now finds this as X", for the owner
+    to confirm with Same as…: an alias made by code would outrank the right
+    company's own name in resolve_company once that company is onboarded
+    under a near spelling (code review of 271e28b9, 2026-12-07). A request
+    the owner reopened is the owner's and is left alone."""
     from .models import CompanyRequest
     say = report or (lambda line: logger.info('[COMPANY REQUEST] %s', line))
-    counts = {'open': 0, 'onboarded': 0, 'alias': 0}
-    for request in CompanyRequest.objects.filter(status='new').prefetch_related('spellings'):
+    counts = {'open': 0, 'onboarded': 0, 'hinted': 0}
+    for request in CompanyRequest.objects.filter(status='new').prefetch_related('spellings', 'events'):
         counts['open'] += 1
-        company, status, note = _resolves_now(request)
-        if company is not None:
-            with transaction.atomic():
-                settle_as_company(request, company, status=status, note=note)
-            counts[status] += 1
-            say(f"request {request.pk} ({request.label}) is on file now: {company.name} ({note})")
+        if request.decided_at is not None:
+            continue  # reopened by the owner
+        try:
+            company = _on_file_now(request)
+            if company is not None:
+                with transaction.atomic():
+                    settle_as_company(request, company, status='onboarded', note='Found on file')
+                counts['onboarded'] += 1
+                say(f"request {request.pk} ({request.label}) is on file now: {company.name}")
+                continue
+            found = _found_now(request)
+            if found is not None and (request.hint_company_id, request.hint_kind) != (found.pk, RESOLVES_NOW):
+                CompanyRequest.objects.filter(pk=request.pk, status='new').update(
+                    hint_company=found, hint_kind=RESOLVES_NOW)
+                counts['hinted'] += 1
+                say(f"request {request.pk} ({request.label}): Socrates now finds {found.name}; for the owner")
+        except CompanyRequest.DoesNotExist:
+            continue  # merged into another while this ran
     return counts
 
 
-def _resolves_now(request):
-    """(company, status, note) when one of the request's own spellings names
-    a company on file today, else (None, '', ''). 'onboarded': its exact name,
-    or a plain ticker. 'alias': the forms rag_utils.resolve_company learnt on
-    2026-12-07, which a reader typing them is answered with since then, so the
-    request no longer waits on anything: a ticker with its exchange suffix
-    ("LAM.TO"), and a name with its listing in brackets whose ticker is that
-    company's ("Aston Bay Holdings (BAY)"), or with no listing in the bracket,
-    whose name is exact. Never the spelling hint: "Aris Mining" is not Karus
-    Mining."""
+# The hint for a spelling the look-up answers today, though no rule settled it.
+RESOLVES_NOW = 'resolves_now'
+
+
+def _request_names(request) -> List[str]:
+    """Every form the request was asked in: its spellings (one label a key)
+    and the look-ups' own wording, where a bracket or a suffix the key drops
+    may be kept ("Collective Mining" first, "Collective Mining (TSXV: CNL)"
+    later)."""
+    seen, out = set(), []
+    for label in [s.label for s in request.spellings.all()] + [e.asked_as for e in request.events.all()]:
+        label = (label or '').strip()
+        if label and label.lower() not in seen:
+            seen.add(label.lower())
+            out.append(label)
+    return out
+
+
+def _on_file_now(request):
+    """A company on file under the request's exact name, or under a plain
+    ticker the request was asked as when that company's name agrees with the
+    request's names (or the request has no name: a ticker alone). Never the
+    spelling hint: "Aris Mining" is not Karus Mining."""
     from .models import Company
     qs = Company.objects.filter(is_deleted=False)
-
-    def one_ticker(ticker):
-        rows = list(qs.filter(ticker_symbol__iexact=ticker)[:2])
-        return rows[0] if len(rows) == 1 else None
-
-    for spelling in request.spellings.all():
-        label = spelling.label.strip()
+    labels = [s.label.strip() for s in request.spellings.all()]
+    names = [label for label in labels if not _ticker_like(label)]
+    for label in labels:
         exact = Company.find_by_exact_name(label, queryset=qs)
         if exact is not None:
-            return exact, 'onboarded', 'Found on file'
-        if ' ' not in label and len(label) <= 6:
-            company = one_ticker(label)
-            if company is not None:
-                return company, 'onboarded', 'Found on file'
-        ticker = bare_ticker(label)
-        if ticker:
-            company = one_ticker(ticker)
-            if company is not None:
-                return company, 'alias', f'Resolves as {company.ticker_symbol}, the ticker without its suffix'
-        parts = bracket_parts(label)
-        if parts:
-            name, listed = parts
-            if listed:
-                company = one_ticker(listed)
-                if company is not None and listing_agrees(name, company):
-                    return company, 'alias', f'Resolves by the name and its ticker {company.ticker_symbol}'
-            else:
-                company = Company.find_by_exact_name(name, queryset=qs)
-                if company is not None:
-                    return company, 'alias', 'Resolves by the name before the bracket'
-    return None, '', ''
+            return exact
+    for label in labels:
+        if ' ' in label or len(label) > 6:
+            continue
+        rows = list(qs.filter(ticker_symbol__iexact=label)[:2])
+        if len(rows) == 1 and (not names or any(listing_agrees(n, rows[0]) for n in names)):
+            return rows[0]
+    return None
+
+
+def _found_now(request):
+    """What rag_utils.resolve_company answers today for any form the request
+    was asked in, or None. A hint only, and a ticker's answer only when its
+    company's name agrees with the request's names, as ``_on_file_now``
+    requires: "Thesis Gold" asked with "LAM" is not a hint for Laramide."""
+    from mcp_servers.rag_utils import resolve_company
+    asked = _request_names(request)
+    names = [label for label in asked if not _ticker_like(label)]
+    for label in asked:
+        company, _candidates = resolve_company(label)
+        if company is None:
+            continue
+        if _ticker_like(label) and names and not any(listing_agrees(n, company) for n in names):
+            continue
+        return company
+    return None
 
 
 # ---------------------------------------------------------------- readers

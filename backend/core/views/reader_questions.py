@@ -160,7 +160,13 @@ def company_requests_decide(request, request_id):
         into = CompanyRequest.objects.filter(pk=_int(request.data.get('into_id'))).first()
         if into is None or into.pk == req.pk:
             return Response({'error': 'Pick the other request it is.'}, status=status.HTTP_400_BAD_REQUEST)
-        company_requests.merge(req, into)
+        try:
+            company_requests.merge(req, into)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except CompanyRequest.DoesNotExist:
+            return Response({'error': 'One of the two requests is gone: reload the page.'},
+                            status=status.HTTP_404_NOT_FOUND)
         fresh = (CompanyRequest.objects.select_related('company', 'hint_company')
                  .prefetch_related('spellings', 'events', 'watchers').get(pk=into.pk))
         return Response({**company_requests.request_row(fresh), 'merged_from': int(request_id)})
@@ -173,7 +179,7 @@ def company_requests_decide(request, request_id):
     elif action == 'decline':
         company_requests.decline(req, by=request.user, note=note)
     elif action == 'reopen':
-        company_requests.reopen(req)
+        company_requests.reopen(req, by=request.user)
     else:
         return Response({'error': 'action must be alias, onboarded, decline, reopen or merge'},
                         status=status.HTTP_400_BAD_REQUEST)

@@ -211,7 +211,10 @@ export interface CompanyRequestRow {
   spellings: string[];
   company: CompanyBrief | null;
   hint: CompanyBrief | null;
-  hint_kind: "" | "ticker_suffix" | "close_spelling";
+  /** ticker_suffix: the ticker without its exchange suffix; resolves_now:
+   *  what Socrates' look-up finds for it today (never applied by itself);
+   *  close_spelling: the closest name on file. */
+  hint_kind: "" | "ticker_suffix" | "resolves_now" | "close_spelling";
   first_asked_at: string;
   last_asked_at: string;
   notified_at: string | null;

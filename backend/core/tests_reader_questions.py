@@ -49,6 +49,12 @@ class NameKeyTests(SimpleTestCase):
         # A bracket that holds no listing, or only an exchange, gives the name alone.
         self.assertEqual(cr.bracket_parts('Thesis Gold (the BC one)'), ('Thesis Gold', None))
         self.assertEqual(cr.bracket_parts('Aris Mining (TSXV)'), ('Aris Mining', None))
+        self.assertEqual(cr.bracket_parts('Aris Mining (TSX-V)'), ('Aris Mining', None))
+        self.assertEqual(cr.bracket_parts('Aris Mining (OTC Pink)'), ('Aris Mining', None))
+        self.assertEqual(cr.bracket_parts('Aris Mining (OTC-QB)'), ('Aris Mining', None))
+        # A suffix the ticker rule does not list still comes off.
+        self.assertEqual(cr.bracket_parts('Westgold Resources (WGX.AX)'), ('Westgold Resources', 'WGX'))
+        self.assertEqual(cr.bare_ticker('WGX.AX'), 'WGX')
         self.assertIsNone(cr.bracket_parts('Aston Bay Holdings'))
         self.assertIsNone(cr.bracket_parts('(BAY)'))
 
@@ -183,18 +189,78 @@ class ResolveTests(TestCase):
         # A ticker after another issuer's name is not taken.
         self.assertIsNone(resolve_company('Collective Mining (LAM)')[0])
         self.assertIsNone(resolve_company('Collective Mining (CNL)')[0])
+        # A name with no word in it cannot agree with any company.
+        self.assertFalse(cr.listing_agrees('A', self.laramide))
+        self.assertFalse(cr.listing_agrees('1', self.laramide))
+        self.assertTrue(cr.listing_agrees('Laramide Uranium', self.laramide))
 
-    def test_a_form_the_look_up_now_reads_settles_as_the_same_company(self):
+    def test_a_bracket_in_a_companys_own_name_still_finds_it(self):
+        from mcp_servers.rag_utils import resolve_company
+        Company.objects.create(name='Xyz Resources Ltd.', ticker_symbol='XYZ', exchange='tsxv',
+                               is_active=True, status='public')
+        canada = Company.objects.create(name='Xyz Resources (Canada) Inc.', ticker_symbol='XYC', exchange='cse',
+                                        is_active=True, status='public')
+        # "Xyz Resources" alone is two companies and "(Canada)" is no ticker on
+        # file: the full term's own match decides.
+        self.assertEqual(resolve_company('Xyz Resources (Canada)')[0], canada)
+
+    def test_a_form_the_look_up_now_reads_is_a_hint_not_a_decision(self):
         for name in ('LAM.TO', 'Laramide Resources (LAM)', 'Collective Mining (LAM)'):
             cr.record_from_answer(user=self.reader, source='chat', question=name, tool_calls=[miss(name)])
         with self.captureOnCommitCallbacks(execute=True):
             counts = cr.refresh_open()
-        self.assertEqual((counts['open'], counts['alias'], counts['onboarded']), (3, 2, 0))
+        self.assertEqual((counts['open'], counts['hinted'], counts['onboarded']), (3, 2, 0))
         rows = {r.label: r for r in CompanyRequest.objects.all()}
-        self.assertEqual((rows['LAM.TO'].status, rows['LAM.TO'].company), ('alias', self.laramide))
-        self.assertEqual(rows['Laramide Resources (LAM)'].status, 'alias')
-        self.assertEqual(rows['Collective Mining (LAM)'].status, 'new')
-        self.assertEqual(self.watchers.call_count, 2)
+        for label in ('LAM.TO', 'Laramide Resources (LAM)'):
+            self.assertEqual((rows[label].status, rows[label].hint_company, rows[label].hint_kind),
+                             ('new', self.laramide, cr.RESOLVES_NOW))
+            self.assertIsNone(cr.company_for(label))
+        self.assertEqual(rows['Collective Mining (LAM)'].hint_kind, '')
+        self.watchers.assert_not_called()
+        # The second run changes nothing.
+        self.assertEqual(cr.refresh_open()['hinted'], 0)
+
+    def test_a_bracket_form_asked_later_is_read_from_the_look_ups(self):
+        collective = Company.objects.create(name='Collective Gold Ltd.', ticker_symbol='CNL', exchange='tsxv',
+                                            is_active=True, status='public')
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('Collective Mining')])
+        cr.record_from_answer(user=self.reader, source='chat', question='q',
+                              tool_calls=[miss('Collective Mining (TSXV: CNL)')])
+        request = CompanyRequest.objects.get()
+        self.assertEqual(request.spellings.count(), 1)
+        cr.refresh_open()
+        request.refresh_from_db()
+        self.assertEqual((request.status, request.hint_company, request.hint_kind),
+                         ('new', collective, cr.RESOLVES_NOW))
+
+    def test_a_ticker_settles_only_beside_a_name_that_agrees(self):
+        cr.record_from_answer(user=self.reader, source='chat', question='q',
+                              tool_calls=[miss('Thesis Gold'), miss('LAM')])
+        request = CompanyRequest.objects.get()
+        self.assertEqual(sorted(request.spellings.values_list('label', flat=True)), ['LAM', 'Thesis Gold'])
+        # LAM is Laramide's, and Laramide is not Thesis Gold: not settled, not even hinted.
+        self.assertEqual(cr.refresh_open()['onboarded'], 0)
+        request.refresh_from_db()
+        self.assertEqual((request.status, request.hint_kind), ('new', ''))
+        Company.objects.filter(pk=self.laramide.pk).update(ticker_symbol='LMR')
+        cr.record_from_answer(user=self.reader, source='chat', question='q',
+                              tool_calls=[miss('Laramide Uranium'), miss('LMR')])
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(cr.refresh_open()['onboarded'], 1)
+        self.assertEqual(CompanyRequest.objects.get(label='Laramide Uranium').company, self.laramide)
+
+    def test_a_reopened_request_waits_for_the_owner(self):
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('Thesis Gold')])
+        Company.objects.create(name='Thesis Gold', ticker_symbol='TAU', exchange='tsxv', is_active=True,
+                               status='public')
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(cr.refresh_open()['onboarded'], 1)
+        request = CompanyRequest.objects.get()
+        cr.reopen(request)
+        self.assertEqual((request.status, request.note), ('new', 'Reopened'))
+        self.assertEqual(cr.refresh_open()['onboarded'], 0)
+        request.refresh_from_db()
+        self.assertEqual(request.status, 'new')
 
     def test_two_requests_for_one_company_become_one(self):
         other = User.objects.create_user(username='two', email='two@x.test', password='x' * 16)
@@ -208,7 +274,8 @@ class ResolveTests(TestCase):
         cr.watch(self.reader, 'American Barrick', 'q2')  # the same reader, on both
         cr.watch(other, 'American Barrick', 'q3')
         CompanyRequest.objects.filter(pk=second.pk).update(notified_at=timezone.now())
-        cr.merge(second, first)
+        with self.captureOnCommitCallbacks(execute=True):
+            cr.merge(second, first)
         self.assertFalse(CompanyRequest.objects.filter(pk=second.pk).exists())
         first.refresh_from_db()
         self.assertEqual(sorted(first.spellings.values_list('label', flat=True)),
@@ -220,6 +287,17 @@ class ResolveTests(TestCase):
         self.watchers.assert_not_called()
         with self.assertRaises(ValueError):
             cr.merge(first, first)
+
+    def test_a_settled_request_is_not_merged_away(self):
+        from mcp_servers.rag_utils import resolve_company
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('Laramide Uranium Co')])
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('Thesis Gold')])
+        settled = CompanyRequest.objects.get(label='Laramide Uranium Co')
+        cr.settle_as_company(settled, self.laramide, status='alias')
+        with self.assertRaises(ValueError):
+            cr.merge(settled, CompanyRequest.objects.get(label='Thesis Gold'))
+        self.assertEqual(resolve_company('Laramide Uranium Co')[0], self.laramide)
+        self.assertEqual(CompanyRequest.objects.count(), 2)
 
     def test_a_request_merged_into_a_settled_one_resolves_and_its_readers_are_told(self):
         from mcp_servers.rag_utils import resolve_company
@@ -252,6 +330,15 @@ class ResolveTests(TestCase):
         self_merge = client.post(f'/api/admin/company-requests/{first.pk}/',
                                  {'action': 'merge', 'into_id': first.pk}, format='json')
         self.assertEqual(self_merge.status_code, 400)
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('Thesis Gold')])
+        cr.decline(first)
+        settled = client.post(f'/api/admin/company-requests/{first.pk}/',
+                              {'action': 'merge', 'into_id': CompanyRequest.objects.get(label='Thesis Gold').pk},
+                              format='json')
+        self.assertEqual(settled.status_code, 400)
+        self.assertIn('already decided', settled.data['error'])
+        reopened = client.post(f'/api/admin/company-requests/{first.pk}/', {'action': 'reopen'}, format='json')
+        self.assertEqual((reopened.data['status'], reopened.data['note']), ('new', 'Reopened'))
 
     def test_a_request_is_settled_when_its_company_is_on_file(self):
         cr.record_from_answer(user=self.reader, source='chat', question='thesis gold',

@@ -281,6 +281,11 @@ function RequestCard({
               On file as {hint.name}
               {hint.ticker ? ` (${hint.ticker})` : ""}
             </>
+          ) : request.hint_kind === "resolves_now" ? (
+            <>
+              Socrates now finds this as {hint.name}
+              {hint.ticker ? ` (${hint.ticker})` : ""}. Confirm it with Same as…
+            </>
           ) : (
             <>Closest name on file: {hint.name}. A hint only.</>
           )}
@@ -330,8 +335,9 @@ function RequestCard({
             </Button>
           </div>
           <p className="mt-2 text-xs text-slate-500">
-            Once the company is on file under this name, this request settles by
-            itself and anyone waiting is emailed.
+            {request.decided_at
+              ? `You reopened this on ${fmtDayToronto(request.decided_at)}: it waits for you, and nothing settles it by itself.`
+              : "Once the company is on file under this name, this request settles by itself and anyone waiting is emailed."}
           </p>
           {form === "same" && (
             <SameAsForm

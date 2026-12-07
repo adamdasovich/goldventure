@@ -82,24 +82,6 @@ def resolve_company(name: str, max_candidates: int = 5):
     if settled is not None:
         return settled, []
 
-    # A name with its listing in brackets ("Aston Bay Holdings (BAY)",
-    # "Collective Mining (TSXV: CNL)"): the name alone, by every rule above
-    # and below; then the ticker inside, only when that company's name agrees
-    # with the one typed (a listing after another issuer's name is how Karus
-    # Mining was filed as Vizsla Copper). Nothing in the bracket matches as
-    # typed, so the name's own candidates are the answer when both fail.
-    parts = bracket_parts(term)
-    if parts:
-        bare_name, listed = parts
-        company, candidates = resolve_company(bare_name, max_candidates)
-        if company is not None:
-            return company, []
-        if listed:
-            rows = list(qs.filter(ticker_symbol__iexact=listed)[:2])
-            if len(rows) == 1 and listing_agrees(bare_name, rows[0]):
-                return rows[0], []
-        return None, candidates
-
     loose = list(
         qs.filter(Company.name_q(term) | Q(legal_name__icontains=term))
         .order_by('name')[:max_candidates + 1]
@@ -123,6 +105,27 @@ def resolve_company(name: str, max_candidates: int = 5):
             return same[0], []
         if same:
             loose = same
+
+    # A name with its listing in brackets ("Aston Bay Holdings (BAY)",
+    # "Collective Mining (TSXV: CNL)"), once the full term has found nothing
+    # by itself (a bracket can be part of a company's own name: "Xyz
+    # Resources (Canada)" is "Xyz Resources (Canada) Inc.", not "Xyz
+    # Resources Ltd."): the name alone, by every rule above; then the ticker
+    # inside, only when that company's name agrees with the one typed (a
+    # listing after another issuer's name is how Karus Mining was filed as
+    # Vizsla Copper). The full term's candidates come first, then the name's.
+    parts = bracket_parts(term)
+    if parts:
+        bare_name, listed = parts
+        company, bracket_candidates = resolve_company(bare_name, max_candidates)
+        if company is not None:
+            return company, []
+        if listed:
+            rows = list(qs.filter(ticker_symbol__iexact=listed)[:2])
+            if len(rows) == 1 and listing_agrees(bare_name, rows[0]):
+                return rows[0], []
+        if not loose:
+            return None, bracket_candidates
     return None, [c.name for c in loose[:max_candidates]]
 
 
