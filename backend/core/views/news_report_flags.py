@@ -46,6 +46,32 @@ def _locked_pending(flag_id):
     return flag, None
 
 
+# How many reviewed flags the page's Done tab may ask for at once.
+LIST_LIMIT_MAX = 500
+
+# A flag closed on a job in one of these states (or on a job no longer on
+# file) is waiting for a document that will never arrive: nothing retries a
+# failed job and the GPU never claims a cancelled one. The page lists such
+# flags (list ?job=failed) and `reopen` puts one back in review.
+DEAD_JOB_STATUSES = ('failed', 'cancelled')
+
+
+def default_report_type(flag):
+    """
+    The report type of a submission that names none: what the release's
+    headline reads as (the hunt's own reading, so a PEA goes to the GPU as a
+    PEA whichever way it was queued), else NI 43-101. "Use this" on a
+    shortlist entry sends no type; of the 53 reports submitted by hand in the
+    90 days to 2026-12-07, 52 kept the form's NI 43-101.
+    """
+    from core.models import NewsReportFlag
+    from mcp_servers.report_hunter import detect_report_type
+
+    valid = {choice[0] for choice in NewsReportFlag.REPORT_TYPE_CHOICES}
+    guess = detect_report_type(flag.news_release.title or '')
+    return guess if guess in valid else 'ni43101'
+
+
 def _supersede_held_pick(flag, verdict, report_url=''):
     """
     A held Jev pick on a flag a reviewer resolves by hand must not read as
@@ -91,11 +117,30 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
             status_filter = self.request.query_params.get('status', 'pending')
             if status_filter:
                 qs = qs.filter(status=status_filter)
+            # A reviewed flag is looked up by when it was decided (the page's
+            # Done tab: "did the report I submitted yesterday run?"); pending
+            # ones keep the model's order, newest flag first.
+            if status_filter and status_filter != 'pending':
+                qs = qs.order_by('-reviewed_at', '-id')
+            # ?job=failed: the flags `reopen` accepts, whatever status was
+            # asked for.
+            if self.request.query_params.get('job') == 'failed':
+                from django.db.models import Q
+                qs = qs.filter(status='reviewed_processed').filter(
+                    Q(processing_job__isnull=True)
+                    | Q(processing_job__status__in=DEAD_JOB_STATUSES))
 
         return qs
 
     def list(self, request, *args, **kwargs):
         flags = self.get_queryset()
+        # `limit` is optional: without it every row of the status, as before.
+        try:
+            limit = int(request.query_params.get('limit', 0))
+        except (TypeError, ValueError):
+            limit = 0
+        if limit > 0:
+            flags = flags[:min(limit, LIST_LIMIT_MAX)]
         data = []
         for flag in flags:
             company = flag.news_release.company
@@ -117,6 +162,9 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
                 'review_notes': flag.review_notes,
                 'report_url': flag.report_url,
                 'report_type': flag.report_type,
+                # What a submission with no type would be filed as; the
+                # page's "Another document" form opens on it.
+                'suggested_report_type': default_report_type(flag),
                 # Automated hunt for the actual report document. The flag points
                 # at the announcement; these are the candidates found on the
                 # company's site, ranked, so review is a click rather than a
@@ -145,9 +193,10 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=True, methods=['post'], url_path='process-report')
     def process_report(self, request, pk=None):
         """
-        Body: { report_url: str, report_type: 'ni43101'|'pea'|'pfs'|'dfs'|'mre'|'other',
+        Body: { report_url: str, report_type?: 'ni43101'|'pea'|'pfs'|'dfs'|'mre'|'other',
                 notes?: str }, or multipart with report_file (a PDF) in place
-        of report_url.
+        of report_url. Without report_type the release's own headline decides
+        (default_report_type).
 
         Creates a DocumentProcessingJob (picked up by the GPU orchestrator on its
         next poll) and links it to the flag. NI 43-101 / PEA / PFS / DFS map to
@@ -167,7 +216,7 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
         # Canonical identity — cache-buster params (?v=...) change per page
         # render; keying jobs on the raw URL ingested the same PDF repeatedly.
         report_url = canonical_document_url((request.data.get('report_url') or '').strip())
-        report_type = (request.data.get('report_type') or '').strip()
+        report_type = (request.data.get('report_type') or '').strip() or default_report_type(flag)
         notes = request.data.get('notes', 'Submitted for docling processing from news flag')
 
         # A report with no public URL arrives as a multipart 'report_file'
@@ -282,6 +331,9 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
                 'flag_id': flag.id,
                 'processing_job_id': job.id,
                 'job_status': job.status,
+                # False when the flag closed on a job that already held the
+                # document, so the page does not say something was queued.
+                'job_created': created,
             }, status=status.HTTP_201_CREATED)
 
         except Exception as e:
@@ -406,6 +458,86 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
             return Response({'error': result.error}, status=code)
         return Response({'message': 'Pick rejected; the flag is back in review',
                          'flag_id': flag_id, 'rejected_url': result.url})
+
+    @action(detail=True, methods=['post'], url_path='reopen', permission_classes=[IsSuperUser])
+    def reopen(self, request, pk=None):
+        """
+        Put a flag back in review when the job it closed on will never
+        deliver a document: the job failed, was cancelled, or is no longer on
+        file. Until 2026-12-07 such a flag stayed 'Submitted for Processing'
+        for good (job 9790: the company's certificate had expired, the
+        download failed, and nothing on the page could reach flag 408 again).
+
+        The flag comes back as the queue's Cancel returns one: pending, its
+        shortlist intact, the job link and the report address cleared, with a
+        dated note of what the job said. The job row is left as it is, so a
+        nightly hunt that finds the same address again is stopped by the
+        failed-job check and leaves the flag for a person
+        (report_queue._conflict); submitting that address by hand revives the
+        job, as process-report always has.
+
+        400 for a flag that is not closed on a report, or whose job is
+        pending, processing (cancel it on the Queue tab) or completed (undone
+        with `manage.py audit_technical_corpus --apply --ids <document id>`).
+        """
+        from core import report_queue
+        from core.models import DocumentProcessingJob
+
+        try:
+            flag_id = int(pk)
+        except (TypeError, ValueError):
+            return Response({'error': 'Invalid flag id'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            with transaction.atomic():
+                flag = report_queue._locked_flag(flag_id)
+                if flag is None:
+                    return Response({'error': f'Flag {flag_id} not found'},
+                                    status=status.HTTP_404_NOT_FOUND)
+                if flag.status != 'reviewed_processed':
+                    return Response(
+                        {'error': f'Flag {flag.id} is not closed on a report (status {flag.status})'},
+                        status=status.HTTP_400_BAD_REQUEST)
+                # Locked and read again: a submission of the same address for
+                # another flag revives a failed job, and this must not reopen
+                # a flag whose job has just gone back to the GPU.
+                job = None
+                if flag.processing_job_id:
+                    job = (DocumentProcessingJob.objects.select_for_update()
+                           .filter(pk=flag.processing_job_id).first())
+                if job is not None and job.status not in DEAD_JOB_STATUSES:
+                    if job.status == 'completed':
+                        why = (f'job {job.id} processed its report. A processed report is undone '
+                               f'with manage.py audit_technical_corpus --apply --ids <document id>, '
+                               f'which reopens the flag as well')
+                    else:
+                        why = (f'job {job.id} is {job.status}. Cancel it on the Queue tab, which '
+                               f'returns the flag to review')
+                    return Response({'error': f'Flag {flag.id} was not reopened: {why}.'},
+                                    status=status.HTTP_400_BAD_REQUEST)
+                if job is None:
+                    was = 'the job it closed on is no longer on file'
+                else:
+                    said = ' '.join((job.error_message or '').split())[:200]
+                    was = f'job {job.id} {job.status}' + (f' ({said})' if said else '')
+                flag.status = 'pending'
+                flag.hunt_status = 'found' if flag.candidates else 'not_found'
+                flag.processing_job = None
+                flag.report_url = ''
+                flag.report_type = ''
+                flag.reviewed_by = None
+                flag.reviewed_at = None
+                report_queue._append_note(flag, f'Reopened by {request.user.username}: {was}.')
+                flag.save(update_fields=[
+                    'status', 'hunt_status', 'processing_job', 'report_url',
+                    'report_type', 'reviewed_by', 'reviewed_at', 'review_notes',
+                ])
+            logger.info(f"[REPORT-FLAG] Flag {flag.id} reopened by {request.user.username}: {was}")
+            return Response({'message': 'Flag reopened', 'flag_id': flag.id,
+                             'hunt_status': flag.hunt_status})
+        except Exception as e:
+            logger.error(f"Error reopening report-flag {pk}: {e}")
+            return Response({'error': 'Failed to reopen the flag. Please try again later.'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @action(detail=True, methods=['get'], url_path='job-status')
     def job_status(self, request, pk=None):

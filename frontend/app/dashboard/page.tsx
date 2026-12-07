@@ -1148,26 +1148,7 @@ export default function DashboardPage() {
                         d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
                       />
                     </svg>
-                    Review Report Flags
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    onClick={() => router.push("/admin/document-queue")}
-                  >
-                    <svg
-                      className="w-4 h-4 mr-2 inline"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M4 6h16M4 10h16M4 14h10M4 18h10m4-2l3 3m0 0l3-3m-3 3V9"
-                      />
-                    </svg>
-                    Document Processing Queue
+                    Technical Reports
                   </Button>
                   <Button
                     variant="secondary"

@@ -656,6 +656,54 @@ cat /var/run/gpu_orchestrator_state.json
 
 ---
 
+## Technical Reports page (report flags and the GPU queue, 2026-12-07)
+
+`/admin/news-flags-reports` is the one page for technical-report flags and
+the document queue; `/admin/document-queue` redirects to its Queue tab
+(the address stays: old digest emails, flag notes and the orchestrator's log
+name it). Until then a pending flag was listed on both pages, the hunt's
+shortlist was stored and drawn on neither, Jev's pick was shown on one page
+and Submit / Dismiss sat on the other.
+
+- Measured first (90 days to 2026-12-07): 220 flags dismissed (84 the hunt
+  had already classed `not_expected`; about 160 with the same typed note),
+  53 reports submitted by hand (15 a document already on the flag's
+  shortlist; 25 uploads and 14 SEDAR+ links, which the hunt cannot reach;
+  52 kept the form's NI 43-101), 9 Jev picks approved (8 without waiting for
+  the 04:00 hunt), none rejected, and the queue's Cancel note on no job.
+- Tabs (`?tab=`, `lib/reportFlags.ts` `groupOf`): **To do** (held picks to
+  approve, flags with a shortlist, flags with nothing found), **No report
+  expected** (`hunt_status` `not_expected`, with Dismiss all; not closed by
+  the hunt itself: one of 85 was a real report), **Queue** (the job list
+  with Cancel; technical reports, financial filings or everything), **Done**
+  (Report queued / Job failed / Dismissed, newest decision first, 100 then
+  Show all).
+- A card (`components/admin/reports/FlagCard.tsx`) shows the hunt's reading,
+  the shortlist (three rows and Jev's pick; rejected entries left out) and
+  **Use this** on each row: `process-report` with no `report_type`, which
+  then comes from the headline (`default_report_type`: the hunt's own
+  `detect_report_type`, else NI 43-101). **Approve** is one button and sends
+  `process_now: true` (the owner's choice; the deferred path and a flag
+  already `approved` still work, the latter drawn with Process now). Dismiss
+  opens Not a report / Duplicate / Other… in place.
+- **Reopen** (`POST news-flags-reports/<id>/reopen/`, superuser): a flag
+  closed on a job that failed, was cancelled or is gone goes back to pending
+  with its shortlist and a dated note of what the job said; the job row is
+  left, so the hunt's failed-job check stops it re-queueing the same address
+  (submitting it by hand revives the job). Refused for a pending, processing
+  or completed job. `list ?job=failed` gives those flags; the Done tab shows
+  their count in red (4 on 2026-12-07: job 9790, Spanish Mountain's expired
+  certificate, was the one that showed the dead end).
+- The digest's "Approve or reject" link is the page, its cancel link
+  `?tab=queue`. The Queue tab states the orchestrator's batch defaults
+  (Mon/Wed/Fri from 05:00, 10 pending, 48 h): keep its sentence in step with
+  `gpu_orchestrator.env`.
+- The page was drawn locally against a stand-in API that answers every POST
+  itself (`c:/tmp/decisions/admin_pages_review_2026_12_07/`). Tests:
+  `core/tests_report_flag_page.py`, `tests/unit/reportFlags.test.mjs`.
+
+---
+
 ## Financial Documents Pipeline (annual reports, quarterly financials, MD&A)
 
 Calendar-driven counterpart of the technical-report hunt; same GPU/Chroma
@@ -4432,18 +4480,18 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
 - A news list QuoteMedia's widget draws after the page loads is read from QuoteMedia itself (2026-11-29, `mcp_servers/quotemedia_news.py`, log tag `QMOD-NEWS`): Hercules' `/news/` and First Canadian Graphite's `/investor-info/news/` send no release in their markup, and Hercules had nothing on file after August 2024. The reader takes the widget's settings from the page (webmaster id, tool, symbol, language, newswires, the story page's address), asks a token (POST `.../authenticate/dataTool/v0/<wmid>/<sha256 of the tool's name>`) and then `getHeadlines.json`, newest first, an older page only while the window lasts, in the page's own language only. Each item is stored at its story page on the company's site (`qmodStoryID` and `storyID` are id parameters, so each keeps its own slug); a relative story address resolves against the page as a directory (FCG's `details-news?qmodStoryID=`). The regulator's halt and resumption notices in the feed are dropped (`HALT_RE`: "IIROC Trading Halt", "CIRO Trading Resumption", "Canadian Investment Regulatory Organization Trade Resumption"). A story page sends menus and an empty widget, so the body fetch's `page` source asks QuoteMedia for the story (`_quotemedia_story_text` in `core/news_bodies.py`: a "FullNewsStory" token kept ten minutes, then `getStory.json`) when the markup does not read like a release: Hercules' rows went from 189 to 8,277-10,581 characters. Trial: Hercules 35 to 109 dated items over 48 months, FCG 7 to 31. The feed also carries other issuers' articles that merely tag the company (Hercules': GoldHaven's exploration piece, a market report, two sector round-ups; FCG's: a conference line-up). Since 2026-11-30 an item whose `topic` names another issuer's listing (Frankfurt lines aside: a junior's own changes code) is left out, and its story address named as not a release, unless its headline names the company as the feed's own releases open ("hercules metals", "bald eagle": a joint release carries both listings); a feed where such items are the majority is read whole (`split_other_issuers`). Trial over 48 months: Hercules lost exactly those four, FCG nothing. Tests: `core/tests_quotemedia_news.py`
 - A Q4 site's press-release list is read from the site's own feed (2026-11-30, `mcp_servers/q4_press_releases.py`, log tag `Q4-FEED`): `{origin}/feed/PressRelease.svc/GetPressReleaseList` (all categories, pages of 50) gives each release's date, headline and its own page (`LinkToDetailPage`). Discovery Mining's old domain now redirects to dsvmining.com, whose list Q4's script draws after the page loads: the rendered-list reader (strategy 4d.12) had taken each item's PDF on q4cdn as its address and its headline wrapped as `(Headline)"(opens in new window)`, and missed the newest. Blog posts in the same feed (`/dsv-tv-blog/`; `Category` is empty on both) are left out by their page's path, and each release's PDF (`DocumentPath`) is named as not a release. Asked once a crawl, on any page whose files come from q4cdn.com. Cloudflare in front of dsvmining.com answers the droplet 429 after a burst (two crawls back to back): trial one crawl at a time there. Trial: Discovery 28 dated releases, all on file (14 by address, 8 the same release under an older address, 6 by headline), none new; Western Exploration unchanged. Discovery's `website` and `news_url` moved to dsvmining.com that day. Tests: `core/tests_q4_press_releases.py`. Since 2026-12-01 (`_name_q4_pdfs`, log tag `Q4-PDF`) the PDF of every Q4 `.module_item` that also links its own page is named as not a release before any reader runs, whatever the feed answers: the PDF rows came from the link readers taking the list's "Download PDF" buttons, not from 4d.12, which skipped the list (no `.module_date-text` there) and read only the home page's three items. 4d.12 now also reads the list's layout (the date in `.module_headline-text`, the headline in its `.module_date-time` span, the address the item's "Read more" page) and takes headlines without their `.sr-only` text. And a `YYYY-MM-DD` run in an address with a year right after it is not a date (`_URL_FULL_DATE_RE`): Q4 appends the posting time to a slug that would collide (`...-in-Q4-2025-02-19-2026-12-00-AM/default.aspx`), and the year reconciler read 2025-02-19 there and put two of Discovery's 2026 releases a year back, out of a 12-month crawl. Trial on 11 companies: no date changed, Discovery gained its two, with the feed refused 30 items at their own pages and no PDF. Tests: `core/tests_crawler_q4_list.py`
 - A company whose own site the crawler cannot read can be read from ASX's announcements feed (2026-11-29, `mcp_servers/asx_announcements.py`, log tag `ASX-FEED`): set `news_url` to `https://asx.api.markitdigital.com/asx-research/1.0/companies/<code>/announcements` and the crawl reads the feed and nothing else. It gives the newest five whatever is asked (count, page and the markets search were tried): it keeps a company current and recovers no history. Each announcement is stored at the PDF address ASX's own site links (the file endpoint with its public token), dated on Sydney's calendar. Jindalee 347 (its InvestorHub site sits behind Vercel's challenge), Zeus 454 and Nex Metals 191 read it. A media page under any `-in-the-news/` path is not a release (`is_non_release_path`; it named `/brw-in-the-news/` only until then): FCG's 7 interviews and Nuvau's 22 articles had been stored as releases. Since 2026-11-29 (later the same day) ASX's own forms are not stored from the feed or from any list of ASX announcements (`asx_announcements.is_form`: substantial holder and director's interest notices, quotation, cessation, unquoted securities, a proposed issue, the statement of CDIs, buy-back and cleansing notices, Appendix 2A/3B/3C/3G/3H/3X/3Y/3Z/4G, and anything the feed types `SECURITY HOLDER DETAILS`); a placement, its closing, a meeting's results and the quarterlies stay. Since 2026-12-02 (the owner's word) also the register's distribution schedule and top-20 holders statement, the constitution (articles of incorporation, a replacement constitution; not "Constitutional Court"), and a form behind an ASX code ("SX2 - Becoming a substantial holder", "ARI-Becoming ..."), which the rule had read past; replayed over the 27,099 headlines on file it took 8 more and dropped none. Since
-2026-12-06 (the owner's word) the meeting papers too: a notice of meeting
-(annual, general, extraordinary, special, an addendum or amendment, a notice
-of access), a form of proxy or voting instruction form, a pro forma balance
-sheet, Form 604 and the notice of an initial substantial holder; the Investi
-widget reader applies the rule (it applied none). Annual and half-year reports
-stay, and so do a meeting's results; a deck lodged as an announcement
-(`DECK_TITLE_RE`: "Investor Presentation", "Corporate Presentation - March
-2026", any title of nine words or fewer with the word) is a form too, the owner's
-word that afternoon (decks have `company_decks`).
-Every row of that kind already stored at the companies that file ASX or AIM
-forms (47 meeting papers, then 548 older forms and decks; 3 tied to a
-financing flag or round left) was marked "not a release" in place (`news_bodies.reject_by_hand`). Tests: `core/tests_asx_announcements.py`
+  2026-12-06 (the owner's word) the meeting papers too: a notice of meeting
+  (annual, general, extraordinary, special, an addendum or amendment, a notice
+  of access), a form of proxy or voting instruction form, a pro forma balance
+  sheet, Form 604 and the notice of an initial substantial holder; the Investi
+  widget reader applies the rule (it applied none). Annual and half-year reports
+  stay, and so do a meeting's results; a deck lodged as an announcement
+  (`DECK_TITLE_RE`: "Investor Presentation", "Corporate Presentation - March
+  2026", any title of nine words or fewer with the word) is a form too, the owner's
+  word that afternoon (decks have `company_decks`).
+  Every row of that kind already stored at the companies that file ASX or AIM
+  forms (47 meeting papers, then 548 older forms and decks; 3 tied to a
+  financing flag or round left) was marked "not a release" in place (`news_bodies.reject_by_hand`). Tests: `core/tests_asx_announcements.py`
 - An announcements list IRM's newsroom script draws is read on IRM's host (2026-11-29, `mcp_servers/irm_newsroom.py`, log tag `IRM-LIST`): Southern Cross Gold's `/investor/announcements` carries only `<div data-newsroomurl="https://SXG.live.irmau.com/ShowListPage.aspx?CategoryID=674">`, and nothing of the company was on file. The list is plain HTML at `ShowListPageXml.aspx?CategoryID=<id>&year=<YYYY>&Page=<n>` (ten rows a page, newest first; `div.list-item` with `.list-date` and the `.list-title` link to the PDF), read from the current year back to the window's first, a page only while the one before ended inside the window, 40 pages a crawl at most (the home page names two more lists, one the same announcements three a page). ASX's forms among them are named as not releases. Trial: Southern Cross Gold 0 to 151 dated over 48 months (back to 2023-01-23), every PDF's text reads as a release. Tests: `core/tests_irm_newsroom.py`
 - A ProcessWire site's `<news-list>` component draws every release from `/webapi/news/list/` on the site's own host (2026-11-29, `mcp_servers/webapi_news.py`, log tag `WEBAPI-NEWS`): Altiplano Metals' older pages (/news/2025/, /news/page2) draw the same newest ten whatever their address names, so the archive walk read twenty. The answer holds every release (213, back to 2017, 78 KB, `publishFrom` "November 23, 2026"). In the browser's copy Vue has replaced the element, so `<body data-template="news-list">` is the sign as well (the first trial read nothing for that reason). Trial: Altiplano 20 to 79 dated over 48 months (back to 2022-12-29). Tests: `core/tests_webapi_news.py`. The body template alone is the agency's ProcessWire template name, on sites whose list the server sends whole: seventeen (Viva Gold, Velocity, Faraday, Aftermath ...) answered the probe 404 every morning. Since 2026-12-01 the template counts only in a history crawl (over six months, `template_counts`); the `<news-list>` element itself counts in every crawl. Altiplano's daily crawl reads the same ten from its rendered list without the API
 - A Next.js payload's records may give their address as `url` with no `slug` (2026-11-29, Nex Metals' "AnnouncementTable": 80 ASX announcements, each a PDF under `/documents/asx/`, type under `category`): `next_flight.news_records` reads them in a second pass, images and records without a date left out, and ASX forms in a list typed as ASX announcements are named as not releases. Trial: Nex 0 to 65 dated over 48 months; Nicola, Westward, Churchill, Avino and Coyote unchanged, and the survey of 374 listings found no other page whose records changed. Nex's own list runs about seven weeks behind ASX, so its `news_url` stays the ASX feed. Tests: `AnnouncementTableTests` in `core/tests_next_flight.py`. A third shape since 2026-12-03 (`_id_records`): records with a number, a headline and a `publish_date` and no address (`{"id": 166167, "title", "publish_date": "2026-10-28T10:00:00+00:00", "summary"}`). Copper Fox's rebuilt site hands its list every release since 2019 that way (193 records) and shows the current year's cards, the other years behind buttons, so nothing of 2023 or early 2024 was on file. A number becomes an address the way the page's own links show: three or more of the records must be linked in the markup as one prefix and their number (`/news/166167`), and none under a second prefix. An instant with an offset is read as its Toronto day (the cards print the UTC day; the Toronto day is the dateline's in 190 of the 191 summaries that give one). Trial: 3 months unchanged (4 items); 48 months 26 dated items to 106, the 43 on file at the same addresses, dates and headlines, 63 new. Tests: `NumberedRecordTests`

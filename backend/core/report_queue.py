@@ -332,7 +332,7 @@ def hold_for_approval(flag, target, candidate: Dict, decision, outcome: PickOutc
         f"Awaiting approval: Jev's pick (confidence {pick.confidence:.2f}, candidate {pick.index + 1} "
         f"of {pick.options}; no candidate passed the regex gates, score {candidate.get('score')}) "
         f"cleared every gate. A Jev-only pick is not queued until a superuser approves it on "
-        f"/admin/document-queue.{on_file}"))
+        f"/admin/news-flags-reports.{on_file}"))
 
 
 def bounced_at(pick: Optional[Dict]) -> Optional[datetime]:
@@ -465,7 +465,7 @@ def _queue_held(flag, target, pick: Dict, *, approver: str, reviewer, queued_by:
 
 
 def _back_to_awaiting(flag, pick: Optional[Dict], note: str) -> None:
-    """The flag shows on /admin/document-queue again, with the reason."""
+    """The flag shows as awaiting approval on /admin/news-flags-reports again, with the reason."""
     flag.hunt_status = 'awaiting_approval'
     if pick is not None:
         pick['jev_verdict'] = AWAITING_VERDICT
@@ -509,7 +509,7 @@ def approve_pick(flag_id: int, user, process_now: bool = False) -> PickReview:
                     pick['approved_by'] = user.username
                     pick['approved_at'] = timezone.now().isoformat(timespec='seconds')
                     _append_note(flag, f"Approved by {user.username}; queued with the next nightly "
-                                       f"hunt (04:00 ET). Use 'Process now' on /admin/document-queue "
+                                       f"hunt (04:00 ET). Use 'Process now' on /admin/news-flags-reports "
                                        f"to run it before then.")
                     flag.save(update_fields=['hunt_status', 'next_hunt_at', 'candidates',
                                              'review_notes'])
@@ -539,7 +539,7 @@ def queue_approved_picks(reviewer_lookup=None, cancelled: Optional[set] = None) 
     batch spins up. Each flag gets the same re-check and queue_report_pick()
     as 'process now', with the approver (by stored username) as reviewer. On
     a conflict the flag goes back to 'awaiting_approval' with the reason
-    appended, so it shows on /admin/document-queue again.
+    appended, so it shows on /admin/news-flags-reports again.
 
     reviewer_lookup(username) -> User or None; the default looks the name up.
     cancelled: cancelled_urls(), when the caller (the hunt) has it already.

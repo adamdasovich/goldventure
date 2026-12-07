@@ -203,7 +203,7 @@ class M15ApprovalDefersTests(_Fixture, TestCase):
         pick = self.pick_of(held)
         self.assertEqual((pick['jev_verdict'], pick['approved_by']), ('approved', 'owner'))
         self.assertIn(f"Approved by {user.username}; queued with the next nightly hunt (04:00 ET). "
-                      f"Use 'Process now' on /admin/document-queue", held.review_notes)
+                      f"Use 'Process now' on /admin/news-flags-reports", held.review_notes)
         self.assertIs(report_queue.held_pick(held), next(c for c in held.candidates if c.get('jev_pick')))
 
         # Never re-hunted while approved.

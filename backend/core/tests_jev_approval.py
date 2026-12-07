@@ -404,7 +404,7 @@ class DigestTests(_Fixture, TestCase):
         self.assertIn('Gates passed: confidence 0.93 >= 0.70;', text)
         self.assertIn('Approving creates a new job for the GPU.', text)
         approve_line = next(line for line in text.splitlines() if 'Approve or reject: ' in line)
-        self.assertTrue(approve_line.endswith('/admin/document-queue'), approve_line)
+        self.assertTrue(approve_line.endswith('/admin/news-flags-reports'), approve_line)
         self.assertNotIn('before the GPU runs it', text)
         self.assertNotIn('AUTO-QUEUED', text)
         self.assertFalse(DocumentProcessingJob.objects.exists())

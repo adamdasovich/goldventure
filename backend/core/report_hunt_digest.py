@@ -210,7 +210,10 @@ def format_digest(entries: List[Dict], stats: Optional[Dict] = None,
 
     day = day or date.today()
     site = getattr(settings, 'SITE_URL', 'https://juniorminingintelligence.com').rstrip('/')
-    queue_page = f'{site}/admin/document-queue'
+    # One page since 2026-12-07: held picks are at the top of its first tab,
+    # the GPU queue is its Queue tab (/admin/document-queue redirects there).
+    review_page = f'{site}/admin/news-flags-reports'
+    queue_page = f'{review_page}?tab=queue'
     awaiting = [e for e in entries if e.get('awaiting')]
     still = [e for e in entries if e.get('still')]
     expired = [e for e in entries if e.get('expired')]
@@ -240,7 +243,7 @@ def format_digest(entries: List[Dict], stats: Optional[Dict] = None,
         for e in awaiting:
             _describe(lines, e)
             lines.append(f"  {_awaiting_job_line(e)}")
-            lines.append(f"  Approve or reject: {queue_page}")
+            lines.append(f"  Approve or reject: {review_page}")
             lines.append('')
     if still:
         lines.append(f"STILL AWAITING YOUR APPROVAL ({len(still)}): held from earlier nights. A hold "
@@ -254,7 +257,7 @@ def format_digest(entries: List[Dict], stats: Optional[Dict] = None,
                          + (f"; Jev confidence {e['confidence']:.2f}" if e.get('confidence') else ''))
             lines.append(f"  {e['url']}")
             lines.append(_still_line(e))
-            lines.append(f"  Approve or reject: {queue_page}")
+            lines.append(f"  Approve or reject: {review_page}")
             lines.append('')
     if approved:
         lines.append(f"APPROVED PICKS QUEUED TONIGHT ({len(approved)}): approved earlier, queued at the "
@@ -278,7 +281,7 @@ def format_digest(entries: List[Dict], stats: Optional[Dict] = None,
                      f"cancelled at {queue_page}; a processed one is undone with "
                      f"manage.py audit_technical_corpus --apply --ids <document id>, which cancels "
                      f"the job, reopens the flag and deletes the document. "
-                     f"Flags: {site}/admin/news-flags-reports")
+                     f"Flags: {review_page}")
     if expired:
         lines.append('')
         lines.append(f"RELEASED AFTER {APPROVAL_HOLD_DAYS} DAYS WITHOUT A DECISION ({len(expired)}): "

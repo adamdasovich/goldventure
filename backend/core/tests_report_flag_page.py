@@ -1,0 +1,177 @@
+"""
+What the one technical-reports page (/admin/news-flags-reports, 2026-12-07)
+asks of the report-flag API beyond what it already did: a submission with no
+report type ("Use this" on a shortlist entry), the type the form opens on,
+and the Done tab's newest-decided-first, limited list.
+"""
+from datetime import date, timedelta
+from unittest import mock
+
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from core.models import Company, DocumentProcessingJob, NewsRelease, NewsReportFlag, User
+from core.views.news_report_flags import default_report_type
+
+
+class ReportFlagPageTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='owner', email='owner@jmi.test', password='x' * 16,
+                                             is_superuser=True, is_staff=True)
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        self.company = Company.objects.create(name='Acme Silver', status='public', ticker_symbol='ACM',
+                                              exchange='TSXV', website='https://acme.com', is_active=True)
+        self.n = 0
+
+    def flag(self, title, **kw):
+        self.n += 1
+        nr = NewsRelease.objects.create(company=self.company, url=f'https://acme.com/news/{self.n}/',
+                                        release_date=date(2026, 9, 1), release_type='other', title=title)
+        return NewsReportFlag.objects.create(news_release=nr, detected_keywords=['technical report'], **kw)
+
+    def use(self, flag, url, **extra):
+        with mock.patch('core.views.news_report_flags.is_safe_url', return_value=(True, '')):
+            r = self.client.post(f'/api/news-flags-reports/{flag.id}/process-report/',
+                                 dict({'report_url': url, 'notes': 'From the shortlist'}, **extra), format='json')
+        flag.refresh_from_db()
+        return r
+
+    def test_a_submission_with_no_type_takes_the_headlines(self):
+        cases = [
+            ('Acme Silver Announces Positive Preliminary Economic Assessment for Tonopah', 'pea', 'pea'),
+            ('Acme Silver Announces Pre-Feasibility Study Results', 'pfs', 'ni43101'),
+            ('Acme Silver Files NI 43-101 Technical Report', 'ni43101', 'ni43101'),
+            # A headline that names no type is filed as the form's default.
+            ('Acme Silver Provides Corporate Update', 'ni43101', 'ni43101'),
+        ]
+        for i, (title, report_type, job_type) in enumerate(cases):
+            flag = self.flag(title)
+            self.assertEqual(default_report_type(flag), report_type, title)
+            r = self.use(flag, f'https://acme.com/reports/report-{i}.pdf')
+            self.assertEqual(r.status_code, 201, r.content)
+            self.assertEqual((flag.status, flag.report_type), ('reviewed_processed', report_type), title)
+            job = DocumentProcessingJob.objects.get(id=r.data['processing_job_id'])
+            self.assertEqual((job.document_type, job.status), (job_type, 'pending'), title)
+
+    def test_a_type_that_is_sent_still_wins_and_a_wrong_one_is_refused(self):
+        flag = self.flag('Acme Silver Announces Positive Preliminary Economic Assessment for Tonopah')
+        r = self.use(flag, 'https://acme.com/reports/a.pdf', report_type='bogus')
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertEqual(flag.status, 'pending')
+        r = self.use(flag, 'https://acme.com/reports/a.pdf', report_type='mre')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(flag.report_type, 'mre')
+
+    def test_the_list_gives_the_type_the_form_opens_on(self):
+        self.flag('Acme Silver Announces Positive Preliminary Economic Assessment for Tonopah')
+        self.flag('Acme Silver Provides Corporate Update')
+        rows = self.client.get('/api/news-flags-reports/?status=pending').data
+        self.assertEqual(sorted(row['suggested_report_type'] for row in rows), ['ni43101', 'pea'])
+
+    def test_reviewed_flags_come_newest_decision_first_and_limit_caps_them(self):
+        now = timezone.now()
+        flags = [self.flag(f'Acme Silver Files NI 43-101 Technical Report {i}') for i in range(4)]
+        # Flagged in one order, decided in another.
+        for flag, days_ago in zip(flags, (3, 0, 2, 1)):
+            NewsReportFlag.objects.filter(id=flag.id).update(
+                status='reviewed_false_positive', reviewed_at=now - timedelta(days=days_ago))
+        rows = self.client.get('/api/news-flags-reports/?status=reviewed_false_positive').data
+        self.assertEqual([row['id'] for row in rows], [flags[1].id, flags[3].id, flags[2].id, flags[0].id])
+        rows = self.client.get('/api/news-flags-reports/?status=reviewed_false_positive&limit=2').data
+        self.assertEqual([row['id'] for row in rows], [flags[1].id, flags[3].id])
+        # A limit that is not a number is no limit.
+        rows = self.client.get('/api/news-flags-reports/?status=reviewed_false_positive&limit=x').data
+        self.assertEqual(len(rows), 4)
+        # Pending flags keep the model's order: newest flag first.
+        a, b = self.flag('Acme Silver Files Technical Report A'), self.flag('Acme Silver Files Technical Report B')
+        rows = self.client.get('/api/news-flags-reports/?status=pending').data
+        self.assertEqual([row['id'] for row in rows], [b.id, a.id])
+
+    # -- a flag closed on a job that will never deliver ----------------------
+
+    def closed(self, job_status, error='', candidates=None):
+        """A flag closed on a job in `job_status` (None: the job row is gone)."""
+        flag = self.flag('Acme Silver Files NI 43-101 Technical Report',
+                         candidates=candidates or [], hunt_status='auto_queued')
+        url = f'https://acme.com/reports/{flag.id}.pdf'
+        job = None
+        if job_status:
+            job = DocumentProcessingJob.objects.create(url=url, status=job_status, document_type='ni43101',
+                                                       company_name='Acme Silver', error_message=error)
+        flag.mark_as_processed(reviewer=self.user, job=job, report_url=url, report_type='ni43101',
+                               notes='Submitted for docling processing from news flag')
+        return flag, job
+
+    def reopen(self, flag, client=None):
+        r = (client or self.client).post(f'/api/news-flags-reports/{flag.id}/reopen/', {}, format='json')
+        flag.refresh_from_db()
+        return r
+
+    def test_a_flag_closed_on_a_failed_job_is_reopened_with_its_shortlist(self):
+        shortlist = [{'url': 'https://acme.com/reports/a.pdf', 'score': 80}]
+        flag, job = self.closed('failed', error='Download failed after 3 attempts:\n certificate has expired',
+                                candidates=shortlist)
+        r = self.reopen(flag)
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data, {'message': 'Flag reopened', 'flag_id': flag.id, 'hunt_status': 'found'})
+        self.assertEqual((flag.status, flag.hunt_status, flag.processing_job_id, flag.report_url,
+                          flag.report_type, flag.reviewed_by_id, flag.reviewed_at),
+                         ('pending', 'found', None, '', '', None, None))
+        self.assertEqual(flag.candidates, shortlist)
+        # The earlier note stays; what the job said is added under it, on one line.
+        self.assertTrue(flag.review_notes.startswith('Submitted for docling processing from news flag\n['),
+                        flag.review_notes)
+        self.assertTrue(flag.review_notes.endswith(
+            f'Reopened by owner: job {job.id} failed (Download failed after 3 attempts: certificate has expired).'),
+            flag.review_notes)
+        # The job is left as it failed: the hunt's failed-job check reads it.
+        job.refresh_from_db()
+        self.assertEqual(job.status, 'failed')
+        # It is a pending flag again: listed, and a second reopen is refused.
+        self.assertIn(flag.id, [row['id'] for row in self.client.get('/api/news-flags-reports/').data])
+        self.assertEqual(self.reopen(flag).status_code, 400)
+
+    def test_cancelled_and_missing_jobs_reopen_too_and_no_shortlist_reads_not_found(self):
+        cancelled, _ = self.closed('cancelled')
+        gone, _ = self.closed(None)
+        for flag in (cancelled, gone):
+            r = self.reopen(flag)
+            self.assertEqual(r.status_code, 200, r.content)
+            self.assertEqual((flag.status, flag.hunt_status), ('pending', 'not_found'))
+        self.assertIn('the job it closed on is no longer on file', gone.review_notes)
+
+    def test_a_job_that_ran_or_may_still_run_is_not_reopened(self):
+        for job_status, words in (('completed', 'audit_technical_corpus'),
+                                  ('pending', 'Cancel it on the Queue tab'),
+                                  ('processing', 'Cancel it on the Queue tab')):
+            flag, job = self.closed(job_status)
+            r = self.reopen(flag)
+            self.assertEqual(r.status_code, 400, r.content)
+            self.assertIn(words, r.data['error'])
+            self.assertEqual((flag.status, flag.processing_job_id), ('reviewed_processed', job.id))
+
+    def test_only_a_closed_flag_and_only_a_superuser(self):
+        pending = self.flag('Acme Silver Files NI 43-101 Technical Report')
+        self.assertEqual(self.reopen(pending).status_code, 400)
+        dismissed = self.flag('Acme Silver Provides Corporate Update', status='reviewed_false_positive')
+        self.assertEqual(self.reopen(dismissed).status_code, 400)
+        self.assertEqual(self.client.post('/api/news-flags-reports/999999/reopen/').status_code, 404)
+        flag, job = self.closed('failed')
+        reader = User.objects.create_user(username='reader', email='reader@jmi.test', password='x' * 16)
+        other = APIClient()
+        other.force_authenticate(reader)
+        self.assertEqual(self.reopen(flag, other).status_code, 403)
+        self.assertEqual((flag.status, flag.processing_job_id), ('reviewed_processed', job.id))
+
+    def test_the_list_can_be_asked_for_the_flags_a_reopen_accepts(self):
+        failed, _ = self.closed('failed')
+        cancelled, _ = self.closed('cancelled')
+        gone, _ = self.closed(None)
+        self.closed('completed')
+        self.closed('pending')
+        self.flag('Acme Silver Files NI 43-101 Technical Report')            # pending flag
+        rows = self.client.get('/api/news-flags-reports/?status=reviewed_processed&job=failed').data
+        self.assertEqual(sorted(row['id'] for row in rows), sorted([failed.id, cancelled.id, gone.id]))
+        self.assertEqual(len(self.client.get('/api/news-flags-reports/?status=reviewed_processed').data), 5)

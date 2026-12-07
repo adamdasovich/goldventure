@@ -1,0 +1,352 @@
+// Run with `npm run test:unit`. lib/reportFlags.ts is transpiled with the
+// typescript package and imported from a data: URL, as chipAsk.test.mjs
+// does (it imports nothing).
+//
+// The rules of /admin/news-flags-reports: which tab and section a pending
+// report flag is drawn in, which shortlist entry is the pick Approve acts
+// on, and what the page says an action did. Getting the first wrong hides a
+// flag from the list it is decided on; getting the second wrong puts
+// Approve on a document nobody held.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+const source = readFileSync(
+  new URL("../../lib/reportFlags.ts", import.meta.url),
+  "utf8",
+);
+const transpiled = ts.transpileModule(source, {
+  compilerOptions: {
+    module: ts.ModuleKind.ESNext,
+    target: ts.ScriptTarget.ES2022,
+    removeComments: true,
+  },
+}).outputText;
+assert.equal(
+  [...transpiled.matchAll(/\bfrom\s+["']([^"']+)["']/g)].length,
+  0,
+  "lib/reportFlags.ts now imports something; stub it in this test",
+);
+const {
+  approvalNotice,
+  canReopen,
+  fileName,
+  groupFlags,
+  groupOf,
+  heldPick,
+  huntLine,
+  isRetired,
+  offered,
+  shortlistNote,
+  splitVerdict,
+  submitNotice,
+  tabFrom,
+  waitingJobs,
+} = await import(
+  `data:text/javascript;base64,${Buffer.from(transpiled).toString("base64")}`
+);
+
+const flag = (over = {}) => ({
+  id: 1,
+  company_name: "Acme Gold",
+  news_title: "Acme Files NI 43-101 Technical Report",
+  hunt_status: "found",
+  hunt_attempts: 2,
+  document_category: "filed",
+  project_name: "",
+  next_hunt_at: null,
+  expected_filing_by: null,
+  report_url: "",
+  candidates: [],
+  ...over,
+});
+
+const REPORT = { url: "https://acme.com/files/report.pdf", score: 82 };
+const DECK = { url: "https://acme.com/files/deck.pdf", score: 31 };
+
+test("the tab is the address's, and anything else is To do", () => {
+  assert.equal(tabFrom("queue"), "queue");
+  assert.equal(tabFrom("none"), "none");
+  assert.equal(tabFrom("done"), "done");
+  assert.equal(tabFrom(null), "todo");
+  assert.equal(tabFrom("flags"), "todo");
+});
+
+test("a flag the hunt does not search has its own tab, shortlist or not", () => {
+  assert.equal(groupOf(flag({ hunt_status: "not_expected" })), "none");
+  assert.equal(
+    groupOf(flag({ hunt_status: "not_expected", candidates: [REPORT] })),
+    "none",
+  );
+});
+
+test("a flag with a shortlist is suggested; one without is unfound", () => {
+  assert.equal(groupOf(flag({ candidates: [REPORT, DECK] })), "suggested");
+  assert.equal(groupOf(flag({ hunt_status: "exhausted" })), "unfound");
+  assert.equal(groupOf(flag({ hunt_status: "not_found" })), "unfound");
+  assert.equal(groupOf(flag({ hunt_status: "pending" })), "unfound");
+  // An exhausted flag keeps its shortlist.
+  assert.equal(
+    groupOf(flag({ hunt_status: "exhausted", candidates: [REPORT] })),
+    "suggested",
+  );
+});
+
+test("only a pick the hunt held is approved from the page", () => {
+  const pick = {
+    ...REPORT,
+    jev_pick: true,
+    jev_verdict: "awaiting approval",
+  };
+  const held = flag({
+    hunt_status: "awaiting_approval",
+    candidates: [DECK, pick],
+  });
+  assert.equal(heldPick(held), pick);
+  assert.equal(groupOf(held), "approve");
+
+  // The same shortlist on a flag the hunt left 'found': Jev chose it, a
+  // gate blocked it. It is a suggestion, not an approval.
+  const blocked = flag({
+    candidates: [{ ...pick, jev_verdict: "blocked: dated 2025-08" }],
+  });
+  assert.equal(heldPick(blocked), null);
+  assert.equal(groupOf(blocked), "suggested");
+
+  // Held, but the marked entry is gone: nothing to approve.
+  assert.equal(
+    groupOf(flag({ hunt_status: "awaiting_approval", candidates: [DECK] })),
+    "suggested",
+  );
+});
+
+test("an approved flag stays held, on its report_url if the mark is lost", () => {
+  const pick = { ...REPORT, jev_pick: true, jev_verdict: "approved" };
+  const approved = flag({ hunt_status: "approved", candidates: [pick] });
+  assert.equal(heldPick(approved), pick);
+  const bare = flag({
+    hunt_status: "approved",
+    candidates: [DECK],
+    report_url: REPORT.url,
+  });
+  assert.deepEqual(heldPick(bare), { url: REPORT.url });
+  assert.equal(groupOf(bare), "approve");
+  // An awaiting pick is not an approved flag's pick.
+  assert.equal(
+    heldPick(
+      flag({
+        hunt_status: "approved",
+        candidates: [{ ...pick, jev_verdict: "awaiting approval" }],
+      }),
+    ),
+    null,
+  );
+});
+
+test("a rejected document is off the shortlist the page shows", () => {
+  const rejected = {
+    ...REPORT,
+    jev_pick: true,
+    approval_rejected: true,
+    jev_verdict: "rejected by owner: the older report",
+  };
+  assert.equal(isRetired(rejected), true);
+  assert.equal(
+    isRetired({ url: "x", jev_verdict: "superseded by dismissal" }),
+    true,
+  );
+  assert.equal(
+    isRetired({ url: "x", jev_verdict: "expired: no decision in 21 days" }),
+    true,
+  );
+  assert.equal(
+    isRetired({ url: "x", jev_verdict: "blocked: too small" }),
+    false,
+  );
+  const f = flag({ candidates: [rejected, DECK] });
+  assert.deepEqual(offered(f), [DECK]);
+  // Rejected and nothing else: the flag has nothing to suggest.
+  assert.equal(groupOf(flag({ candidates: [rejected] })), "unfound");
+});
+
+test("groupFlags puts every flag in exactly one list", () => {
+  const flags = [
+    flag({ id: 1, hunt_status: "not_expected" }),
+    flag({ id: 2, candidates: [REPORT] }),
+    flag({ id: 3, hunt_status: "exhausted" }),
+    flag({
+      id: 4,
+      hunt_status: "awaiting_approval",
+      candidates: [
+        { ...REPORT, jev_pick: true, jev_verdict: "awaiting approval" },
+      ],
+    }),
+  ];
+  const groups = groupFlags(flags);
+  assert.deepEqual(
+    groups.none.map((f) => f.id),
+    [1],
+  );
+  assert.deepEqual(
+    groups.suggested.map((f) => f.id),
+    [2],
+  );
+  assert.deepEqual(
+    groups.unfound.map((f) => f.id),
+    [3],
+  );
+  assert.deepEqual(
+    groups.approve.map((f) => f.id),
+    [4],
+  );
+});
+
+test("a verdict splits into what happened and why", () => {
+  assert.deepEqual(splitVerdict("blocked: dated 2025-08, too old"), {
+    kind: "blocked",
+    reason: "dated 2025-08, too old",
+  });
+  assert.deepEqual(splitVerdict("low confidence: confidence 0.55 < 0.70"), {
+    kind: "low confidence",
+    reason: "confidence 0.55 < 0.70",
+  });
+  assert.equal(splitVerdict("queued").kind, "queued before");
+  assert.deepEqual(splitVerdict(undefined), { kind: "", reason: "" });
+});
+
+test("a file is named by the last part of its address", () => {
+  assert.equal(
+    fileName(
+      "https://acme.com/wp-content/uploads/2026/10/Technical%20Report.pdf?v=3",
+    ),
+    "Technical Report.pdf",
+  );
+  assert.equal(fileName("not an address"), "not an address");
+});
+
+test("the hunt line states stored fields only", () => {
+  assert.deepEqual(
+    huntLine(
+      flag({
+        document_category: "results",
+        expected_filing_by: "2027-01-15",
+        project_name: "AurMac",
+        next_hunt_at: null,
+      }),
+    ).slice(1),
+    ["Project: AurMac", "2 searches"],
+  );
+  assert.match(
+    huntLine(
+      flag({ document_category: "results", expected_filing_by: "2027-01-15" }),
+    )[0],
+    /^Announces results; report due by /,
+  );
+  assert.deepEqual(
+    huntLine(flag({ hunt_status: "exhausted", hunt_attempts: 1 })),
+    ["Says the report is filed", "The hunt has stopped looking (1 search)"],
+  );
+  assert.deepEqual(
+    huntLine(
+      flag({ hunt_status: "pending", document_category: "", hunt_attempts: 0 }),
+    ),
+    ["Not searched yet"],
+  );
+});
+
+test("the note of a shortlist pick names the file and its place", () => {
+  assert.equal(
+    shortlistNote(REPORT, 2, 5),
+    "Taken from the hunt's shortlist: report.pdf (candidate 2 of 5)",
+  );
+  assert.equal(
+    shortlistNote(
+      { ...REPORT, jev_pick: true, jev_verdict: "blocked: held for size" },
+      1,
+      3,
+    ),
+    "Taken from the hunt's shortlist: report.pdf (candidate 1 of 3, Jev's pick (blocked: held for size))",
+  );
+});
+
+test("the page says what the server did, not what the button meant", () => {
+  assert.match(
+    submitNotice(7, {
+      processing_job_id: 90,
+      job_status: "pending",
+      job_created: true,
+    }),
+    /^Flag #7: queued as job #90\./,
+  );
+  assert.match(
+    submitNotice(7, {
+      processing_job_id: 90,
+      job_status: "completed",
+      job_created: false,
+    }),
+    /closed on job #90, which processed this document already\. Nothing new was queued\.$/,
+  );
+  assert.match(
+    submitNotice(7, {
+      processing_job_id: 90,
+      job_status: "pending",
+      job_created: false,
+    }),
+    /closed on job #90 \(pending\), which already holds this document\.$/,
+  );
+  assert.match(
+    approvalNotice(7, false, {
+      processing_job_id: 91,
+      job_status: "pending",
+      job_created: true,
+    }),
+    /approved and queued as job #91 \(pending\)/,
+  );
+  assert.match(
+    approvalNotice(7, false, {
+      processing_job_id: 91,
+      job_status: "completed",
+      job_created: false,
+    }),
+    /Nothing new was queued\.$/,
+  );
+  assert.match(
+    approvalNotice(7, false, { hunt_status: "approved" }),
+    /04:00 ET hunt queues it/,
+  );
+  assert.match(approvalNotice(7, true, {}), /pick rejected/);
+});
+
+test("only a flag closed on a job that will never deliver is reopened", () => {
+  const closed = (job) =>
+    flag({ status: "reviewed_processed", processing_job: job });
+  assert.equal(canReopen(closed({ id: 1, status: "failed" })), true);
+  assert.equal(canReopen(closed({ id: 1, status: "cancelled" })), true);
+  // The job row is gone: nothing will ever arrive.
+  assert.equal(canReopen(closed(null)), true);
+  // Still to run, running, or done: not a dead end.
+  assert.equal(canReopen(closed({ id: 1, status: "pending" })), false);
+  assert.equal(canReopen(closed({ id: 1, status: "processing" })), false);
+  assert.equal(canReopen(closed({ id: 1, status: "completed" })), false);
+  // A pending or dismissed flag has no job to have failed.
+  assert.equal(
+    canReopen(flag({ status: "pending", processing_job: null })),
+    false,
+  );
+  assert.equal(
+    canReopen(
+      flag({ status: "reviewed_false_positive", processing_job: null }),
+    ),
+    false,
+  );
+});
+
+test("the Queue badge counts jobs the GPU has not finished", () => {
+  assert.equal(
+    waitingJobs({ pending: 2, processing: 1, completed: 491, total: 494 }),
+    3,
+  );
+  assert.equal(waitingJobs({ completed: 10, source: "technical" }), 0);
+  assert.equal(waitingJobs({}), 0);
+});

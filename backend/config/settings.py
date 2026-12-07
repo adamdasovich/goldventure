@@ -306,7 +306,7 @@ JEV = {
     # regex audit runs alone for the remaining documents.
     'TECH_DOC_TIME_BUDGET_S': float(os.getenv('JEV_TECH_DOC_TIME_BUDGET_S', '150')),
     # A report pick that only Jev made (no candidate passed the regex gates)
-    # waits for a superuser's Approve on /admin/document-queue instead of
+    # waits for a superuser's Approve on /admin/news-flags-reports instead of
     # being queued. An auto-queued job runs within minutes of the 04:00 hunt,
     # so the morning digest arrived too late to stop a wrong one (owner
     # decision, 2026-09-29). Regex picks still queue on their own. false
@@ -870,8 +870,8 @@ CELERY_BEAT_SCHEDULE = {
     # failure mode was never "found nothing"; it was announcement PDFs wearing
     # report-shaped names, and the size gate closes that structurally.
     # Everything below the auto-queue bar lands in /admin/news-flags-reports as
-    # ranked candidates; everything queued shows its score and reasoning in
-    # /admin/document-queue and is cancellable while pending.
+    # ranked candidates; everything queued shows its score and reasoning on
+    # that page's Queue tab and is cancellable while pending.
     # The hunter also chains site-wide discovery (7 companies/night) the moment
     # it finishes, via chain_discovery_limit — deliberately NOT a separate cron.
     # A fixed 4:30 start could not guarantee discovery's gated finds share the

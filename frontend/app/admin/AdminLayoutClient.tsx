@@ -35,7 +35,7 @@ const adminNavItems = [
   },
   {
     href: "/admin/news-flags-reports",
-    label: "Report Flags",
+    label: "Technical Reports",
     icon: "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z",
   },
   {
@@ -218,10 +218,13 @@ export default function AdminLayoutClient({
         <nav className="flex-1 p-4">
           <ul className="space-y-1">
             {adminNavItems.map((item) => {
+              // A page under the item's own path, not one whose name merely
+              // begins the same: /admin/news-flags-reports used to light up
+              // "News Flags" (/admin/news-flags) as well as its own entry.
               const isActive =
                 pathname === item.href ||
                 (item.href !== "/admin/store" &&
-                  pathname.startsWith(item.href));
+                  pathname.startsWith(`${item.href}/`));
               return (
                 <li key={item.href}>
                   <Link

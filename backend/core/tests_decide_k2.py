@@ -411,5 +411,5 @@ class DigestRecipientTests(SimpleTestCase):
         self.assertEqual(subject, "Report hunt 2026-09-30: 2 auto-queued, 1 on Jev's pick")
         self.assertIn('JEV PICK: confidence 0.97, candidate 4 of 5', text)
         self.assertIn('Gates passed: confidence 0.97 >= 0.70; size 20.7MB >= 2.5MB', text)
-        self.assertIn('/admin/document-queue', text)
+        self.assertIn('/admin/news-flags-reports?tab=queue', text)
         self.assertIn('Hunt: flags_hunted 12, auto_queued 2, jev_queued 1', text)
