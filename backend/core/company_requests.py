@@ -207,8 +207,17 @@ def _primary(labels: List[str]) -> str:
 
 
 def _ticker_like(label: str) -> bool:
+    """A ticker as the model writes one: up to six letters and digits in
+    capitals ("CNL", "DMET"), lower case, or with an exchange suffix. A word
+    written as a name, a capital then small letters ("Kobo", "Sitka",
+    "McEwen"), is a name: until 2026-12-07 it joined another company's
+    request when both were missed in one answer."""
     text = (label or '').strip()
-    return bool(bare_ticker(text)) or bool(re.fullmatch(r'[A-Za-z][A-Za-z0-9]{0,5}', text))
+    if bare_ticker(text):
+        return True
+    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9]{0,5}', text):
+        return False
+    return not (text[0].isupper() and any(ch.islower() for ch in text))
 
 
 def group_names(labels: List[str]) -> List[List[str]]:

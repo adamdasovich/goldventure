@@ -5034,3 +5034,7 @@ from . import tasks_terms_mark  # noqa: E402,F401
 # What readers ask Socrates: the notices about a company not on file, the
 # nightly cases and Monday's proposals (core/tasks_reader_questions.py).
 from . import tasks_reader_questions  # noqa: E402,F401
+# Resource figures from technical reports, nightly (core/tasks_resources.py).
+# Missing from 2026-12-06 to 12-07: beat sent the 3:20 AM task and no worker
+# knew it, so nothing was read (core/tests_beat_registered.py since).
+from . import tasks_resources  # noqa: E402,F401

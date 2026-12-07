@@ -754,6 +754,16 @@ class SocratesToolsServer(BaseMCPServer):
         if capped:
             out['hint'] += (f' More than {MAX_COUNTED_MATCHES:,} releases match; total_matches is the cap. '
                             'Narrow with a company, a date window or more words.')
+        if not rows and c and start and not terms and not release_type:
+            # "What changed at X in the past 7 days" with nothing in the
+            # window read as a dead end to readers (3 of 5 asks, 2026-12-07):
+            # the newest release before the window says how long it has been.
+            latest = (NewsRelease.objects.filter(NewsRelease.shown_q(), company=c, release_date__lt=start)
+                      .order_by('-release_date', '-id').first())
+            if latest is not None:
+                out['latest_on_file'] = self._release_row(latest, terms)
+                out['hint'] = (f'Nothing from {c.name} in that window. latest_on_file is its newest release '
+                               'before it: say its date and headline, so the reader knows how long it has been.')
         return out
 
     def _fetch_on_demand(self, rows) -> List[Dict[str, Any]]:
@@ -1000,8 +1010,15 @@ class SocratesToolsServer(BaseMCPServer):
         """The newest decks on file, of `types` when given: "the latest
         presentation" named 1911 Gold's fact sheet, processed the same hour
         as its October deck, until 2026-11-30."""
+        from django.db.models import Exists, OuterRef
+
         from core.company_decks import newest_first
-        docs = self._visible_decks(c)
+        from core.models import DocumentChunk
+        # Only a deck with text: a job that failed after its Document row was
+        # made leaves a deck with no chunks (MetalSource's, document 8561,
+        # 2026-12-07), which would be named "the latest" and read as empty.
+        # documents_list's catalogue still lists it, marked not searchable.
+        docs = self._visible_decks(c).filter(Exists(DocumentChunk.objects.filter(document_id=OuterRef('pk'))))
         if types:
             docs = docs.filter(document_type__in=types)
         return [self._deck_row(d) for d in newest_first(docs)[:limit]]

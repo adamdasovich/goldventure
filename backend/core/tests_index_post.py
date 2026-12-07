@@ -74,6 +74,24 @@ class ComposeTests(SimpleTestCase):
         # The same post with its real address is far over 280: the link counts as 23.
         self.assertGreater(len(text), visible_length(text, URL))
 
+    def test_the_client_counts_a_link_as_x_does(self):
+        # 2026-12-07: the first Monday post was refused by post_to_x's own
+        # guard at 317 raw characters; X counts the link as 23.
+        from core.social import x_client
+        card = {**DATA, "card": True,
+                "up": [{"ticker": "WRLG", "points": 2.24}, {"ticker": "ALDE", "points": 1.93}],
+                "down": [{"ticker": "PMET", "points": -1.27}, {"ticker": "GLAD", "points": -0.94}]}
+        text = compose_index_post(card)
+        self.assertGreater(len(text), 280)
+        self.assertEqual(x_client.x_length(text), visible_length(text, post_url(card)))
+        self.assertEqual(x_client.x_length("a https://example.com/" + "p" * 300 + " b"), 2 + 23 + 2)
+        with mock.patch("requests_oauthlib.OAuth1Session") as session, \
+                mock.patch.object(x_client, "_credentials", return_value=("a", "b", "c", "d")):
+            session.return_value.post.return_value = mock.Mock(ok=True, json=lambda: {"data": {"id": "7"}})
+            self.assertEqual(x_client.post_to_x(text), {"id": "7"})
+        with self.assertRaises(ValueError):
+            x_client.post_to_x("x" * 281)
+
 
 @override_settings(X_INDEX_AUTOPOST_ENABLED=False)
 class WeekTests(TestCase):

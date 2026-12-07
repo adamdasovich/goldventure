@@ -229,6 +229,30 @@ class ReportFlagPageTests(TestCase):
             self.assertEqual((flag.status, flag.hunt_status), ('pending', 'not_found'))
         self.assertIn('the job it closed on is no longer on file', gone.review_notes)
 
+    def test_cancel_keeps_the_notes_and_says_who_queued_the_job(self):
+        # 2026-12-07: Cancel wrote "Auto-queued document rejected by ..." over
+        # the notes of flags the owner had queued himself from a card.
+        def cancel(job, reason=''):
+            r = self.client.post(f'/api/document-queue/{job.id}/cancel/', {'reason': reason}, format='json')
+            self.assertEqual(r.status_code, 200, r.content)
+
+        mine, mine_job = self.closed('pending')                  # mark_as_processed(reviewer=self.user)
+        cancel(mine_job, 'wrong version')
+        hunted, hunted_job = self.closed('pending')
+        NewsReportFlag.objects.filter(pk=hunted.pk).update(reviewed_by=None)
+        cancel(hunted_job)
+        for flag in (mine, hunted):
+            flag.refresh_from_db()
+            self.assertEqual((flag.status, flag.processing_job_id, flag.reviewed_by_id), ('pending', None, None))
+            lines = flag.review_notes.split('\n')
+            self.assertEqual(lines[0], 'Submitted for docling processing from news flag')
+            self.assertNotIn('Auto-queued document rejected', flag.review_notes)
+        self.assertIn(f'Job {mine_job.id} (https://acme.com/reports/{mine.id}.pdf), queued by owner, '
+                      f'cancelled by owner: wrong version. Returned to review with its shortlist.',
+                      mine.review_notes)
+        self.assertIn(f'Job {hunted_job.id} (https://acme.com/reports/{hunted.id}.pdf), queued by the report '
+                      f'hunt, cancelled by owner. Returned to review with its shortlist.', hunted.review_notes)
+
     def test_a_job_that_ran_or_may_still_run_is_not_reopened(self):
         for job_status, words in (('completed', 'audit_technical_corpus'),
                                   ('pending', 'Cancel it on the Queue tab'),

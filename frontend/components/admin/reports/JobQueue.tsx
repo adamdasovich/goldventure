@@ -169,8 +169,8 @@ export function JobQueue({ onChanged, onNotice }: JobQueueProps) {
       <p className="text-sm text-slate-400 mb-4 max-w-3xl">
         The GPU runs the queue on Monday, Wednesday and Friday from 05:00
         Toronto time, or sooner once 10 jobs wait or one has waited 48 hours. A
-        droplet costs about $1.57 an hour and a full NI 43-101 takes about half
-        an hour. Only a pending job can be cancelled.
+        droplet costs about $1.57 an hour and a full NI 43-101 takes about three
+        minutes once it starts. Only a pending job can be cancelled.
       </p>
 
       {capacityLine(noCapacity) && (

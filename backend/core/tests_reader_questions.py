@@ -88,6 +88,10 @@ class NameKeyTests(SimpleTestCase):
                          [['Thesis Gold', 'TAU'], ['Aris Mining', 'ARIS.TO']])
         self.assertEqual(cr.group_names(['LAM.TO']), [['LAM.TO']])
         self.assertEqual(cr.group_names([]), [])
+        # A short one-word name is a name, not a ticker (2026-12-07).
+        self.assertEqual(cr.group_names(['Thesis Gold', 'Kobo']), [['Thesis Gold'], ['Kobo']])
+        self.assertEqual(cr.group_names(['Sitka', 'SGC', 'Aris Mining']), [['Sitka', 'SGC'], ['Aris Mining']])
+        self.assertEqual(cr.group_names(['Collective Mining', 'cnl']), [['Collective Mining', 'cnl']])
 
     def test_the_page_gets_one_name_per_company(self):
         log = [miss('CNL'), miss('Collective Mining'), miss('Thesis Gold')]

@@ -4,7 +4,8 @@ Superuser view of the GPU document-processing queue.
 Documents reach this queue from three places: the technical-report hunter
 (which can auto-queue a high-confidence match), the flag-review page, and the
 weekly auto-discovery crawl. Everything in it is destined for a GPU droplet at
-roughly $1.57/hr, and a large NI 43-101 runs about half an hour, so a wrong
+roughly $1.57/hr, and a full NI 43-101 takes about three minutes (174 to 197 s
+for the three of 2026-12-07, 237 to 315 chunks), so a wrong
 document is both a cost and a pollutant — its chunks land in ChromaDB and the
 mining assistant answers from them.
 
@@ -254,8 +255,22 @@ class DocumentQueueViewSet(viewsets.ViewSet):
                         status=status.HTTP_409_CONFLICT,
                     )
 
+                from core.report_queue import _append_note
+
                 released = []
-                for flag in job.source_report_flags.all():
+                for flag in job.source_report_flags.select_related('reviewed_by'):
+                    # Who put the job there: a person's submission sets
+                    # reviewed_by, the hunt's automatic queue does not. Until
+                    # 2026-12-07 every cancel wrote "Auto-queued document
+                    # rejected" over the notes, including the owner's own
+                    # picks from a card, and the note of what was taken went.
+                    if flag.reviewed_by_id:
+                        queued_by = flag.reviewed_by.username
+                    elif flag.hunt_status == 'auto_queued':
+                        queued_by = 'the report hunt'
+                    else:
+                        queued_by = ''
+                    address = ' '.join((job.url or '').split())[:160]
                     flag.status = 'pending'
                     flag.hunt_status = 'found' if flag.candidates else 'not_found'
                     flag.processing_job = None
@@ -263,11 +278,13 @@ class DocumentQueueViewSet(viewsets.ViewSet):
                     flag.report_type = ''
                     flag.reviewed_by = None
                     flag.reviewed_at = None
-                    flag.review_notes = (
-                        f"Auto-queued document rejected by {request.user.username}"
+                    _append_note(flag, (
+                        f"Job {job.id}" + (f" ({address})" if address else '')
+                        + (f", queued by {queued_by}," if queued_by else '')
+                        + f" cancelled by {request.user.username}"
                         + (f": {reason}" if reason else '')
-                        + ". Returned to review with candidates intact."
-                    )
+                        + ". Returned to review with its shortlist."
+                    ))
                     flag.save(update_fields=[
                         'status', 'hunt_status', 'processing_job', 'report_url',
                         'report_type', 'reviewed_by', 'reviewed_at', 'review_notes',

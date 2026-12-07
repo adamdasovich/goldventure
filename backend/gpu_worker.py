@@ -512,6 +512,12 @@ def _normalised_stream(markdown: str) -> Tuple[str, List[int]]:
     return ''.join(chars), where
 
 
+def strip_nul(text: Optional[str]) -> Optional[str]:
+    """The text without NUL characters, which a PostgreSQL text column
+    refuses (2026-12-07, job 9726). None stays None."""
+    return text.replace('\x00', '') if text else text
+
+
 def docling_page_anchors(document) -> List[Tuple[str, int]]:
     """(opening text, page) for each body item of a Docling document that
     has a page, in reading order. A table's opening text is its first row,
@@ -818,9 +824,13 @@ class DocumentProcessor:
             # Convert the document
             result = converter.convert(str(file_path))
             
-            # Get markdown text (best for preserving structure)
-            text = result.document.export_to_markdown()
-            
+            # Get markdown text (best for preserving structure). PostgreSQL
+            # refuses a NUL in a text column ("A string literal cannot contain
+            # NUL (0x00) characters"): MetalSource's deck, job 9726 of
+            # 2026-12-07, carried some and failed at the insert. Removing them
+            # here, before the page map, keeps the line count the map reads.
+            text = strip_nul(result.document.export_to_markdown())
+
             # Count pages from the document
             pages = len(result.document.pages) if hasattr(result.document, "pages") else 1
 
@@ -1507,8 +1517,8 @@ class GPUWorker:
                     document_id,
                     i,
                     chunk.get('page_number'),
-                    chunk.get('section_title', ''),
-                    chunk['text'],
+                    strip_nul(chunk.get('section_title', '')),
+                    strip_nul(chunk['text']),
                     chunk['word_count'],
                     chunk_id
                 ))

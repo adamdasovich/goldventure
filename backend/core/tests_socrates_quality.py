@@ -49,11 +49,26 @@ class PersistStatsTests(TestCase):
         stats = quality_stats(days=1)
         self.assertEqual(stats['answers'], 3)
         self.assertEqual(stats['negative_answers'], 2)
-        self.assertEqual(stats['tools'][0], {'tool': 'news_search', 'calls': 3, 'empty': 2, 'errors': 0, 'avg_seconds': 0.5})
+        self.assertEqual(stats['tools'][0], {'tool': 'news_search', 'calls': 3, 'empty': 2, 'not_on_file': 0,
+                                             'errors': 0, 'avg_seconds': 0.5})
         self.assertEqual(stats['repeated_questions'][0]['times'], 2)
         text = render_report(stats)
         self.assertIn("negative answers: 2", text)
         self.assertIn("2x what did discovery silver just buy?", text)
+
+    def test_a_company_not_on_file_is_not_a_tool_error(self):
+        # 2026-12-07's mail read company_dossier 16 / 7 / 7: seven look-ups
+        # of companies not on file counted as errors.
+        log = [{'tool': 'company_dossier', 'seconds': 0.1, 'found': False,
+                'error': "No company matched 'Thesis Gold'."},
+               {'tool': 'company_dossier', 'seconds': 0.1, 'found': False, 'error': 'Timeout reading the table'},
+               {'tool': 'company_dossier', 'seconds': 0.1, 'found': True, 'error': None}]
+        persist_turns(self.user, {'save': True}, None, "Thesis Gold?", "Not on file.", tools_called=['company_dossier'],
+                      stats={'duration_ms': 1000, 'rounds': 1, 'usage': {'input_tokens': 1, 'output_tokens': 1},
+                             'tool_log': log})
+        tool = quality_stats(days=1)['tools'][0]
+        self.assertEqual((tool['calls'], tool['empty'], tool['not_on_file'], tool['errors']), (3, 2, 1, 1))
+        self.assertIn('company_dossier                     3    2    1    1', render_report(quality_stats(days=1)))
 
     def test_weekly_task_mails_the_configured_recipients(self):
         from core.socrates_quality import report_recipients

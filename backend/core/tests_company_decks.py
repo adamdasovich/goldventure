@@ -362,6 +362,15 @@ class DocumentToolTests(TestCase):
         self.assertEqual(docs['presentation_link_on_profile'], URL)
         self.assertEqual((docs['circulars'], docs['latest_circular']['document_id']), (2, self.doc.id))
 
+    def test_a_deck_with_no_text_is_not_named_the_latest(self):
+        # MetalSource's deck, 2026-12-07: its job failed after the Document
+        # row was made (document 8561, no chunks).
+        empty = _deck(self.c, 'https://www.deckgold.test/deck-dec.pdf', dated=date(2026, 12, 5), chunks=0)
+        docs = self.tool('company_dossier', company='Deck Gold')['documents']
+        self.assertEqual(docs['latest_presentations'][0]['document_id'], self.new.id)
+        listed = self.tool('documents_list', company='Deck Gold', kind='presentation')['presentation']['results']
+        self.assertEqual((listed[0]['document_id'], listed[0]['searchable']), (empty.id, False))
+
     def test_the_newest_presentation_is_named_even_when_a_fact_sheet_is_newer(self):
         # 1911 Gold, 2026-11-30: its fact sheet and its October deck were processed the same hour.
         from mcp_servers.ni43101_reports import NI43101ReportsServer

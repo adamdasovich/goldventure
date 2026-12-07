@@ -811,18 +811,25 @@ class NI43101ReportsServer(BaseMCPServer):
         ]
 
     def _resolve_company(self, company_name: Optional[str]):
-        """Company for a typed name, or the chat's own company. None if unknown."""
+        """(company, candidates) for a typed name, or the chat's own company;
+        (None, names to offer) if unknown. Through `rag_utils.resolve_company`
+        since 2026-12-07, as every other Socrates tool: its own iexact and
+        unique-icontains match missed a ticker ("LAM.TO"), a former name and
+        a spelling the owner settled on the Gaps tab."""
         from core.models import Company
-        if company_name:
-            name = company_name.strip()
-            company = Company.objects.filter(name__iexact=name).first()
-            if company is None:
-                matches = list(Company.objects.filter(name__icontains=name)[:2])
-                company = matches[0] if len(matches) == 1 else None
-            return company
+        if company_name and company_name.strip():
+            from mcp_servers.rag_utils import resolve_company
+            return resolve_company(company_name.strip())
         if self.company_id:
-            return Company.objects.filter(id=self.company_id).first()
-        return None
+            return Company.objects.filter(id=self.company_id).first(), []
+        return None, []
+
+    @staticmethod
+    def _no_company(company_name: str, candidates: List[str]) -> Dict:
+        return {"found": False,
+                "error": f"No company matched '{company_name}'."
+                + (" Did you mean: " + "; ".join(candidates) + "?" if candidates else ""),
+                "candidates": candidates, "results": []}
 
     def _financial_row(self, fd, visible_doc_ids) -> Dict:
         processed = fd.document_id in visible_doc_ids
@@ -848,10 +855,9 @@ class NI43101ReportsServer(BaseMCPServer):
     def _financials_list(self, params: Dict) -> Dict:
         from core.models import FinancialDocument
 
-        company = self._resolve_company(params.get("company_name"))
+        company, candidates = self._resolve_company(params.get("company_name"))
         if params.get("company_name") and company is None:
-            return {"found": False, "error": f"No company matched '{params.get('company_name')}'.",
-                    "results": []}
+            return self._no_company(params.get("company_name"), candidates)
         period_from = self._parse_date(params.get("period_from"), "period_from")
         period_to = self._parse_date(params.get("period_to"), "period_to")
         limit = max(1, min(int(params.get("limit", 20)), 100))
@@ -898,10 +904,9 @@ class NI43101ReportsServer(BaseMCPServer):
         query = (params.get("query") or "").strip()
         if not query:
             return {"error": "query is required"}
-        company = self._resolve_company(params.get("company_name"))
+        company, candidates = self._resolve_company(params.get("company_name"))
         if params.get("company_name") and company is None:
-            return {"found": False, "error": f"No company matched '{params.get('company_name')}'.",
-                    "results": []}
+            return self._no_company(params.get("company_name"), candidates)
         period_from = self._parse_date(params.get("period_from"), "period_from")
         period_to = self._parse_date(params.get("period_to"), "period_to")
         max_results = max(1, min(int(params.get("max_results", 6)), 20))

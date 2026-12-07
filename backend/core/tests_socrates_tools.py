@@ -113,15 +113,26 @@ class DossierTests(_Base):
         srv = SocratesToolsServer(self.gt.id, reader)
         reports = srv._server("reports")
         self.assertEqual((reports.company_id, reports.user), (None, reader))
-        self.assertIsNone(reports._resolve_company(None))
+        self.assertEqual(reports._resolve_company(None), (None, []))
         with mock.patch.object(type(reports), "_financials_search", autospec=True,
                                side_effect=lambda server, params: {"found": False, "scope": server._resolve_company(
-                                   params.get("company_name"))}) as fin, \
+                                   params.get("company_name"))[0]}) as fin, \
                 mock.patch.object(type(reports), "_vector_search", return_value={"found": False}):
             out = srv.execute_tool("documents_search", {"query": "going concern", "kind": "all"})
         self.assertEqual(fin.call_count, 1)
         self.assertIsNone(out["financial"]["scope"])
         self.assertIsNone(out["company"])
+
+    def test_the_financial_tools_resolve_a_company_as_the_others_do(self):
+        # 2026-12-07: their own iexact / unique-icontains match missed a
+        # ticker and a ticker with its exchange suffix.
+        reports = SocratesToolsServer(None, None)._server("reports")
+        for typed in ("Gold Terra", "YGT", "ygt"):
+            self.assertEqual(reports._resolve_company(typed)[0], self.gt, typed)
+        out = reports._financials_list({"company_name": "Nothing Like It Mining"})
+        self.assertFalse(out["found"])
+        self.assertTrue(out["error"].startswith("No company matched 'Nothing Like It Mining'."))
+        self.assertEqual(out["results"], [])
 
     def test_one_call_carries_the_company(self):
         r = self.tool("company_dossier", company="Gold Terra")
@@ -344,6 +355,20 @@ class NewsSearchTests(_Base):
         r = self.tool("news_search", company="Discovery Silver", fetch_missing=False)
         self.assertEqual(r["mode"], "latest")
         self.assertEqual([x["release_id"] for x in r["results"]], [self.r_text.id, self.r_bare.id])
+
+    def test_an_empty_window_names_the_latest_release_before_it(self):
+        # "What changed at X in the past 7 days" with nothing in it (2026-12-07).
+        since = (date.today() - timedelta(days=7)).isoformat()
+        r = self.tool("news_search", company="Gold Terra", start_date=since, fetch_missing=False)
+        self.assertFalse(r["found"])
+        self.assertEqual(r["latest_on_file"]["release_id"], self.r_gt.id)
+        self.assertIn("latest_on_file", r["hint"])
+        # Not with a keyword (a search, not "what changed"), nor when the window has rows.
+        self.assertNotIn("latest_on_file", self.tool("news_search", company="Gold Terra", keyword="zinc",
+                                                      start_date=since, fetch_missing=False))
+        r = self.tool("news_search", company="DSV", start_date=since, fetch_missing=False)
+        self.assertTrue(r["found"])
+        self.assertNotIn("latest_on_file", r)
 
     def test_a_person_name_across_all_companies(self):
         r = self.tool("news_search", keyword="David Harquail", fetch_missing=False)

@@ -189,6 +189,18 @@ class StoreTests(SimpleTestCase):
         self.assertIn('page_number = EXCLUDED.page_number', inserts[0][0])
         self.assertEqual([p[2] for _sql, p in inserts], [41, None])
 
+    def test_nul_characters_never_reach_the_insert(self):
+        # MetalSource's deck, job 9726 of 2026-12-07: PostgreSQL refused the
+        # chunk ("A string literal cannot contain NUL (0x00) characters").
+        cur = FakeCursor()
+        w = worker(cur)
+        w.ensure_document_record = lambda _job: 8561
+        w.store_chunks(job(), [{'text': 'Slide\x00 3\x00', 'section_title': 'Cap\x00 table', 'word_count': 2}])
+        params = [p for sql, p in cur.executed if sql.startswith('INSERT INTO document_chunks')][0]
+        self.assertEqual((params[3], params[4]), ('Cap table', 'Slide 3'))
+        self.assertEqual(gw.strip_nul('a\x00b\nc'), 'ab\nc')
+        self.assertIsNone(gw.strip_nul(None))
+
 
 class RowPageTests(SimpleTestCase):
     def test_page_of(self):

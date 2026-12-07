@@ -11,6 +11,7 @@ guarantee (see post_weekly_report_to_x_task, which records the post id on
 the report row before it would ever post again).
 """
 import logging
+import re
 
 from django.conf import settings
 
@@ -18,6 +19,17 @@ logger = logging.getLogger(__name__)
 
 POST_URL = "https://api.x.com/2/tweets"
 MAX_POST_CHARS = 280
+# X shortens every link to t.co and counts it as 23 characters, whatever
+# its own length. The composers already count that way; until 2026-12-07
+# this guard counted the raw text, and the first Monday index post (its
+# link carries four utm parameters) was refused here at 317 characters.
+X_LINK_CHARS = 23
+_LINK_RE = re.compile(r"https?://\S+")
+
+
+def x_length(text: str) -> int:
+    """The length X counts: each link as 23 characters."""
+    return len(_LINK_RE.sub("x" * X_LINK_CHARS, text or ""))
 
 
 class XNotConfigured(RuntimeError):
@@ -61,8 +73,8 @@ def post_to_x(text: str, reply_to: str = None) -> dict:
     """
     if not text or not text.strip():
         raise ValueError("refusing to post empty text")
-    if len(text) > MAX_POST_CHARS:
-        raise ValueError(f"post is {len(text)} characters; the limit is {MAX_POST_CHARS}")
+    if x_length(text) > MAX_POST_CHARS:
+        raise ValueError(f"post is {x_length(text)} characters as X counts them; the limit is {MAX_POST_CHARS}")
 
     from requests_oauthlib import OAuth1Session
 
