@@ -2875,35 +2875,55 @@ that day (below).
   check or the Saturday re-ask records nothing. It never raises.
   - On the Gaps tab the owner settles a request: **Same as…** (`alias`),
     found on file after onboarding (`onboarded`, also set by `refresh_open`,
-    nightly and when the tab loads, once a spelling names a company exactly),
+    nightly and when the tab loads, once a spelling names a company, legal
+    form aside),
     or **Not for us**. `rag_utils.resolve_company` asks
     `company_requests.company_for(term)` before giving up, so every spelling
     of a settled request resolves from then on; it also takes a ticker
-    without its exchange suffix (`bare_ticker`: "LAM.TO" is LAM).
+    without its exchange suffix, on that suffix's market only
+    (`ticker_listing` / `one_listed`: ".TO", ".V", ".CN" and the like the
+    three Canadian markets together, ".AX" the ASX; "SXG.AX" is never a
+    Canadian SXG).
   - A name typed with its listing in brackets ("Aston Bay Holdings (BAY)",
-    "Collective Mining (TSXV: CNL)"; `bracket_parts`, which reads "(TSX-V)"
-    or "(OTC Pink)" as no ticker and "(WGX.AX)" as WGX) is looked up as the
-    full term first (a bracket can be part of a company's own name), then
-    the name alone, then by the ticker inside, taken only when that
-    company's name agrees with the one typed (`listing_agrees`, the share
-    count check's `names_agree`, refusing a name with no word in it: a
-    listing after another issuer's name is how Karus Mining was filed as
-    Vizsla Copper). Until 2026-12-07 "Aston Bay Holdings (BAY)" found
-    nothing while "Aston Bay Holdings" and "BAY" each found the company.
+    "Collective Mining (TSXV: CNL)"; `bracket_parts` gives name, ticker and
+    the market the bracket names; "(TSX-V)" or "(OTC Pink)" is no ticker,
+    "(WGX.AX)" is WGX on the ASX, "(TECK.B)" keeps its class, an "FSE:"
+    code matches nothing) is looked up as the full term first (a bracket
+    can be part of a company's own name), then the name alone, then by the
+    ticker inside on that market, taken only when that company's name
+    agrees with the one typed (`listing_agrees`, the share count check's
+    `names_agree`, refusing a name with no word in it: a listing after
+    another issuer's name is how Karus Mining was filed as Vizsla Copper).
+    Until 2026-12-07 "Aston Bay Holdings (BAY)" found nothing while "Aston
+    Bay Holdings" and "BAY" each found the company.
   - **Only the owner makes an alias.** `refresh_open` settles a request by
-    itself only as `onboarded`: a spelling that is a company's exact name,
-    or a plain ticker whose company's name agrees with the request's names
-    (a ticker alone when the request has none). What the look-up now finds
-    for any other form (a suffixed ticker, a bracket, the look-ups' own
-    wording, which keeps a bracket the spelling key drops) is the card's
-    hint, `hint_kind` `resolves_now`: "Socrates now finds this as X.
-    Confirm it with Same as…". 271e28b9 had settled those forms as `alias`
-    by itself; the code review that evening showed an alias made by code
-    outranks the right company in `resolve_company` (`company_for` runs
-    before the loose match) once that company is onboarded under a near
-    spelling. LAM.TO (21) and Aston Bay (2) were settled in that window,
-    both right, and stay. A request the owner reopened (`decided_at` set
-    while `new`, note "Reopened") is left to the owner.
+    itself only as `onboarded`: the name it was asked as is a company's
+    name, legal form aside (`full_key`: "Thesis Gold" is "Thesis Gold
+    Inc.", "Xyz Resources (Canada)" is not "Xyz Resources Ltd."), with a
+    bracketed ticker that must be the company's unless it names another
+    market ("(OTCQX: ARMN)" beside a TSX company); or a plain ticker whose
+    company's name agrees with the request's names (a ticker alone when the
+    request has none). The settle is a conditional UPDATE (`only_if_open`),
+    so a decision the owner makes while a refresh runs stands. What the
+    look-up now finds for any other form (a suffixed ticker, a bracket, the
+    look-ups' own wording, which keeps a bracket the spelling key drops) is
+    the card's hint, `hint_kind` `resolves_now`: "To confirm with Same as…:
+    Socrates now finds this as X"; a hint that stops holding goes back to
+    the spelling hint. 271e28b9 had settled those forms as `alias` by
+    itself; its code review showed an alias made by code outranks the right
+    company in `resolve_company` (`company_for` runs before the loose match)
+    once that company is onboarded under a near spelling. LAM.TO (21) and
+    Aston Bay (2) were settled in that window, both right, and stay. A
+    request the owner reopened (`decided_at` set while `new`, note
+    "Reopened") is left to the owner, and a merge carries that hold to the
+    request it joins.
+  - The hint pass imports `rag_utils` (tiktoken, the Anthropic client, the
+    embedding and reranking modules): the nightly `reader_cases_task` runs
+    `refresh_open(hints=False)` on the default worker (850 MB cap), and the
+    Gaps tab's load computes hints at most once in ten minutes
+    (`HINT_PASS_KEY` in `core/views/reader_questions.py`). `_record` takes a
+    Postgres advisory lock per name key, so two answers missing one new
+    name at once make one request and one notice.
   - **Same request as…** (`merge`, action `merge` with `into_id`): two
     requests that are one company under spellings no rule joins ("Barrick
     Gold", "American Barrick") become one; the source's spellings, look-ups
@@ -3009,9 +3029,9 @@ that day (below).
   loaded on production at 1366 and 390 px on 2026-12-07 (every tab, no API
   error, no page overflow); the three reader pieces have only been
   type-checked.
-- Tests: `core/tests_reader_questions.py` (43, passing 2026-12-07, with the
-  full `core` and `mcp_servers` suite at the first deploy and the 306 tests
-  of the modules that resolve companies after the review's corrections).
+- Tests: `core/tests_reader_questions.py` (50, passing 2026-12-07, with the
+  full `core` and `mcp_servers` suite at the first deploy and the 321 tests
+  of the modules that resolve companies after the second review's fixes).
 
 ---
 

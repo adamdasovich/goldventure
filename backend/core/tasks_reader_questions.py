@@ -46,7 +46,9 @@ def reader_cases_task(limit: int = 200) -> dict:
     from core import company_requests, reader_needs
     out = {}
     try:
-        out['requests'] = company_requests.refresh_open()
+        # Settles only: the hints import rag_utils, which this worker's
+        # memory cap does not fit; the Gaps tab computes them as it loads.
+        out['requests'] = company_requests.refresh_open(hints=False)
     except Exception:  # noqa: BLE001
         logger.exception('[COMPANY REQUEST] nightly refresh failed')
     if not _auto():

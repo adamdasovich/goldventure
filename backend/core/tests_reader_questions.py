@@ -41,22 +41,35 @@ class NameKeyTests(SimpleTestCase):
         self.assertIsNone(cr.bare_ticker('CNL'))
 
     def test_a_name_with_its_listing_in_brackets(self):
-        self.assertEqual(cr.bracket_parts('Aston Bay Holdings (BAY)'), ('Aston Bay Holdings', 'BAY'))
-        self.assertEqual(cr.bracket_parts('Collective Mining (TSXV: CNL)'), ('Collective Mining', 'CNL'))
-        self.assertEqual(cr.bracket_parts('Collective Mining (TSX-V: CNL)'), ('Collective Mining', 'CNL'))
-        self.assertEqual(cr.bracket_parts('Laramide (LAM.TO)'), ('Laramide', 'LAM'))
-        self.assertEqual(cr.bracket_parts('Westgold (ASX WGX)'), ('Westgold', 'WGX'))
+        self.assertEqual(cr.bracket_parts('Aston Bay Holdings (BAY)'), ('Aston Bay Holdings', 'BAY', None))
+        self.assertEqual(cr.bracket_parts('Collective Mining (TSXV: CNL)'),
+                         ('Collective Mining', 'CNL', cr.CANADIAN))
+        self.assertEqual(cr.bracket_parts('Collective Mining (TSX-V: CNL)'),
+                         ('Collective Mining', 'CNL', cr.CANADIAN))
+        self.assertEqual(cr.bracket_parts('Laramide (LAM.TO)'), ('Laramide', 'LAM', cr.CANADIAN))
+        self.assertEqual(cr.bracket_parts('Westgold (ASX WGX)'), ('Westgold', 'WGX', ('asx',)))
+        self.assertEqual(cr.bracket_parts('Westgold Resources (WGX.AX)'), ('Westgold Resources', 'WGX', ('asx',)))
+        # A Frankfurt code is not the issuer's own ticker: no market here can match it.
+        self.assertEqual(cr.bracket_parts('Thesis Gold (FSE: TGX)'), ('Thesis Gold', 'TGX', ()))
+        self.assertIsNone(cr.one_listed('TGX', ()))
+        # A share class or unit is part of the ticker.
+        self.assertEqual(cr.bracket_parts('Teck Resources (TECK.B)')[:2], ('Teck Resources', 'TECK.B'))
+        self.assertEqual(cr.bracket_parts('Some Trust (XYZ.UN)')[:2], ('Some Trust', 'XYZ.UN'))
         # A bracket that holds no listing, or only an exchange, gives the name alone.
-        self.assertEqual(cr.bracket_parts('Thesis Gold (the BC one)'), ('Thesis Gold', None))
-        self.assertEqual(cr.bracket_parts('Aris Mining (TSXV)'), ('Aris Mining', None))
-        self.assertEqual(cr.bracket_parts('Aris Mining (TSX-V)'), ('Aris Mining', None))
-        self.assertEqual(cr.bracket_parts('Aris Mining (OTC Pink)'), ('Aris Mining', None))
-        self.assertEqual(cr.bracket_parts('Aris Mining (OTC-QB)'), ('Aris Mining', None))
-        # A suffix the ticker rule does not list still comes off.
-        self.assertEqual(cr.bracket_parts('Westgold Resources (WGX.AX)'), ('Westgold Resources', 'WGX'))
-        self.assertEqual(cr.bare_ticker('WGX.AX'), 'WGX')
+        for term in ('Thesis Gold (the BC one)', 'Aris Mining (TSXV)', 'Aris Mining (TSX-V)',
+                     'Aris Mining (OTC Pink)', 'Aris Mining (OTC-QB)'):
+            self.assertIsNone(cr.bracket_parts(term).ticker, term)
+        self.assertEqual(cr.ticker_listing('WGX.AX'), ('WGX', ('asx',)))
+        self.assertEqual(cr.ticker_listing('LAM.V'), ('LAM', cr.CANADIAN))
         self.assertIsNone(cr.bracket_parts('Aston Bay Holdings'))
         self.assertIsNone(cr.bracket_parts('(BAY)'))
+
+    def test_a_hint_is_named_by_what_it_is(self):
+        self.assertEqual(cr.hint_words('resolves_now'), 'Socrates now finds')
+        self.assertEqual(cr.hint_words('ticker_suffix'), 'on file as')
+        self.assertEqual(cr.hint_words('close_spelling'), 'closest on file')
+        self.assertEqual(cr.full_key('Thesis Gold Inc.'), cr.full_key('thesis gold'))
+        self.assertNotEqual(cr.full_key('Xyz Resources (Canada) Inc.'), cr.full_key('Xyz Resources Ltd.'))
 
     def test_missed_names_reads_both_wordings_once_each(self):
         log = [miss('Collective Mining'), miss('CNL'), miss('Collective Mining', tool='news_search'),
@@ -204,21 +217,87 @@ class ResolveTests(TestCase):
         # file: the full term's own match decides.
         self.assertEqual(resolve_company('Xyz Resources (Canada)')[0], canada)
 
+    def test_a_suffix_finds_a_ticker_on_its_own_market_only(self):
+        from mcp_servers.rag_utils import resolve_company
+        canadian = Company.objects.create(name='Sxg Canada Corp', ticker_symbol='SXG', exchange='tsxv',
+                                          is_active=True, status='public')
+        self.assertIsNone(resolve_company('SXG.AX')[0])
+        self.assertEqual(resolve_company('SXG.V')[0], canadian)
+        # A Canadian suffix finds the company on any of the three markets.
+        self.assertEqual(resolve_company('LAM.V')[0], self.laramide)
+        asx = Company.objects.create(name='Southern Cross Gold', ticker_symbol='SXG', exchange='asx',
+                                     is_active=True, status='public')
+        self.assertEqual(resolve_company('SXG.AX')[0], asx)
+        self.assertEqual(resolve_company('Southern Cross Gold Consolidated (ASX: SXG)')[0], asx)
+        self.assertEqual(cr.closest_on_file('SXG.AX'), (asx, 'ticker_suffix'))
+
     def test_a_form_the_look_up_now_reads_is_a_hint_not_a_decision(self):
         for name in ('LAM.TO', 'Laramide Resources (LAM)', 'Collective Mining (LAM)'):
             cr.record_from_answer(user=self.reader, source='chat', question=name, tool_calls=[miss(name)])
         with self.captureOnCommitCallbacks(execute=True):
             counts = cr.refresh_open()
-        self.assertEqual((counts['open'], counts['hinted'], counts['onboarded']), (3, 2, 0))
+        # The name with its own ticker is the company, legal form aside; the
+        # suffixed ticker is only a hint.
+        self.assertEqual((counts['open'], counts['onboarded'], counts['hinted']), (3, 1, 1))
         rows = {r.label: r for r in CompanyRequest.objects.all()}
-        for label in ('LAM.TO', 'Laramide Resources (LAM)'):
-            self.assertEqual((rows[label].status, rows[label].hint_company, rows[label].hint_kind),
-                             ('new', self.laramide, cr.RESOLVES_NOW))
-            self.assertIsNone(cr.company_for(label))
+        self.assertEqual((rows['Laramide Resources (LAM)'].status, rows['Laramide Resources (LAM)'].company),
+                         ('onboarded', self.laramide))
+        self.assertEqual((rows['LAM.TO'].status, rows['LAM.TO'].hint_company, rows['LAM.TO'].hint_kind),
+                         ('new', self.laramide, cr.RESOLVES_NOW))
+        self.assertIsNone(cr.company_for('LAM.TO'))
         self.assertEqual(rows['Collective Mining (LAM)'].hint_kind, '')
-        self.watchers.assert_not_called()
+        self.assertEqual(self.watchers.call_count, 1)
         # The second run changes nothing.
-        self.assertEqual(cr.refresh_open()['hinted'], 0)
+        self.assertEqual(cr.refresh_open(), {'open': 2, 'onboarded': 0, 'hinted': 0})
+
+    def test_a_hint_that_no_longer_holds_goes_back_to_the_spelling_hint(self):
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('LAM.TO')])
+        cr.refresh_open()
+        request = CompanyRequest.objects.get()
+        self.assertEqual(request.hint_kind, cr.RESOLVES_NOW)
+        Company.objects.filter(pk=self.laramide.pk).update(ticker_symbol='LMR')
+        self.assertEqual(cr.refresh_open()['hinted'], 1)
+        request.refresh_from_db()
+        self.assertEqual((request.hint_company, request.hint_kind), (None, ''))
+
+    def test_the_nightly_run_settles_and_leaves_the_hints_to_the_page(self):
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('LAM.TO')])
+        with mock.patch.object(cr, '_found_now') as found:
+            self.assertEqual(cr.refresh_open(hints=False)['hinted'], 0)
+        found.assert_not_called()
+
+    def test_a_name_on_file_with_its_legal_form_settles_the_request(self):
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('Thesis Gold')])
+        cr.record_from_answer(user=self.reader, source='chat', question='q',
+                              tool_calls=[miss('Mineral Road (MRD)')])
+        cr.record_from_answer(user=self.reader, source='chat', question='q',
+                              tool_calls=[miss('Aris Mining (OTCQX: ARMN)')])
+        thesis = Company.objects.create(name='Thesis Gold Inc.', ticker_symbol='TAU', exchange='tsxv',
+                                        is_active=True, status='public')
+        # Same name, another ticker than the bracket's: not settled.
+        Company.objects.create(name='Mineral Road Ltd.', ticker_symbol='MRX', exchange='tsxv',
+                               is_active=True, status='public')
+        # A listing on another market says nothing about the company's own ticker.
+        aris = Company.objects.create(name='Aris Mining Corporation', ticker_symbol='ARIS', exchange='tsx',
+                                      is_active=True, status='public')
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(cr.refresh_open(hints=False)['onboarded'], 2)
+        rows = {r.label: r for r in CompanyRequest.objects.all()}
+        self.assertEqual(rows['Thesis Gold'].company, thesis)
+        self.assertEqual(rows['Aris Mining (OTCQX: ARMN)'].company, aris)
+        self.assertEqual(rows['Mineral Road (MRD)'].status, 'new')
+
+    def test_a_decision_made_while_a_refresh_runs_stands(self):
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('Thesis Gold')])
+        thesis = Company.objects.create(name='Thesis Gold', ticker_symbol='TAU', exchange='tsxv', is_active=True,
+                                        status='public')
+        request = CompanyRequest.objects.get()
+        stale = CompanyRequest.objects.get(pk=request.pk)  # what the refresh read before the owner acted
+        cr.decline(request)
+        self.assertFalse(cr.settle_as_company(stale, thesis, status='onboarded', only_if_open=True))
+        request.refresh_from_db()
+        self.assertEqual(request.status, 'declined')
+        self.watchers.assert_not_called()
 
     def test_a_bracket_form_asked_later_is_read_from_the_look_ups(self):
         collective = Company.objects.create(name='Collective Gold Ltd.', ticker_symbol='CNL', exchange='tsxv',
@@ -287,6 +366,22 @@ class ResolveTests(TestCase):
         self.watchers.assert_not_called()
         with self.assertRaises(ValueError):
             cr.merge(first, first)
+
+    def test_a_reopened_request_merged_keeps_the_target_waiting(self):
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('Thesis Gold')])
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('Thesis Gold Corp NV')])
+        source = CompanyRequest.objects.get(label='Thesis Gold')
+        target = CompanyRequest.objects.get(label='Thesis Gold Corp NV')
+        cr.reopen(source)
+        with self.captureOnCommitCallbacks(execute=True):
+            cr.merge(source, target)
+        target.refresh_from_db()
+        self.assertEqual((target.status, target.note), ('new', 'Reopened'))
+        self.assertIsNotNone(target.decided_at)
+        Company.objects.create(name='Thesis Gold', ticker_symbol='TAU', exchange='tsxv', is_active=True,
+                               status='public')
+        self.assertEqual(cr.refresh_open()['onboarded'], 0)
+        self.watchers.assert_not_called()
 
     def test_a_settled_request_is_not_merged_away(self):
         from mcp_servers.rag_utils import resolve_company

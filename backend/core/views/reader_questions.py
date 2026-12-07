@@ -33,6 +33,7 @@ For readers:
 
 import logging
 
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
@@ -48,6 +49,9 @@ from .socrates import _as_bool
 logger = logging.getLogger(__name__)
 
 DAYS_MAX = 730
+# The Gaps tab's hint pass (company_requests.refresh_open): once per window.
+HINT_PASS_KEY = 'company_requests:hint_pass'
+HINT_PASS_SECONDS = 600
 
 
 def _days(request, default):
@@ -87,9 +91,10 @@ def reader_questions_interests(request):
 @permission_classes([IsSuperUser])
 def reader_questions_gaps(request):
     # A name asked for and since onboarded is settled here, so the list the
-    # owner reads is the list still to decide.
+    # owner reads is the list still to decide. The hints ask resolve_company
+    # for every form of every open request: at most once in ten minutes.
     try:
-        company_requests.refresh_open()
+        company_requests.refresh_open(hints=cache.add(HINT_PASS_KEY, 1, HINT_PASS_SECONDS))
     except Exception:  # noqa: BLE001
         logger.exception('[COMPANY REQUEST] refresh failed')
     return Response(reader_questions.gaps(days=_days(request, 90)))

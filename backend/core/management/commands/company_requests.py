@@ -38,6 +38,6 @@ class Command(BaseCommand):
         rows = company_requests.list_requests()
         say(f"{len(rows)} requests; {sum(1 for r in rows if r['status'] == 'new')} waiting for a decision")
         for r in rows:
-            hint = f"  closest on file: {r['hint']['name']}" if r['hint'] else ''
+            hint = f"  {company_requests.hint_words(r['hint_kind'])}: {r['hint']['name']}" if r['hint'] else ''
             say(f"  {r['id']:>4} {r['status']:<9} {r['label']:<34} readers {r['readers']:>2} "
                 f"look-ups {r['misses']:>2} last {r['last_asked_at'][:10]}{hint}")

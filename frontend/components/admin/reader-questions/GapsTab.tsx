@@ -283,11 +283,11 @@ function RequestCard({
             </>
           ) : request.hint_kind === "resolves_now" ? (
             <>
-              Socrates now finds this as {hint.name}
-              {hint.ticker ? ` (${hint.ticker})` : ""}. Confirm it with Same as…
+              To confirm with Same as…: Socrates now finds this as {hint.name}
+              {hint.ticker ? ` (${hint.ticker})` : ""}
             </>
           ) : (
-            <>Closest name on file: {hint.name}. A hint only.</>
+            <>A hint only, the closest name on file: {hint.name}</>
           )}
         </p>
       )}

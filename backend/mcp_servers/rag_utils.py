@@ -67,17 +67,18 @@ def resolve_company(name: str, max_candidates: int = 5):
             return rows[0], []
 
     # A ticker typed with its exchange suffix ("LAM.TO", "ABC.V"): the same
-    # ticker without it. And a spelling the owner has settled as a company on
-    # file (core/company_requests.py, 2026-12-07): on 2026-12-06 a reader
-    # asked for "LAM.TO" and was told Laramide, on file as LAM, was not.
-    # Nothing is corrected by spelling alone: the closest name on file to
-    # "Aris Mining" is Karus Mining.
-    from core.company_requests import bare_ticker, bracket_parts, company_for, listing_agrees
-    ticker = bare_ticker(term)
-    if ticker:
-        rows = list(qs.filter(ticker_symbol__iexact=ticker)[:2])
-        if len(rows) == 1:
-            return rows[0], []
+    # ticker without it, on that suffix's market only ("SXG.AX" is an ASX
+    # code, not a Canadian junior with the same letters). And a spelling the
+    # owner has settled as a company on file (core/company_requests.py,
+    # 2026-12-07): on 2026-12-06 a reader asked for "LAM.TO" and was told
+    # Laramide, on file as LAM, was not. Nothing is corrected by spelling
+    # alone: the closest name on file to "Aris Mining" is Karus Mining.
+    from core.company_requests import bracket_parts, company_for, listing_agrees, one_listed, ticker_listing
+    listing = ticker_listing(term)
+    if listing:
+        company = one_listed(*listing, queryset=qs)
+        if company is not None:
+            return company, []
     settled = company_for(term)
     if settled is not None:
         return settled, []
@@ -111,19 +112,20 @@ def resolve_company(name: str, max_candidates: int = 5):
     # by itself (a bracket can be part of a company's own name: "Xyz
     # Resources (Canada)" is "Xyz Resources (Canada) Inc.", not "Xyz
     # Resources Ltd."): the name alone, by every rule above; then the ticker
-    # inside, only when that company's name agrees with the one typed (a
-    # listing after another issuer's name is how Karus Mining was filed as
-    # Vizsla Copper). The full term's candidates come first, then the name's.
+    # inside, on the market the bracket names when it names one, and only
+    # when that company's name agrees with the one typed (a listing after
+    # another issuer's name is how Karus Mining was filed as Vizsla Copper).
+    # The candidates offered are the full term's, or the name's when the
+    # full term has none.
     parts = bracket_parts(term)
     if parts:
-        bare_name, listed = parts
-        company, bracket_candidates = resolve_company(bare_name, max_candidates)
+        company, bracket_candidates = resolve_company(parts.name, max_candidates)
         if company is not None:
             return company, []
-        if listed:
-            rows = list(qs.filter(ticker_symbol__iexact=listed)[:2])
-            if len(rows) == 1 and listing_agrees(bare_name, rows[0]):
-                return rows[0], []
+        if parts.ticker:
+            company = one_listed(parts.ticker, parts.exchanges, queryset=qs)
+            if company is not None and listing_agrees(parts.name, company):
+                return company, []
         if not loose:
             return None, bracket_candidates
     return None, [c.name for c in loose[:max_candidates]]
