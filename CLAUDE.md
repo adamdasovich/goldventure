@@ -738,9 +738,15 @@ and Submit / Dismiss sat on the other.
   keeps each refusal in its state file (`no_capacity_since` / `_last` /
   `_attempts`, aware UTC, cleared when a droplet is created;
   `_record_no_capacity`, which never raises); `core/gpu_status.py` holds the
-  counting rule and the reader (nothing once the last refusal is over five
-  minutes old or a droplet is on the books), `document-queue/gpu-status/`
-  serves it and `capacityLine` prints it over the list. A change to
+  counting rule and the reader, `document-queue/gpu-status/` serves it
+  (nothing when no job is pending) and `capacityLine` prints it over the
+  list: "has refused every request for a GPU machine since…". The run of
+  refusals ends when a droplet is created, not when the asking pauses: the
+  orchestrator waits `GPU_BATCH_SETTLE_MINUTES` (15) after every newly
+  queued job, and the first version (ten minutes without a refusal = a new
+  outage, five = no longer now) had the line vanish and come back reading
+  "since 8:43 AM (1 try)" after a job queued at 08:28. `OUTAGE_GAP` is 6
+  hours and `FRESH` 30 minutes for that reason. A change to
   `gpu_orchestrator.py` needs `systemctl restart gpu-orchestrator`, and not
   while a new droplet is still booting (the state file's `droplet_id` set
   and no worker yet): the restarted process would try to start a worker on

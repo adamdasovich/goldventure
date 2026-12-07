@@ -184,7 +184,13 @@ class DocumentQueueViewSet(viewsets.ViewSet):
         (core/gpu_status.py). The Queue tab prints it over the list.
         """
         from core import gpu_status as status_file
+        from core.models import DocumentProcessingJob
 
+        # With nothing pending there is nothing the refusals are holding up:
+        # the queue was emptied since, and the orchestrator has stopped
+        # asking.
+        if not DocumentProcessingJob.objects.filter(status='pending').exists():
+            return Response({'no_capacity': None})
         return Response({'no_capacity': status_file.no_capacity()})
 
     @action(detail=True, methods=['post'], url_path='cancel')

@@ -633,7 +633,7 @@ test("the Queue tab says when the GPU provider has no machines, and since when",
   // Today: the time alone, on the reader's clock.
   assert.match(
     line,
-    /^DigitalOcean has had no GPU machine available since 7[:.]51\D* \(11 tries, the last at 8[:.]01\D*\)\. The system asks again every minute\. Jobs stay pending until a machine starts, and nothing is billed meanwhile\.$/,
+    /^DigitalOcean has refused every request for a GPU machine since 7[:.]51\D* \(11 tries, the last at 8[:.]01\D*\)\. The system asks about once a minute; after a new job is queued it waits 15 minutes first\. Jobs stay pending until a machine starts, and nothing is billed meanwhile\.$/,
   );
   assert.doesNotMatch(line, / at 7[:.]51/);
   // Begun on another day: the day is named.

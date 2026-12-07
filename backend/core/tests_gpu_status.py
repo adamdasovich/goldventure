@@ -12,7 +12,7 @@ from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
 
 from core import gpu_status
-from core.models import User
+from core.models import DocumentProcessingJob, User
 
 NOW = datetime(2026, 12, 7, 13, 1, 50, tzinfo=timezone.utc)      # 08:01:50 in Toronto
 
@@ -26,11 +26,20 @@ class RefusalCountTests(SimpleTestCase):
         last = NOW - timedelta(minutes=1)
         self.assertEqual(gpu_status.next_refusal(since, last, 10, NOW), (since, NOW, 11))
 
-    def test_a_refusal_long_after_the_last_is_a_new_outage(self):
+    def test_the_pause_after_a_newly_queued_job_does_not_end_the_outage(self):
+        # 2026-12-07: refused every minute from 07:51 to 08:27, a job queued
+        # at 08:28, nothing asked for the 15-minute settle, refused again at
+        # 08:43. One outage, and the count goes on.
+        since = datetime(2026, 12, 7, 12, 51, 31, tzinfo=timezone.utc)
+        last = datetime(2026, 12, 7, 13, 27, 53, tzinfo=timezone.utc)
+        again = datetime(2026, 12, 7, 13, 43, 57, tzinfo=timezone.utc)
+        self.assertEqual(gpu_status.next_refusal(since, last, 37, again), (since, again, 38))
+
+    def test_a_refusal_many_hours_after_the_last_is_a_new_outage(self):
         # The queue emptied (or the batch day ended) and the orchestrator
-        # stopped asking; hours later it is refused again.
-        since = NOW - timedelta(hours=5)
-        last = NOW - timedelta(hours=4)
+        # stopped asking; the next batch day it is refused again.
+        since = NOW - timedelta(hours=50)
+        last = NOW - timedelta(hours=46)
         self.assertEqual(gpu_status.next_refusal(since, last, 60, NOW), (NOW, NOW, 1))
         # Exactly at the gap is still the same one.
         last = NOW - gpu_status.OUTAGE_GAP
@@ -68,12 +77,16 @@ class NoCapacityReaderTests(SimpleTestCase):
         self.assertEqual(self.read(), {'since': since.isoformat(), 'last_attempt': last.isoformat(),
                                        'attempts': 11})
 
-    def test_an_old_refusal_is_not_now(self):
-        # Nothing is due any more, or the orchestrator stopped: say nothing.
-        self.refused(minutes_ago=6)
-        self.assertIsNone(self.read())
-        self.refused(minutes_ago=5)          # FRESH itself still counts
+    def test_the_line_stays_up_through_the_settle_pause_and_no_longer(self):
+        # A newly queued job pauses the asking for 15 minutes: the refusals
+        # are still what is holding the queue.
+        self.refused(minutes_ago=16)
         self.assertIsNotNone(self.read())
+        self.refused(minutes_ago=30)         # FRESH itself still counts
+        self.assertIsNotNone(self.read())
+        # Nothing is due any more, or the orchestrator stopped: say nothing.
+        self.refused(minutes_ago=31)
+        self.assertIsNone(self.read())
 
     def test_a_droplet_on_the_books_means_capacity_was_found(self):
         self.refused(droplet_id='627240335')
@@ -106,14 +119,24 @@ class GpuStatusEndpointTests(TestCase):
         client.force_authenticate(user)
         return client
 
-    def test_the_queue_tab_is_told_of_the_refusals(self):
+    def test_the_queue_tab_is_told_of_the_refusals_while_a_job_waits(self):
         said = {'since': '2026-12-07T12:51:31+00:00', 'last_attempt': '2026-12-07T13:01:50+00:00',
                 'attempts': 11}
+        client = self.client_for(True)
         with mock.patch('core.gpu_status.no_capacity', return_value=said):
-            r = self.client_for(True).get('/api/document-queue/gpu-status/')
+            # Nothing pending: the refusals hold nothing up, and nothing is said.
+            DocumentProcessingJob.objects.create(url='https://acme.com/done.pdf', status='completed',
+                                                 document_type='ni43101')
+            r = client.get('/api/document-queue/gpu-status/')
+            self.assertEqual((r.status_code, r.data), (200, {'no_capacity': None}))
+            DocumentProcessingJob.objects.create(url='https://acme.com/waiting.pdf', status='pending',
+                                                 document_type='ni43101')
+            r = client.get('/api/document-queue/gpu-status/')
         self.assertEqual((r.status_code, r.data), (200, {'no_capacity': said}))
 
     def test_with_no_state_file_it_answers_null(self):
+        DocumentProcessingJob.objects.create(url='https://acme.com/waiting.pdf', status='pending',
+                                             document_type='ni43101')
         with mock.patch('core.gpu_status.STATE_FILE', '/nonexistent/gpu_orchestrator_state.json'):
             r = self.client_for(True).get('/api/document-queue/gpu-status/')
         self.assertEqual((r.status_code, r.data), (200, {'no_capacity': None}))

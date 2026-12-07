@@ -547,7 +547,11 @@ export function capacityLine(
   )
     return null;
   const tries = `${status.attempts} ${status.attempts === 1 ? "try" : "tries"}`;
-  return `DigitalOcean has had no GPU machine available since ${clockTime(status.since, now)} (${tries}, the last at ${clockTime(status.last_attempt, now)}). The system asks again every minute. Jobs stay pending until a machine starts, and nothing is billed meanwhile.`;
+  // "Refused every request", not "had none available": what is known is
+  // what was asked. The asking pauses for 15 minutes after a job is queued
+  // (the orchestrator waits for more), which is said, since "the last at"
+  // then stands still.
+  return `DigitalOcean has refused every request for a GPU machine since ${clockTime(status.since, now)} (${tries}, the last at ${clockTime(status.last_attempt, now)}). The system asks about once a minute; after a new job is queued it waits 15 minutes first. Jobs stay pending until a machine starts, and nothing is billed meanwhile.`;
 }
 
 // The Queue tab's badge: technical-report jobs the GPU has yet to finish.

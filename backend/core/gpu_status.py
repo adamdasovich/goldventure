@@ -14,6 +14,14 @@ beside the droplet's own, and the web process reads them from there:
     next_refusal()   the orchestrator, on a poll that every size refused
     no_capacity()    the page: the refusals still going on, or None
 
+The run of refusals ends when a droplet is created (the orchestrator clears
+the fields then), not when the asking pauses. It does pause: after every
+newly queued job the orchestrator waits GPU_BATCH_SETTLE_MINUTES (15) for
+more before it asks again. The first version took ten minutes without a
+refusal for the end of an outage and five for "no longer now": a job queued
+at 08:28 that morning made the line vanish at 08:33 and come back at 08:43
+reading "since 8:43 AM (1 try)", with every request since 07:51 refused.
+
 The instants are timezone-aware (UTC); the state file's older fields are
 naive local times and are not read here.
 """
@@ -22,15 +30,17 @@ from datetime import datetime, timedelta, timezone
 
 STATE_FILE = '/var/run/gpu_orchestrator_state.json'
 
-# Refusals further apart than this are two outages, not one: the queue was
-# emptied or its batch day ended in between, and the orchestrator stopped
-# asking. It polls every 60 s.
-OUTAGE_GAP = timedelta(minutes=10)
+# A refusal this long after the last one starts a new count: the queue was
+# emptied or its batch day ended in between, nothing was asked for hours, and
+# "refused since Monday" would read as a two-day outage. Well over the
+# settle pause, and over a morning of jobs queued one by one (each restarts
+# the pause).
+OUTAGE_GAP = timedelta(hours=6)
 
-# A last refusal older than this is not "now": nothing is due any more, a
-# droplet came up some other way, or the orchestrator is not running. The
-# page then says nothing rather than repeat an old refusal.
-FRESH = timedelta(minutes=5)
+# A last refusal older than this is not "now": nothing is due any more, or
+# the orchestrator is not running. Twice the settle pause, so the line stays
+# up while the orchestrator waits out a newly queued job.
+FRESH = timedelta(minutes=30)
 
 
 def utc_now() -> datetime:
@@ -51,8 +61,8 @@ def parse_instant(value):
 def next_refusal(since, last, attempts, now):
     """
     (since, last, attempts) after a poll on which every size was refused.
-    The first refusal, or one more than OUTAGE_GAP after the last, starts a
-    new count.
+    The count runs on from the refusals on record (a created droplet has
+    cleared them) unless the last is more than OUTAGE_GAP old.
     """
     if since is None or last is None or now - last > OUTAGE_GAP:
         return now, now, 1
