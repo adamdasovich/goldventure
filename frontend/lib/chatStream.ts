@@ -53,6 +53,9 @@ export type ChatOutcome =
       counted: boolean;
       /** "thesis" when the server answered the question as one. */
       mode: string;
+      /** The company names his tools could not find; [] when the server
+       *  named none (or is older than 2026-12-07). */
+      notOnFile: string[];
     }
   | { kind: "session-expired" }
   | {
@@ -106,6 +109,12 @@ export interface SendChatOptions {
 }
 
 const TEXT_FLUSH_MS = 80;
+
+/** `not_on_file` as the final event gives it: names only, [] when absent. */
+const namesNotOnFile = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((n): n is string => typeof n === "string" && n.trim() !== "")
+    : [];
 
 export async function sendChatMessage(
   opts: SendChatOptions,
@@ -217,6 +226,7 @@ export async function sendChatMessage(
       firstQuestion: response.first_question === true,
       counted: response.counted !== false,
       mode: response.mode ?? "",
+      notOnFile: namesNotOnFile(response.not_on_file),
     };
   };
 
@@ -235,6 +245,7 @@ export async function sendChatMessage(
     firstQuestion: result.first_question === true,
     counted: result.counted !== false,
     mode: result.mode ?? "",
+    notOnFile: namesNotOnFile(result.not_on_file),
   });
 
   const aborted = (): ChatOutcome => ({ kind: "aborted", partialText: text });

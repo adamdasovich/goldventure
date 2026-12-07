@@ -36,6 +36,10 @@ export interface SocratesMessage {
   counted?: boolean;
   /** The failure came after a tool round had been announced. */
   afterTools?: boolean;
+  /** Company names his tools could not find on the platform, from the
+   *  answer's final event ("Email me when it is added"). Not stored with a
+   *  saved dialogue, so a dialogue opened later has none. */
+  notOnFile?: string[];
 }
 
 /** The message the Cross-examine button sends. Mirrors CROSS_EXAMINE_MESSAGE

@@ -2842,6 +2842,138 @@ presets` and `check_socrates_presets --new --ask` like any chip. Under
 
 ---
 
+## Reader questions, company requests and Reader Needs (2026-12-07)
+
+The owner asked where a superuser sees every question and answer. Nowhere in
+the site's admin: `/admin/socrates-answers` is the publishing queue and lists
+only what may be published; the Django admin has a raw list. Measured that
+day on the 118 reader questions on file (43 of 192 reader accounts, about 24
+a week): 78% typed; 20 were only a company's name or ticker and 12 of those
+came back without the company; 29 names had failed a look-up since October
+(13 companies not on file, three on file under another spelling or as a
+ticker with ".TO") and nobody was told; 5 of 43 askers asked on a second day;
+one reader dialogue of 90 was offered for publication. Migration 0173.
+**Built 2026-12-07 and not yet deployed: read `git log` before relying on any
+of it being live.**
+
+- **A reader is "Reader <account id> · role, joined <day>"** on every surface
+  here, never a name or an address (the owner's choice;
+  `company_requests.reader_label`). Readers are active accounts that are
+  neither staff nor superuser; the owner's own questions are left out
+  everywhere. The privacy policy says the editor may read questions and that
+  they are sent to Anthropic to be grouped by subject (2026-12-07).
+- **Company requests** (`core/company_requests.py`). The client's
+  `_finish_spend` calls `record_from_answer` once per answer: every "No
+  company matched 'X'" in the tool log becomes a `CompanyLookupMiss` under a
+  `CompanyRequest`; a name and a ticker missed in one answer are one request
+  (`CompanyRequestSpelling`, one key each, `name_key`). Two names with
+  words of their own are two companies and two requests (`group_names`;
+  until a review the same day every miss of an answer went under one). The first reader miss
+  of a new name mails the report recipients once
+  (`tasks_reader_questions.notify_company_request_task`); repeats raise the
+  count. The owner's own misses are recorded and never mailed; a preset
+  check or the Saturday re-ask records nothing. It never raises.
+  - On the Gaps tab the owner settles a request: **Same as…** (`alias`),
+    found on file after onboarding (`onboarded`, also set by `refresh_open`,
+    nightly and when the tab loads, once a spelling names a company exactly),
+    or **Not for us**. `rag_utils.resolve_company` asks
+    `company_requests.company_for(term)` before giving up, so every spelling
+    of a settled request resolves from then on; it also takes a ticker
+    without its exchange suffix (`bare_ticker`: "LAM.TO" is LAM).
+  - Nothing is corrected by spelling alone. `closest_on_file` is a hint for
+    the owner (difflib, 0.82): "Lucas Mining" is Luca Mining, but the closest
+    name to "Aris Mining" is Karus Mining and to "Aguia Resources" Aurania.
+  - `not_on_file` (the missed names) rides on the answer's `done` event and
+    the blocking response. Under that answer a reader can ask "Email me when
+    it is added" (`socrates/company-request/watch/`, `CompanyRequestWatcher`);
+    settling the request as a company mails each watcher once
+    (`notify_watchers`: asked for by the reader, unsubscribe-all link and
+    postal address required, campaign `company_added`).
+- **The page** `/admin/socrates-questions` (`core/reader_questions.py`,
+  `core/views/reader_questions.py`), superusers only, read-only: **nothing
+  there publishes**. Tabs Questions (every reader question with origin, the
+  companies it is about, outcome tags, the transcript), Interests (companies
+  by distinct readers with watchers beside, topics by the tools answers
+  used, metals, weeks, roles), Gaps (company requests; dead ends), Ideas
+  (Reader Needs).
+  - `origin`: `chip` (a wording of the presets manifest, the question of the
+    day's three templates, the Cross-examine button), `next` (Socrates' own
+    follow-up), else `typed`.
+  - Tags from the stored turn: `not_on_file`, `nothing_found`, `cut_off`,
+    `slow` (45 s), `no_source`, `web`, `repeat` (the same reader, half the
+    words in common, within 15 minutes, across dialogues), `not_saved` (in
+    the cost ledger only: the reader left or the answer failed).
+  - "Ask it myself" is a link to `/ask-socrates?q=`, which types and never
+    sends: the answer is then the owner's own dialogue, publishable through
+    the queue. **Ask to publish**
+    (`SocratesDialogue.publish_requested_at`) shows the reader a request on
+    that dialogue in the app, no email; Allow is the existing
+    `publish_consent`, "No thanks" (`publish_request: "declined"`) is final.
+- **"He has answered this"** (`socrates/related/`,
+  `reader_questions.related_answers`): a published answer on the subject
+  being typed, under the box, costing no question. Replayed over the 118
+  questions: the first matcher showed 12, ten of them wrong (matched on the
+  company's own name, or on "gold"); with the companies' name words and the
+  metals left out and two content words required, 2 of 118, both a chip
+  whose words are a published answer's. It will rarely show until more
+  answers are published.
+- **Reader Needs** (`core/reader_needs.py`): what readers wanted, whether
+  they got it, what to change. Claude Opus 5.5, three strict tool calls, as
+  `financing_extraction.py` calls it (not `claude-sonnet-5`: the bill check
+  compares that model with the Socrates ledger alone).
+  - A `ReaderCase` per question (`label_case`, effort low): `want` in a
+    neutral phrase with no company or person named, `intent`, `served`
+    (yes / partly / no), `reason`, `disputes_data`, `language`, beside the
+    stored facts.
+  - `cluster` (effort medium) files every case, served ones too, under a
+    `ReaderNeed` on file or a new one; assignments naming a case or need
+    that does not exist are dropped.
+  - `propose` (effort high), Mondays: at most three `ReaderProposal` rows for
+    needs with unserved **typed** questions from two distinct readers
+    (`qualifies`; a chip weighs 0.5 in the ranking). The model is given the
+    tool catalogue, the site's pages, the open lines of BACKLOG.md and what
+    was proposed or declined before. Code supplies every count and drops a
+    proposal citing no case of its need.
+  - BACKLOG.md stays the only list: each proposal carries a ready line tagged
+    `need:<id>`; `backlog_status` reads the deployed file (planned / done). A
+    need first seen done is stamped `shipped_at` and scored from then on
+    ("since shipped: 6 asked, 5 served; before: 1 of 7"). A declined need is
+    proposed again only when its readers have doubled.
+  - Beat: `reader_cases_task` 3:20 AM ET daily, `reader_proposals_task`
+    Monday 6:45 AM ET (both `default`; the imports take about 200 MB);
+    `READER_NEEDS_AUTO=0` in `.env` stops the two billed runs.
+    `manage.py reader_needs [--apply | --weekly [--apply] | --board |
+--import-trial FILE]` is a dry run by default. Each run's usage is a
+    `ReaderNeedsRun` row.
+  - The trial of 2026-12-07 (approved, US$1.25, nothing written): 118
+    questions labelled in 43 s (63 served, 34 partly, 21 not), 30 needs, 4
+    qualifying, 3 proposals (a company's profile offered as its name is
+    typed; a Socrates tool over the Grade Ranker's table; a sourced list
+    where he declines to pick "the best"). Its results are
+    `/var/lib/goldventure/reader_needs_trial_2026_12_07.json` on the server:
+    after the deploy, `--import-trial` stores them so the same questions are
+    not billed twice. The scripts are in
+    `c:/tmp/decisions/reader_questions_2026_12_07/`.
+- The Monday quality mail gains "What readers asked" (the week's questions in
+  full, by reader number), "Asked for, not on file" and "Reader needs"
+  (`socrates_quality.render_reader_lines`, each section fenced).
+- After the first deploy: `manage.py company_requests --backfill --apply`
+  rebuilds the requests from the stored answers with their own dates and
+  mails nothing (it refuses to run twice), then `reader_needs --import-trial`.
+  A reader who switches consent off after the editor asked has answered the
+  request: it is stamped declined and not shown again.
+- Frontend: `app/admin/socrates-questions/`, `components/admin/reader-questions/`,
+  `lib/readerQuestionsApi.ts`; for readers `NotOnFileNotice`,
+  `RelatedAnswerLine` + `hooks/useRelatedAnswer.ts` (not in the pop-up or a
+  dock on a screen 600px tall or less; while a new look-up is pending the
+  line that was showing stays, or the box hopped at every pause), and the
+  publish-request banner in `AskSocratesClient.tsx`. Type-checked; not yet
+  looked at in a browser.
+- Tests: `core/tests_reader_questions.py` (32, passing 2026-12-07 on the
+  first run, with the full `core` and `mcp_servers` suite).
+
+---
+
 ## Watchlist, dashboard and return emails (2026-11-03)
 
 The engagement layer on top of the company watchlist (`Watchlist`, one

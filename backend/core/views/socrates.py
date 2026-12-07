@@ -84,6 +84,13 @@ def _title_from(question: str) -> str:
     return cut + '…'
 
 
+def publish_requested(d) -> bool:
+    """The editor has asked to publish this dialogue and its owner has not
+    answered: the page shows the request on the dialogue (2026-12-07)."""
+    return bool(d.publish_requested_at and not d.publish_request_declined_at
+                and not d.publish_consent and not d.is_public)
+
+
 def dialogue_brief(d) -> dict:
     """The flags the page's dialogue menu needs; rides on every answer."""
     first = d.turns.filter(role='user').order_by('created_at', 'id').values_list('mode', flat=True).first()
@@ -92,6 +99,7 @@ def dialogue_brief(d) -> dict:
         'title': d.title,
         'listed_in_agora': d.listed_in_agora,
         'publish_consent': d.publish_consent,
+        'publish_requested': publish_requested(d),
         'thesis': first == socrates_thesis.THESIS_MODE,
         'thesis_reasons_public': d.thesis_reasons_public,
         'is_public': d.is_public,
@@ -182,6 +190,7 @@ def _dialogue_row(d, turn_count=None, thesis=None):
         'company': _company_brief(d.company),
         'listed_in_agora': d.listed_in_agora,
         'publish_consent': d.publish_consent,
+        'publish_requested': publish_requested(d),
         # Cross-Examine My Thesis: the dialogue opens with one, and whether
         # its public page may show the reader's reasons.
         'thesis': bool(thesis),
@@ -325,6 +334,11 @@ def socrates_dialogue_detail(request, dialogue_id):
         if 'publish_consent' in request.data:
             d.publish_consent = _as_bool(request.data.get('publish_consent'))
             fields.append('publish_consent')
+        if request.data.get('publish_request') == 'declined' and d.publish_requested_at:
+            # "No thanks" to the editor's "Ask to publish": the request is
+            # not shown again and consent stays as it is (off).
+            d.publish_request_declined_at = timezone.now()
+            fields.append('publish_request_declined_at')
         if 'thesis_reasons_public' in request.data:
             # "Show my reasons if published" (core/socrates_thesis.py). The
             # public page reads it on every request, so a page already up
@@ -332,6 +346,12 @@ def socrates_dialogue_detail(request, dialogue_id):
             d.thesis_reasons_public = _as_bool(request.data.get('thesis_reasons_public'))
             fields.append('thesis_reasons_public')
         consent_off = 'publish_consent' in fields and not d.publish_consent
+        if (consent_off and d.publish_requested_at and not d.publish_request_declined_at
+                and 'publish_request_declined_at' not in fields):
+            # Consent switched off after the editor asked is the reader's
+            # answer to the request: it is not shown to them again.
+            d.publish_request_declined_at = timezone.now()
+            fields.append('publish_request_declined_at')
         # One transaction, so the count of the owner's recurring dialogues
         # and the save cannot interleave with a second PATCH switching on
         # another one (_recurring_refusal locks the owner's row).

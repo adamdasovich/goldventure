@@ -331,6 +331,9 @@ export function useSocrates(options: UseSocratesOptions) {
             // Said under the answer only when the server gave the question
             // back (he ran out of room, or wrote nothing).
             counted: outcome.counted ? undefined : false,
+            // Companies his tools could not find: the notice under the
+            // answer offers one email when the first is added.
+            notOnFile: outcome.notOnFile.length ? outcome.notOnFile : undefined,
           });
           if (outcome.firstQuestion) {
             // Once per account, decided by the server: the account has
@@ -506,6 +509,7 @@ export function useSocrates(options: UseSocratesOptions) {
         title: d.title,
         listed_in_agora: d.listed_in_agora,
         publish_consent: d.publish_consent,
+        publish_requested: d.publish_requested,
         is_public: d.is_public,
         public_slug: d.public_slug,
         recurring_weekly: d.recurring_weekly,

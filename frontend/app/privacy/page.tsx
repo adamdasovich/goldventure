@@ -3,7 +3,7 @@ import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 
 const CANONICAL = "https://juniorminingintelligence.com/privacy";
-const EFFECTIVE = "December 6, 2026";
+const EFFECTIVE = "December 7, 2026";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
@@ -101,7 +101,11 @@ export default function PrivacyPolicyPage() {
             that allows it. A published page shows the questions and
             Socrates&apos;s answers as they stood when it was published, never
             who asked. Switching the permission off, or deleting the dialogue,
-            takes the page down.
+            takes the page down. Our editor may read the questions asked of
+            Socrates and his answers, to see what readers look for, to add
+            companies that are asked about and not yet covered, and to fix
+            answers that fell short. Reading a dialogue is not publishing it:
+            that still needs the permission described here.
           </p>
           <p>
             <strong className="text-slate-100">
@@ -197,16 +201,16 @@ export default function PrivacyPolicyPage() {
               To send the email you asked for: a welcome message, receipts, the
               daily briefing and weekly industry report if you opted in, a
               reminder that your daily Ask Socrates questions are back if you
-              asked for one when you reached the limit (we keep the question
-              you could not ask until that email is sent), and notices about
-              your account. We also send one note, two days after you sign
-              up, to an account that has not yet asked Socrates anything.
-              Every bulk email carries an unsubscribe link.
+              asked for one when you reached the limit (we keep the question you
+              could not ask until that email is sent), and notices about your
+              account. We also send one note, two days after you sign up, to an
+              account that has not yet asked Socrates anything. Every bulk email
+              carries an unsubscribe link.
             </li>
             <li>
               To keep the site secure and working: rate limiting, abuse
-              prevention (including refusing traffic from some countries by
-              IP address, using IP geolocation data by{" "}
+              prevention (including refusing traffic from some countries by IP
+              address, using IP geolocation data by{" "}
               <a
                 href="https://db-ip.com"
                 className="text-gold-400 hover:underline"
@@ -246,9 +250,10 @@ export default function PrivacyPolicyPage() {
             </li>
             <li>
               <strong className="text-slate-100">Anthropic</strong>, to answer
-              questions typed into the AI research tools. Your question and the
-              company data needed to answer it are sent; your account details
-              are not.
+              questions typed into the AI research tools, and to group questions
+              by subject so we can see what readers look for. Your question and
+              the company data needed to answer it are sent; your account
+              details are not.
             </li>
             <li>
               <strong className="text-slate-100">Google</strong>, for Analytics

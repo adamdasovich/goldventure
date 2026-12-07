@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Check, Globe, History, MoreHorizontal, X } from "lucide-react";
 import SiteHeader from "@/components/SiteHeader";
+import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/contexts/AuthContext";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useSocrates } from "@/hooks/useSocrates";
@@ -70,6 +71,13 @@ export default function AskSocratesClient() {
   const [recurringError, setRecurringError] = useState<string | null>(null);
   // One of the menu's switches is saving; the others wait for it.
   const [menuBusy, setMenuBusy] = useState(false);
+  /* The editor's request to publish the open dialogue (the banner over the
+     conversation): its answer is saving; the dialogue a save failed on; and
+     the dialogue the reader allowed in this page load, for the thank-you
+     line. */
+  const [requestBusy, setRequestBusy] = useState(false);
+  const [requestFailed, setRequestFailed] = useState<number | null>(null);
+  const [requestAllowed, setRequestAllowed] = useState<number | null>(null);
 
   const {
     setInput,
@@ -245,6 +253,7 @@ export default function AskSocratesClient() {
         listed_in_agora?: boolean;
         recurring_weekly?: boolean;
         publish_consent?: boolean;
+        publish_requested?: boolean;
         thesis_reasons_public?: boolean;
         is_public?: boolean;
         public_slug?: string | null;
@@ -321,11 +330,14 @@ export default function AskSocratesClient() {
      deploy calls a Server Action id the new build does not know) the switch
      flipped back to the opposite of what the server had saved, with the
      withdrawn page's link restored. Updates apply to the dialogue still
-     open, and a second click waits for the first. */
-  const toggleConsent = async () => {
-    if (!dialogueId || !dialogueMeta || menuBusy) return;
+     open, and a second click waits for the first.
+     Since 2026-12-07 it takes the value to save and says whether it was
+     saved: the banner's Allow (the editor's request to publish, below)
+     switches consent on through it and has to know. The menu's switch is
+     the same save with the value flipped. */
+  const saveConsent = async (next: boolean): Promise<boolean> => {
+    if (!dialogueId || !dialogueMeta || menuBusy) return false;
     const id = dialogueId;
-    const next = !consentOn;
     setMenuBusy(true);
     patchMeta(id, { publish_consent: next });
     let d: Awaited<ReturnType<typeof socratesAPI.updateDialogue>>;
@@ -334,24 +346,88 @@ export default function AskSocratesClient() {
     } catch {
       patchMeta(id, { publish_consent: !next });
       setMenuBusy(false);
-      return;
+      return false;
     }
     patchMeta(id, {
       publish_consent: d.publish_consent ?? next,
+      // The server's word: consent answers the editor's request.
+      publish_requested: d.publish_requested ?? false,
       is_public: d.is_public,
       public_slug: d.public_slug,
     });
     setRows((prev) =>
       prev.map((r) =>
         r.id === id
-          ? { ...r, publish_consent: next, is_public: d.is_public }
+          ? {
+              ...r,
+              publish_consent: next,
+              publish_requested: d.publish_requested ?? false,
+              is_public: d.is_public,
+            }
           : r,
       ),
     );
     trackSocrates("publish_consent", { on: next ? 1 : 0 });
     setMenuBusy(false);
     if (!next && !d.is_public) await dropPublicRender(d.public_slug);
+    return true;
   };
+  const toggleConsent = () => saveConsent(!consentOn);
+
+  /* The editor's "Ask to publish" (2026-12-07): he has asked to publish the
+     open dialogue as a public answer and its owner has not answered. Carried
+     as the consent flag is: on the dialogue's brief, else on its rail row.
+     The banner over the conversation answers it. Allow is the consent
+     switch above, switched on; "No thanks" declines the request, which the
+     server then never shows again, and leaves consent off. */
+  const publishRequested =
+    dialogueMeta?.publish_requested ??
+    rows.find((r) => r.id === dialogueId)?.publish_requested ??
+    false;
+
+  const answerPublishRequest = async (allow: boolean) => {
+    if (!dialogueId || requestBusy) return;
+    const id = dialogueId;
+    setRequestBusy(true);
+    setRequestFailed(null);
+    let saved = false;
+    if (allow) {
+      saved = await saveConsent(true);
+    } else {
+      try {
+        const d = await socratesAPI.updateDialogue(id, {
+          publish_request: "declined",
+        });
+        const still = d.publish_requested ?? false;
+        patchMeta(id, { publish_requested: still });
+        setRows((prev) =>
+          prev.map((r) =>
+            r.id === id ? { ...r, publish_requested: still } : r,
+          ),
+        );
+        saved = true;
+      } catch {
+        /* not saved: the banner stays, with its line */
+      }
+    }
+    setRequestBusy(false);
+    if (!saved) {
+      setRequestFailed(id);
+      return;
+    }
+    if (allow) setRequestAllowed(id);
+    trackSocrates("publish_request", { answer: allow ? "allow" : "decline" });
+  };
+
+  /* Not for the editor's own account, which publishes its dialogues without
+     asking (the condition the consent prompt under an answer uses). */
+  const showPublishRequest =
+    isSignedIn && !isSuperuser && !!dialogueId && publishRequested;
+  const showPublishThanks =
+    !showPublishRequest &&
+    !!dialogueId &&
+    requestAllowed === dialogueId &&
+    consentOn;
 
   /* Cross-Examine My Thesis: "Show my reasons if published". Off by
      default; a public page reads it on every request, so a page already up
@@ -527,9 +603,9 @@ export default function AskSocratesClient() {
                       </span>
                       <span className="block text-xs text-slate-500">
                         Asked again early each Saturday. The answer is added
-                        here and mailed in your Saturday email: turning this
-                        on switches that email on. Counts toward that
-                        day&apos;s questions.
+                        here and mailed in your Saturday email: turning this on
+                        switches that email on. Counts toward that day&apos;s
+                        questions.
                       </span>
                     </button>
                     {recurringError && (
@@ -653,6 +729,58 @@ export default function AskSocratesClient() {
               the lower third of the page cropped on a phone (the header,
               beta banner and page header are taller than it allowed for). */}
           <main className="flex min-h-[60dvh] min-w-0 flex-col rounded-2xl border border-slate-700/60 bg-slate-900/60 lg:min-h-0 lg:h-auto lg:overflow-hidden">
+            {/* The editor's request to publish the open dialogue
+                (2026-12-07): over the conversation and outside its list,
+                so from lg it stays put while the answers scroll. Once
+                allowed, one line of thanks for the rest of the visit. */}
+            {showPublishRequest ? (
+              <div
+                data-testid="publish-request"
+                className="shrink-0 rounded-t-2xl border-b border-gold-500/30 bg-gold-500/5 px-4 py-3 sm:px-5"
+              >
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+                  <p className="min-w-0 flex-1 text-sm leading-relaxed text-slate-200">
+                    The editor would like to publish this dialogue as a public
+                    answer. Your name is never shown, only the questions and
+                    Socrates&apos;s answers.
+                  </p>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={requestBusy}
+                      onClick={() => answerPublishRequest(true)}
+                    >
+                      Allow
+                    </Button>
+                    <button
+                      type="button"
+                      disabled={requestBusy}
+                      onClick={() => answerPublishRequest(false)}
+                      className="min-h-11 px-2 text-sm text-slate-400 underline-offset-2 transition-colors hover:text-gold-300 hover:underline disabled:opacity-60 lg:min-h-9"
+                    >
+                      No thanks
+                    </button>
+                  </div>
+                </div>
+                {requestFailed === dialogueId && (
+                  <p role="alert" className="mt-1 text-xs text-red-300">
+                    Could not save that. Try again.
+                  </p>
+                )}
+              </div>
+            ) : showPublishThanks ? (
+              <p
+                data-testid="publish-request-allowed"
+                className="flex shrink-0 items-center gap-2 rounded-t-2xl border-b border-slate-700/60 px-4 py-2.5 text-sm text-gold-300 sm:px-5"
+              >
+                <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0">
+                  Thank you. The editor can publish it now; you can take it back
+                  from the dialogue&apos;s menu.
+                </span>
+              </p>
+            ) : null}
             <SocratesConversation
               chat={chat}
               variant="page"

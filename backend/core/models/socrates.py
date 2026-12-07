@@ -82,6 +82,15 @@ class SocratesDialogue(models.Model):
         default=False, db_default=False,
         help_text="The owner allows the public page to show the reasons of a thesis.",
     )
+    # The editor's "Ask to publish" (2026-12-07, /admin/socrates-questions):
+    # a request the owner of the dialogue sees in the app, on the dialogue
+    # itself, the next time they open Ask Socrates. No email is sent. Allow
+    # switches ``publish_consent`` on, which puts the dialogue in the
+    # editor's queue; "No thanks" stamps the second field and the request is
+    # not shown or made again. Nullable, so an old worker's INSERT between
+    # `migrate` and the reload still lands.
+    publish_requested_at = models.DateTimeField(null=True, blank=True)
+    publish_request_declined_at = models.DateTimeField(null=True, blank=True)
     # "Ask this every Saturday": the dialogue's first question is asked again
     # early Saturday and the answer goes into the Saturday briefing email.
     # Counts against the owner's daily question cap like any other question.

@@ -625,6 +625,10 @@ export interface ChatStreamResult {
   /** "thesis" when the question was answered as one (Cross-Examine My
    *  Thesis, 2026-12-05); "" otherwise. */
   mode?: string;
+  /** The company names his tools could not find on the platform (backend
+   *  core/company_requests.py). Often empty; absent from servers before
+   *  2026-12-07. Not stored with a saved dialogue. */
+  not_on_file?: string[];
 }
 
 /** The saved dialogue's flags, returned with every answer. */
@@ -634,6 +638,9 @@ export interface SocratesDialogueBrief {
   listed_in_agora: boolean;
   /** The owner lets the editor publish it. Absent before 2026-11-22. */
   publish_consent?: boolean;
+  /** The editor has asked to publish it and the owner has not answered.
+   *  Absent before 2026-12-07. */
+  publish_requested?: boolean;
   /** It opens with a thesis (Cross-Examine My Thesis, 2026-12-05). */
   thesis?: boolean;
   /** "Show my reasons if published": off, a public page leaves them out. */
@@ -830,6 +837,8 @@ export interface SocratesDialogueRow {
   company: SocratesCompanyBrief | null;
   listed_in_agora: boolean;
   publish_consent?: boolean;
+  /** The editor's "Ask to publish", not yet answered by the owner. */
+  publish_requested?: boolean;
   thesis?: boolean;
   thesis_reasons_public?: boolean;
   is_public: boolean;
@@ -915,6 +924,21 @@ export interface SocratesPublicRow {
   company_ids?: number[];
 }
 
+/** POST socrates/company-request/watch/: "Email me when {name} is added".
+ *  `on_file` when the company has been added since the answer. */
+export interface SocratesCompanyWatch {
+  watching: boolean;
+  on_file?: boolean;
+  label?: string;
+}
+
+/** GET socrates/related/: a published answer to the question being typed. */
+export interface SocratesRelatedRow {
+  slug: string;
+  title: string;
+  asked_at: string;
+}
+
 export const socratesAPI = {
   listDialogues: () =>
     apiFetch<{ results: SocratesDialogueRow[] }>("/socrates/dialogues/"),
@@ -927,6 +951,9 @@ export const socratesAPI = {
       listed_in_agora?: boolean;
       /** Lets the editor publish the dialogue; off takes its page down. */
       publish_consent?: boolean;
+      /** "No thanks" to the editor's request to publish: it is not shown
+       *  again and consent stays as it is. */
+      publish_request?: "declined";
       /** A thesis's "Show my reasons if published". */
       thesis_reasons_public?: boolean;
       /** "Ask this every Saturday" (answered into the Saturday email). */
@@ -966,6 +993,26 @@ export const socratesAPI = {
     }),
   deleteDialogue: (id: number) =>
     apiFetch<void>(`/socrates/dialogues/${id}/`, { method: "DELETE" }),
+  /** "Email me when {name} is added": one email when a company his tools
+   *  could not find is on file, with the question that asked for it. A 400
+   *  for a name no answer failed on. */
+  watchCompanyRequest: (name: string, question: string) =>
+    apiFetch<SocratesCompanyWatch>("/socrates/company-request/watch/", {
+      method: "POST",
+      body: JSON.stringify({ name, question }),
+    }),
+  unwatchCompanyRequest: (name: string) =>
+    apiFetch<SocratesCompanyWatch>("/socrates/company-request/watch/", {
+      method: "DELETE",
+      body: JSON.stringify({ name }),
+    }),
+  /** A published answer to the words in the box, if there is one (at most
+   *  one row, usually none; nothing for under three words). Public. */
+  related: (q: string, companyId?: number | null, signal?: AbortSignal) =>
+    apiFetch<{ results: SocratesRelatedRow[] }>(
+      `/socrates/related/?${toQuery({ q, company_id: companyId })}`,
+      { anonymous: true, signal },
+    ),
   agora: () => apiFetch<{ results: SocratesAgoraRow[] }>("/socrates/agora/"),
   questionOfTheDay: () =>
     apiFetch<SocratesQuestionOfTheDay>("/socrates/question-of-the-day/"),

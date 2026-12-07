@@ -683,6 +683,14 @@ class OptimizedClaudeClient:
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning('[SOCRATES COST] could not record the answer cost: %s', exc)
+        # A company a tool could not resolve is recorded for the owner, and a
+        # new name mailed once (core/company_requests.py, 2026-12-07). It
+        # never raises; a preset check or the Saturday re-ask records nothing.
+        from core.company_requests import record_from_answer
+        record_from_answer(
+            user=getattr(self, 'user', None), source=getattr(self, 'source', 'chat'),
+            question=message, tool_calls=getattr(self, '_spend_calls', []),
+        )
 
     def chat(self, message: str, conversation_history: List[Dict] = None,
              system_prompt: str = None, max_tokens: int = ANSWER_MAX_TOKENS,

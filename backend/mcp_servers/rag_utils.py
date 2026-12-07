@@ -66,6 +66,22 @@ def resolve_company(name: str, max_candidates: int = 5):
         if len(rows) == 1:
             return rows[0], []
 
+    # A ticker typed with its exchange suffix ("LAM.TO", "ABC.V"): the same
+    # ticker without it. And a spelling the owner has settled as a company on
+    # file (core/company_requests.py, 2026-12-07): on 2026-12-06 a reader
+    # asked for "LAM.TO" and was told Laramide, on file as LAM, was not.
+    # Nothing is corrected by spelling alone: the closest name on file to
+    # "Aris Mining" is Karus Mining.
+    from core.company_requests import bare_ticker, company_for
+    ticker = bare_ticker(term)
+    if ticker:
+        rows = list(qs.filter(ticker_symbol__iexact=ticker)[:2])
+        if len(rows) == 1:
+            return rows[0], []
+    settled = company_for(term)
+    if settled is not None:
+        return settled, []
+
     loose = list(
         qs.filter(Company.name_q(term) | Q(legal_name__icontains=term))
         .order_by('name')[:max_candidates + 1]

@@ -78,6 +78,19 @@ from .socrates_answers import (  # noqa: F401
     socrates_answers_publish,
     socrates_answers_post_x,
 )
+from .reader_questions import (  # noqa: F401
+    reader_questions_list,
+    reader_questions_interests,
+    reader_questions_gaps,
+    reader_questions_transcript,
+    reader_questions_ask_publish,
+    company_requests_list,
+    company_requests_decide,
+    reader_needs_board,
+    reader_needs_decide,
+    company_request_watch,
+    socrates_related,
+)
 from .phrase_week import (  # noqa: F401
     phrase_week_list,
     phrase_week_detail,

@@ -52,6 +52,9 @@ import {
 import { loadProofAnswer, peekProofAnswer } from "@/lib/accountCardData";
 import { companiesOfAnswer, companyOfAnswer } from "@/lib/capCopy";
 import AnswerNextSteps from "./AnswerNextSteps";
+import NotOnFileNotice from "./NotOnFileNotice";
+import RelatedAnswerLine from "./RelatedAnswerLine";
+import { useRelatedAnswer } from "@/hooks/useRelatedAnswer";
 import { chipAsksAtOnce } from "@/lib/chipAsk";
 import { isEmailVisit } from "@/lib/emailVisit";
 import { trackSocrates } from "@/lib/analytics";
@@ -128,6 +131,20 @@ const SCROLL_KEYS = new Set([
   "ArrowDown",
   " ",
 ]);
+
+/** The reader's question the answer at `idx` replied to: the message before
+ *  it, or for a cross-examination (whose message is the button's fixed
+ *  words) the question before that. */
+function questionBefore(messages: SocratesMessage[], idx: number): string {
+  let fallback = "";
+  for (let i = idx - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== "user") continue;
+    if (m.mode !== "cross_examine") return m.content;
+    if (!fallback) fallback = m.content;
+  }
+  return fallback;
+}
 
 function Avatar({ size = 28 }: { size?: number }) {
   return (
@@ -729,6 +746,9 @@ export default function SocratesConversation({
     dialogueMeta?.id === dialogueId &&
     dialogueMeta.publish_consent === false &&
     !dialogueMeta.is_public &&
+    // The editor has asked for this very dialogue: the full page says so
+    // in its own banner over the conversation, and one ask is enough.
+    !(variant === "page" && dialogueMeta.publish_requested) &&
     sourcesSoFar(lastAssistant?.sources ?? []) > 0;
   const allowPublish = useCallback(
     async (on: boolean) => {
@@ -738,7 +758,12 @@ export default function SocratesConversation({
       });
       chat.setDialogueMeta((m) =>
         m && m.id === dialogueId
-          ? { ...m, publish_consent: d.publish_consent ?? on }
+          ? {
+              ...m,
+              publish_consent: d.publish_consent ?? on,
+              // Consent answers the editor's request, if he had made one.
+              publish_requested: d.publish_requested ?? m.publish_requested,
+            }
           : m,
       );
     },
@@ -755,6 +780,18 @@ export default function SocratesConversation({
     keptQuestion.question !== followUp
       ? keptQuestion
       : null;
+
+  /* "He has answered this": a published answer to the words in the box,
+     one line under it (hooks/useRelatedAnswer.ts). A link only: nothing is
+     sent and no question is spent. Not while he is answering, at the cap
+     or with the account card up, nor while the box is picking a company;
+     and in the pop-up and the dock not on a screen 600px tall or less,
+     where the box's block has no line to spare (the hook leaves it out). */
+  const relatedAnswer = useRelatedAnswer(input, {
+    enabled: !isLoading && !capped && !needsAccount && !scopePicking,
+    companyId: scope?.companyId,
+    compact: variant !== "page",
+  });
 
   // Auto-grow the composer to four lines. The placeholder is a dependency
   // too: an empty box is as tall as its placeholder, and "New dialogue"
@@ -962,6 +999,9 @@ export default function SocratesConversation({
                 <span className="ml-1.5 hidden sm:inline">Ask</span>
               </Button>
             </div>
+            {relatedAnswer && (
+              <RelatedAnswerLine answer={relatedAnswer} surface={variant} />
+            )}
             {(variant !== "page" || quotaHint) && (
               <div className="mt-1.5 flex items-baseline justify-between gap-3 text-[11px] text-slate-500">
                 <span>{variant !== "page" ? CITES_NOT_RECOMMENDS : ""}</span>
@@ -1185,6 +1225,21 @@ export default function SocratesConversation({
                         company={capCompany}
                       />
                     )}
+
+                    {/* A company the question named is not on file: the
+                        editor has been told, and one email can say when it
+                        is added (NotOnFileNotice, 2026-12-07). At the cap
+                        too: it costs no question. */}
+                    {isLast &&
+                      lastIsAnswer &&
+                      isSignedIn &&
+                      !!m.notOnFile?.length && (
+                        <NotOnFileNotice
+                          surface={variant}
+                          names={m.notOnFile}
+                          question={questionBefore(messages, idx)}
+                        />
+                      )}
 
                     {/* Before the cap: Watch for what the answer is about,
                         or, where none applies, the one-time publish-consent

@@ -106,6 +106,16 @@ from .socrates import (  # noqa: F401
     SocratesCostSettings,
     SocratesReminder,
 )
+from .reader_questions import (  # noqa: F401
+    CompanyRequest,
+    CompanyRequestSpelling,
+    CompanyLookupMiss,
+    CompanyRequestWatcher,
+    ReaderNeed,
+    ReaderCase,
+    ReaderProposal,
+    ReaderNeedsRun,
+)
 from .core_shack import (  # noqa: F401
     CoreShackFeature,
 )

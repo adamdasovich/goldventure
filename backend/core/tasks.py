@@ -5031,3 +5031,6 @@ from . import tasks_assay  # noqa: E402,F401
 from . import tasks_phrase  # noqa: E402,F401
 # The Unimpressed mark's hourly sweep (core/tasks_terms_mark.py).
 from . import tasks_terms_mark  # noqa: E402,F401
+# What readers ask Socrates: the notices about a company not on file, the
+# nightly cases and Monday's proposals (core/tasks_reader_questions.py).
+from . import tasks_reader_questions  # noqa: E402,F401

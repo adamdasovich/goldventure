@@ -55,6 +55,7 @@ from claude_integration import billing
 from claude_integration.client_optimized import OptimizedClaudeClient
 from claude_integration.socrates import merge_sources, socrates_system_prompt, socrates_turn_context
 from core import socrates_thesis, socrates_wit
+from core.company_requests import missed_companies
 from core.socrates_publishing import text_unwritten
 # The injection patterns moved to mcp_servers.data_filter on 2026-10-24 so the
 # chat client can run the same check over tool results (flagging, never
@@ -301,6 +302,9 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
         # "this one did not count" and be telling the truth.
         result['counted'] = not unwritten
         result['first_question'] = not unwritten and _is_first_question(usage)
+        # Company names no tool could resolve: the page offers "Email me
+        # when it is added" under the answer (core/company_requests.py).
+        result['not_on_file'] = missed_companies(result.get('tool_log'))
         counter_question = wit.finish(result.get('message', ''), counted=not unwritten,
                                       partial=bool(result.get('partial')))
         if counter_question:
@@ -729,6 +733,7 @@ def _sse_chat_response(client, usage, message, conversation_history,
                     event['mode'] = mode or ''
                     event['counted'] = not unwritten
                     event['first_question'] = not unwritten and _is_first_question(usage)
+                    event['not_on_file'] = missed_companies(event.get('tool_log'))
                     if wit is not None:
                         counter_question = wit.finish(''.join(answer_parts), counted=not unwritten,
                                                       partial=bool(event.get('partial')))

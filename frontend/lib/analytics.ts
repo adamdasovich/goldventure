@@ -190,6 +190,20 @@ export type SocratesEvent =
   /* The publish-consent prompt under a sourced answer: `on` 1 / 0
      (0 = "Not this one"). */
   | "consent_prompt"
+  /* "Email me when it is added" under an answer that named a company his
+     tools could not find (components/socrates/NotOnFileNotice.tsx,
+     2026-12-07), and its Cancel. `surface` only: never the company's name
+     or the question. */
+  | "notify_added"
+  | "notify_added_cancel"
+  /* The editor's request to publish a dialogue, answered on the full
+     page's banner: `answer` allow / decline. */
+  | "publish_request"
+  /* "He has answered this" under the question box: a published answer to
+     the words in the box was shown (once per answer and surface) or
+     opened. `surface` only. */
+  | "related_shown"
+  | "related_click"
   | "kept_use"
   | "fart";
 

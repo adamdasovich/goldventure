@@ -56,6 +56,12 @@ export default function DialoguesRail({
   const recent = rows.slice(0, RECENT);
   const active = rows.find((r) => r.id === activeId);
   if (active && !recent.includes(active)) recent.push(active);
+  /* And every dialogue the editor has asked to publish (2026-12-07): the
+     request is shown nowhere but on its row and over its conversation, and
+     asking does not move a dialogue up the list. */
+  for (const r of rows) {
+    if (r.publish_requested && !recent.includes(r)) recent.push(r);
+  }
   const shown = showAll ? rows : recent;
   const hidden = rows.length - recent.length;
 
@@ -114,6 +120,20 @@ export default function DialoguesRail({
                     {r.title || "Untitled dialogue"}
                   </span>
                   <span className="block truncate text-[11px] text-slate-500">
+                    {/* The editor has asked to publish this dialogue and
+                        it is not answered yet (the banner over it says
+                        what). First on the line: the line is cut at its
+                        end, and a long company name would cut this off. */}
+                    {r.publish_requested && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-gold-400 align-middle"
+                        />
+                        <span className="text-gold-300">request</span>
+                        {" · "}
+                      </>
+                    )}
                     {r.company ? `${r.company.name} · ` : ""}
                     {when(r.updated_at)}
                     {r.is_public ? " · published" : ""}

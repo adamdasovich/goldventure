@@ -670,6 +670,13 @@ CELERY_TASK_ROUTES = {
     # queries and a few Claude reads, no browser.
     'core.tasks_financing_hygiene.financing_hygiene_task':      {'queue': 'default'},
     'core.tasks_socrates.socrates_quality_report_task':         {'queue': 'default'},
+    # What readers ask Socrates (core/tasks_reader_questions.py): two mails,
+    # the nightly cases and Monday's proposals. Database reads and a few
+    # Claude calls; no embedding stack.
+    'core.tasks_reader_questions.notify_company_request_task':  {'queue': 'default'},
+    'core.tasks_reader_questions.notify_request_watchers_task': {'queue': 'default'},
+    'core.tasks_reader_questions.reader_cases_task':            {'queue': 'default'},
+    'core.tasks_reader_questions.reader_proposals_task':        {'queue': 'default'},
     # The one-time note about Socrates to two-day-old accounts that have not
     # asked (core/socrates_emails.py): a query and a few SendGrid calls.
     'core.tasks_socrates.send_first_question_notes_task':       {'queue': 'default'},
@@ -1170,6 +1177,20 @@ CELERY_BEAT_SCHEDULE = {
     'phrase-of-the-week-draft': {
         'task': 'core.tasks_phrase.draft_phrase_of_the_week_task',
         'schedule': crontab(hour=6, minute=0, day_of_week=5),
+    },
+
+    # Reader Needs (core/reader_needs.py): each night the day's reader
+    # questions are read (what the reader wanted, whether they got it) and
+    # filed under needs; Monday 6:45 AM, ahead of the 7:30 quality mail
+    # that carries them, at most three proposals. READER_NEEDS_AUTO=0 in
+    # .env stops both.
+    'reader-needs-cases': {
+        'task': 'core.tasks_reader_questions.reader_cases_task',
+        'schedule': crontab(hour=3, minute=20),
+    },
+    'reader-needs-proposals': {
+        'task': 'core.tasks_reader_questions.reader_proposals_task',
+        'schedule': crontab(hour=6, minute=45, day_of_week=1),
     },
 
     # The Unimpressed mark (core/terms_mark.py): hourly at :40, off the

@@ -234,7 +234,26 @@ def render_report(stats: Dict[str, Any]) -> str:
     except Exception:  # noqa: BLE001
         pass
     lines += render_terms_mark_lines(stats.get('days') or 7)
+    lines += render_reader_lines(stats.get('days') or 7)
     return '\n'.join(lines)
+
+
+def render_reader_lines(days: int) -> List[str]:
+    """What readers asked, the companies they asked for that are not on
+    file, and Reader Needs' proposals (core/reader_questions.py,
+    company_requests.py, reader_needs.py; 2026-12-07). Each section is
+    fenced: a fault in one must not sink the mail."""
+    lines: List[str] = []
+    for label, load in (
+        ('reader questions', lambda: __import__('core.reader_questions', fromlist=['x']).mail_lines(days)),
+        ('company requests', lambda: __import__('core.company_requests', fromlist=['x']).mail_lines(days)),
+        ('reader needs', lambda: __import__('core.reader_needs', fromlist=['x']).mail_lines()),
+    ):
+        try:
+            lines += load()
+        except Exception:  # noqa: BLE001
+            logger.exception('[SOCRATES QUALITY] %s failed', label)
+    return lines
 
 
 def render_terms_mark_lines(days: int) -> List[str]:

@@ -197,6 +197,21 @@ urlpatterns = [
     path('admin/socrates-answers/<int:dialogue_id>/', views.socrates_answers_detail, name='socrates_answers_detail'),
     path('admin/socrates-answers/<int:dialogue_id>/publish/', views.socrates_answers_publish, name='socrates_answers_publish'),
     path('admin/socrates-answers/<int:dialogue_id>/post-x/', views.socrates_answers_post_x, name='socrates_answers_post_x'),
+    # What readers ask: every question, their interests, the gaps, the names
+    # not on file and the weekly proposals (core/views/reader_questions.py)
+    path('admin/reader-questions/', views.reader_questions_list, name='reader_questions_list'),
+    path('admin/reader-questions/interests/', views.reader_questions_interests, name='reader_questions_interests'),
+    path('admin/reader-questions/gaps/', views.reader_questions_gaps, name='reader_questions_gaps'),
+    path('admin/reader-questions/dialogue/<int:dialogue_id>/ask-publish/', views.reader_questions_ask_publish,
+         name='reader_questions_ask_publish'),
+    path('admin/reader-questions/<int:turn_id>/', views.reader_questions_transcript, name='reader_questions_transcript'),
+    path('admin/company-requests/', views.company_requests_list, name='company_requests_list'),
+    path('admin/company-requests/<int:request_id>/', views.company_requests_decide, name='company_requests_decide'),
+    path('admin/reader-needs/', views.reader_needs_board, name='reader_needs_board'),
+    path('admin/reader-needs/<int:need_id>/', views.reader_needs_decide, name='reader_needs_decide'),
+    # For readers: "Email me when it is added" and "He has answered this"
+    path('socrates/company-request/watch/', views.company_request_watch, name='company_request_watch'),
+    path('socrates/related/', views.socrates_related, name='socrates_related'),
     # Phrase of the Week (core/views/phrase_week.py): public, then the editor's
     path('phrase-of-the-week/', views.phrase_week_list, name='phrase_week_list'),
     path('phrase-of-the-week/<str:week>/', views.phrase_week_detail, name='phrase_week_detail'),

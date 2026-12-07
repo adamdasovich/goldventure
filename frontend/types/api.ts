@@ -190,6 +190,9 @@ export interface ChatResponse {
   /** The mode the question was answered in: "thesis" when the server read
    *  it as one (core/socrates_thesis.py). Absent before 2026-12-05. */
   mode?: string;
+  /** The company names his tools could not find on the platform. Absent
+   *  before 2026-12-07. */
+  not_on_file?: string[];
 }
 
 /** What a send asks for. "thesis" is never sent: the server decides it
