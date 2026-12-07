@@ -151,6 +151,31 @@ class ReportFlagPageTests(TestCase):
         row = self.client.get('/api/news-flags-reports/?status=reviewed_processed').data[0]
         self.assertTrue(all('doubt' not in c for c in row['candidates']))
 
+    def test_a_card_is_told_which_rows_the_gpu_would_refuse(self):
+        shortlist = [
+            # Oreterra's row of 2026-12-07: a Google Drive viewer page.
+            {'url': 'https://drive.google.com/file/d/10-zlWbxO3s2heCRY371pntKxBqTMHC7C/view?usp=sharing',
+             'text': 'Trek - NI 43-101 Technical Report', 'score': 40, 'is_pdf': False, 'jev_pick': True},
+            # The company's own site: fetched, with or without ".pdf".
+            {'url': 'https://acme.com/reports/Tonopah-NI-43-101-Technical-Report.pdf', 'text': 'Technical Report',
+             'score': 60},
+            {'url': 'https://www.acme.com/download?file=technical-report', 'text': 'Technical Report', 'score': 30},
+            # Another site's PDF, and its page.
+            {'url': 'https://consultant.com/files/NI-43-101.pdf', 'text': 'Technical Report', 'score': 20},
+            {'url': 'https://consultant.com/reports/ni-43-101', 'text': 'Technical Report', 'score': 10},
+        ]
+        flag = self.flag('Acme Silver Files NI 43-101 Technical Report', candidates=shortlist,
+                         hunt_status='found')
+        rows = self.client.get('/api/news-flags-reports/?status=pending').data
+        row = next(r for r in rows if r['id'] == flag.id)
+        self.assertEqual([c.get('unfetchable') for c in row['candidates']], [True, None, None, None, True])
+        flag.refresh_from_db()
+        self.assertEqual(flag.candidates, shortlist)
+        # A decided flag's shortlist is listed as stored.
+        self.use(flag, shortlist[1]['url'])
+        row = self.client.get('/api/news-flags-reports/?status=reviewed_processed').data[0]
+        self.assertTrue(all('unfetchable' not in c for c in row['candidates']))
+
     # -- a flag closed on a job that will never deliver ----------------------
 
     def closed(self, job_status, error='', candidates=None):

@@ -730,6 +730,22 @@ and Submit / Dismiss sat on the other.
   and `small` on none, `unnamed` on one, `older` on six a person chose. A
   greyed row can still be taken. Tests:
   `core/tests_report_candidate_doubt.py`.
+- A row whose address the GPU worker would refuse says "the GPU cannot
+  fetch this", with the way round: open it, download the PDF, upload it
+  (2026-12-07; `unfetchable` on the pending list's shortlist entries,
+  `fetchLine` in `lib/reportFlags.ts`). Oreterra's report was linked as
+  `drive.google.com/file/d/<id>/view`, a viewer page on a host outside the
+  worker's allowlist with no ".pdf" in its path, and was queued from its
+  card; the worker would have answered "URL blocked by security policy".
+  `core/gpu_fetch.py` is a **copy** of `gpu_worker.is_url_allowed`'s allow
+  decision (listed document hosts, tracked companies' own sites, object
+  stores, any HTTPS address with ".pdf" in its path): the worker cannot be
+  imported into gunicorn, since its import opens `/var/log/gpu_worker.log`
+  and configures the root logger. `core/tests_gpu_fetch.py` compares the
+  copy's lists and answers with the worker's own, so a change to the
+  worker's allowlist fails that test until `gpu_fetch.py` follows. The
+  label does not predict a download that the host then refuses (SEDAR+
+  answers 403 to the worker though it is on the list).
 - The Queue tab says when the GPU provider has no machines (2026-12-07):
   that morning DigitalOcean answered 422 ("Size is not available in this
   region") for every size in `GPU_SIZES` from 07:51, the orchestrator asked

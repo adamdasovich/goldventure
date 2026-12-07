@@ -97,12 +97,15 @@ def jobs_on_file(urls):
             for url, (_, job_id, job_status) in best.items()}
 
 
-def _shortlist_with_jobs(candidates, on_file, doubts=False):
+def _shortlist_with_jobs(candidates, on_file, doubts=False, hosts=None):
     """
     The stored shortlist, each entry with `on_file` where a job holds its
     address and, for the page's cards (`doubts`), `doubt` where the hunt
-    itself doubts the row is the report (report_hunter.candidate_doubt).
+    itself doubts the row is the report (report_hunter.candidate_doubt) and
+    `unfetchable` where the GPU worker would refuse the address
+    (core/gpu_fetch.py; `hosts` is its company_domains()).
     """
+    from core import gpu_fetch
     from mcp_servers.report_hunter import candidate_doubt, canonical_document_url
 
     out = []
@@ -117,6 +120,8 @@ def _shortlist_with_jobs(candidates, on_file, doubts=False):
         doubt = candidate_doubt(cand) if doubts else ''
         if doubt:
             extra['doubt'] = doubt
+        if hosts is not None and not gpu_fetch.will_fetch(cand.get('url') or '', hosts):
+            extra['unfetchable'] = True
         out.append(dict(cand, **extra) if extra else cand)
     return out
 
@@ -194,8 +199,11 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
         # Pending flags are the page's cards: each shortlist row is told
         # whether a job already holds its address (jobs_on_file).
         on_file = {}
+        hosts = None
         cards = request.query_params.get('status', 'pending') == 'pending'
         if cards:
+            from core import gpu_fetch
+            hosts = gpu_fetch.company_domains()
             from mcp_servers.report_hunter import canonical_document_url
             on_file = jobs_on_file({
                 canonical_document_url(cand.get('url') or '')
@@ -236,7 +244,8 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
                 'last_hunt_at': flag.last_hunt_at,
                 'next_hunt_at': flag.next_hunt_at,
                 'expected_filing_by': flag.expected_filing_by,
-                'candidates': _shortlist_with_jobs(flag.candidates, on_file, doubts=cards),
+                'candidates': _shortlist_with_jobs(flag.candidates, on_file, doubts=cards,
+                                                   hosts=hosts),
                 'processing_job': {
                     'id': job.id,
                     'status': job.status,

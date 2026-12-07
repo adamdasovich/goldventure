@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import {
   DISMISS_REASONS,
+  fetchLine,
   fileName,
   formatDateOnly,
   heldPick,
@@ -217,6 +218,9 @@ export function FlagCard({
               // name, folder and size, and can be wrong.
               const doubt = isHeld ? null : rowDoubt(c);
               const older = !!doubt;
+              // The GPU worker would refuse this address: said on the row,
+              // held pick or not, with what to do in its place.
+              const noFetch = fetchLine(c);
               // A job already holds this address: the row says what "Use
               // this" will do there (close on the copy, or queue a failed
               // job again) before it is clicked.
@@ -255,6 +259,14 @@ export function FlagCard({
                           {onFile.label}
                         </span>
                       )}
+                      {noFetch && (
+                        <span
+                          className="px-2 py-0.5 rounded text-xs bg-amber-500/20 text-amber-300"
+                          data-testid="no-fetch"
+                        >
+                          {noFetch.label}
+                        </span>
+                      )}
                       <a
                         href={c.url}
                         target="_blank"
@@ -281,6 +293,11 @@ export function FlagCard({
                     {onFile && (
                       <p className="text-xs text-slate-300 mt-0.5 break-words">
                         {onFile.text}
+                      </p>
+                    )}
+                    {noFetch && (
+                      <p className="text-xs text-amber-200 mt-0.5 break-words">
+                        {noFetch.text}
                       </p>
                     )}
                     {isHeld && approved && c.approved_by && (
@@ -344,7 +361,7 @@ export function FlagCard({
                       </>
                     ) : (
                       <Button
-                        variant={older ? "ghost" : "secondary"}
+                        variant={older || noFetch ? "ghost" : "secondary"}
                         size="sm"
                         disabled={!!busy}
                         onClick={() => onUse(c, place, rows.length)}

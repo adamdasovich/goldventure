@@ -34,6 +34,9 @@ export interface HuntCandidate {
   // Added by the list endpoint for pending flags: why the hunt itself doubts
   // this row is the report (report_hunter.candidate_doubt), if it does.
   doubt?: string;
+  // Added by the list endpoint for pending flags: the GPU worker would
+  // refuse this address (core/gpu_fetch.py).
+  unfetchable?: boolean;
   approved_by?: string;
   approved_at?: string;
 }
@@ -431,6 +434,20 @@ export function onFileLine(
     label: "in the queue",
     text: `Job #${job.job_id} is ${job.status}. Use this closes the flag on it; nothing new is queued.`,
     tone: "busy",
+  };
+}
+
+// A shortlist row whose address the GPU worker will not download: a viewer
+// page on a file-sharing host, or a host it does not fetch from. Oreterra's
+// report was linked as drive.google.com/file/d/<id>/view on 2026-12-07 and
+// was queued from the card as it stood. The row says so, with the way round.
+export function fetchLine(
+  c: HuntCandidate,
+): { label: string; text: string } | null {
+  if (!c.unfetchable) return null;
+  return {
+    label: "the GPU cannot fetch this",
+    text: "Not a direct PDF link: a web page, or a host the GPU does not download from. Open it, download the PDF, and upload it with Submit a URL or PDF.",
   };
 }
 

@@ -32,6 +32,7 @@ const {
   approvalNotice,
   canReopen,
   capacityLine,
+  fetchLine,
   fileName,
   flagWho,
   groupFlags,
@@ -449,6 +450,22 @@ test("an answer from before the endpoint sent doubts still greys older rows", ()
   assert.equal(
     rowDoubt({ url: "x", vintage_blocked: true, newest_date: null }),
     null,
+  );
+});
+
+test("a row the GPU would refuse says so, and what to do in its place", () => {
+  assert.equal(fetchLine({ url: "https://acme.com/report.pdf" }), null);
+  assert.equal(fetchLine({ url: "x", unfetchable: false }), null);
+  const drive = fetchLine({
+    url: "https://drive.google.com/file/d/abc/view?usp=sharing",
+    unfetchable: true,
+    jev_pick: true,
+  });
+  assert.equal(drive.label, "the GPU cannot fetch this");
+  assert.match(drive.text, /^Not a direct PDF link/);
+  assert.match(
+    drive.text,
+    /download the PDF, and upload it with Submit a URL or PDF\.$/,
   );
 });
 
