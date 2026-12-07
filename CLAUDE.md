@@ -661,7 +661,9 @@ cat /var/run/gpu_orchestrator_state.json
 `/admin/news-flags-reports` is the one page for technical-report flags and
 the document queue; `/admin/document-queue` redirects to its Queue tab
 (the address stays: old digest emails, flag notes and the orchestrator's log
-name it). Until then a pending flag was listed on both pages, the hunt's
+name it; the redirect is the entry in `next.config.ts`, a 307: `redirect()`
+in the prerendered page alone answered 200 in production and left the move
+to the browser, which `next dev` does not show). Until then a pending flag was listed on both pages, the hunt's
 shortlist was stored and drawn on neither, Jev's pick was shown on one page
 and Submit / Dismiss sat on the other.
 

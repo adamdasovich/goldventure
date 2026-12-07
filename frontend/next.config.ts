@@ -171,6 +171,16 @@ const nextConfig: NextConfig = {
         destination: "/guides/how-junior-mining-companies-raise-money",
         permanent: true,
       },
+      // The document queue is the Queue tab of the Technical Reports page
+      // since 2026-12-07. A redirect here, not only redirect() in the page:
+      // the page is prerendered, so in production it answered 200 and left
+      // the move to the browser, after sign-in and hydration. Temporary
+      // (307): an admin address, and a browser keeps a 308 for good.
+      {
+        source: "/admin/document-queue",
+        destination: "/admin/news-flags-reports?tab=queue",
+        permanent: false,
+      },
     ];
   },
 };
