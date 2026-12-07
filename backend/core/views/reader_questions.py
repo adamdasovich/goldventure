@@ -145,15 +145,25 @@ def company_requests_list(request):
 @api_view(['POST'])
 @permission_classes([IsSuperUser])
 def company_requests_decide(request, request_id):
-    """{action: 'alias' | 'onboarded' | 'decline' | 'reopen', company_id?,
-    note?}. 'alias' and 'onboarded' need the company on file it is; every
-    spelling of the request then resolves to it, and the readers who asked
-    to be told are mailed once."""
+    """{action: 'alias' | 'onboarded' | 'decline' | 'reopen' | 'merge',
+    company_id?, into_id?, note?}. 'alias' and 'onboarded' need the company
+    on file it is; every spelling of the request then resolves to it, and the
+    readers who asked to be told are mailed once. 'merge' moves this request
+    into ``into_id`` (the same company under another spelling) and answers
+    with that request's row and ``merged_from``: this one is gone."""
     req = CompanyRequest.objects.filter(pk=request_id).first()
     if req is None:
         return Response({'error': 'Request not found'}, status=status.HTTP_404_NOT_FOUND)
     action = request.data.get('action')
     note = str(request.data.get('note') or '')
+    if action == 'merge':
+        into = CompanyRequest.objects.filter(pk=_int(request.data.get('into_id'))).first()
+        if into is None or into.pk == req.pk:
+            return Response({'error': 'Pick the other request it is.'}, status=status.HTTP_400_BAD_REQUEST)
+        company_requests.merge(req, into)
+        fresh = (CompanyRequest.objects.select_related('company', 'hint_company')
+                 .prefetch_related('spellings', 'events', 'watchers').get(pk=into.pk))
+        return Response({**company_requests.request_row(fresh), 'merged_from': int(request_id)})
     if action in ('alias', 'onboarded'):
         company = Company.objects.filter(pk=_int(request.data.get('company_id')), is_deleted=False).first()
         if company is None:
@@ -165,7 +175,7 @@ def company_requests_decide(request, request_id):
     elif action == 'reopen':
         company_requests.reopen(req)
     else:
-        return Response({'error': 'action must be alias, onboarded, decline or reopen'},
+        return Response({'error': 'action must be alias, onboarded, decline, reopen or merge'},
                         status=status.HTTP_400_BAD_REQUEST)
     fresh = (CompanyRequest.objects.select_related('company', 'hint_company')
              .prefetch_related('spellings', 'events', 'watchers').get(pk=req.pk))

@@ -222,6 +222,9 @@ export interface CompanyRequestRow {
   misses: number;
   readers: number;
   by_staff: number;
+  /** On the answer to a merge: the request that was folded into this one
+   *  and no longer exists. */
+  merged_from?: number;
 }
 
 export interface Gaps {
@@ -235,7 +238,17 @@ export interface Gaps {
   requests_open: number;
 }
 
-export type RequestAction = "alias" | "onboarded" | "decline" | "reopen";
+export type RequestAction =
+  "alias" | "onboarded" | "decline" | "reopen" | "merge";
+
+/** What a decision on a company request sends. */
+export interface RequestDecision {
+  action: RequestAction;
+  company_id?: number;
+  /** "merge": the request this one is the same company as. */
+  into_id?: number;
+  note?: string;
+}
 
 export type Effort = "S" | "M" | "L";
 export type BacklogState = "" | "planned" | "done";
@@ -400,10 +413,8 @@ export const askToPublish = (dialogueId: number, ask: boolean) =>
     { ask },
   );
 
-export const decideCompanyRequest = (
-  id: number,
-  body: { action: RequestAction; company_id?: number; note?: string },
-) => postJson<CompanyRequestRow>(`/admin/company-requests/${id}/`, body);
+export const decideCompanyRequest = (id: number, body: RequestDecision) =>
+  postJson<CompanyRequestRow>(`/admin/company-requests/${id}/`, body);
 
 /** Decline or reopen a need. Answers with the whole board again. */
 export const decideNeed = (

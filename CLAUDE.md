@@ -2880,6 +2880,25 @@ that day (below).
     `company_requests.company_for(term)` before giving up, so every spelling
     of a settled request resolves from then on; it also takes a ticker
     without its exchange suffix (`bare_ticker`: "LAM.TO" is LAM).
+  - A name typed with its listing in brackets ("Aston Bay Holdings (BAY)",
+    "Collective Mining (TSXV: CNL)"; `bracket_parts`) is looked up as the
+    name alone, then by the ticker inside, which is taken only when that
+    company's name agrees with the one typed (`listing_agrees`, the share
+    count check's `names_agree`: a listing after another issuer's name is
+    how Karus Mining was filed as Vizsla Copper). Until 2026-12-07 evening
+    "Aston Bay Holdings (BAY)" found nothing while "Aston Bay Holdings" and
+    "BAY" each found the company. `refresh_open` settles as `alias` a
+    request whose spelling the look-up now reads that way (LAM.TO, a
+    bracket whose ticker is the company's, a bracket with no listing beside
+    an exact name); an exact name or a plain ticker is still `onboarded`.
+  - **Same request as…** (`merge`, action `merge` with `into_id`): two
+    requests that are one company under spellings no rule joins ("Barrick
+    Gold", "American Barrick") become one; the source's spellings, look-ups
+    and readers waiting move, a reader waiting on both keeps one row, the
+    source is deleted, and the target keeps its status. Into a settled
+    request the moved spellings resolve to its company and anyone waiting
+    is mailed once; a source the owner was already mailed about leaves the
+    target marked as mailed.
   - Nothing is corrected by spelling alone. `closest_on_file` is a hint for
     the owner (difflib, 0.82): "Lucas Mining" is Luca Mining, but the closest
     name to "Aris Mining" is Karus Mining and to "Aguia Resources" Aurania.
@@ -2974,8 +2993,9 @@ that day (below).
   loaded on production at 1366 and 390 px on 2026-12-07 (every tab, no API
   error, no page overflow); the three reader pieces have only been
   type-checked.
-- Tests: `core/tests_reader_questions.py` (32, passing 2026-12-07 on the
-  first run, with the full `core` and `mcp_servers` suite).
+- Tests: `core/tests_reader_questions.py` (38, passing 2026-12-07, with the
+  full `core` and `mcp_servers` suite at the first deploy and the modules
+  that resolve companies after the bracket rule).
 
 ---
 

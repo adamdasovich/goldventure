@@ -40,6 +40,18 @@ class NameKeyTests(SimpleTestCase):
         self.assertIsNone(cr.bare_ticker('Aris Mining'))
         self.assertIsNone(cr.bare_ticker('CNL'))
 
+    def test_a_name_with_its_listing_in_brackets(self):
+        self.assertEqual(cr.bracket_parts('Aston Bay Holdings (BAY)'), ('Aston Bay Holdings', 'BAY'))
+        self.assertEqual(cr.bracket_parts('Collective Mining (TSXV: CNL)'), ('Collective Mining', 'CNL'))
+        self.assertEqual(cr.bracket_parts('Collective Mining (TSX-V: CNL)'), ('Collective Mining', 'CNL'))
+        self.assertEqual(cr.bracket_parts('Laramide (LAM.TO)'), ('Laramide', 'LAM'))
+        self.assertEqual(cr.bracket_parts('Westgold (ASX WGX)'), ('Westgold', 'WGX'))
+        # A bracket that holds no listing, or only an exchange, gives the name alone.
+        self.assertEqual(cr.bracket_parts('Thesis Gold (the BC one)'), ('Thesis Gold', None))
+        self.assertEqual(cr.bracket_parts('Aris Mining (TSXV)'), ('Aris Mining', None))
+        self.assertIsNone(cr.bracket_parts('Aston Bay Holdings'))
+        self.assertIsNone(cr.bracket_parts('(BAY)'))
+
     def test_missed_names_reads_both_wordings_once_each(self):
         log = [miss('Collective Mining'), miss('CNL'), miss('Collective Mining', tool='news_search'),
                miss('Thesis Gold', tool='indexes_company_benchmark', quote='"'),
@@ -161,6 +173,85 @@ class ResolveTests(TestCase):
         self.watchers.assert_called_once_with(request.pk)
         cr.decline(request)
         self.assertIsNone(resolve_company('Laramide Uranium Co')[0])
+
+    def test_a_name_with_its_ticker_in_brackets_resolves(self):
+        from mcp_servers.rag_utils import resolve_company
+        self.assertEqual(resolve_company('Laramide Resources (LAM)')[0], self.laramide)
+        self.assertEqual(resolve_company('Laramide Resources Ltd. (TSX: LAM)')[0], self.laramide)
+        # The name alone finds nothing; the ticker does, and its company's name agrees.
+        self.assertEqual(resolve_company('Laramide Uranium (LAM)')[0], self.laramide)
+        # A ticker after another issuer's name is not taken.
+        self.assertIsNone(resolve_company('Collective Mining (LAM)')[0])
+        self.assertIsNone(resolve_company('Collective Mining (CNL)')[0])
+
+    def test_a_form_the_look_up_now_reads_settles_as_the_same_company(self):
+        for name in ('LAM.TO', 'Laramide Resources (LAM)', 'Collective Mining (LAM)'):
+            cr.record_from_answer(user=self.reader, source='chat', question=name, tool_calls=[miss(name)])
+        with self.captureOnCommitCallbacks(execute=True):
+            counts = cr.refresh_open()
+        self.assertEqual((counts['open'], counts['alias'], counts['onboarded']), (3, 2, 0))
+        rows = {r.label: r for r in CompanyRequest.objects.all()}
+        self.assertEqual((rows['LAM.TO'].status, rows['LAM.TO'].company), ('alias', self.laramide))
+        self.assertEqual(rows['Laramide Resources (LAM)'].status, 'alias')
+        self.assertEqual(rows['Collective Mining (LAM)'].status, 'new')
+        self.assertEqual(self.watchers.call_count, 2)
+
+    def test_two_requests_for_one_company_become_one(self):
+        other = User.objects.create_user(username='two', email='two@x.test', password='x' * 16)
+        cr.record_from_answer(user=self.reader, source='chat', question='barrick gold',
+                              tool_calls=[miss('Barrick Gold')])
+        cr.record_from_answer(user=other, source='chat', question='american barrick',
+                              tool_calls=[miss('American Barrick'), miss('ABX')])
+        first = CompanyRequest.objects.get(label='Barrick Gold')
+        second = CompanyRequest.objects.get(label='American Barrick')
+        cr.watch(self.reader, 'Barrick Gold', 'q1')
+        cr.watch(self.reader, 'American Barrick', 'q2')  # the same reader, on both
+        cr.watch(other, 'American Barrick', 'q3')
+        CompanyRequest.objects.filter(pk=second.pk).update(notified_at=timezone.now())
+        cr.merge(second, first)
+        self.assertFalse(CompanyRequest.objects.filter(pk=second.pk).exists())
+        first.refresh_from_db()
+        self.assertEqual(sorted(first.spellings.values_list('label', flat=True)),
+                         ['ABX', 'American Barrick', 'Barrick Gold'])
+        self.assertEqual(cr.request_stats(first), {'misses': 3, 'readers': 2, 'by_staff': 0})
+        self.assertEqual(sorted(first.watchers.values_list('question', flat=True)), ['q1', 'q3'])
+        # The owner was mailed about it under the other spelling: no second mail.
+        self.assertIsNotNone(first.notified_at)
+        self.watchers.assert_not_called()
+        with self.assertRaises(ValueError):
+            cr.merge(first, first)
+
+    def test_a_request_merged_into_a_settled_one_resolves_and_its_readers_are_told(self):
+        from mcp_servers.rag_utils import resolve_company
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('Laramide Uranium Co')])
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('LRM Uranium')])
+        target = CompanyRequest.objects.get(label='Laramide Uranium Co')
+        with self.captureOnCommitCallbacks(execute=True):
+            cr.settle_as_company(target, self.laramide, status='alias')
+        cr.watch(self.reader, 'LRM Uranium', 'What is LRM drilling?')
+        self.assertIsNone(resolve_company('LRM Uranium')[0])
+        with self.captureOnCommitCallbacks(execute=True):
+            cr.merge(CompanyRequest.objects.get(label='LRM Uranium'), target)
+        self.assertEqual(resolve_company('LRM Uranium')[0], self.laramide)
+        self.assertEqual(self.watchers.call_count, 2)
+
+    def test_the_page_merges_and_names_the_request_that_went(self):
+        from rest_framework.test import APIClient
+        owner = User.objects.create_user(username='owner', email='o@x.test', password='x' * 16,
+                                         is_staff=True, is_superuser=True)
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('Barrick Gold')])
+        cr.record_from_answer(user=self.reader, source='chat', question='q', tool_calls=[miss('American Barrick')])
+        first = CompanyRequest.objects.get(label='Barrick Gold')
+        second = CompanyRequest.objects.get(label='American Barrick')
+        client = APIClient()
+        client.force_authenticate(owner)
+        res = client.post(f'/api/admin/company-requests/{second.pk}/', {'action': 'merge', 'into_id': first.pk},
+                          format='json')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual((res.data['id'], res.data['merged_from'], res.data['misses']), (first.pk, second.pk, 2))
+        self_merge = client.post(f'/api/admin/company-requests/{first.pk}/',
+                                 {'action': 'merge', 'into_id': first.pk}, format='json')
+        self.assertEqual(self_merge.status_code, 400)
 
     def test_a_request_is_settled_when_its_company_is_on_file(self):
         cr.record_from_answer(user=self.reader, source='chat', question='thesis gold',
