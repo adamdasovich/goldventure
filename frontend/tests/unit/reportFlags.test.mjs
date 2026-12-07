@@ -36,10 +36,12 @@ const {
   groupOf,
   heldPick,
   huntLine,
+  isOlderThanRelease,
   isRetired,
   offered,
   shortlistNote,
   splitVerdict,
+  standing,
   submitNotice,
   tabFrom,
   waitingJobs,
@@ -232,27 +234,169 @@ test("the hunt line states stored fields only", () => {
         document_category: "results",
         expected_filing_by: "2027-01-15",
         project_name: "AurMac",
-        next_hunt_at: null,
       }),
-    ).slice(1),
-    ["Project: AurMac", "2 searches"],
-  );
-  assert.match(
-    huntLine(
-      flag({ document_category: "results", expected_filing_by: "2027-01-15" }),
-    )[0],
-    /^Announces results; report due by /,
+    ),
+    ["Announces results", "Project: AurMac", "2 searches"],
   );
   assert.deepEqual(
     huntLine(flag({ hunt_status: "exhausted", hunt_attempts: 1 })),
-    ["Says the report is filed", "The hunt has stopped looking (1 search)"],
+    ["Says the report is filed", "1 search"],
   );
+  // Never searched, nothing read in the headline: nothing to state.
   assert.deepEqual(
     huntLine(
       flag({ hunt_status: "pending", document_category: "", hunt_attempts: 0 }),
     ),
-    ["Not searched yet"],
+    [],
   );
+});
+
+// 2026-12-07, 06:00 Toronto time, for every "now" below.
+const NOW = new Date(2026, 11, 7, 6, 0, 0);
+
+test("a card says outright whether the flag needs a person", () => {
+  // Results announced, the hunt still looking: nothing to do yet.
+  const waiting = standing(
+    flag({
+      document_category: "results",
+      expected_filing_by: "2027-02-15",
+      next_hunt_at: "2026-12-09T09:00:00Z",
+    }),
+    NOW,
+  );
+  assert.equal(waiting.kind, "wait");
+  assert.equal(waiting.lead, "Nothing to do yet.");
+  assert.match(
+    waiting.text,
+    /^A report follows its results by up to 45 days\. The hunt looks again on .+ and keeps looking until .+\.$/,
+  );
+
+  // The release says the report is filed: still looking, and the reader may
+  // have the report already.
+  const filed = standing(
+    flag({
+      document_category: "filed",
+      expected_filing_by: "2027-02-15",
+      next_hunt_at: "2026-12-09T09:00:00Z",
+    }),
+    NOW,
+  );
+  assert.equal(filed.kind, "wait");
+  assert.equal(filed.lead, "The hunt is still looking.");
+  assert.match(
+    filed.text,
+    /Leave it, or queue the report yourself if you have it\.$/,
+  );
+
+  // The hunt gave up, or never searches: the flag waits on a person.
+  for (const hunt_status of ["exhausted", "not_expected"]) {
+    const s = standing(flag({ hunt_status, next_hunt_at: null }), NOW);
+    assert.equal(s.kind, "act", hunt_status);
+    assert.equal(s.lead, "Needs you.", hunt_status);
+  }
+  assert.match(
+    standing(flag({ hunt_status: "exhausted" }), NOW).text,
+    /^The hunt has stopped looking\./,
+  );
+});
+
+test("a search date that has passed reads as the next run, and a closed window is not promised", () => {
+  const overdue = standing(
+    flag({
+      document_category: "results",
+      expected_filing_by: "2027-02-15",
+      next_hunt_at: "2026-12-07T09:00:00Z", // 04:00 that morning: already past
+    }),
+    NOW,
+  );
+  assert.match(
+    overdue.text,
+    /looks again at its next run \(04:00 ET\) and keeps looking until /,
+  );
+  assert.match(
+    standing(
+      flag({ next_hunt_at: null, expected_filing_by: "2027-02-15" }),
+      NOW,
+    ).text,
+    /^It searches again at its next run \(04:00 ET\) and keeps looking until /,
+  );
+  // The window closed yesterday: the next run marks it exhausted, so no
+  // "keeps looking until", and results are no longer "nothing to do yet".
+  const closed = standing(
+    flag({
+      document_category: "results",
+      expected_filing_by: "2026-12-06",
+      next_hunt_at: "2026-12-09T09:00:00Z",
+    }),
+    NOW,
+  );
+  assert.equal(closed.lead, "The hunt is still looking.");
+  assert.doesNotMatch(closed.text, /keeps looking until/);
+  // The window's last day still counts.
+  assert.match(
+    standing(
+      flag({ document_category: "results", expected_filing_by: "2026-12-07" }),
+      NOW,
+    ).text,
+    /keeps looking until/,
+  );
+  // Never searched.
+  const fresh = standing(
+    flag({ hunt_status: "pending", hunt_attempts: 0, next_hunt_at: null }),
+    NOW,
+  );
+  assert.equal(fresh.kind, "wait");
+  assert.match(
+    fresh.text,
+    /has not searched for this one; it does at its next run/,
+  );
+});
+
+test("a held pick is the one flag that waits for an approval", () => {
+  const pick = { ...REPORT, jev_pick: true, jev_verdict: "awaiting approval" };
+  const held = standing(
+    flag({ hunt_status: "awaiting_approval", candidates: [pick] }),
+    NOW,
+  );
+  assert.deepEqual(
+    [held.kind, held.lead, held.text],
+    ["act", "Needs you.", "Approve Jev's pick, or say it is not the one."],
+  );
+  const approved = standing(
+    flag({
+      hunt_status: "approved",
+      candidates: [{ ...pick, jev_verdict: "approved" }],
+    }),
+    NOW,
+  );
+  assert.deepEqual([approved.kind, approved.lead], ["wait", "Approved."]);
+});
+
+test("only a row the hunt dated before the release is greyed", () => {
+  assert.equal(
+    isOlderThanRelease({
+      url: "x",
+      vintage_blocked: true,
+      newest_date: "2026-02-28",
+    }),
+    true,
+  );
+  // Undated behind a release that files nothing: blocked, but not known to
+  // be older.
+  assert.equal(
+    isOlderThanRelease({ url: "x", vintage_blocked: true, newest_date: null }),
+    false,
+  );
+  assert.equal(isOlderThanRelease({ url: "x", vintage_blocked: true }), false);
+  assert.equal(
+    isOlderThanRelease({
+      url: "x",
+      vintage_blocked: false,
+      newest_date: "2026-12-03",
+    }),
+    false,
+  );
+  assert.equal(isOlderThanRelease({ url: "x" }), false);
 });
 
 test("the note of a shortlist pick names the file and its place", () => {

@@ -8,8 +8,10 @@ import {
   formatDateOnly,
   heldPick,
   huntLine,
+  isOlderThanRelease,
   offered,
   splitVerdict,
+  standing,
   type FlagGroup,
   type HuntCandidate,
   type ReportFlag,
@@ -87,6 +89,8 @@ export function FlagCard({
     : rows.filter((c, i) => i < ROWS_SHOWN || c.jev_pick || c === held);
   const hidden = rows.length - visible.length;
   const line = huntLine(flag);
+  // Whether this flag needs a person now, said in words (lib/reportFlags.ts).
+  const stands = standing(flag);
 
   return (
     <article
@@ -125,6 +129,20 @@ export function FlagCard({
               Flagged for: {flag.detected_keywords.join(", ")}
             </p>
           )}
+          <p
+            className="text-sm mt-2 break-words"
+            data-testid="flag-standing"
+            data-kind={stands.kind}
+          >
+            <span
+              className={`font-semibold ${
+                stands.kind === "act" ? "text-amber-300" : "text-emerald-300"
+              }`}
+            >
+              {stands.lead}
+            </span>{" "}
+            <span className="text-slate-300">{stands.text}</span>
+          </p>
         </div>
 
         <div className="flex gap-2 flex-wrap justify-end">
@@ -184,16 +202,29 @@ export function FlagCard({
               const verdict = c.jev_pick ? splitVerdict(c.jev_verdict) : null;
               const place = rows.indexOf(c) + 1;
               const name = fileName(c.url);
+              // Another, earlier report from the same page: greyed, so it
+              // does not read as a choice on a par with the others. It can
+              // still be taken (the hunt's date is read off the file's name
+              // and folder, and can be wrong).
+              const older = !isHeld && isOlderThanRelease(c);
               return (
                 <li
                   key={place}
                   className="flex items-start justify-between gap-3 flex-wrap p-3"
+                  data-older={older ? "1" : undefined}
                 >
-                  <div className="flex-1 min-w-0">
+                  <div
+                    className={`flex-1 min-w-0 ${older ? "opacity-55" : ""}`}
+                  >
                     <div className="flex items-center gap-2 flex-wrap">
                       {c.jev_pick && (
                         <span className="px-2 py-0.5 rounded text-xs bg-purple-500/20 text-purple-300">
                           Jev&apos;s pick
+                        </span>
+                      )}
+                      {older && (
+                        <span className="px-2 py-0.5 rounded text-xs bg-slate-700 text-slate-200">
+                          older than the release
                         </span>
                       )}
                       {isHeld && approved && (
@@ -205,7 +236,11 @@ export function FlagCard({
                         href={c.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-sm text-gold-400 hover:text-gold-300 break-all"
+                        className={`text-sm break-all ${
+                          older
+                            ? "text-slate-300 hover:text-slate-100"
+                            : "text-gold-400 hover:text-gold-300"
+                        }`}
                       >
                         {name}
                       </a>
@@ -281,7 +316,7 @@ export function FlagCard({
                       </>
                     ) : (
                       <Button
-                        variant="secondary"
+                        variant={older ? "ghost" : "secondary"}
                         size="sm"
                         disabled={!!busy}
                         onClick={() => onUse(c, place, rows.length)}

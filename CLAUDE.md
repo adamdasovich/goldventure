@@ -688,6 +688,18 @@ and Submit / Dismiss sat on the other.
   `process_now: true` (the owner's choice; the deferred path and a flag
   already `approved` still work, the latter drawn with Process now). Dismiss
   opens Not a report / Duplicate / Other… in place.
+- Every card says in words whether the flag needs a person (`standing()` in
+  `lib/reportFlags.ts`, the same day): "Needs you" (the hunt has stopped, a
+  held pick, a `not_expected` flag), "Nothing to do yet" (results announced,
+  the hunt still looking) or "The hunt is still looking". The first build
+  left that to a grey line, and a shortlist with "Use this" on every row
+  read as reports awaiting approval: the owner asked what the button would
+  do on a different project's report from ten months before the release. A
+  row the hunt dated before the release (`vintage_blocked` with a
+  `newest_date`) is drawn greyed with "older than the release"; it can still
+  be taken. `expected_filing_by` is when the hunt stops looking (release +
+  45 days to file + 30 of grace), not the report's due date: the card says
+  "keeps looking until".
 - **Reopen** (`POST news-flags-reports/<id>/reopen/`, superuser): a flag
   closed on a job that failed, was cancelled or is gone goes back to pending
   with its shortlist and a dated note of what the job said; the job row is

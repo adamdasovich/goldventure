@@ -25,6 +25,9 @@ export interface HuntCandidate {
   jev_gates_passed?: string[];
   jev_existing_job?: number;
   approval_rejected?: boolean;
+  // score_candidate's reading of the file's date against the release's.
+  vintage_blocked?: boolean;
+  newest_date?: string | null;
   approved_by?: string;
   approved_at?: string;
 }
@@ -210,42 +213,109 @@ const CATEGORY: Record<string, string> = {
   forward: "Forward-looking",
 };
 
-// What the hunt read in the release and where its search stands, as the
-// card's one grey line. Every part is a stored field; nothing is inferred.
+// What the hunt read in the release, as the card's one grey line: how it
+// classed the release, the project it matched, how often it has searched.
+// Every part is a stored field. Where the search stands, and whether the
+// flag needs a person, is standing()'s line under it.
 export function huntLine(flag: ReportFlag): string[] {
   const parts: string[] = [];
   const category = CATEGORY[flag.document_category];
-  if (category) {
-    parts.push(
-      flag.document_category === "results" && flag.expected_filing_by
-        ? `${category}; report due by ${formatDateOnly(flag.expected_filing_by)}`
-        : category,
-    );
-  }
+  if (category) parts.push(category);
   if (flag.project_name) parts.push(`Project: ${flag.project_name}`);
-  const looks = `${flag.hunt_attempts} ${flag.hunt_attempts === 1 ? "search" : "searches"}`;
-  switch (flag.hunt_status) {
-    case "pending":
-      parts.push("Not searched yet");
-      break;
-    case "found":
-    case "not_found":
-      parts.push(
-        flag.next_hunt_at
-          ? `${looks}; next on ${formatDateOnly(flag.next_hunt_at)}`
-          : looks,
-      );
-      break;
-    case "exhausted":
-      parts.push(`The hunt has stopped looking (${looks})`);
-      break;
-    case "not_expected":
-      parts.push("Not searched: no filed report is announced");
-      break;
-    default:
-      break;
-  }
+  if (flag.hunt_attempts > 0)
+    parts.push(
+      `${flag.hunt_attempts} ${flag.hunt_attempts === 1 ? "search" : "searches"}`,
+    );
   return parts;
+}
+
+// Whether a pending flag needs a person now ("act") or not yet ("wait"),
+// said outright on its card. The first build left this to be read off the
+// grey line, and a shortlist with a "Use this" on every row read as reports
+// awaiting approval: on 2026-12-07 the owner asked what "Use this" would do
+// on the first row of a flag whose report was not due for two months, a
+// different project's report from ten months before the release.
+//
+// What each line rests on (core/tasks.py hunt_technical_reports_task): the
+// hunt searches a flag while hunt_status is pending / found / not_found, at
+// next_hunt_at (04:00 ET runs), and marks it exhausted once
+// expected_filing_by has passed (the release's date, 45 days to file under
+// NI 43-101 s.4.2, 30 of grace) or after six searches; it never searches a
+// not_expected or exhausted flag, nor one holding a pick. expected_filing_by
+// is therefore "the hunt looks until", not the report's due date.
+export interface Standing {
+  kind: "act" | "wait";
+  lead: string;
+  text: string;
+}
+
+export function standing(flag: ReportFlag, now: Date = new Date()): Standing {
+  if (heldPick(flag)) {
+    return flag.hunt_status === "approved"
+      ? {
+          kind: "wait",
+          lead: "Approved.",
+          text: "The 04:00 ET hunt queues it. Process now queues it at once.",
+        }
+      : {
+          kind: "act",
+          lead: "Needs you.",
+          text: "Approve Jev's pick, or say it is not the one.",
+        };
+  }
+  if (flag.hunt_status === "not_expected")
+    return {
+      kind: "act",
+      lead: "Needs you.",
+      text: "The hunt does not search for this release. Dismiss it, or add the report if there is one.",
+    };
+  if (flag.hunt_status === "exhausted")
+    return {
+      kind: "act",
+      lead: "Needs you.",
+      text: "The hunt has stopped looking. Queue the report or dismiss the flag.",
+    };
+
+  // Still searched. A next_hunt_at that has passed (or none) means the next
+  // 04:00 run takes it.
+  const next =
+    flag.next_hunt_at && new Date(flag.next_hunt_at) > now
+      ? `on ${formatDateOnly(flag.next_hunt_at)}`
+      : "at its next run (04:00 ET)";
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(flag.expected_filing_by || "");
+  const lastDay = m
+    ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59)
+    : null;
+  const until =
+    lastDay && lastDay >= now
+      ? ` and keeps looking until ${formatDateOnly(flag.expected_filing_by)}`
+      : "";
+  if (flag.hunt_status === "pending")
+    return {
+      kind: "wait",
+      lead: "Nothing to do yet.",
+      text: `The hunt has not searched for this one; it does ${next}.`,
+    };
+  if (flag.document_category === "results" && until)
+    return {
+      kind: "wait",
+      lead: "Nothing to do yet.",
+      text: `A report follows its results by up to 45 days. The hunt looks again ${next}${until}.`,
+    };
+  return {
+    kind: "wait",
+    lead: "The hunt is still looking.",
+    text: `It searches again ${next}${until}. Leave it, or queue the report yourself if you have it.`,
+  };
+}
+
+// A shortlist row the hunt dated well before the release ("dated 2026-02:
+// older than a report for this release, never auto-queued"): another report
+// from the same page, not the one the release announces. Drawn greyed.
+// vintage_blocked alone is not it: the hunt also sets it on an undated file
+// behind a release that files nothing, which is unknown, not older.
+export function isOlderThanRelease(c: HuntCandidate): boolean {
+  return !!c.vintage_blocked && !!c.newest_date;
 }
 
 // What Dismiss records. The first is the note typed, in three spellings, on

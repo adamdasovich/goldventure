@@ -51,13 +51,13 @@ const SECTIONS: { group: FlagGroup; title: string; hint: string }[] = [
   },
   {
     group: "suggested",
-    title: "The hunt has a shortlist",
-    hint: "Documents the hunt found on the company's site and did not queue on its own. Use this queues one as the report; a line under a pick says what held it back.",
+    title: "The hunt found documents and trusted none",
+    hint: "PDFs the hunt found on the company's site and did not queue: most are other reports from the same page. Nothing here waits for approval. Each card says whether the hunt is still looking or needs you. Use this only when a row is the report the release announces: it queues that document and closes the flag.",
   },
   {
     group: "unfound",
     title: "Nothing found on the company's site",
-    hint: "Paste the report's address or upload the PDF with Another document, or dismiss the flag.",
+    hint: "The hunt found no document for these. Each card says whether it is still looking or needs you. Another document takes the report's address or an upload.",
   },
 ];
 
