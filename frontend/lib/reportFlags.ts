@@ -31,6 +31,9 @@ export interface HuntCandidate {
   // Added by the list endpoint for pending flags (jobs_on_file): the job
   // that already holds this address, if any.
   on_file?: { job_id: number; status: string };
+  // Added by the list endpoint for pending flags: why the hunt itself doubts
+  // this row is the report (report_hunter.candidate_doubt), if it does.
+  doubt?: string;
   approved_by?: string;
   approved_at?: string;
 }
@@ -319,6 +322,34 @@ export function standing(flag: ReportFlag, now: Date = new Date()): Standing {
 // behind a release that files nothing, which is unknown, not older.
 export function isOlderThanRelease(c: HuntCandidate): boolean {
   return !!c.vintage_blocked && !!c.newest_date;
+}
+
+// What a doubted row is labelled. The keys are candidate_doubt()'s.
+const DOUBT_LABELS: Record<string, string> = {
+  older: "older than the release",
+  news: "a release, deck or financials",
+  small: "too small for a report",
+  unnamed: "not named as a report",
+};
+
+// The hunt's own doubt about a shortlist row, as the label the page greys it
+// under, or null for a row left as a plain choice. The first row of a card
+// is the highest score, not necessarily a report: on 2026-12-07 two press
+// releases (one named after the report it announced, one 0.3 MB) and a 2022
+// report for a 2026 release were queued from first rows that looked like
+// any other. A greyed row can still be taken.
+//
+// Jev's pick is never greyed as "not named as a report": Jev read the
+// document's place on the site, not only its name, and chose it
+// ('FLV-REPORT-June-16-2023-FINAL.pdf' behind a link reading "here").
+export function rowDoubt(
+  c: HuntCandidate,
+): { key: string; label: string } | null {
+  // An answer from before the endpoint sent `doubt` still greys older rows.
+  const key = c.doubt || (isOlderThanRelease(c) ? "older" : "");
+  if (!key || !DOUBT_LABELS[key]) return null;
+  if (key === "unnamed" && c.jev_pick) return null;
+  return { key, label: DOUBT_LABELS[key] };
 }
 
 // What Dismiss records. The first is the note typed, in three spellings, on

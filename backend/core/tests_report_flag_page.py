@@ -124,6 +124,33 @@ class ReportFlagPageTests(TestCase):
         row = self.client.get('/api/news-flags-reports/?status=reviewed_processed').data[0]
         self.assertTrue(all('on_file' not in c for c in row['candidates']))
 
+    def test_a_card_is_told_which_rows_the_hunt_doubts(self):
+        shortlist = [
+            # The release itself as a PDF: scored first, linked from the announcement.
+            {'url': 'https://acme.com/NR-Acme-Files-NI-43-101-Technical-Report.pdf', 'text': 'PRESS RELEASE ON PDF',
+             'score': 90, 'is_negative': True, 'vintage_blocked': False, 'newest_date': '2026-09-01'},
+            {'url': 'https://acme.com/reports/Tonopah-NI-43-101-Technical-Report.pdf', 'text': 'Technical Report',
+             'score': 60, 'is_negative': False, 'vintage_blocked': False, 'newest_date': '', 'size_mb': 14.2},
+            {'url': 'https://acme.com/reports/2021-technical-report.pdf', 'text': 'Technical Report 2021',
+             'score': 40, 'is_negative': False, 'vintage_blocked': True, 'newest_date': '2021-12-31'},
+            {'url': 'https://acme.com/acme_files_ni-43-101_technical_report.pdf', 'text': 'View PDF',
+             'score': 50, 'is_negative': False, 'vintage_blocked': False, 'newest_date': '', 'size_mb': 0.3},
+            {'url': 'https://acme.com/Annual-Information-Form-2026.pdf', 'text': 'Annual Information Form',
+             'score': 15, 'is_negative': False, 'vintage_blocked': False, 'newest_date': ''},
+        ]
+        flag = self.flag('Acme Silver Files NI 43-101 Technical Report', candidates=shortlist,
+                         hunt_status='found')
+        rows = self.client.get('/api/news-flags-reports/?status=pending').data
+        row = next(r for r in rows if r['id'] == flag.id)
+        self.assertEqual([c.get('doubt') for c in row['candidates']],
+                         ['news', None, 'older', 'small', 'unnamed'])
+        # Nothing is written to the stored shortlist, and a decided flag's is listed as stored.
+        flag.refresh_from_db()
+        self.assertEqual(flag.candidates, shortlist)
+        self.use(flag, shortlist[1]['url'])
+        row = self.client.get('/api/news-flags-reports/?status=reviewed_processed').data[0]
+        self.assertTrue(all('doubt' not in c for c in row['candidates']))
+
     # -- a flag closed on a job that will never deliver ----------------------
 
     def closed(self, job_status, error='', candidates=None):

@@ -76,6 +76,13 @@ AUTO_QUEUE_THRESHOLD = 70
 # refused, redirect), goes to human review rather than being lost.
 MIN_AUTO_QUEUE_SIZE_MB = 2.5
 
+# Under this a file is not a technical report at all (score_candidate's size
+# penalty, and the reviewer's 'too small' label, candidate_doubt): a release
+# or a one-page summary. Nevada Sunrise's 0.3 MB
+# 'nevada_sunrise_files_gemini_ni-43-101_technical_report.pdf' is the release
+# announcing the report, named after its headline.
+TOO_SMALL_MB = 0.4
+
 # How far before the release a candidate's newest stated date may fall and
 # still be auto-queued as that release's report. Every correct auto-queue on
 # record (40 flags to 2026-09-28) carried a date after the release or within
@@ -1233,7 +1240,7 @@ def score_candidate(candidate: Dict, target: HuntTarget) -> Dict:
         elif size_mb >= 1.5:
             score += 8
             reasons.append(f'{size_mb:.1f}MB (+8)')
-        elif size_mb < 0.4:
+        elif size_mb < TOO_SMALL_MB:
             score -= 20
             reasons.append(f'{size_mb:.1f}MB, too small for a technical report (-20)')
 
@@ -1253,6 +1260,44 @@ def score_candidate(candidate: Dict, target: HuntTarget) -> Dict:
     # "older" from merely "undated".
     candidate['newest_date'] = newest_date.isoformat() if newest_date else ''
     return candidate
+
+
+def candidate_doubt(candidate: Dict) -> str:
+    """
+    Why a scored shortlist entry is unlikely to be the report, in the hunt's
+    own terms, for the reviewer's page; '' when the hunt has no such doubt.
+    The first that applies:
+
+      'older'    dated well before the release (vintage_blocked with a date):
+                 another, earlier report
+      'news'     reads as a release, a presentation or a financial document,
+                 or carries the release's own date (is_negative)
+      'small'    under TOO_SMALL_MB: a release or a summary, not a report
+      'unnamed'  nothing in its link text or address says technical report
+                 (no _DOC_TEXT_HINT): an AIF, a newsletter, a charter
+
+    The page greys such a row and says which; it can still be taken. The
+    score orders the shortlist and a release's own PDF often tops it (it is
+    linked from the announcement and named after the report it announces):
+    on 2026-12-07 two were queued as NI 43-101s from the first row.
+
+    Replayed that day over the 110 shortlist rows that had been taken as the
+    report and processed: 'news' and 'small' fell on none, 'unnamed' on one
+    (a provincial file number behind "full report is publicly available
+    here"), 'older' on six a person had chosen.
+    """
+    if candidate.get('vintage_blocked') and candidate.get('newest_date'):
+        return 'older'
+    if candidate.get('is_negative'):
+        return 'news'
+    size_mb = candidate.get('size_mb')
+    if size_mb is not None and size_mb < TOO_SMALL_MB:
+        return 'small'
+    haystack = f"{candidate.get('text', '')} {candidate.get('url', '')}".lower()
+    if not (_DOC_TEXT_HINT.search(haystack)
+            or _DOC_TEXT_HINT.search(re.sub(r'[^a-z0-9]+', ' ', haystack))):
+        return 'unnamed'
+    return ''
 
 
 _MONTH_WORDS = {

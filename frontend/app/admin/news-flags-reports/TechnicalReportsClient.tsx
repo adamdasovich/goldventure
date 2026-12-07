@@ -54,7 +54,7 @@ const SECTIONS: { group: FlagGroup; title: string; hint: string }[] = [
   {
     group: "suggested",
     title: "The hunt found documents and trusted none",
-    hint: "PDFs the hunt found on the company's site and did not queue: most are other reports from the same page. Nothing here waits for approval. Each card says whether the hunt is still looking or needs you. Use this only when a row is the report the release announces: it queues that document and closes the flag.",
+    hint: "PDFs the hunt found on the company's site and did not queue: most are other reports from the same page. Nothing here waits for approval. Each card says whether the hunt is still looking or needs you. A greyed row is one the hunt doubts, and its label says why. Use this only when a row is the report the release announces: it queues that document and closes the flag.",
   },
   {
     group: "unfound",

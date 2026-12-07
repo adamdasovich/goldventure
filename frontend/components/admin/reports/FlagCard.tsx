@@ -8,9 +8,9 @@ import {
   formatDateOnly,
   heldPick,
   huntLine,
-  isOlderThanRelease,
   offered,
   onFileLine,
+  rowDoubt,
   splitVerdict,
   standing,
   type FlagGroup,
@@ -210,11 +210,13 @@ export function FlagCard({
               const verdict = c.jev_pick ? splitVerdict(c.jev_verdict) : null;
               const place = rows.indexOf(c) + 1;
               const name = fileName(c.url);
-              // Another, earlier report from the same page: greyed, so it
-              // does not read as a choice on a par with the others. It can
-              // still be taken (the hunt's date is read off the file's name
-              // and folder, and can be wrong).
-              const older = !isHeld && isOlderThanRelease(c);
+              // A row the hunt itself doubts (an earlier report, a release
+              // or deck, a file too small or not named as a report): greyed
+              // and labelled, so it does not read as a choice on a par with
+              // the others. It can still be taken: the hunt reads a file's
+              // name, folder and size, and can be wrong.
+              const doubt = isHeld ? null : rowDoubt(c);
+              const older = !!doubt;
               // A job already holds this address: the row says what "Use
               // this" will do there (close on the copy, or queue a failed
               // job again) before it is clicked.
@@ -224,6 +226,7 @@ export function FlagCard({
                   key={place}
                   className="flex items-start justify-between gap-3 flex-wrap p-3"
                   data-older={older ? "1" : undefined}
+                  data-doubt={doubt?.key}
                 >
                   <div
                     className={`flex-1 min-w-0 ${older ? "opacity-55" : ""}`}
@@ -234,9 +237,9 @@ export function FlagCard({
                           Jev&apos;s pick
                         </span>
                       )}
-                      {older && (
+                      {doubt && (
                         <span className="px-2 py-0.5 rounded text-xs bg-slate-700 text-slate-200">
-                          older than the release
+                          {doubt.label}
                         </span>
                       )}
                       {isHeld && approved && (

@@ -715,6 +715,21 @@ and Submit / Dismiss sat on the other.
   matching the exact canonical address as `process-report` does); and the
   form's button reads "Submit a URL or PDF…" (it was "Another document…",
   which he did not take for the place to paste an address).
+- A row the hunt itself doubts is greyed under its reason (2026-12-07;
+  `report_hunter.candidate_doubt`, sent as `doubt` on each shortlist entry
+  of the pending list, `rowDoubt` in `lib/reportFlags.ts`): `older` (dated
+  well before the release), `news` (`is_negative`: a release, deck or
+  financials), `small` (under `TOO_SMALL_MB`, 0.4) or `unnamed` (nothing in
+  its link text or address says technical report). The shortlist is in
+  score order and a release's own PDF often tops it (linked from the
+  announcement, named after the report it announces): that morning the
+  owner queued two press releases and a 2022 report for a 2026 release from
+  first rows that looked like any other (cancelled while still pending; the
+  GPU had no capacity). Jev's pick is never greyed as `unnamed`. Replayed
+  over the 110 rows that had been taken as the report and processed: `news`
+  and `small` on none, `unnamed` on one, `older` on six a person chose. A
+  greyed row can still be taken. Tests:
+  `core/tests_report_candidate_doubt.py`.
 - The Queue tab says when the GPU provider has no machines (2026-12-07):
   that morning DigitalOcean answered 422 ("Size is not available in this
   region") for every size in `GPU_SIZES` from 07:51, the orchestrator asked

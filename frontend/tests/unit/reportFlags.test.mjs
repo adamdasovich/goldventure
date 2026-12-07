@@ -42,6 +42,7 @@ const {
   isRetired,
   offered,
   onFileLine,
+  rowDoubt,
   shortlistNote,
   siblingNote,
   splitVerdict,
@@ -401,6 +402,54 @@ test("only a row the hunt dated before the release is greyed", () => {
     false,
   );
   assert.equal(isOlderThanRelease({ url: "x" }), false);
+});
+
+test("a row the hunt doubts is greyed under the hunt's own reason", () => {
+  assert.deepEqual(rowDoubt({ url: "x", doubt: "news" }), {
+    key: "news",
+    label: "a release, deck or financials",
+  });
+  assert.equal(
+    rowDoubt({ url: "x", doubt: "small" }).label,
+    "too small for a report",
+  );
+  assert.equal(
+    rowDoubt({ url: "x", doubt: "unnamed" }).label,
+    "not named as a report",
+  );
+  assert.equal(
+    rowDoubt({ url: "x", doubt: "older" }).label,
+    "older than the release",
+  );
+  // No doubt, or one this page does not know: a plain choice.
+  assert.equal(rowDoubt({ url: "x" }), null);
+  assert.equal(rowDoubt({ url: "x", doubt: "" }), null);
+  assert.equal(rowDoubt({ url: "x", doubt: "something new" }), null);
+});
+
+test("Jev's pick is not greyed for its name, but is for its date or kind", () => {
+  // 'FLV-REPORT-June-16-2023-FINAL.pdf' behind a link reading "here".
+  assert.equal(rowDoubt({ url: "x", doubt: "unnamed", jev_pick: true }), null);
+  assert.equal(
+    rowDoubt({ url: "x", doubt: "older", jev_pick: true }).key,
+    "older",
+  );
+  assert.equal(
+    rowDoubt({ url: "x", doubt: "news", jev_pick: true }).key,
+    "news",
+  );
+});
+
+test("an answer from before the endpoint sent doubts still greys older rows", () => {
+  assert.equal(
+    rowDoubt({ url: "x", vintage_blocked: true, newest_date: "2026-02-28" })
+      .key,
+    "older",
+  );
+  assert.equal(
+    rowDoubt({ url: "x", vintage_blocked: true, newest_date: null }),
+    null,
+  );
 });
 
 test("the note of a shortlist pick names the file and its place", () => {

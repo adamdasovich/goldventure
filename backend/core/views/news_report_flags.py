@@ -97,15 +97,27 @@ def jobs_on_file(urls):
             for url, (_, job_id, job_status) in best.items()}
 
 
-def _shortlist_with_jobs(candidates, on_file):
-    """The stored shortlist, each entry with `on_file` where a job holds its address."""
-    from mcp_servers.report_hunter import canonical_document_url
+def _shortlist_with_jobs(candidates, on_file, doubts=False):
+    """
+    The stored shortlist, each entry with `on_file` where a job holds its
+    address and, for the page's cards (`doubts`), `doubt` where the hunt
+    itself doubts the row is the report (report_hunter.candidate_doubt).
+    """
+    from mcp_servers.report_hunter import candidate_doubt, canonical_document_url
 
     out = []
     for cand in candidates or []:
-        job = (on_file.get(canonical_document_url(cand.get('url') or ''))
-               if isinstance(cand, dict) else None)
-        out.append(dict(cand, on_file=job) if job else cand)
+        if not isinstance(cand, dict):
+            out.append(cand)
+            continue
+        extra = {}
+        job = on_file.get(canonical_document_url(cand.get('url') or ''))
+        if job:
+            extra['on_file'] = job
+        doubt = candidate_doubt(cand) if doubts else ''
+        if doubt:
+            extra['doubt'] = doubt
+        out.append(dict(cand, **extra) if extra else cand)
     return out
 
 
@@ -182,7 +194,8 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
         # Pending flags are the page's cards: each shortlist row is told
         # whether a job already holds its address (jobs_on_file).
         on_file = {}
-        if request.query_params.get('status', 'pending') == 'pending':
+        cards = request.query_params.get('status', 'pending') == 'pending'
+        if cards:
             from mcp_servers.report_hunter import canonical_document_url
             on_file = jobs_on_file({
                 canonical_document_url(cand.get('url') or '')
@@ -223,7 +236,7 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
                 'last_hunt_at': flag.last_hunt_at,
                 'next_hunt_at': flag.next_hunt_at,
                 'expected_filing_by': flag.expected_filing_by,
-                'candidates': _shortlist_with_jobs(flag.candidates, on_file),
+                'candidates': _shortlist_with_jobs(flag.candidates, on_file, doubts=cards),
                 'processing_job': {
                     'id': job.id,
                     'status': job.status,
