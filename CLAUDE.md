@@ -3441,7 +3441,10 @@ cohorts are compared in sequence and a move of 15 points is noise.
   under a row lock. **On since 2026-12-04, 11:01 ET, on the owner's word**
   (`X_INDEX_AUTOPOST_ENABLED=true` in the server `.env`; the file before it
   is `/root/env-before-x-index-autopost-20261204`): the first post is
-  Monday 2026-12-07. To pause, set it false and restart the four Celery
+  Monday 2026-12-07 (it failed at 8:30 on `post_to_x`'s own length guard,
+  which counted the link's raw 130 characters; X counts any link as 23, and
+  `x_client.x_length` does since 4ab371c0; posted by hand at 14:44). To
+  pause, set it false and restart the four Celery
   units. `manage.py post_index_week_to_x` prints the text (`--post` sends
   it, about US$0.20). With the Friday post that is two billed posts a week
   from X's prepaid credit, which does not reload itself. Tests:
@@ -4611,6 +4614,13 @@ journalctl -u celery-scrape -n 50 --no-pager     # output goes to journald
 > `bash backend/deploy/setup-celery-queues.sh` (idempotent; it writes the four
 > unit files, reloads systemd, and prints which queues have live consumers;
 > beat's unit has `EnvironmentFile=-` so a missing ga4.env cannot stop it).
+>
+> **CRITICAL:** A task in a new `core/tasks_*.py` is known to the workers only
+> once that module is imported at the end of `core/tasks.py` (autodiscovery
+> imports `core.tasks` alone). Otherwise beat sends it and it is dropped with
+> no line in the journal: the nightly resource extraction (`tasks_resources`)
+> ran nowhere from 2026-12-06 to 12-07. `core/tests_beat_registered.py` fails
+> for any beat entry or routed task no worker knows.
 >
 > **CRITICAL:** Each worker needs a DISTINCT `-n` node name. Two sharing one
 > produces `DuplicateNodenameWarning` and silently breaks `celery inspect`
