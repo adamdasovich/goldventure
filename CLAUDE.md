@@ -2853,8 +2853,8 @@ came back without the company; 29 names had failed a look-up since October
 (13 companies not on file, three on file under another spelling or as a
 ticker with ".TO") and nobody was told; 5 of 43 askers asked on a second day;
 one reader dialogue of 90 was offered for publication. Migration 0173.
-**Built 2026-12-07 and not yet deployed: read `git log` before relying on any
-of it being live.**
+Deployed 2026-12-07 (213b7dd0); the backfill and the trial import were run
+that day (below).
 
 - **A reader is "Reader <account id> · role, joined <day>"** on every surface
   here, never a name or an address (the owner's choice;
@@ -2960,6 +2960,9 @@ of it being live.**
 - After the first deploy: `manage.py company_requests --backfill --apply`
   rebuilds the requests from the stored answers with their own dates and
   mails nothing (it refuses to run twice), then `reader_needs --import-trial`.
+  Both done 2026-12-07: 22 requests from 29 failed look-ups (Mineral Road
+  Discovery, on file since, settled by `--refresh`), and 118 cases, 30 needs
+  and 3 proposals imported.
   A reader who switches consent off after the editor asked has answered the
   request: it is stamped declined and not shown again.
 - Frontend: `app/admin/socrates-questions/`, `components/admin/reader-questions/`,
@@ -2967,8 +2970,10 @@ of it being live.**
   `RelatedAnswerLine` + `hooks/useRelatedAnswer.ts` (not in the pop-up or a
   dock on a screen 600px tall or less; while a new look-up is pending the
   line that was showing stays, or the box hopped at every pause), and the
-  publish-request banner in `AskSocratesClient.tsx`. Type-checked; not yet
-  looked at in a browser.
+  publish-request banner in `AskSocratesClient.tsx`. The admin page was
+  loaded on production at 1366 and 390 px on 2026-12-07 (every tab, no API
+  error, no page overflow); the three reader pieces have only been
+  type-checked.
 - Tests: `core/tests_reader_questions.py` (32, passing 2026-12-07 on the
   first run, with the full `core` and `mcp_servers` suite).
 
