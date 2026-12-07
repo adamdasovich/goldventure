@@ -93,6 +93,7 @@ const STEP_LABELS: Record<string, string> = {
   summaries: "Release summaries",
   executives: "CEO / CFO from the team page",
   profile_vector: "Profile vector (Socrates)",
+  logo: "Logo drawn as an inline svg",
 };
 
 function sum(counts: Record<string, number> | undefined): number {

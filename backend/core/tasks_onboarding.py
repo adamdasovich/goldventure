@@ -80,6 +80,7 @@ STEPS: List[str] = [
     'summaries',          # Haiku summaries via the Batches API (applied by the daily task)
     'executives',         # ceo_name / cfo_name from the management table
     'profile_vector',     # company_profiles collection in Chroma (dispatched)
+    'logo',               # an inline-svg header logo rendered to a PNG when none was found (dispatched)
 ]
 
 _SUMMARY_NOTE = 'onboarding backfill company {}'
@@ -368,6 +369,35 @@ def step_profile_vector(company) -> str:
     return f'queued on scrape ({res.id})'
 
 
+def step_logo(company) -> str:
+    """pick_logo reads an <img>; a header that draws its logo as an inline
+    svg left the company with initials (core/company_logo_render.py,
+    2026-12-07). The render needs a browser, so it runs on the scrape queue."""
+    if company.logo_url:
+        return 'skipped: a logo is on file'
+    if not company.website:
+        return 'skipped: no website'
+    res = render_company_logo_task.apply_async(args=[company.id])
+    return f'queued on scrape ({res.id})'
+
+
+@shared_task(time_limit=180, soft_time_limit=150)
+def render_company_logo_task(company_id: int) -> str:
+    """The browser half of step_logo; never raises."""
+    from core.company_logo_render import fill_missing_logo
+    from core.models import Company
+    company = Company.objects.filter(id=company_id).first()
+    if company is None:
+        return 'skipped: no such company'
+    try:
+        return fill_missing_logo(company)
+    except SoftTimeLimitExceeded:
+        return 'failed: timed out'
+    except Exception as exc:  # noqa: BLE001 - a logo is not worth a retry
+        logger.warning('[LOGO] company %s: %s', company_id, exc)
+        return f'failed: {type(exc).__name__}'
+
+
 # ---------------------------------------------------------------------------
 # The task
 # ---------------------------------------------------------------------------
@@ -433,6 +463,7 @@ def _run_backfill_locked(company_id: int, wanted: List[str]) -> Dict:
         'release_projects': step_release_projects, 'project_locations': step_project_locations,
         'duplicates': step_duplicates, 'summaries': step_summaries,
         'executives': step_executives, 'profile_vector': step_profile_vector,
+        'logo': step_logo,
     }
     # Whatever happens below, the cached report leaves 'running': the
     # checklist disables "Run backfill" while a run is in progress, so a

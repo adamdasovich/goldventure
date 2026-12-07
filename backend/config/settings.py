@@ -740,6 +740,8 @@ CELERY_TASK_ROUTES = {
     # Per-company backfill after onboarding (core/tasks_onboarding.py): a few
     # HTTP calls and queries inline, the crawls dispatched to their own queues.
     'core.tasks_onboarding.backfill_company_task':      {'queue': 'interactive'},
+    # An inline-svg header logo rendered in Chromium (core/company_logo_render.py).
+    'core.tasks_onboarding.render_company_logo_task':   {'queue': 'scrape'},
 }
 
 # Celery Beat Schedule - Periodic Tasks
