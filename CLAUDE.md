@@ -700,6 +700,21 @@ and Submit / Dismiss sat on the other.
   be taken. `expected_filing_by` is when the hunt stops looking (release +
   45 days to file + 30 of grace), not the report's due date: the card says
   "keeps looking until".
+- What a click did is said where the reader is (2026-12-07, the same day):
+  the owner took a row on Adyton's card whose PDF had been processed ten
+  days before; the flag closed on that copy with nothing queued, the
+  confirmation was at the top of the page, far above him, and Adyton's
+  second card (the filing release, the same five PDFs) slid into the first
+  one's place: "nothing happened". Since then the confirmation is pinned to
+  the bottom of the screen until closed or replaced, names the company and
+  flag, says where the card went and names the company's other cards still
+  in To do (`flagWho`, `submitNotice`, `siblingNote`); a row whose address a
+  job already holds says so before the click ("already on file", "in the
+  queue", "its job failed": `on_file` on each shortlist entry of the pending
+  list, `jobs_on_file` in `core/views/news_report_flags.py`, one query,
+  matching the exact canonical address as `process-report` does); and the
+  form's button reads "Submit a URL or PDF…" (it was "Another document…",
+  which he did not take for the place to paste an address).
 - **Reopen** (`POST news-flags-reports/<id>/reopen/`, superuser): a flag
   closed on a job that failed, was cancelled or is gone goes back to pending
   with its shortlist and a dated note of what the job said; the job row is

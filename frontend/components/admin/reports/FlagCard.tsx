@@ -10,6 +10,7 @@ import {
   huntLine,
   isOlderThanRelease,
   offered,
+  onFileLine,
   splitVerdict,
   standing,
   type FlagGroup,
@@ -34,7 +35,7 @@ export interface FlagCardProps {
   onApprove: () => void;
   /** Open the "Not this one" dialog for the held pick. */
   onReject: () => void;
-  /** Open the "Another document" form. */
+  /** Open the "Submit a URL or PDF" form. */
   onOther: () => void;
   /** Dismiss with one of the fixed reasons. */
   onDismiss: (notes: string) => void;
@@ -47,6 +48,13 @@ const BORDER: Record<FlagGroup, string> = {
   suggested: "border-slate-700",
   unfound: "border-slate-700",
   none: "border-slate-700",
+};
+
+// The chip on a row whose address a job already holds, by what became of it.
+const ON_FILE_CHIP: Record<"done" | "busy" | "dead", string> = {
+  done: "bg-emerald-500/20 text-emerald-300",
+  busy: "bg-blue-500/20 text-blue-300",
+  dead: "bg-red-500/20 text-red-300",
 };
 
 function facts(c: HuntCandidate): string {
@@ -207,6 +215,10 @@ export function FlagCard({
               // still be taken (the hunt's date is read off the file's name
               // and folder, and can be wrong).
               const older = !isHeld && isOlderThanRelease(c);
+              // A job already holds this address: the row says what "Use
+              // this" will do there (close on the copy, or queue a failed
+              // job again) before it is clicked.
+              const onFile = isHeld ? null : onFileLine(c);
               return (
                 <li
                   key={place}
@@ -232,6 +244,14 @@ export function FlagCard({
                           approved
                         </span>
                       )}
+                      {onFile && (
+                        <span
+                          className={`px-2 py-0.5 rounded text-xs ${ON_FILE_CHIP[onFile.tone]}`}
+                          data-testid="on-file"
+                        >
+                          {onFile.label}
+                        </span>
+                      )}
                       <a
                         href={c.url}
                         target="_blank"
@@ -253,6 +273,11 @@ export function FlagCard({
                     {facts(c) && (
                       <p className="text-xs text-slate-500 mt-0.5">
                         {facts(c)}
+                      </p>
+                    )}
+                    {onFile && (
+                      <p className="text-xs text-slate-300 mt-0.5 break-words">
+                        {onFile.text}
                       </p>
                     )}
                     {isHeld && approved && c.approved_by && (
@@ -343,7 +368,7 @@ export function FlagCard({
 
       <div className="flex items-center gap-x-4 gap-y-2 flex-wrap mt-3 text-sm">
         <Button variant="ghost" size="sm" disabled={!!busy} onClick={onOther}>
-          Another document…
+          Submit a URL or PDF…
         </Button>
         {flag.company_website && (
           <a

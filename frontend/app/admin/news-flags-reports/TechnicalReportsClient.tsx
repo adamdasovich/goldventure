@@ -14,9 +14,11 @@ import {
   NO_REPORT_NOTES,
   approvalNotice,
   fileName,
+  flagWho,
   groupFlags,
   heldPick,
   shortlistNote,
+  siblingNote,
   submitNotice,
   tabFrom,
   waitingJobs,
@@ -57,7 +59,7 @@ const SECTIONS: { group: FlagGroup; title: string; hint: string }[] = [
   {
     group: "unfound",
     title: "Nothing found on the company's site",
-    hint: "The hunt found no document for these. Each card says whether it is still looking or needs you. Another document takes the report's address or an upload.",
+    hint: "The hunt found no document for these. Each card says whether it is still looking or needs you. Submit a URL or PDF takes the report's address or an upload.",
   },
 ];
 
@@ -215,7 +217,8 @@ export default function TechnicalReportsClient() {
         report_url: candidate.url,
         notes: shortlistNote(candidate, place, total),
       },
-      (data) => submitNotice(flag.id, data),
+      (data) =>
+        submitNotice(flagWho(flag), data) + siblingNote(flag, flags || []),
       true,
     );
 
@@ -229,7 +232,9 @@ export default function TechnicalReportsClient() {
       "approve",
       "approve-pick",
       { process_now: true },
-      (data) => approvalNotice(flag.id, false, data),
+      (data) =>
+        approvalNotice(flagWho(flag), false, data) +
+        siblingNote(flag, flags || []),
       true,
     );
 
@@ -239,7 +244,7 @@ export default function TechnicalReportsClient() {
       "reject",
       "reject-pick",
       { reason },
-      (data) => approvalNotice(flag.id, true, data),
+      (data) => approvalNotice(flagWho(flag), true, data),
       false,
     );
     if (ok) setRejectFor(null);
@@ -251,7 +256,8 @@ export default function TechnicalReportsClient() {
       "dismiss",
       "dismiss",
       { notes },
-      () => `Flag #${flag.id} dismissed: ${flag.company_name}.`,
+      () =>
+        `${flagWho(flag)}: dismissed. The card moved to Done.${siblingNote(flag, flags || [])}`,
       true,
     );
 
@@ -337,7 +343,8 @@ export default function TechnicalReportsClient() {
   const firstLoad = flags === null && !error;
 
   return (
-    <div>
+    // Room under the last card while the confirmation is pinned over it.
+    <div className={notice ? "pb-28" : undefined}>
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-slate-100 mb-2">
           Technical Reports
@@ -375,22 +382,6 @@ export default function TechnicalReportsClient() {
           </button>
         ))}
       </div>
-
-      {notice && (
-        <div
-          className="bg-emerald-500/10 border border-emerald-500/50 rounded-lg p-4 mb-6 flex justify-between gap-4"
-          role="status"
-        >
-          <p className="text-emerald-300 break-words min-w-0">{notice}</p>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="text-emerald-400 hover:text-emerald-200 shrink-0"
-          >
-            Close
-          </button>
-        </div>
-      )}
 
       {error && (
         <div className="bg-red-500/10 border border-red-500/50 rounded-lg p-4 mb-6">
@@ -454,7 +445,7 @@ export default function TechnicalReportsClient() {
               The hunt read these releases as announcing no filed report (a
               study begun, an update, a result that only mentions a study) and
               does not search for one. Look them over, queue any real report
-              with Another document, and dismiss the rest.
+              with Submit a URL or PDF, and dismiss the rest.
             </p>
             {groups.none.length > 0 &&
               (bulk ? (
@@ -499,6 +490,30 @@ export default function TechnicalReportsClient() {
         </section>
       )}
 
+      {/* What the last action did, pinned to the bottom of the screen: at
+          the top of the page it was out of sight for anyone part-way down
+          the list, and a card that left with nothing said read as a click
+          that did nothing (2026-12-07). It stays until closed or replaced.
+          Under the dialogs (z-50), over the page. */}
+      {notice && (
+        <div
+          className="fixed bottom-4 left-4 right-4 lg:left-auto lg:w-[34rem] z-40 bg-slate-900 border border-emerald-500/60 rounded-lg shadow-2xl shadow-black/60 p-4 flex items-start justify-between gap-4"
+          role="status"
+          data-testid="action-notice"
+        >
+          <p className="text-emerald-300 text-sm break-words min-w-0">
+            {notice}
+          </p>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="text-emerald-400 hover:text-emerald-200 shrink-0 text-sm min-h-11 lg:min-h-0 px-2 -mr-2 -mt-2 lg:mt-0"
+          >
+            Close
+          </button>
+        </div>
+      )}
+
       {tab === "queue" && <JobQueue onChanged={reload} onNotice={setNotice} />}
 
       {tab === "done" && (
@@ -518,7 +533,7 @@ export default function TechnicalReportsClient() {
           onDone={(said) => {
             const id = submitFor.id;
             setSubmitFor(null);
-            setNotice(said);
+            setNotice(said + siblingNote(submitFor, flags || []));
             setFlags((rows) => rows && rows.filter((f) => f.id !== id));
             reload();
           }}

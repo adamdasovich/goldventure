@@ -28,6 +28,9 @@ export interface HuntCandidate {
   // score_candidate's reading of the file's date against the release's.
   vintage_blocked?: boolean;
   newest_date?: string | null;
+  // Added by the list endpoint for pending flags (jobs_on_file): the job
+  // that already holds this address, if any.
+  on_file?: { job_id: number; status: string };
   approved_by?: string;
   approved_at?: string;
 }
@@ -267,7 +270,7 @@ export function standing(flag: ReportFlag, now: Date = new Date()): Standing {
     return {
       kind: "act",
       lead: "Needs you.",
-      text: "The hunt does not search for this release. Dismiss it, or add the report if there is one.",
+      text: "The hunt does not search for this release. Dismiss it, or submit the report if there is one.",
     };
   if (flag.hunt_status === "exhausted")
     return {
@@ -343,10 +346,68 @@ export function shortlistNote(
   return `Taken from the hunt's shortlist: ${fileName(candidate.url)} (candidate ${place} of ${total}${jev})`;
 }
 
+// How a message names the flag it is about: the company first, since that is
+// what the reader was looking at; the number tells two cards of one company
+// apart.
+export function flagWho(flag: { company_name: string; id: number }): string {
+  return `${flag.company_name}, flag #${flag.id}`;
+}
+
+// After a card leaves To do: the same company's other cards still there. Two
+// releases often announce one report (the results, then the filing), their
+// cards list the same PDFs, and when one leaves the other slides into its
+// place: on 2026-12-07 that read as the click having done nothing.
+export function siblingNote(
+  flag: { id: number; company_id: number; company_name: string },
+  pending: { id: number; company_id: number; hunt_status: string }[],
+): string {
+  const others = pending.filter(
+    (f) =>
+      f.company_id === flag.company_id &&
+      f.id !== flag.id &&
+      f.hunt_status !== "not_expected",
+  );
+  if (others.length === 0) return "";
+  const ids = others.map((f) => `#${f.id}`).join(", ");
+  return others.length === 1
+    ? ` ${flag.company_name} has one more card in To do (flag ${ids}), for another release: it needs its own answer.`
+    : ` ${flag.company_name} has ${others.length} more cards in To do (flags ${ids}), each for another release: each needs its own answer.`;
+}
+
+// A shortlist row whose address a job already holds (`on_file`, from the
+// list endpoint): what "Use this" will do there, said before the click.
+// Mirrors process-report: a completed, pending or processing job is reused
+// and nothing is queued; a failed or cancelled one is queued again.
+export function onFileLine(
+  c: HuntCandidate,
+): { label: string; text: string; tone: "done" | "busy" | "dead" } | null {
+  const job = c.on_file;
+  if (!job) return null;
+  if (job.status === "completed")
+    return {
+      label: "already on file",
+      text: `Processed as job #${job.job_id}. Use this closes the flag on that copy; nothing new is queued.`,
+      tone: "done",
+    };
+  if (job.status === "failed" || job.status === "cancelled")
+    return {
+      label:
+        job.status === "failed" ? "its job failed" : "its job was cancelled",
+      text: `Job #${job.job_id} for this address ${job.status === "failed" ? "failed" : "was cancelled"}. Use this queues it again.`,
+      tone: "dead",
+    };
+  return {
+    label: "in the queue",
+    text: `Job #${job.job_id} is ${job.status}. Use this closes the flag on it; nothing new is queued.`,
+    tone: "busy",
+  };
+}
+
 // What process-report answered ("Use this", or the form). job_created is
-// false when the flag closed on a job that already held the document.
+// false when the flag closed on a job that already held the document. `who`
+// is flagWho(); every message ends on where the card went.
 export function submitNotice(
-  flagId: number,
+  who: string,
   data: {
     processing_job_id?: number;
     job_status?: string;
@@ -356,10 +417,12 @@ export function submitNotice(
   const status = data.job_status || "pending";
   const job = `job #${data.processing_job_id}`;
   if (data.job_created !== false)
-    return `Flag #${flagId}: queued as ${job}. It is on the Queue tab.`;
+    return `${who}: queued for the GPU as ${job}. The card moved to Done.`;
   if (status === "completed")
-    return `Flag #${flagId}: closed on ${job}, which processed this document already. Nothing new was queued.`;
-  return `Flag #${flagId}: closed on ${job} (${status}), which already holds this document.`;
+    return `${who}: closed. This PDF was already processed (${job}), so nothing new was queued. The card moved to Done.`;
+  // Waiting or running (a job that had failed reads pending here too:
+  // process-report queues it again).
+  return `${who}: closed on ${job} (${status}), which holds this PDF. The card moved to Done.`;
 }
 
 // What approve-pick / reject-pick answered, told from the response and not
@@ -367,7 +430,7 @@ export function submitNotice(
 // on the job already holding the document), 200 with hunt_status 'approved'
 // when it waits for the 04:00 hunt.
 export function approvalNotice(
-  flagId: number,
+  who: string,
   rejected: boolean,
   data: {
     hunt_status?: string;
@@ -377,16 +440,16 @@ export function approvalNotice(
   },
 ): string {
   if (rejected)
-    return `Flag #${flagId}: pick rejected. The flag stays in To do and that file is not proposed for it again.`;
+    return `${who}: pick rejected. The card stays in To do, and that file is not proposed for it again.`;
   if (data.processing_job_id) {
     const job = `job #${data.processing_job_id} (${data.job_status || "pending"})`;
     return data.job_created === false
-      ? `Flag #${flagId}: approved and closed on ${job}, which already holds the document. Nothing new was queued.`
-      : `Flag #${flagId}: approved and queued as ${job}. It is on the Queue tab.`;
+      ? `${who}: approved and closed on ${job}, which already holds the PDF. Nothing new was queued. The card moved to Done.`
+      : `${who}: approved and queued for the GPU as ${job}. The card moved to Done.`;
   }
   if (data.hunt_status === "approved")
-    return `Flag #${flagId}: approved; the 04:00 ET hunt queues it.`;
-  return `Flag #${flagId}: approved.`;
+    return `${who}: approved; the 04:00 ET hunt queues it.`;
+  return `${who}: approved.`;
 }
 
 // Kinds of job the Queue tab can show (GET /document-queue/?source=).

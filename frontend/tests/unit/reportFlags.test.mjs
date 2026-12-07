@@ -32,6 +32,7 @@ const {
   approvalNotice,
   canReopen,
   fileName,
+  flagWho,
   groupFlags,
   groupOf,
   heldPick,
@@ -39,7 +40,9 @@ const {
   isOlderThanRelease,
   isRetired,
   offered,
+  onFileLine,
   shortlistNote,
+  siblingNote,
   splitVerdict,
   standing,
   submitNotice,
@@ -414,52 +417,133 @@ test("the note of a shortlist pick names the file and its place", () => {
   );
 });
 
+const ADYTON = { id: 415, company_id: 9, company_name: "Adyton Resources" };
+
+test("a message names the company first, then the flag", () => {
+  assert.equal(flagWho(ADYTON), "Adyton Resources, flag #415");
+});
+
 test("the page says what the server did, not what the button meant", () => {
-  assert.match(
-    submitNotice(7, {
+  const who = flagWho(ADYTON);
+  assert.equal(
+    submitNotice(who, {
       processing_job_id: 90,
       job_status: "pending",
       job_created: true,
     }),
-    /^Flag #7: queued as job #90\./,
+    "Adyton Resources, flag #415: queued for the GPU as job #90. The card moved to Done.",
   );
-  assert.match(
-    submitNotice(7, {
-      processing_job_id: 90,
+  // The 2026-12-07 case: the PDF had been processed ten days before, so the
+  // flag closed on that copy. Said in so many words, with where the card went.
+  assert.equal(
+    submitNotice(who, {
+      processing_job_id: 9121,
       job_status: "completed",
       job_created: false,
     }),
-    /closed on job #90, which processed this document already\. Nothing new was queued\.$/,
+    "Adyton Resources, flag #415: closed. This PDF was already processed (job #9121), so nothing new was queued. The card moved to Done.",
   );
-  assert.match(
-    submitNotice(7, {
+  assert.equal(
+    submitNotice(who, {
       processing_job_id: 90,
       job_status: "pending",
       job_created: false,
     }),
-    /closed on job #90 \(pending\), which already holds this document\.$/,
+    "Adyton Resources, flag #415: closed on job #90 (pending), which holds this PDF. The card moved to Done.",
   );
   assert.match(
-    approvalNotice(7, false, {
+    approvalNotice(who, false, {
       processing_job_id: 91,
       job_status: "pending",
       job_created: true,
     }),
-    /approved and queued as job #91 \(pending\)/,
+    /^Adyton Resources, flag #415: approved and queued for the GPU as job #91 \(pending\)\. The card moved to Done\.$/,
   );
   assert.match(
-    approvalNotice(7, false, {
+    approvalNotice(who, false, {
       processing_job_id: 91,
       job_status: "completed",
       job_created: false,
     }),
-    /Nothing new was queued\.$/,
+    /Nothing new was queued\. The card moved to Done\.$/,
   );
   assert.match(
-    approvalNotice(7, false, { hunt_status: "approved" }),
+    approvalNotice(who, false, { hunt_status: "approved" }),
     /04:00 ET hunt queues it/,
   );
-  assert.match(approvalNotice(7, true, {}), /pick rejected/);
+  assert.match(
+    approvalNotice(who, true, {}),
+    /^Adyton Resources, flag #415: pick rejected\. The card stays in To do/,
+  );
+});
+
+test("a company's other cards are named when one of them leaves", () => {
+  const pending = [
+    { id: 415, company_id: 9, hunt_status: "exhausted" },
+    { id: 414, company_id: 9, hunt_status: "exhausted" },
+    { id: 430, company_id: 262, hunt_status: "found" },
+  ];
+  // The Adyton case: flag 414 lists the same PDFs and slides into 415's place.
+  assert.equal(
+    siblingNote(ADYTON, pending),
+    " Adyton Resources has one more card in To do (flag #414), for another release: it needs its own answer.",
+  );
+  assert.equal(
+    siblingNote(ADYTON, [
+      ...pending,
+      { id: 413, company_id: 9, hunt_status: "found" },
+    ]),
+    " Adyton Resources has 2 more cards in To do (flags #414, #413), each for another release: each needs its own answer.",
+  );
+  // No other card, or only one on the "No report expected" tab: nothing said.
+  assert.equal(siblingNote(ADYTON, [pending[0], pending[2]]), "");
+  assert.equal(
+    siblingNote(ADYTON, [
+      pending[0],
+      { id: 416, company_id: 9, hunt_status: "not_expected" },
+    ]),
+    "",
+  );
+});
+
+test("a row says what Use this will do when a job already holds its PDF", () => {
+  assert.equal(onFileLine({ url: "x" }), null);
+  const done = onFileLine({
+    url: "x",
+    on_file: { job_id: 9121, status: "completed" },
+  });
+  assert.deepEqual(
+    [done.label, done.tone, done.text],
+    [
+      "already on file",
+      "done",
+      "Processed as job #9121. Use this closes the flag on that copy; nothing new is queued.",
+    ],
+  );
+  for (const status of ["pending", "processing"]) {
+    const busy = onFileLine({ url: "x", on_file: { job_id: 7, status } });
+    assert.equal(busy.label, "in the queue", status);
+    assert.match(busy.text, /closes the flag on it; nothing new is queued\.$/);
+  }
+  // A dead job is the one case where a click does queue something.
+  const failed = onFileLine({
+    url: "x",
+    on_file: { job_id: 8481, status: "failed" },
+  });
+  assert.deepEqual(
+    [failed.label, failed.tone, failed.text],
+    [
+      "its job failed",
+      "dead",
+      "Job #8481 for this address failed. Use this queues it again.",
+    ],
+  );
+  const cancelled = onFileLine({
+    url: "x",
+    on_file: { job_id: 5, status: "cancelled" },
+  });
+  assert.equal(cancelled.label, "its job was cancelled");
+  assert.match(cancelled.text, /was cancelled\. Use this queues it again\.$/);
 });
 
 test("only a flag closed on a job that will never deliver is reopened", () => {

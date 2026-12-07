@@ -4,7 +4,12 @@ import React, { useId, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { authorizedFetch } from "@/lib/api";
-import { REPORT_TYPES, submitNotice, type ReportFlag } from "@/lib/reportFlags";
+import {
+  REPORT_TYPES,
+  flagWho,
+  submitNotice,
+  type ReportFlag,
+} from "@/lib/reportFlags";
 
 // nginx's client_max_body_size on the site is 100M.
 const MAX_UPLOAD_MB = 100;
@@ -17,7 +22,7 @@ interface SubmitDocumentModalProps {
 }
 
 /**
- * "Another document": the report is not on the hunt's shortlist, so its
+ * "Submit a URL or PDF": the report is not on the hunt's shortlist, so its
  * address is pasted or the PDF uploaded (a report on SEDAR+ only, or on a
  * site that refuses the server). 39 of the 53 reports submitted by hand in
  * the 90 days to 2026-12-07 came in this way.
@@ -78,7 +83,7 @@ export function SubmitDocumentModal({
         setError(data.error || `The report was not submitted (${res.status})`);
         return;
       }
-      onDone(submitNotice(flag.id, data));
+      onDone(submitNotice(flagWho(flag), data));
     } catch (e) {
       setError((e instanceof Error && e.message) || "The request failed");
     } finally {
@@ -98,7 +103,7 @@ export function SubmitDocumentModal({
     >
       <div className="bg-slate-800 border border-slate-700 rounded-lg p-6">
         <h2 id={headingId} className="text-xl font-bold text-slate-100 mb-2">
-          Another document
+          Submit the report
         </h2>
         <div className="mb-4 p-3 bg-slate-900 rounded-lg text-sm text-slate-300">
           <p>

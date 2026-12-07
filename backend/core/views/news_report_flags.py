@@ -72,6 +72,43 @@ def default_report_type(flag):
     return guess if guess in valid else 'ni43101'
 
 
+def jobs_on_file(urls):
+    """
+    {canonical address: {'job_id', 'status'}} for the addresses that already
+    have a DocumentProcessingJob: what process-report would find for each
+    (report_queue.existing_job: the exact address, the live row first), in
+    one query for a page of shortlists. The page says so on the row before
+    "Use this" is clicked: on 2026-12-07 the owner took a row whose PDF had
+    been processed ten days before, the flag closed on that copy with
+    nothing queued, and it read as "nothing happened".
+    """
+    from core import report_queue
+    from core.models import DocumentProcessingJob
+
+    best = {}
+    if not urls:
+        return best
+    for job_id, url, job_status in (DocumentProcessingJob.objects.filter(url__in=list(urls))
+                                    .values_list('id', 'url', 'status')):
+        rank = (report_queue._JOB_STATUS_RANK.get(job_status, 1), -job_id)
+        if url not in best or rank < best[url][0]:
+            best[url] = (rank, job_id, job_status)
+    return {url: {'job_id': job_id, 'status': job_status}
+            for url, (_, job_id, job_status) in best.items()}
+
+
+def _shortlist_with_jobs(candidates, on_file):
+    """The stored shortlist, each entry with `on_file` where a job holds its address."""
+    from mcp_servers.report_hunter import canonical_document_url
+
+    out = []
+    for cand in candidates or []:
+        job = (on_file.get(canonical_document_url(cand.get('url') or ''))
+               if isinstance(cand, dict) else None)
+        out.append(dict(cand, on_file=job) if job else cand)
+    return out
+
+
 def _supersede_held_pick(flag, verdict, report_url=''):
     """
     A held Jev pick on a flag a reviewer resolves by hand must not read as
@@ -141,6 +178,16 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
             limit = 0
         if limit > 0:
             flags = flags[:min(limit, LIST_LIMIT_MAX)]
+        flags = list(flags)
+        # Pending flags are the page's cards: each shortlist row is told
+        # whether a job already holds its address (jobs_on_file).
+        on_file = {}
+        if request.query_params.get('status', 'pending') == 'pending':
+            from mcp_servers.report_hunter import canonical_document_url
+            on_file = jobs_on_file({
+                canonical_document_url(cand.get('url') or '')
+                for flag in flags for cand in (flag.candidates or [])
+                if isinstance(cand, dict)} - {''})
         data = []
         for flag in flags:
             company = flag.news_release.company
@@ -163,7 +210,7 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
                 'report_url': flag.report_url,
                 'report_type': flag.report_type,
                 # What a submission with no type would be filed as; the
-                # page's "Another document" form opens on it.
+                # page's "Submit a URL or PDF" form opens on it.
                 'suggested_report_type': default_report_type(flag),
                 # Automated hunt for the actual report document. The flag points
                 # at the announcement; these are the candidates found on the
@@ -176,7 +223,7 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
                 'last_hunt_at': flag.last_hunt_at,
                 'next_hunt_at': flag.next_hunt_at,
                 'expected_filing_by': flag.expected_filing_by,
-                'candidates': flag.candidates or [],
+                'candidates': _shortlist_with_jobs(flag.candidates, on_file),
                 'processing_job': {
                     'id': job.id,
                     'status': job.status,

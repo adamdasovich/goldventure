@@ -6,6 +6,7 @@ import { authorizedFetch } from "@/lib/api";
 import {
   canReopen,
   fileName,
+  flagWho,
   formatDateOnly,
   type ReportFlag,
 } from "@/lib/reportFlags";
@@ -116,9 +117,7 @@ export function DoneList({ stuck, onReopened }: DoneListProps) {
         }));
         return;
       }
-      onReopened(
-        `Flag #${flag.id} reopened: ${flag.company_name} is back in To do.`,
-      );
+      onReopened(`${flagWho(flag)}: reopened. It is back in To do.`);
       setVersion((v) => v + 1);
     } catch (e) {
       setRowErrors((errs) => ({

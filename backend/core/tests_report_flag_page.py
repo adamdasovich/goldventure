@@ -89,6 +89,41 @@ class ReportFlagPageTests(TestCase):
         rows = self.client.get('/api/news-flags-reports/?status=pending').data
         self.assertEqual([row['id'] for row in rows], [b.id, a.id])
 
+    # -- a shortlist row whose PDF a job already holds ------------------------
+
+    def test_a_shortlist_row_is_told_which_job_holds_its_address(self):
+        done = DocumentProcessingJob.objects.create(url='https://acme.com/reports/a.pdf', status='completed',
+                                                    document_type='ni43101')
+        # The same address failed once before it was processed: the live row is the one named.
+        DocumentProcessingJob.objects.create(url='https://acme.com/reports/a.pdf', status='failed',
+                                             document_type='ni43101')
+        failed = DocumentProcessingJob.objects.create(url='https://acme.com/reports/b.pdf', status='failed',
+                                                      document_type='ni43101')
+        shortlist = [
+            {'url': 'https://acme.com/reports/a.pdf?v=3', 'score': 90},    # the site's cache-buster on the link
+            {'url': 'https://acme.com/reports/b.pdf', 'score': 40},
+            {'url': 'https://acme.com/reports/c.pdf', 'score': 10},
+        ]
+        flag = self.flag('Acme Silver Files NI 43-101 Technical Report', candidates=shortlist,
+                         hunt_status='found')
+        rows = self.client.get('/api/news-flags-reports/?status=pending').data
+        row = next(r for r in rows if r['id'] == flag.id)
+        self.assertEqual([c.get('on_file') for c in row['candidates']],
+                         [{'job_id': done.id, 'status': 'completed'},
+                          {'job_id': failed.id, 'status': 'failed'}, None])
+        # The stored shortlist is not written to.
+        flag.refresh_from_db()
+        self.assertEqual(flag.candidates, shortlist)
+        # "Use this" on the first row does what the row said: the flag closes
+        # on that job and nothing new is queued.
+        r = self.use(flag, 'https://acme.com/reports/a.pdf?v=3')
+        self.assertEqual((r.status_code, r.data['processing_job_id'], r.data['job_created']),
+                         (201, done.id, False), r.content)
+        self.assertEqual(DocumentProcessingJob.objects.count(), 3)
+        # A decided flag's shortlist is listed as stored.
+        row = self.client.get('/api/news-flags-reports/?status=reviewed_processed').data[0]
+        self.assertTrue(all('on_file' not in c for c in row['candidates']))
+
     # -- a flag closed on a job that will never deliver ----------------------
 
     def closed(self, job_status, error='', candidates=None):
