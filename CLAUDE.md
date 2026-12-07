@@ -3027,8 +3027,12 @@ that day (below).
   line that was showing stays, or the box hopped at every pause), and the
   publish-request banner in `AskSocratesClient.tsx`. The admin page was
   loaded on production at 1366 and 390 px on 2026-12-07 (every tab, no API
-  error, no page overflow); the three reader pieces have only been
-  type-checked.
+  error, no page overflow). The three reader pieces are held by
+  `tests/mobile/reader-pieces.spec.ts` (2026-12-07; every width and 1366px,
+  against production with a stand-in session and stream: inside the screen,
+  Email me / Cancel and Allow writing what they say). The Monday mail's
+  question list marks a question Reader Needs read as disputing a figure
+  ("disputes a figure", with a count line).
 - Tests: `core/tests_reader_questions.py` (50, passing 2026-12-07, with the
   full `core` and `mcp_servers` suite at the first deploy and the 321 tests
   of the modules that resolve companies after the second review's fixes).

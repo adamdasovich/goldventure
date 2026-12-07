@@ -618,3 +618,29 @@ class NeedsTests(SimpleTestCase):
             label = rn.label_case(row)
         self.assertEqual(label, {'want': 'The profile of a named company', 'intent': 'other', 'served': 'yes',
                                  'reason': 'none', 'disputes_data': False, 'language': 'en'})
+
+
+class DisputedFigureMailTests(TestCase):
+    def test_a_disputed_figure_is_marked_and_counted_in_the_monday_mail(self):
+        # Pacific Empire's market cap, 2026-11-26: a reader said Socrates' figure
+        # was wrong, and nothing listed it until 2026-12-07.
+        from django.contrib.auth import get_user_model
+        from django.utils import timezone
+
+        from core import reader_questions as rq
+        from core.models import ReaderCase
+        from core.models.socrates import SocratesTurn
+        from core.views.socrates import persist_turns
+
+        reader = get_user_model().objects.create_user(username='r1', email='r1@x.com', password='x' * 12)
+        stats = {'duration_ms': 1000, 'rounds': 1, 'usage': {'input_tokens': 1, 'output_tokens': 1}, 'tool_log': []}
+        for q in ("I've got $11.46M marketcap at 0.035$ (CAD) from ceo.ca", 'What is Pacific Empire?'):
+            persist_turns(reader, {'save': True}, None, q, 'An answer.', tools_called=[], stats=stats)
+        turn = SocratesTurn.objects.get(role='user', content__startswith="I've got")
+        ReaderCase.objects.create(turn=turn, user=reader, asked_at=timezone.now(), disputes_data=True)
+        text = '\n'.join(rq.mail_lines(7))
+        self.assertIn("1 said a figure was wrong", text)
+        line = next(x for x in text.split('\n') if 'marketcap' in x)
+        self.assertIn('[disputes a figure]', line)
+        other = next(x for x in text.split('\n') if 'What is Pacific Empire' in x)
+        self.assertNotIn('disputes', other)

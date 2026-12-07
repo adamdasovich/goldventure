@@ -539,11 +539,21 @@ def mail_lines(days: int = 7) -> List[str]:
     if not rows:
         return ['', f"What readers asked, last {days} days: nothing."]
     typed = sum(1 for r in rows if r['origin'] == 'typed')
+    # A reader telling Socrates a figure is wrong (Reader Needs' label, read
+    # nightly): Pacific Empire's market cap, 2026-11-26, was the first, and it
+    # was right. Marked on its row and counted, so none goes unread.
+    cases = _cases_for(r['turn_id'] for r in rows)
+    disputed = {r['turn_id'] for r in rows if (cases.get(r['turn_id']) or {}).get('disputes_data')}
     lines = ['', f"What readers asked, last {days} days: {len(rows)} questions from "
                  f"{len({r['user_id'] for r in rows})} readers, {typed} typed "
                  f"(the rest a chip or Socrates' own follow-up). Yours are left out."]
+    if disputed:
+        lines.append(f"  {len(disputed)} said a figure was wrong: check each one marked 'disputes a figure' "
+                     f"against the rows on file.")
     for r in rows[-60:]:
         marks = [r['origin']] if r['origin'] != 'typed' else []
+        if r['turn_id'] in disputed:
+            marks.append('disputes a figure')
         marks += [t.replace('_', ' ') for t in r['answer']['tags'] if t in ('not_on_file', 'nothing_found',
                                                                            'cut_off', 'repeat')]
         tail = f"  [{', '.join(marks)}]" if marks else ''
