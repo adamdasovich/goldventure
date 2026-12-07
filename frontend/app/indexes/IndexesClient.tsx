@@ -189,7 +189,22 @@ export default function IndexesClient({
         </div>
         <div className="rounded-lg bg-slate-900/50 p-4">
           {history ? (
-            <IndexChart history={history} showMetal={overlay} />
+            <>
+              {/* Two drawings, one shown, as in IndexContextCard: the wide
+                  one on a phone put its axis words at about 5px. */}
+              <div className="sm:hidden">
+                <IndexChart
+                  history={history}
+                  showMetal={overlay}
+                  width={420}
+                  height={260}
+                  svgClassName="h-auto w-full"
+                />
+              </div>
+              <div className="hidden sm:block">
+                <IndexChart history={history} showMetal={overlay} />
+              </div>
+            </>
           ) : (
             <div className="flex h-64 items-center justify-center text-slate-400">
               {loading ? "Loading…" : "No history yet."}

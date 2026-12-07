@@ -256,7 +256,21 @@ export default async function IndexDetailPage({ params }: Params) {
 
         <section className="rounded-lg bg-slate-900/50 p-4">
           {history ? (
-            <IndexChart history={history} />
+            <>
+              {/* Two drawings, one shown, as in IndexContextCard: the wide
+                  one on a phone put its axis words at about 5px. */}
+              <div className="sm:hidden">
+                <IndexChart
+                  history={history}
+                  width={420}
+                  height={260}
+                  svgClassName="h-auto w-full"
+                />
+              </div>
+              <div className="hidden sm:block">
+                <IndexChart history={history} />
+              </div>
+            </>
           ) : (
             <div className="flex h-64 items-center justify-center text-slate-400">
               No history yet.
