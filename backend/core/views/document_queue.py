@@ -175,6 +175,18 @@ class DocumentQueueViewSet(viewsets.ViewSet):
         counts['source'] = source
         return Response(counts)
 
+    @action(detail=False, methods=['get'], url_path='gpu-status')
+    def gpu_status(self, request):
+        """
+        Why pending jobs are not running, where the orchestrator has said:
+        `no_capacity` is {'since', 'last_attempt', 'attempts'} while
+        DigitalOcean is refusing every GPU size, else null
+        (core/gpu_status.py). The Queue tab prints it over the list.
+        """
+        from core import gpu_status as status_file
+
+        return Response({'no_capacity': status_file.no_capacity()})
+
     @action(detail=True, methods=['post'], url_path='cancel')
     def cancel(self, request, pk=None):
         """

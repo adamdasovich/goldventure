@@ -480,6 +480,45 @@ export const JOB_STATUSES: { value: string; label: string }[] = [
   { value: "all", label: "All" },
 ];
 
+// GET /document-queue/gpu-status/ `no_capacity`: the orchestrator's record of
+// DigitalOcean refusing every GPU size (core/gpu_status.py), while it lasts.
+export interface GpuNoCapacity {
+  since: string;
+  last_attempt: string;
+  attempts: number;
+}
+
+// An instant on the reader's own clock: the time, with the day when that is
+// not today.
+function clockTime(iso: string, now: Date): string {
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return time;
+  const day = d.toLocaleDateString([], {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+  return `${day} at ${time}`;
+}
+
+// Why pending jobs are not running, over the Queue tab's list. On 2026-12-07
+// six reports sat "Pending" from 07:31 with nothing on the page to say that
+// the provider had been refusing machines since 07:51.
+export function capacityLine(
+  status: GpuNoCapacity | null | undefined,
+  now: Date = new Date(),
+): string | null {
+  if (!status || !status.since || !status.last_attempt) return null;
+  if (
+    Number.isNaN(new Date(status.since).getTime()) ||
+    Number.isNaN(new Date(status.last_attempt).getTime())
+  )
+    return null;
+  const tries = `${status.attempts} ${status.attempts === 1 ? "try" : "tries"}`;
+  return `DigitalOcean has had no GPU machine available since ${clockTime(status.since, now)} (${tries}, the last at ${clockTime(status.last_attempt, now)}). The system asks again every minute. Jobs stay pending until a machine starts, and nothing is billed meanwhile.`;
+}
+
 // The Queue tab's badge: technical-report jobs the GPU has yet to finish.
 export function waitingJobs(counts: Record<string, number | string>): number {
   return Number(counts.pending || 0) + Number(counts.processing || 0);

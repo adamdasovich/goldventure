@@ -715,6 +715,22 @@ and Submit / Dismiss sat on the other.
   matching the exact canonical address as `process-report` does); and the
   form's button reads "Submit a URL or PDF…" (it was "Another document…",
   which he did not take for the place to paste an address).
+- The Queue tab says when the GPU provider has no machines (2026-12-07):
+  that morning DigitalOcean answered 422 ("Size is not available in this
+  region") for every size in `GPU_SIZES` from 07:51, the orchestrator asked
+  again every minute, and six reports queued at 07:31 read "Pending" with
+  the reason in `/var/log/gpu_orchestrator.log` only. The orchestrator now
+  keeps each refusal in its state file (`no_capacity_since` / `_last` /
+  `_attempts`, aware UTC, cleared when a droplet is created;
+  `_record_no_capacity`, which never raises); `core/gpu_status.py` holds the
+  counting rule and the reader (nothing once the last refusal is over five
+  minutes old or a droplet is on the books), `document-queue/gpu-status/`
+  serves it and `capacityLine` prints it over the list. A change to
+  `gpu_orchestrator.py` needs `systemctl restart gpu-orchestrator`, and not
+  while a new droplet is still booting (the state file's `droplet_id` set
+  and no worker yet): the restarted process would try to start a worker on
+  a droplet whose cloud-init has not finished. Tests:
+  `core/tests_gpu_status.py`.
 - **Reopen** (`POST news-flags-reports/<id>/reopen/`, superuser): a flag
   closed on a job that failed, was cancelled or is gone goes back to pending
   with its shortlist and a dated note of what the job said; the job row is

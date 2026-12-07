@@ -31,6 +31,7 @@ assert.equal(
 const {
   approvalNotice,
   canReopen,
+  capacityLine,
   fileName,
   flagWho,
   groupFlags,
@@ -567,6 +568,44 @@ test("only a flag closed on a job that will never deliver is reopened", () => {
       flag({ status: "reviewed_false_positive", processing_job: null }),
     ),
     false,
+  );
+});
+
+test("the Queue tab says when the GPU provider has no machines, and since when", () => {
+  const now = new Date(2026, 11, 7, 8, 2, 0);
+  const line = capacityLine(
+    {
+      since: new Date(2026, 11, 7, 7, 51, 31).toISOString(),
+      last_attempt: new Date(2026, 11, 7, 8, 1, 50).toISOString(),
+      attempts: 11,
+    },
+    now,
+  );
+  // Today: the time alone, on the reader's clock.
+  assert.match(
+    line,
+    /^DigitalOcean has had no GPU machine available since 7[:.]51\D* \(11 tries, the last at 8[:.]01\D*\)\. The system asks again every minute\. Jobs stay pending until a machine starts, and nothing is billed meanwhile\.$/,
+  );
+  assert.doesNotMatch(line, / at 7[:.]51/);
+  // Begun on another day: the day is named.
+  const older = capacityLine(
+    {
+      since: new Date(2026, 11, 5, 22, 15, 0).toISOString(),
+      last_attempt: new Date(2026, 11, 7, 8, 1, 50).toISOString(),
+      attempts: 1,
+    },
+    now,
+  );
+  assert.match(
+    older,
+    /since .*5.* at 10[:.]15\D* \(1 try, the last at 8[:.]01/,
+  );
+  // Nothing on record, or a record that cannot be read: no line.
+  assert.equal(capacityLine(null, now), null);
+  assert.equal(capacityLine(undefined, now), null);
+  assert.equal(
+    capacityLine({ since: "soon", last_attempt: "later", attempts: 2 }, now),
+    null,
   );
 });
 

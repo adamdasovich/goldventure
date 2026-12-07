@@ -6,8 +6,10 @@ import { authorizedFetch } from "@/lib/api";
 import {
   JOB_STATUSES,
   QUEUE_KINDS,
+  capacityLine,
   fileName,
   formatDateOnly,
+  type GpuNoCapacity,
 } from "@/lib/reportFlags";
 import { ReasonDialog } from "./ReasonDialog";
 
@@ -80,6 +82,8 @@ export function JobQueue({ onChanged, onNotice }: JobQueueProps) {
     counts: Record<string, number>;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The GPU provider refusing machines, as of the last load of the list.
+  const [noCapacity, setNoCapacity] = useState<GpuNoCapacity | null>(null);
   const [cancelTarget, setCancelTarget] = useState<QueueJob | null>(null);
   const [cancelError, setCancelError] = useState<string | undefined>();
 
@@ -92,8 +96,11 @@ export function JobQueue({ onChanged, onNotice }: JobQueueProps) {
       authorizedFetch(`/document-queue/counts/?source=${kind}`).catch(
         () => null,
       ),
+      // Why pending jobs wait, when the orchestrator has said. Neither this
+      // nor the counts may hide the list.
+      authorizedFetch("/document-queue/gpu-status/").catch(() => null),
     ])
-      .then(async ([jobsRes, countsRes]) => {
+      .then(async ([jobsRes, countsRes, gpuRes]) => {
         if (!jobsRes.ok)
           throw new Error(`Could not load the queue (${jobsRes.status})`);
         const jobs = await jobsRes.json();
@@ -101,8 +108,11 @@ export function JobQueue({ onChanged, onNotice }: JobQueueProps) {
           countsRes && countsRes.ok
             ? await countsRes.json().catch(() => ({}))
             : {};
+        const gpu =
+          gpuRes && gpuRes.ok ? await gpuRes.json().catch(() => ({})) : {};
         if (!live) return;
         setLoaded({ key, jobs: Array.isArray(jobs) ? jobs : [], counts });
+        setNoCapacity(gpu.no_capacity || null);
         setError(null);
       })
       .catch((e) => {
@@ -162,6 +172,18 @@ export function JobQueue({ onChanged, onNotice }: JobQueueProps) {
         droplet costs about $1.57 an hour and a full NI 43-101 takes about half
         an hour. Only a pending job can be cancelled.
       </p>
+
+      {capacityLine(noCapacity) && (
+        <div
+          className="bg-amber-500/10 border border-amber-500/50 rounded-lg p-4 mb-4 max-w-3xl"
+          role="status"
+          data-testid="gpu-no-capacity"
+        >
+          <p className="text-sm text-amber-200 break-words">
+            {capacityLine(noCapacity)}
+          </p>
+        </div>
+      )}
 
       <div className="mb-2 flex gap-2 flex-wrap">
         {QUEUE_KINDS.map((k) => (

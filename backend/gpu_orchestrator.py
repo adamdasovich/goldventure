@@ -43,6 +43,7 @@ django.setup()
 from django.conf import settings
 from django.db import connection
 from core.models import DocumentProcessingJob
+from core import gpu_status
 
 # Configure logging - only use FileHandler since systemd captures stdout anyway
 logging.basicConfig(
@@ -293,6 +294,13 @@ class GPUOrchestrator:
         self._boot_started_at: Optional[datetime] = None
         self._hold_logged_at = None
 
+        # DigitalOcean refusing every configured size (_record_no_capacity):
+        # when the refusals began, the latest, how many. Aware UTC instants,
+        # kept in the state file for the admin page (core/gpu_status.py).
+        self.no_capacity_since: Optional[datetime] = None
+        self.no_capacity_last: Optional[datetime] = None
+        self.no_capacity_attempts = 0
+
         # Load state from file if exists
         self._load_state()
 
@@ -352,6 +360,10 @@ class GPUOrchestrator:
                 if state.get('boot_hold_set_at'):
                     self.boot_hold_set_at = datetime.fromisoformat(state['boot_hold_set_at'])
                 self.boot_hold_env_hash = state.get('boot_hold_env_hash') or ''
+                # Written since 2026-12-07; a file from before has none.
+                self.no_capacity_since = gpu_status.parse_instant(state.get('no_capacity_since'))
+                self.no_capacity_last = gpu_status.parse_instant(state.get('no_capacity_last'))
+                self.no_capacity_attempts = int(state.get('no_capacity_attempts') or 0)
                 logger.info(
                     f"Loaded state: droplet_id={self.gpu_droplet_id} "
                     f"boot_failures={self.boot_failures} hold_until={self.boot_hold_until}"
@@ -371,9 +383,31 @@ class GPUOrchestrator:
             'boot_hold_until': self.boot_hold_until.isoformat() if self.boot_hold_until else None,
             'boot_hold_set_at': self.boot_hold_set_at.isoformat() if self.boot_hold_set_at else None,
             'boot_hold_env_hash': self.boot_hold_env_hash,
+            'no_capacity_since': (self.no_capacity_since.isoformat()
+                                  if self.no_capacity_since else None),
+            'no_capacity_last': (self.no_capacity_last.isoformat()
+                                 if self.no_capacity_last else None),
+            'no_capacity_attempts': self.no_capacity_attempts,
         }
         with open(state_file, 'w') as f:
             json.dump(state, f)
+
+    def _record_no_capacity(self) -> None:
+        """
+        Every configured size was refused on this poll. Keep when the refusals
+        began, the latest one and their count in the state file, where the
+        admin page's Queue tab reads them (core/gpu_status.py): on 2026-12-07
+        six jobs sat pending for hours with the reason in this log only.
+        Never raises: a note for a person must not cost the next poll.
+        """
+        try:
+            (self.no_capacity_since, self.no_capacity_last,
+             self.no_capacity_attempts) = gpu_status.next_refusal(
+                self.no_capacity_since, self.no_capacity_last,
+                self.no_capacity_attempts, gpu_status.utc_now())
+            self._save_state()
+        except Exception as e:
+            logger.warning(f"Could not record the capacity refusal: {e}")
 
     def _api_request(self, method: str, endpoint: str, data: Dict = None) -> Dict:
         """Make authenticated request to DigitalOcean API"""
@@ -454,6 +488,9 @@ class GPUOrchestrator:
                 droplet = response.get('droplet', {})
                 self.gpu_droplet_id = str(droplet.get('id'))
                 self.gpu_created_at = datetime.now()
+                # Capacity is back: the refusals on record are over.
+                self.no_capacity_since = self.no_capacity_last = None
+                self.no_capacity_attempts = 0
                 self._save_state()
 
                 logger.info(f"GPU droplet created: ID={self.gpu_droplet_id} size={size}")
@@ -473,6 +510,7 @@ class GPUOrchestrator:
                 return self._recover_lost_create(droplet_config['name'])
 
         logger.error(f"No GPU capacity in any configured size: {self.GPU_SIZES}")
+        self._record_no_capacity()
         return False
 
     # A create whose answer never arrived (timeout, reset, unparseable body)
