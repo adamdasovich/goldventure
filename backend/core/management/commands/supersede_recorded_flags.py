@@ -74,6 +74,14 @@ EQUITY_RE = re.compile(r'\b(private placement|placement|bought deal|life offerin
                        r'public offering|equity financing)\b', re.I)
 
 
+def facility_headline(title: str) -> bool:
+    """A loan / credit facility or notes headline with no placement word
+    beside it: not a step of an equity round. The review page's round
+    suggestion (`match_round` in core/views/news_flags.py) asks the same."""
+    title = title or ''
+    return bool(FACILITY_RE.search(title)) and not EQUITY_RE.search(title)
+
+
 def _decimal(value) -> Optional[Decimal]:
     try:
         d = Decimal(str(value))
@@ -99,8 +107,7 @@ def rejection(flag: NewsReleaseFlag, candidate: Financing) -> Optional[str]:
     terms = flag.extracted_terms or {}
     d0 = flag.news_release.release_date
     title = flag.news_release.title or ''
-    if FACILITY_RE.search(title) and not EQUITY_RE.search(title) and \
-            candidate.financing_type in Financing.EQUITY_TYPES:
+    if facility_headline(title) and candidate.financing_type in Financing.EQUITY_TYPES:
         return f'a facility or notes headline, and #{candidate.id} is an equity round'
     if not terms.get('stage') and candidate.announced_date and \
             (candidate.announced_date - d0).days > UNREAD_ANNOUNCED_AFTER_DAYS:

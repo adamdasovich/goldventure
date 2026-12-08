@@ -352,6 +352,34 @@ class SupersedeTests(A1Base):
         self.assertEqual(new_round.status, 'pending')
         self.assertEqual(DismissedNewsURL.objects.count(), 0)
 
+    def test_facility_headline_is_not_suggested_as_an_equity_rounds_step(self):
+        # Osisko Development's US$450M Appian facility (flag 2697) beside a
+        # bought deal announced ten days later: the review page must not
+        # suggest the bought deal, as supersede_recorded_flags no longer does.
+        deal = self.round(date(2026, 7, 31), amount='150000000', closing=date(2026, 8, 20))
+        f = self.flag('Test Corp Enters Into US$450 Million Senior Secured Credit Facility',
+                      date(2026, 7, 21))
+        rounds = self.client.get(f'/api/news-flags/{f.id}/rounds/').data
+        self.assertIsNone(rounds['match_id'])
+        self.assertIn(f'#{deal.id} is an equity round', rounds['reason'])
+        r = self.client.post(f'/api/news-flags/{f.id}/supersede/', {}, format='json')
+        self.assertEqual(r.status_code, 400)
+        f.refresh_from_db()
+        self.assertEqual(f.status, 'pending')
+
+    def test_facility_headline_still_matches_a_debt_round_and_a_placement_word_lets_equity_match(self):
+        loan = Financing.objects.create(
+            company=self.company, financing_type='debt', status='closed',
+            announced_date=date(2026, 7, 20), closing_date=date(2026, 7, 21),
+            amount_raised_usd=Decimal('5000000'), is_closed=True)
+        f = self.flag('Test Corp Closes $5M Term Loan', date(2026, 7, 21))
+        self.assertEqual(self.client.get(f'/api/news-flags/{f.id}/rounds/').data['match_id'], loan.id)
+        loan.delete()
+        deal = self.round(date(2026, 9, 1), closing=date(2026, 9, 10))
+        both = self.flag('Test Corp Closes Private Placement and Credit Facility', date(2026, 9, 10),
+                         stage='tranche_closing')
+        self.assertEqual(self.client.get(f'/api/news-flags/{both.id}/rounds/').data['match_id'], deal.id)
+
 
 class ScrapeFlaggerTests(A1Base):
     """b01 at the call sites: the scrape flaggers pass the release date."""

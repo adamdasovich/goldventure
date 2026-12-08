@@ -155,10 +155,14 @@ def match_round(flag):
     and matching on company and date alone (the queue's old "select
     superseded") folded such rounds together. Where an announcement or a
     final closing carries an amount, the round's amount must agree too.
-    Any other step matches only a closed round (OPEN_ROUND_STAGES).
+    Any other step matches only a closed round (OPEN_ROUND_STAGES). A loan
+    or credit facility or notes headline with no placement word never
+    matches an equity round (`facility_headline`, the rule
+    supersede_recorded_flags applies since 30ca0adc).
     """
     from datetime import timedelta
     from core.models import Financing
+    from core.management.commands.supersede_recorded_flags import facility_headline
 
     release = flag.news_release
     d0 = release.release_date
@@ -172,13 +176,17 @@ def match_round(flag):
         announced_date__gte=d0 - timedelta(days=ROUND_WINDOW_DAYS),
         announced_date__lte=d0 + slack,
     ).order_by('-announced_date')
-    candidates, open_rounds = [], []
+    facility = facility_headline(release.title)
+    candidates, open_rounds, held = [], [], []
     for f in rounds:
         if f.closing_date and f.closing_date < d0 - slack:
             continue  # closed before this release came out
         if stage in (None, 'announcement') and abs(f.announced_date - d0) > slack:
             continue
         if stage == 'final_closing' and f.closing_date and abs(f.closing_date - d0) > slack:
+            continue
+        if facility and f.financing_type in Financing.EQUITY_TYPES:
+            held.append(f)
             continue
         if not f.is_closed and stage not in OPEN_ROUND_STAGES:
             open_rounds.append(f)  # must be updated, not linked
@@ -198,6 +206,9 @@ def match_round(flag):
     matched = len(candidates) + len(open_rounds)
     if matched == 1:
         return candidates[0], ''
+    if not matched and held:
+        return None, (f'A facility or notes headline: #{held[0].id} is an equity round, '
+                      'not a step of this release')
     if not matched:
         return None, 'No recorded round matches this release'
     return None, f'{matched} recorded rounds match this release; pick one'
