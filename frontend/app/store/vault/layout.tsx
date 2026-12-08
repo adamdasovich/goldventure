@@ -3,7 +3,7 @@ import { Metadata } from "next";
 export const metadata: Metadata = {
   title: "The Vault - Rare Mineral Specimens & Mining Collectibles",
   description:
-    "Browse authenticated rare mineral specimens, gold nuggets, and premium mining collectibles. Each specimen verified with provenance documentation from junior mining properties.",
+    "Authenticated rare mineral specimens, gold nuggets and premium mining collectibles, each verified with provenance documentation from junior mining properties.",
   keywords: [
     "rare mineral specimens",
     "gold specimens for sale",

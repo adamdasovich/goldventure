@@ -7,7 +7,11 @@ import {
   displayInsiderName,
   insiderPageIndexable,
 } from "@/lib/insiderIndexing";
-import { dateSpan, fitDescription } from "@/lib/metaDescription";
+import {
+  DESCRIPTION_MAX,
+  dateSpan,
+  fitDescription,
+} from "@/lib/metaDescription";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -53,10 +57,19 @@ export async function generateMetadata({
   // Companies arrive newest filing first, so the lead one is where the
   // insider is active now; it also tells apart two insiders with one name.
   const lead = data.companies[0]?.company_name;
-  const companies = data.companies
-    .slice(0, 3)
-    .map((c) => c.company_name)
-    .join(", ");
+  // Up to three company names, newest filing first, and fewer when three
+  // take the sentence past 160 characters (lib/metaDescription.ts): 18 of
+  // 120 insider pages sampled on 2026-12-08 ran 161 to 203.
+  const sentence = (k: number) => {
+    const names = data.companies
+      .slice(0, k)
+      .map((c) => c.company_name)
+      .join(", ");
+    return `${name}'s SEDI insider filings across ${plural(t.companies, "company", "companies")}${names ? ` including ${names}` : ""}: ${plural(t.buy_count, "open-market buy", "open-market buys")} and ${plural(t.sell_count, "sell", "sells")} on record.`;
+  };
+  const leadSentence =
+    [3, 2, 1, 0].map(sentence).find((s) => s.length <= DESCRIPTION_MAX) ??
+    sentence(0);
   return {
     title: {
       absolute: lead
@@ -65,10 +78,10 @@ export async function generateMetadata({
     },
     // 110 to 132 characters on 2026-12-08 (lib/metaDescription.ts): the
     // span of the filings follows while there is room.
-    description: fitDescription(
-      `${name}'s SEDI insider filings across ${plural(t.companies, "company", "companies")}${companies ? ` including ${companies}` : ""}: ${plural(t.buy_count, "open-market buy", "open-market buys")} and ${plural(t.sell_count, "sell", "sells")} on record.`,
-      [dateSpan("Filings", t.first_date, t.last_date), "Updated nightly."],
-    ),
+    description: fitDescription(leadSentence, [
+      dateSpan("Filings", t.first_date, t.last_date),
+      "Updated nightly.",
+    ]),
     ...(!insiderPageIndexable(t.buy_count + t.sell_count) && {
       robots: { index: false, follow: true },
     }),

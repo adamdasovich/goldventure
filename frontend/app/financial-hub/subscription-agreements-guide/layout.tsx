@@ -4,7 +4,7 @@ export const metadata: Metadata = {
   title:
     "Subscription Agreements Guide - Mining Investment Contracts Explained",
   description:
-    "Understand subscription agreements for junior mining investments. Learn key clauses, investor protections, representations and warranties, and what to review before signing.",
+    "Subscription agreements for junior mining investments: key clauses, investor protections, representations and warranties, and what to review before signing.",
   keywords: [
     "subscription agreement guide",
     "mining investment contracts",

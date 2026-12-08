@@ -18,7 +18,7 @@ const CANONICAL =
 export const metadata: Metadata = {
   title: { absolute: "How to Read an NI 43-101 Report: A Plain-English Guide" },
   description:
-    "Step-by-step guide to reading an NI 43-101 technical report. Learn which sections to skim, which to read, what resource categories mean, and 10 red flags that signal a weak report.",
+    "Reading an NI 43-101 technical report step by step: which sections to skim, which to read, what resource categories mean, and 10 red flags of a weak report.",
   keywords: [
     "how to read NI 43-101",
     "NI 43-101 explained",

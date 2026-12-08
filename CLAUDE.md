@@ -443,7 +443,15 @@ Bing sends about as many clicks as Google (748 in the three months to
   terms (median 106 before), service firms and categories, insider pages;
   a company profile without projects takes a longer tail, and a project page
   keeps as many of its "filed under it here" counts as fit. Tests:
-  `tests/unit/metaDescription.test.mjs`.
+  `tests/unit/metaDescription.test.mjs`. The other side the same day: 113
+  of 308 pages checked ran over 160 (the financing roundups at 215 to 223,
+  guides to 216, /platform 293). The templates drop their last clause or a
+  company name where the whole would pass 160 (`fitDescription`'s
+  alternatives: roundups, /news and its commodity pages, commodity company
+  pages, insider pages, index pages, weekly reports), and 43 hand-written
+  descriptions were cut to 120-160 keeping their points. A new description
+  goes in that band; measure it as bingbot (Next streams a slow page's
+  metadata into the body for other user agents).
 - **Socrates for crawlers**: `/ask-socrates`'s server HTML (the Suspense
   fallback, which is what a crawler reads) lists `CAPABILITY_SECTIONS` from
   `lib/socratesCapabilities.ts` as "What he can do", and its WebApplication

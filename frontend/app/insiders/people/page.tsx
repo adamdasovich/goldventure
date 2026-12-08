@@ -13,7 +13,7 @@ export const revalidate = 3600;
 export const metadata: Metadata = {
   title: "Most active insiders",
   description:
-    "Junior mining directors, officers and 10% holders ranked by open-market buying over the last 90 days, from SEDI filings, with a page per insider across every company they file at.",
+    "Junior mining directors, officers and 10% holders ranked by open-market buying over 90 days, from SEDI filings, with a page per insider across their companies.",
   alternates: { canonical: "/insiders/people" },
 };
 

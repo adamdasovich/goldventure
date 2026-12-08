@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   // The root template appends the brand; spelling it here printed it twice.
   title: "About Us",
   description:
-    "Learn about Junior Mining Intelligence, the AI-powered platform providing 400+ junior mining companies, 25,000+ news releases and 5,000+ reports and filings, with AI research, purpose-built investor tools and live financing rounds.",
+    "Junior Mining Intelligence: 400+ junior mining companies, 25,000+ news releases, 5,000+ reports and filings, AI research, investor tools and live financings.",
   keywords: [
     "about junior mining intelligence",
     "mining data platform",

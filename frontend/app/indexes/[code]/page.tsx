@@ -66,7 +66,8 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const idx = list?.indexes.find((i) => i.code === code);
   if (!idx) return { title: "Index not found" };
   const title = `${idx.name}: members, weights and daily level`;
-  const description = `${idx.name}: a market-cap-weighted index of Canadian-listed junior mining companies, calculated every trading day. Current members, weights, changes and methodology.`;
+  // At most 159 characters (JMI Junior Mining Index); it was 162 to 177.
+  const description = `${idx.name}: a market-cap-weighted index of Canadian-listed junior miners, calculated every trading day. Members, weights, changes and methodology.`;
   // The index's own chart as the share picture (app/embed/chart, 2026-12-04):
   // a link posted to X, the Monday "what moved the JMI" post among them,
   // shows the level and the year's line. The close's date rides in the

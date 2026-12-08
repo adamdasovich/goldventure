@@ -16,6 +16,7 @@ import CompanyReleaseSearch, {
 import RefreshButton from "./RefreshButton";
 import ReleaseList, { fmtDate, typeSentence } from "./ReleaseList";
 import { jsonLd } from "@/lib/jsonLd";
+import { fitDescription } from "@/lib/metaDescription";
 
 /**
  * /news — every junior mining press release from the past seven days,
@@ -43,7 +44,17 @@ export async function generateMetadata(): Promise<Metadata> {
   const title = "Junior Mining News: This Week's Press Releases";
   const description =
     n > 0
-      ? `${n} press releases from ${m} junior mining companies in the past ${FEED_DAYS} days. Drill results, financings, resource updates and corporate news, updated every morning, with links to the originals.`
+      ? // Within 160 characters (lib/metaDescription.ts); it ran to 187.
+        fitDescription(
+          `${n} press releases from ${m} junior mining companies in the past ${FEED_DAYS} days.`,
+          [
+            [
+              "Drill results, financings, resource updates and corporate news, updated every morning, with links to the originals.",
+              "Drill results, financings, resource updates and corporate news, updated every morning.",
+              "Drill results, financings and corporate news, updated every morning.",
+            ],
+          ],
+        )
       : `Press releases from junior mining companies over the past ${FEED_DAYS} days, updated every morning, with links to the originals.`;
   return {
     title: { absolute: title },

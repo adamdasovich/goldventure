@@ -4,7 +4,7 @@ const url = "https://juniorminingintelligence.com/investor-tools/drill-scanner";
 // Worded as a search tool: for "understanding mining drill results" this
 // page was shown at position 16 beside the guide at 14.5 (2026-11-17).
 const description =
-  "A search tool, not a guide: find the press releases that report drilling across 400+ junior mining companies, see the most active drillers, and filter by commodity.";
+  "A search tool, not a guide: the press releases that report drilling across 400+ junior mining companies, the most active drillers, filtered by commodity.";
 
 export const metadata: Metadata = {
   title: "Drill Result Scanner: Search Drilling Press Releases",

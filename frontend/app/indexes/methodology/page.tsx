@@ -15,7 +15,7 @@ export const revalidate = 86400;
 export const metadata: Metadata = {
   title: "How the JMI Junior Mining Indexes Are Built: Rules and Methodology",
   description:
-    "Every rule behind the JMI Junior Mining Index and its gold, silver, copper and lithium sub-indexes: who qualifies, how weights are set, how the divisor keeps the level continuous, the review calendar and the daily checks.",
+    "Every rule behind the JMI indexes: who qualifies, how weights are set, how the divisor keeps the level continuous, the review calendar and the daily checks.",
   alternates: { canonical: `${BASE}/indexes/methodology` },
 };
 

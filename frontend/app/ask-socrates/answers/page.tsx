@@ -22,7 +22,7 @@ export const revalidate = 300;
 export const metadata: Metadata = {
   title: "Published Answers · Ask Socrates",
   description:
-    "Questions about junior mining companies, financings, insider trades and technical reports, answered by Ask Socrates from the Junior Mining Intelligence library, with the filings each answer drew on.",
+    "Questions about junior mining companies, financings, insider trades and technical reports, answered by Ask Socrates with the filings each answer drew on.",
   alternates: { canonical: `${BASE}${SOCRATES_ANSWERS_PATH}` },
   openGraph: {
     title: "Published Answers · Ask Socrates",

@@ -19,7 +19,7 @@ export const metadata: Metadata = {
     absolute: "The Complete Guide to Junior Gold Mining Companies 2026",
   },
   description:
-    "Comprehensive guide to junior gold mining companies covering evaluation criteria, development stages, risks, investment strategies, and how to find the best junior gold stocks on TSXV and TSX exchanges.",
+    "Junior gold mining companies: how to evaluate them, development stages, risks, investment strategies, and finding junior gold stocks on the TSXV and TSX.",
   keywords: [
     "junior gold mining companies",
     "junior gold stocks",

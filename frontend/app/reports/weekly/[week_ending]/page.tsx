@@ -61,7 +61,7 @@ export async function generateMetadata({
   // Absolute (no brand suffix): with it the title ran to 77 characters.
   const title = `Junior Mining Weekly Snapshot: Week Ending ${formatWeekEnding(week_ending)}`;
   // Dated, so the 19 reports stop sharing one description.
-  const description = `Junior mining, week ending ${formatWeekEnding(week_ending)}: market breadth by commodity, top movers and their catalysts, financings with terms, drill results and metal prices.`;
+  const description = `Junior mining, week ending ${formatWeekEnding(week_ending)}: market breadth by commodity, top movers and catalysts, financings with terms, drill results and metal prices.`;
 
   return {
     title: { absolute: title },

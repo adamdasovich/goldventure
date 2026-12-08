@@ -5,7 +5,7 @@ export const metadata: Metadata = {
     absolute: "Junior Mining Companies & Stocks on the TSX, TSXV and CSE",
   },
   description:
-    "Browse 400+ junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals on TSXV and TSX. View resource estimates, project data, and investment opportunities.",
+    "Browse 400+ junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals on TSXV and TSX, with resources and projects.",
   keywords: [
     "junior mining companies",
     "gold mining companies",

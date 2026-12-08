@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   // The root template appends the brand; spelling it here printed it twice.
   title: "Mining Investment Guides",
   description:
-    "Comprehensive guides for investing in junior mining companies. Learn about gold mining stocks, critical minerals, NI 43-101 reports, and exploration company analysis.",
+    "Guides to investing in junior mining companies: gold mining stocks, critical minerals, NI 43-101 reports, and how to analyse an exploration company.",
   keywords: [
     "mining investment guides",
     "junior mining education",

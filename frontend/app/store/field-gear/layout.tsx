@@ -3,7 +3,7 @@ import { Metadata } from "next";
 export const metadata: Metadata = {
   title: "Field Gear - Prospecting Equipment & Mining Tools",
   description:
-    "Shop professional prospecting equipment, mining field gear, and exploration tools. Hand lenses, rock hammers, sample bags, GPS units, and essential gear for mineral exploration.",
+    "Shop prospecting equipment and exploration tools: hand lenses, rock hammers, sample bags, GPS units, and essential field gear for mineral exploration.",
   keywords: [
     "prospecting equipment",
     "mining field gear",

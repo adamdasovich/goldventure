@@ -6,7 +6,7 @@ import { Metadata } from "next";
 const url =
   "https://juniorminingintelligence.com/investor-tools/insider-placements";
 const description =
-  "Which junior mining financings insiders put their own money into, and how much of each round they took, from the SEDI filings they make when they buy into a placement.";
+  "Which junior mining financings insiders put their own money into, and how much of each round they took, from the SEDI filings they make when they buy in.";
 
 export const metadata: Metadata = {
   title: "Insider Placement Tracker - Junior Mining Financings",

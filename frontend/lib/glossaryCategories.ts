@@ -46,7 +46,7 @@ export const GLOSSARY_CATEGORIES: GlossaryCategory[] = [
     label: "Resource Reporting",
     h1: "Mineral Resource & Reserve Reporting Terms",
     description:
-      "Definitions of the resource and reserve categories used in NI 43-101 disclosure — measured, indicated, inferred, proven, probable — and the units they are reported in.",
+      "The resource and reserve categories of NI 43-101 disclosure (measured, indicated, inferred, proven, probable) and the units they are reported in.",
     intro: [
       "Resource reporting is where most of the confusion in junior mining investing lives. The categories are not interchangeable: an inferred resource rests on limited drilling and cannot legally be converted straight into a reserve, while a proven reserve has survived an economic study. Two companies can quote similar ounce counts and mean very different things by them.",
       "The terms below cover the classification ladder, the study stages that move a project up it, and the equivalence measures — copper equivalent, silver ounce equivalent, total rare earth oxides — that let polymetallic deposits be quoted as a single number. Read the definitions alongside the actual disclosure, because the categories are defined by confidence, not by size.",
@@ -69,7 +69,7 @@ export const GLOSSARY_CATEGORIES: GlossaryCategory[] = [
     label: "Geology",
     h1: "Mining Geology Terms & Deposit Types",
     description:
-      "Definitions of the deposit types, grade measures and drill-result terms used in junior mining — porphyry, epithermal, VMS, orogenic gold, cut-off grade, true width and more.",
+      "The deposit types, grade measures and drill-result terms of junior mining: porphyry, epithermal, VMS, orogenic gold, cut-off grade, true width and more.",
     intro: [
       "Deposit type governs almost everything else about a mining project: the grades you should expect, how the ore is processed, how deep it sits, and how much of it a drill hole actually proves. A 1 g/t intercept is unremarkable in a bulk-tonnage porphyry and excellent in a narrow orogenic gold vein. The vocabulary below is what lets you tell which situation you are reading about.",
       "The list also covers the terms that decide whether a drill result means anything — true width against downhole length, strike length, cut-off grade, and the alteration signatures that suggest a system is bigger than what has been drilled so far. These are the words that appear in every exploration release, usually without explanation.",
@@ -92,7 +92,7 @@ export const GLOSSARY_CATEGORIES: GlossaryCategory[] = [
     label: "Operations",
     h1: "Mining & Processing Operations Terms",
     description:
-      "Definitions of mining and metallurgical terms — open-pit and underground methods, flotation, heap leaching, recovery, stripping ratio, tailings, and battery-chemical products.",
+      "Mining and metallurgical terms: open-pit and underground methods, flotation, heap leaching, recovery, stripping ratio, tailings and battery-chemical products.",
     intro: [
       "Between an orebody and a saleable product sits a processing route, and it is usually the part of the story a junior explains least well. Recovery rate, stripping ratio and concentrate grade often matter more to project economics than the headline resource does — a high-grade deposit with poor metallurgy can be worth less than a lower-grade one that leaches cleanly.",
       "This is also where the battery-metals supply chain gets specific. Lithium carbonate and lithium hydroxide are not the same product and do not serve the same cathode chemistries; nickel sulphate and Class 1 nickel are distinct from the nickel that goes into stainless steel. The terms below cover both conventional mining and the downstream chemical steps.",

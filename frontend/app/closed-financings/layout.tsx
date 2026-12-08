@@ -5,7 +5,7 @@ export const metadata: Metadata = {
     absolute: "Closed Financings - Recent Junior Mining Fundraising Rounds",
   },
   description:
-    "Track recently closed financings and capital raises by junior mining companies. Private placements, bought deals, and flow-through share offerings across TSXV and TSX-listed explorers.",
+    "Recently closed financings by junior mining companies: private placements, bought deals and flow-through share offerings across TSXV and TSX-listed explorers.",
   keywords: [
     "closed financings",
     "junior mining financings",

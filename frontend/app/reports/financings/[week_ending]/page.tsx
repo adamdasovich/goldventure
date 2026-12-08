@@ -7,6 +7,7 @@ import SiteHeader from "@/components/SiteHeader";
 import { companyHref } from "@/lib/companyUrl";
 import WeekContext from "./WeekContext";
 import { jsonLd } from "@/lib/jsonLd";
+import { fitDescription } from "@/lib/metaDescription";
 
 const BASE = "https://juniorminingintelligence.com";
 const API_BASE_URL =
@@ -114,7 +115,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // Absolute (no brand suffix): with it and the old wording the title ran
   // past 100 characters.
   const title = `Junior Mining Financings, ${dateLabel}: ${formatCAD(week.total_amount_usd)}, ${week.count} Deal${week.count === 1 ? "" : "s"}`;
-  const description = `${week.count} junior mining financings totalling ${formatCAD(week.total_amount_usd, false)} were announced in the week ending ${dateLabel} — private placements, bought deals and flow-through raises across gold, silver, copper, lithium and critical minerals.`;
+  // Within 160 characters (lib/metaDescription.ts); it ran 215 to 223.
+  const description = fitDescription(
+    `${week.count} junior mining financing${week.count === 1 ? "" : "s"} totalling ${formatCAD(week.total_amount_usd, false)} ${week.count === 1 ? "was" : "were"} announced in the week ending ${dateLabel}.`,
+    [
+      [
+        "Private placements, bought deals and flow-through raises across gold, silver, copper, lithium and critical minerals.",
+        "Private placements, bought deals and flow-through raises.",
+        "Placements, bought deals and flow-through raises.",
+      ],
+    ],
+  );
 
   return {
     title: { absolute: title },

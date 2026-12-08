@@ -17,7 +17,7 @@ const CANONICAL =
 export const metadata: Metadata = {
   title: { absolute: "Inferred vs Indicated vs Measured Resources Explained" },
   description:
-    "The three NI 43-101 resource categories explained simply. What drill spacing makes the difference, why Inferred Resources can't be used in PFS or DFS, and how to read a category-mixed resource table.",
+    "The three NI 43-101 resource categories explained: the drill spacing behind each, why Inferred can't go into a PFS or DFS, and reading a mixed resource table.",
   keywords: [
     "inferred vs indicated resource",
     "indicated vs measured resource",

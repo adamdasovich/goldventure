@@ -17,7 +17,7 @@ export const metadata: Metadata = {
     absolute: "Critical Minerals Investment Guide 2026: Lithium, Copper, REE",
   },
   description:
-    "Comprehensive guide to investing in critical minerals including lithium, copper, rare earth elements, nickel, cobalt, graphite, and uranium. Learn about supply chains, demand drivers, and top junior mining companies.",
+    "Investing in critical minerals: lithium, copper, rare earths, nickel, cobalt, graphite and uranium, with their supply chains, demand drivers and junior miners.",
   keywords: [
     "critical minerals investment",
     "lithium mining stocks",

@@ -16,7 +16,7 @@ export const metadata: Metadata = {
   // "Weekly Snapshot" is the report's own name.
   title: "Weekly Snapshot: the Week in Junior Mining",
   description:
-    "Friday weekly snapshot of junior mining industry activity: top stock moves with catalysts, new NI 43-101 reports, financings closed, metal price changes, and emerging themes.",
+    "Friday snapshot of junior mining activity: top stock moves with catalysts, new NI 43-101 reports, financings closed, metal price changes, and emerging themes.",
   alternates: { canonical: CANONICAL },
   openGraph: {
     title: "Weekly Snapshot | Junior Mining Intelligence",

@@ -54,7 +54,7 @@ export const metadata: Metadata = {
   // The root template appends "| Junior Mining Intelligence" itself.
   title: { absolute: "Daily Briefing — Track Your Junior Mining Watchlist" },
   description:
-    "A daily briefing on the junior miners you follow: price moves with the news behind them, financings, and new NI 43-101 documents. Build a watchlist and see what changed while you were away.",
+    "A daily briefing on the junior miners you follow: price moves, news, financings and new NI 43-101 documents, and what changed while you were away.",
   alternates: { canonical: CANONICAL },
   // `openGraph` here replaces the root's, image included, and `twitter`
   // was the root's generic one: a shared link had no picture and the

@@ -22,7 +22,7 @@ export const metadata: Metadata = {
     absolute: "The Core Shack: One Junior Miner a Week, Beside Its Own Filings",
   },
   description:
-    "The Core Shack is Junior Mining Intelligence's paid featured-company placement: one issuer a week, labelled as paid, shown beside the platform's own data on its price, financings, insider filings and releases.",
+    "The Core Shack: one paid featured issuer a week, labelled as paid, beside the platform's own data on its price, financings, insider filings and releases.",
   alternates: { canonical: `${BASE}/core-shack` },
   openGraph: {
     title: "The Core Shack - Junior Mining Intelligence",

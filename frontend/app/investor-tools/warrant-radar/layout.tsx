@@ -2,7 +2,7 @@ import { Metadata } from "next";
 
 const url = "https://juniorminingintelligence.com/investor-tools/warrant-radar";
 const description =
-  "Track warrant overhang across junior mining financings. See which tranches are in the money, when they expire, strike prices, and estimated dilution if exercised.";
+  "Track warrant overhang across junior mining financings: which tranches are in the money, when they expire, strike prices and estimated dilution if exercised.";
 
 export const metadata: Metadata = {
   title: "Warrant Overhang Radar - Junior Mining Dilution Tracker",

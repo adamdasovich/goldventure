@@ -3,7 +3,7 @@ import { Metadata } from "next";
 export const metadata: Metadata = {
   title: "Resource Library - Mining Books, Guides & Educational Materials",
   description:
-    "Digital and physical resources for mining investors. Technical guides, NI 43-101 primers, geological reference books, and educational materials for mineral exploration.",
+    "Digital and physical resources for mining investors: technical guides, NI 43-101 primers, geological reference books and materials on mineral exploration.",
   keywords: [
     "mining books",
     "mining investment guides",

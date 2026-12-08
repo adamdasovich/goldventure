@@ -19,7 +19,7 @@ export const metadata: Metadata = {
     absolute: "Downloading Junior Mining Data as CSV: A Guide to Data Exports",
   },
   description:
-    "How to download company, financing, insider, price, project and index data as CSV files: what each export holds, how to filter it, how to open it in Excel or Google Sheets, and the daily limits.",
+    "Download company, financing, insider, price, project and index data as CSV: what each export holds, how to filter it and open it in Excel, and the daily limits.",
   alternates: { canonical: CANONICAL },
   openGraph: {
     title: "Downloading Junior Mining Data as CSV",

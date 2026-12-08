@@ -38,7 +38,7 @@ export async function generateMetadata(): Promise<Metadata> {
       absolute: "JMI Junior Mining Indexes: Gold, Silver, Copper & Lithium",
     },
     description:
-      "Daily market-cap-weighted indexes of Canadian-listed junior mining companies: the JMI Junior Mining Index and its gold, silver, copper and lithium sub-indexes, with members, weights and methodology.",
+      "Daily market-cap-weighted indexes of Canadian-listed junior miners: the JMI Junior Mining Index and its gold, silver, copper and lithium sub-indexes.",
     alternates: { canonical: "https://juniorminingintelligence.com/indexes" },
     openGraph: {
       title: "JMI Junior Mining Indexes",

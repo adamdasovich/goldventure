@@ -20,6 +20,7 @@ import {
 import SiteHeader from "@/components/SiteHeader";
 import IndexContextCard from "@/components/indexes/IndexContextCard";
 import { jsonLd } from "@/lib/jsonLd";
+import { fitDescription } from "@/lib/metaDescription";
 
 const BASE = "https://juniorminingintelligence.com";
 
@@ -76,7 +77,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const companies = await loadFacetCompanies(facet);
   const count = companies.length;
   const title = `${facet.label} Mining Companies — ${count > 0 ? `${count} Junior ` : "Junior "}${facet.label} Stocks`;
-  const description = `Browse ${count > 0 ? count : "junior"} ${facet.label.toLowerCase()} mining companies and exploration stocks. Projects, resource estimates, drill results, financings, and news across the junior ${facet.label.toLowerCase()} sector.`;
+  // Within 160 characters (lib/metaDescription.ts): the sector clause goes
+  // where the label is long ("critical minerals" ran to 179).
+  const description = fitDescription(
+    `Browse ${count > 0 ? count : "junior"} ${facet.label.toLowerCase()} mining companies and exploration stocks.`,
+    [
+      [
+        `Projects, resource estimates, drill results, financings, and news across the junior ${facet.label.toLowerCase()} sector.`,
+        "Projects, resource estimates, drill results, financings and news.",
+      ],
+    ],
+  );
 
   return {
     title,

@@ -5,7 +5,7 @@ import { StoreHeader } from "@/components/store/StoreHeader";
 export const metadata: Metadata = {
   title: { absolute: "Mining Store - Rare Specimens, Field Gear & Resources" },
   description:
-    "Shop rare mineral specimens, prospecting field gear, and educational resources for gold mining enthusiasts. Authenticated mining collectibles from junior mining properties.",
+    "Shop rare mineral specimens, prospecting field gear, and educational resources for mining enthusiasts. Authenticated collectibles from junior mining properties.",
   keywords: [
     "mining specimens",
     "gold specimens",

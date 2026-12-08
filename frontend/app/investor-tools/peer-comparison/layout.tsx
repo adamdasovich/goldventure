@@ -3,7 +3,7 @@ import { Metadata } from "next";
 const url =
   "https://juniorminingintelligence.com/investor-tools/peer-comparison";
 const description =
-  "Compare any junior mining company against auto-detected peers on EV/oz, P/NAV, grade, AISC, and financing history, so a figure is read beside comparable companies and not alone.";
+  "Compare any junior mining company with auto-detected peers on EV/oz, P/NAV, grade, AISC and financing history, so a figure is read beside comparable ones.";
 
 export const metadata: Metadata = {
   title: "Peer Comparison Engine - Compare Junior Mining Stocks",

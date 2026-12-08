@@ -20,7 +20,7 @@ export const metadata: Metadata = {
     absolute: "Gold Grade Explained: g/t, oz/t, ppm and What Is High Grade",
   },
   description:
-    "What gold grade actually means. g/t vs oz/t vs ppm conversions, the historical decline in mined grades, what 'high grade' means today by mining method, and why grade alone doesn't make a deposit economic.",
+    "What gold grade means: g/t vs oz/t vs ppm, falling mined grades, what 'high grade' means by mining method, and why grade alone doesn't make a deposit economic.",
   keywords: [
     "what is high grade gold",
     "gold grade explained",

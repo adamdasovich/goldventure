@@ -19,7 +19,7 @@ export const metadata: Metadata = {
     absolute: "Junior Mining Private Placements: Units & Warrants Explained",
   },
   description:
-    "How a junior mining private placement works: what a unit is, how warrants are priced and expire, how to read the announcement, and where to see this week's placements.",
+    "How a junior mining private placement works: what a unit is, how warrants are priced and expire, reading the announcement, and this week's placements.",
   alternates: { canonical: CANONICAL },
   openGraph: {
     title: "Junior Mining Private Placements: Units & Warrants Explained",

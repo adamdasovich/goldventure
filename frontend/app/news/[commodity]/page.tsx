@@ -15,6 +15,7 @@ import {
 } from "@/lib/newsFeed";
 import ReleaseList, { fmtDate, typeSentence } from "../ReleaseList";
 import { jsonLd } from "@/lib/jsonLd";
+import { fitDescription } from "@/lib/metaDescription";
 
 /**
  * /news/{commodity} — the past 30 days of press releases from companies
@@ -56,7 +57,16 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const title = `${facet.label} Mining News: Junior ${facet.label} Press Releases`;
   const description =
     n > 0
-      ? `${n} press releases from ${m} junior ${facet.label.toLowerCase()} companies in the past ${COMMODITY_FEED_DAYS} days. Drill results, financings and corporate news, updated every morning, with links to the originals.`
+      ? // Within 160 characters (lib/metaDescription.ts); it ran 168 to 181.
+        fitDescription(
+          `${n} press releases from ${m} junior ${facet.label.toLowerCase()} companies in the past ${COMMODITY_FEED_DAYS} days.`,
+          [
+            [
+              "Drill results, financings and corporate news, updated every morning, with links to the originals.",
+              "Drill results, financings and corporate news, updated every morning.",
+            ],
+          ],
+        )
       : `Press releases from junior ${facet.label.toLowerCase()} companies over the past ${COMMODITY_FEED_DAYS} days, updated every morning.`;
   const indexable = commodityPageIndexable(n);
   return {

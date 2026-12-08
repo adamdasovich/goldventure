@@ -7,7 +7,7 @@ export const metadata: Metadata = {
     absolute: "Junior Mining Investor Tools: Screeners, Analyzers & Trackers",
   },
   description:
-    "Purpose-built analytics for junior mining investors. Screen companies by resource grade, compare peers on EV/oz and P/NAV, track financing flows, analyze NI 43-101 reports, and scan drill results across 500+ companies.",
+    "Analytics for junior mining investors: rank by grade, compare peers on EV/oz and P/NAV, track financing flows and scan drill results across 400+ companies.",
   keywords: [
     "junior mining screener",
     "mining stock screener",

@@ -24,7 +24,7 @@ const CANONICAL =
   "https://juniorminingintelligence.com/guides/how-to-invest-in-junior-mining-stocks";
 const TITLE = "How to Invest in Junior Mining Stocks: A Beginner's Guide";
 const DESCRIPTION =
-  "How to invest in junior mining stocks: where they trade, how to buy them, the four ways to get exposure, the life cycle of a discovery, position sizing and the mistakes that cost beginners most.";
+  "How to invest in junior mining stocks: where they trade, four ways to get exposure, a discovery's life cycle, position sizing and beginners' mistakes.";
 
 export const metadata: Metadata = {
   title: { absolute: TITLE },

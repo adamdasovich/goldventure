@@ -20,7 +20,7 @@ export const metadata: Metadata = {
     absolute: "How to Read Mining Drill Results: Grade, Width & Red Flags",
   },
   description:
-    "A plain-English guide to reading mining drill press releases. What g/t means, why width matters as much as grade, how to spot a bonanza vs. a dud, and the press-release tricks that inflate ordinary results.",
+    "Reading drill results in plain English: what g/t means, why width matters as much as grade, a bonanza vs. a dud, and the tricks that inflate ordinary results.",
   keywords: [
     "how to read drill results mining",
     "drill intercept explained",

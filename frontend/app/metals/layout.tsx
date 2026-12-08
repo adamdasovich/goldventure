@@ -6,7 +6,7 @@ export const metadata: Metadata = {
     absolute: "Gold & Precious Metals Prices: Live Gold, Silver & Platinum",
   },
   description:
-    "Track gold, silver, platinum, and palladium prices, lightning fast. View historical price charts, market analysis, and precious metals trends for mining investors.",
+    "Track gold, silver, platinum, and palladium prices, lightning fast. Historical price charts, market analysis, and precious metals trends for mining investors.",
   openGraph: {
     title: "Live Precious Metals Prices | Junior Gold Mining Intelligence",
     description:

@@ -3,7 +3,7 @@ import { Metadata } from "next";
 const url =
   "https://juniorminingintelligence.com/investor-tools/signal-to-noise";
 const description =
-  "Measure what share of a mining company's news reports an actual result — drill intercepts, resource updates, studies — versus corporate filler. Sector average is about 25%.";
+  "What share of a mining company's news reports an actual result (drill intercepts, resource updates, studies) versus corporate filler. Sector average: about 25%.";
 
 // Without this file the route inherits investor-tools/layout.tsx, including
 // its canonical — which pointed this page at /investor-tools and told Google

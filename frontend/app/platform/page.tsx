@@ -16,7 +16,7 @@ export const metadata: Metadata = {
     absolute: "Platform Map: The Junior Mining Database Behind Every Feature",
   },
   description:
-    "Everything Junior Mining Intelligence does, in one view: a private database of the junior mining sector refreshed every morning, Ask Socrates, a research assistant that cites its sources, open and closed financings, investor tools, market indexes, briefings, events and a property marketplace.",
+    "Everything Junior Mining Intelligence does: a junior mining database refreshed every morning, Ask Socrates, financings, investor tools, indexes and briefings.",
   openGraph: {
     title: "Platform Map - Junior Mining Intelligence",
     description:

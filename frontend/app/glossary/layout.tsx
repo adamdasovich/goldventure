@@ -15,7 +15,7 @@ export const metadata: Metadata = {
     absolute: "Junior Mining Glossary: Mining & Exploration Terms Explained",
   },
   description:
-    "Comprehensive glossary of 100+ mining terms including gold, silver, lithium, rare earths, battery metals, critical minerals, NI 43-101 standards, TSXV definitions, resource classifications, and investment concepts.",
+    "Glossary of 100+ mining terms: gold, silver, lithium, rare earths, battery and critical minerals, NI 43-101, TSXV definitions, resource classes and investing.",
   openGraph: {
     title:
       "Junior Mining Glossary - Gold, Silver, Lithium, REE & Critical Minerals",

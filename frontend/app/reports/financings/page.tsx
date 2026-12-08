@@ -16,7 +16,7 @@ export const metadata: Metadata = {
     absolute: "Weekly Financing Roundup: Junior Mining Private Placements",
   },
   description:
-    "The Weekly Financing Roundup: junior mining private placements, bought deals, and flow-through raises across gold, silver, copper, lithium and critical minerals. Amounts raised, deal counts, and the companies behind each raise.",
+    "The Weekly Financing Roundup: junior mining private placements, bought deals and flow-through raises, with amounts, deal counts and the companies behind each.",
   alternates: { canonical: CANONICAL },
   openGraph: {
     title: "Weekly Financing Roundup — Junior Mining Raises",
