@@ -42,9 +42,12 @@ const RENAMED = {
   "insider-placements": ["Skin in the Round", "Insider Placement Tracker"],
   "insider-activity": ["Who Bought, Who Sold", "Insider Activity Dashboard"],
   "grade-ranker": ["Grade, With the Fine Print", "Resource Grade Ranker"],
+  // 2026-12-08 (the growth plan doc's "Copy adopted").
+  "dilution-tracker": ["Where Did All These Shares Come From?", "Dilution Tracker"],
+  "financing-flow": ["Who Raised, and How?", "Financing Flow Tracker"],
 };
 
-test("the eight renamed tools carry both names and a descriptor", () => {
+test("the renamed tools carry both names and a descriptor", () => {
   for (const [slug, [title, literal]] of Object.entries(RENAMED)) {
     const tool = lib.toolBySlug(slug);
     assert.ok(tool, slug);
@@ -83,8 +86,11 @@ test("a tool is named both ways where it stands without a subtitle", () => {
     " (Warrant Overhang Radar)",
   );
   // A tool that was not renamed has one name.
-  assert.equal(lib.toolNameBothWays("dilution-tracker"), "Dilution Tracker");
-  assert.equal(lib.toolLiteralNote("dilution-tracker"), "");
+  assert.equal(
+    lib.toolNameBothWays("unusual-activity"),
+    "Unusual Activity Detector",
+  );
+  assert.equal(lib.toolLiteralNote("unusual-activity"), "");
   assert.equal(
     lib.toolLiteral(lib.toolBySlug("dilution-tracker")),
     "Dilution Tracker",

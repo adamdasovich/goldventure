@@ -2,6 +2,7 @@ import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
 import { SignalFindings } from "../ToolFindings";
 import SignalToNoiseClient from "./SignalToNoiseClient";
+import { toolLiteralNote, toolTitle } from "../tools";
 
 export const revalidate = 3600;
 
@@ -128,14 +129,15 @@ export default function SignalToNoisePage() {
               <p>
                 Read the ratio alongside the capital structure. A company
                 announcing frequently, reporting little, and steadily issuing
-                shares is telling you what it is. The{" "}
+                shares is telling you what it is.{" "}
                 <Link
                   href="/investor-tools/dilution-tracker"
                   className="text-gold-400 hover:underline"
                 >
-                  Dilution Tracker
-                </Link>{" "}
-                supplies the other half of that picture.
+                  {toolTitle("dilution-tracker")}
+                </Link>
+                {toolLiteralNote("dilution-tracker")} supplies the other half
+                of that picture.
               </p>
             </>
           ),

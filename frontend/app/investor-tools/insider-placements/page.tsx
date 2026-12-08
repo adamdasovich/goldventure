@@ -2,6 +2,7 @@ import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
 import { InsiderPlacementFindings } from "../ToolFindings";
 import InsiderPlacementsClient from "./InsiderPlacementsClient";
+import { toolLiteralNote, toolTitle } from "../tools";
 
 export const revalidate = 3600;
 
@@ -23,14 +24,15 @@ export default function InsiderPlacementsPage() {
       related={["dilution-tracker", "warrant-radar", "financing-flow"]}
       relatedNote={
         <>
-          A round insiders took up is still dilution; the{" "}
+          A round insiders took up is still dilution;{" "}
           <Link
             href="/investor-tools/dilution-tracker"
             className="text-gold-400 hover:underline"
           >
-            Dilution Tracker
-          </Link>{" "}
-          shows what it did to the share count, and the{" "}
+            {toolTitle("dilution-tracker")}
+          </Link>
+          {toolLiteralNote("dilution-tracker")} shows what it did to the share
+          count, and the{" "}
           <Link href="/insiders" className="text-gold-400 hover:underline">
             insider board
           </Link>{" "}

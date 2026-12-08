@@ -13,13 +13,27 @@ pm2 instances, another line another day. None holding means no line.
 
 Counts only (no company named), so the tier gate's teaser, which keeps the
 stats and withholds the companies, has nothing to withhold here.
+
+Four more on 2026-12-08 (the growth plan doc's "Copy adopted"): insider
+sales with no buys, five or more releases (counted as the briefing lists
+them, at most four a company), a technical report or financial filing, and a
+Monday whose weekend brought no release or financing. The doc's "up to" line
+is not built: the briefing does not carry how a round was announced.
 """
 
 from __future__ import annotations
 
 import hashlib
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
+
+# The briefing lists four releases a company at most; five or more is a busy
+# window.
+MANY_RELEASES = 5
+# Documents a reader reads for figures: reports and financial filings, not
+# decks, fact sheets, maps or circulars.
+LONG_DOCUMENTS = frozenset({'ni43101', 'pea', 'technical_report', 'financial_stmt',
+                            'financial_statement', 'mda', 'annual_report'})
 
 
 def _n(count: int, one: str, many: str) -> str:
@@ -37,9 +51,15 @@ def _weekday(iso: Optional[str]) -> Optional[str]:
         return None
 
 
-def candidates(briefing: Dict[str, Any]) -> List[Tuple[str, str]]:
+def _dates(blocks: List[Dict[str, Any]], kind: str) -> List[str]:
+    return [str(item.get('date') or '') for b in blocks for item in (b.get(kind) or [])
+            if isinstance(item, dict)]
+
+
+def candidates(briefing: Dict[str, Any], today: Optional[date] = None) -> List[Tuple[str, str]]:
     """Every (key, text) whose condition holds on `briefing` (the dict
-    build_briefing returns for a reader with a watchlist)."""
+    build_briefing returns for a reader with a watchlist). `today` is the
+    Toronto day the reader opens it, for the Monday line."""
     if not briefing.get('has_watchlist'):
         return []
     stats = briefing.get('stats') or {}
@@ -86,13 +106,36 @@ def candidates(briefing: Dict[str, Any]) -> List[Tuple[str, str]]:
     if weekday and not releases and (up or down):
         out.append(('tape', f"{up} up, {down} down at {weekday}'s close, and no releases in {window}. "
                             "The tape has spoken; the filings have not."))
+    if with_sells and not with_buys:
+        if n > 1:
+            text = (f"Insiders filed sales at {with_sells} of your {n} companies and no buys in {window}. "
+                    "The form has no field for reasons.")
+        else:
+            text = (f"Insiders filed {_n(sells, 'sale', 'sales')} and no buys at your company in {window}. "
+                    "The form has no field for reasons.")
+        out.append(('insider_sales', text))
+    if releases >= MANY_RELEASES:
+        out.append(('many_releases', f"{releases} releases below from {them}. "
+                                     "Start with the ones that have tables."))
+    long_docs = sum(1 for b in blocks for d in (b.get('documents') or [])
+                    if isinstance(d, dict) and d.get('document_type') in LONG_DOCUMENTS)
+    if long_docs:
+        what = ('a technical report or financial filing' if long_docs == 1
+                else f"{long_docs} technical reports and financial filings")
+        out.append(('documents', f"{what[0].upper()}{what[1:]} arrived at {them} in {window}. "
+                                 "They are where the numbers live."))
+    if today is not None and today.weekday() == 0:
+        weekend = {(today - timedelta(days=d)).isoformat() for d in (1, 2)}
+        if not any(d in weekend for d in _dates(blocks, 'news') + _dates(blocks, 'financings')):
+            out.append(('quiet_weekend', f"The weekend brought no release or financing at {them}. "
+                                         "It usually doesn't."))
     return out
 
 
 def opener(briefing: Dict[str, Any], user_id: int, today: date) -> Optional[Dict[str, str]]:
     """{'key', 'text'} for this reader today, or None. Never raises."""
     try:
-        options = candidates(briefing)
+        options = candidates(briefing, today)
         if not options:
             return None
         digest = hashlib.sha256(f"{user_id}:{today.isoformat()}".encode()).hexdigest()

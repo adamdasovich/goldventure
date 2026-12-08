@@ -983,7 +983,7 @@ class SocratesLinkTests(TestCase):
         # question takes the company after it with no colon.
         self.assertEqual(urls['Compared to What? Alpha Gold'],
                          f'/investor-tools/peer-comparison?company_id={self.a.id}&via=socrates')
-        for title in ('Dilution Tracker: Alpha Gold', "Shares That Don't Exist Yet: Alpha Gold",
+        for title in ('Where Did All These Shares Come From? Alpha Gold', "Shares That Don't Exist Yet: Alpha Gold",
                       'Did They Find More Rock? Alpha Gold', 'Due Diligence: Alpha Gold', 'Skin in the Round'):
             self.assertIn(title, urls)
         bare = self.links('company_dossier', {'found': True, 'company_id': self.a.id, 'company': 'Alpha Gold'})
@@ -994,7 +994,7 @@ class SocratesLinkTests(TestCase):
         rows = tool_links('company_dossier', {
             'found': True, 'company_id': self.a.id, 'company': 'Alpha Gold',
             'financings': {'total_on_file': 2}, 'resources': {'gold_oz': 1.0},
-            'insiders': {'filings_on_record': 4}})
+            'documents': {'technical_reports': 3}, 'insiders': {'filings_on_record': 4}})
         rows += tool_links('insights_liquidity', {'results': [{}]})
         rows += tool_links('insiders_recent_buying', {'days': 90, 'exchange': 'all'})
         said = {r['title']: r.get('subtitle') or '' for r in rows}
@@ -1004,10 +1004,12 @@ class SocratesLinkTests(TestCase):
                 ('Did They Find More Rock? Alpha Gold', 'Resource Growth Tracker: '),
                 ('Skin in the Round', 'Insider Placement Tracker: '),
                 ('Can I Actually Sell?', 'Liquidity & Days to Exit: '),
-                ('Who Bought, Who Sold', 'Insider Activity board: ')):
+                ('Who Bought, Who Sold', 'Insider Activity board: '),
+                # Two more on 2026-12-08.
+                ('Where Did All These Shares Come From? Alpha Gold', 'Dilution Tracker: ')):
             self.assertTrue(said[title].startswith(literal), (title, said.get(title)))
         # A tool that kept its name says it once.
-        self.assertFalse(said['Dilution Tracker: Alpha Gold'].startswith('Dilution Tracker'))
+        self.assertFalse(said['Due Diligence: Alpha Gold'].startswith('Due Diligence'))
 
     def test_single_company_insights_resolve_the_company_by_name(self):
         urls = self.links('insights_unusual_activity', {'found': True, 'company': 'Beta Copper'})
@@ -1031,7 +1033,8 @@ class SocratesLinkTests(TestCase):
 
     def test_market_wide_tools_carry_their_window_and_filter(self):
         urls = self.links('insights_capital_flow', {'found': True, 'window_days': 365, 'commodity_filter': 'gold'})
-        self.assertEqual(urls['Financing Flow'], '/investor-tools/financing-flow?months=12&commodity=gold&via=socrates')
+        self.assertEqual(urls['Who Raised, and How?'],
+                         '/investor-tools/financing-flow?months=12&commodity=gold&via=socrates')
         urls = self.links('insiders_recent_buying', {'days': 75, 'exchange': 'all'})
         self.assertEqual(urls['Who Bought, Who Sold'], '/insiders?days=90&via=socrates')
         self.assertEqual(urls['Skin in the Round'], '/investor-tools/insider-placements?via=socrates')

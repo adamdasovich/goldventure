@@ -10,6 +10,7 @@ import {
   CLOSED_FINANCINGS,
 } from "@/components/guides/RelatedResources";
 import { FinancingCTA } from "@/components/guides/FinancingCTA";
+import { toolNameBothWays } from "@/app/investor-tools/tools";
 import { jsonLd } from "@/lib/jsonLd";
 
 const CANONICAL =
@@ -1377,7 +1378,7 @@ export default function FinancingPillarGuide() {
                   className="block bg-slate-800 border border-slate-700 hover:border-gold-500/50 rounded-lg p-5 transition-colors"
                 >
                   <h3 className="text-lg font-bold text-gold-400 mb-2">
-                    Financing Flow Tracker →
+                    {toolNameBothWays("financing-flow")} →
                   </h3>
                   <p className="text-sm text-slate-300 mb-0">
                     Visualise capital flowing into the sector by structure,

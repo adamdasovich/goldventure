@@ -17,7 +17,7 @@ export default function DilutionTrackerPage() {
     <ToolPageLayout
       slug="dilution-tracker"
       badge="Capital Structure"
-      title="Dilution Tracker"
+      title="Where Did All These Shares Come From?"
       intro="Follow a company's share count through its entire financing history — how many shares each raise issued, what it cost per share, and how much of your ownership has been quietly transferred to later investors."
       tool={<DilutionTrackerClient />}
       findings={<DilutionFindings />}

@@ -716,6 +716,9 @@ def build_briefing(user, weekly=False, companies=None, watchlist_name=None, use_
         document_items = [{
             'title': d.title,
             'type': d.get_document_type_display(),
+            # The stored kind, which the opening line counts by
+            # (core/briefing_opener.py: reports and financial filings only).
+            'document_type': d.document_type,
             'date': d.document_date.isoformat() if d.document_date else None,
         } for d in documents]
 

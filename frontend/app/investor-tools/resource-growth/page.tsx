@@ -2,6 +2,7 @@ import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
 import { ResourceGrowthFindings } from "../ToolFindings";
 import ResourceGrowthClient from "./ResourceGrowthClient";
+import { toolLiteralNote, toolTitle } from "../tools";
 
 export const revalidate = 3600;
 
@@ -24,14 +25,14 @@ export default function ResourceGrowthPage() {
       relatedNote={
         <>
           Resource growth is only good news if it outpaced the share count —
-          check the{" "}
+          check{" "}
           <Link
             href="/investor-tools/dilution-tracker"
             className="text-gold-400 hover:underline"
           >
-            Dilution Tracker
+            {toolTitle("dilution-tracker")}
           </Link>
-          . For what the categories mean, see{" "}
+          {toolLiteralNote("dilution-tracker")}. For what the categories mean, see{" "}
           <Link
             href="/guides/inferred-vs-indicated-vs-measured-resources"
             className="text-gold-400 hover:underline"

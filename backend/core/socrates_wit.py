@@ -4,11 +4,13 @@ Personality Layer doc, section 1; rollout 5).
 
 Two things may end an answer, and code decides when, never the model alone:
 
-1. A closing line: one of nine fixed sentences, the last one before the
+1. A closing line: one of thirteen fixed sentences (the doc's nine, and four
+   adopted on 2026-12-08 for placements, drill results, insider filings and
+   reserves), the last one before the
    follow-up chip. At most one answer in five a reader (CLOSING_EVERY),
    never a reader's first answer, only when the question's words are on one
    of the line's topics, and the two Bold lines only in a conversation that
-   names no company. The nine sentences are not in the system prompt: a turn
+   names no company. The sentences are not in the system prompt: a turn
    that is allowed one gets the eligible lines in its turn context
    (`Turn.offer`, passed to `socrates_turn_context`), and the model uses one
    word for word or none. A line already in the conversation is taken out of
@@ -68,7 +70,8 @@ class Line(NamedTuple):
     condition: str
 
 
-# The doc's nine, word for word. A change here is a change to the doc.
+# The doc's nine, word for word, then the four adopted on 2026-12-08. A
+# change here is a change to the doc; tests_socrates_wit pins every word.
 CLOSING_LINES: Tuple[Line, ...] = (
     Line('adjectives', "Adjectives are free. Assays cost money.", frozenset({'release'}), MEDIUM,
          "the answer showed a release heavy on description and light on tables of results"),
@@ -91,6 +94,18 @@ CLOSING_LINES: Tuple[Line, ...] = (
          "the answer gave a resource's split by category"),
     Line('choice', "I have read the filing. The choice remains yours.", frozenset({'recommend'}), SUBTLE,
          "the answer declined to recommend"),
+    # Four more, adopted 2026-12-08 (the growth plan doc's "Copy adopted"),
+    # each on a topic of its own so no earlier line's offer changes.
+    Line('up_to', "'Up to' is a ceiling, not a forecast.", frozenset({'placement'}), MEDIUM,
+         'the answer showed a placement announced as "up to" an amount and not yet closed'),
+    Line('core_length', "Core length is what the drill saw. True width is what the deposit has.",
+         frozenset({'drill'}), MEDIUM,
+         "the answer gave drill intercepts whose release says the true widths are not known"),
+    Line('insider_form', "The form says what was bought. It never says why.", frozenset({'insiders'}), SUBTLE,
+         "the answer listed insider trades"),
+    Line('reserve', "A resource estimates what is there. A reserve is the part a study says pays to mine.",
+         frozenset({'reserve'}), SUBTLE,
+         "the answer gave a resource for a project with no mineral reserve on file"),
 )
 
 # A question's words -> the topics a closing line may follow. A gate only:
@@ -111,6 +126,13 @@ _TOPIC_PATTERNS: Dict[str, str] = {
                   r"is (?:it|this|that|[\w .&'-]{2,40}?) an? (?:good |strong |safe )?(?:buy|sell|hold|investment)|"
                   r"worth (?:buying|owning|investing)|recommend\w*|would you (?:buy|sell|invest|own)|"
                   r"buy or sell|good investment)\b"),
+    'placement': (r"\b(?:(?:private |brokered |non-brokered )?placements?|bought deal|up to|upsiz\w*|"
+                  r"flow[- ]through|lead agents?|subscription receipts?)\b"),
+    'drill': (r"\b(?:drill\w*|intercepts?|assays?|drill ?holes?|g/t|true widths?|core lengths?|"
+              r"down[- ]hole|grade over|metres? of)\b"),
+    'insiders': (r"\b(?:insiders?|sedi|insider (?:buying|selling|trades?|filings?)|"
+                 r"(?:directors?|officers?|ceo|management) (?:bought|sold|buying|selling))\b"),
+    'reserve': r"\b(?:reserves?|proven|probable|mineable|mine life)\b",
 }
 _TOPICS = {name: re.compile(pattern, re.I) for name, pattern in _TOPIC_PATTERNS.items()}
 

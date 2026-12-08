@@ -487,7 +487,7 @@ export default async function InvestorToolsPage() {
               },
               {
                 t: "Read the capital structure before the geology",
-                d: "Shares That Don't Exist Yet (the Warrant Overhang Radar) and the Dilution Tracker. Find out how many shares already exist, how many more are coming, and at what price. A discovery you pay for twice is not a discovery.",
+                d: `${N("warrant-radar")} and ${N("dilution-tracker")}. Find out how many shares already exist, how many more are coming, and at what price. A discovery you pay for twice is not a discovery.`,
                 href: "/investor-tools/warrant-radar",
               },
               {

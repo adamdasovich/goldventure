@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   ],
   openGraph: {
     title:
-      "Financing Flow Tracker - Junior Mining Capital Trends | Junior Mining Intelligence",
+      "Who Raised, and How? Financing Flow Tracker | Junior Mining Intelligence",
     description,
     type: "website",
     url,
@@ -32,7 +32,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Financing Flow Tracker - Junior Mining Capital Trends",
+    title: "Who Raised, and How? Financing Flow Tracker",
     description,
     images: ["/og-image.png"],
   },

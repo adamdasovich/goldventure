@@ -2,6 +2,7 @@ import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
 import { FinancingFlowFindings } from "../ToolFindings";
 import FinancingFlowClient from "./FinancingFlowClient";
+import { toolLiteralNote, toolTitle } from "../tools";
 
 export const revalidate = 3600;
 
@@ -11,7 +12,7 @@ export default function FinancingFlowPage() {
     <ToolPageLayout
       slug="financing-flow"
       badge="Market Intel"
-      title="Financing Flow Tracker"
+      title="Who Raised, and How?"
       intro="Follow where capital is actually entering junior mining — by month, by commodity and by financing type — because money moves into a theme before prices do."
       tool={<FinancingFlowClient />}
       findings={<FinancingFlowFindings />}
@@ -131,14 +132,15 @@ export default function FinancingFlowPage() {
                 Falling totals with a shift towards expensive instruments is the
                 warning pattern. In that environment, check the treasury
                 position of anything you hold — a company that must raise into a
-                closed window will do so at whatever price it can get, and the{" "}
+                closed window will do so at whatever price it can get, and{" "}
                 <Link
                   href="/investor-tools/dilution-tracker"
                   className="text-gold-400 hover:underline"
                 >
-                  Dilution Tracker
-                </Link>{" "}
-                shows how much damage previous forced raises have already done.
+                  {toolTitle("dilution-tracker")}
+                </Link>
+                {toolLiteralNote("dilution-tracker")} shows how much damage
+                previous forced raises have already done.
               </p>
             </>
           ),

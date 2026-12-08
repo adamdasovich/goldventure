@@ -187,7 +187,9 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    title: "Dilution Tracker",
+    title: "Where Did All These Shares Come From?",
+    literal: "Dilution Tracker",
+    descriptor: "Closed rounds, restated to today's share count",
     slug: "dilution-tracker",
     description:
       "Track a company's share dilution from its financing history — shares issued per raise, cumulative dilution, and outstanding warrant overhang.",
@@ -289,7 +291,9 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    title: "Financing Flow Tracker",
+    title: "Who Raised, and How?",
+    literal: "Financing Flow Tracker",
+    descriptor: "Equity rounds and loan facilities, counted apart",
     slug: "financing-flow",
     description:
       "Track where capital is flowing in junior mining: monthly totals by commodity and by type, with equity rounds and loans counted apart.",

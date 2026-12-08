@@ -122,14 +122,15 @@ export default function StockComparatorPage() {
               <p>
                 Sustained underperformance against genuine peers usually has a
                 cause the market has identified and you have not. Dilution is
-                the most common — check the{" "}
+                the most common — check{" "}
                 <Link
                   href="/investor-tools/dilution-tracker"
                   className="text-gold-400 hover:underline"
                 >
-                  Dilution Tracker
-                </Link>{" "}
-                before concluding a laggard is simply unloved.
+                  {toolTitle("dilution-tracker")}
+                </Link>
+                {toolLiteralNote("dilution-tracker")} before concluding a
+                laggard is simply unloved.
               </p>
             </>
           ),

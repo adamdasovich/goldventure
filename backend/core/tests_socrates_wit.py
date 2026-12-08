@@ -35,13 +35,36 @@ DOC_LINES = [
     "Inferred ounces are the ones taken on trust. The report says so in writing.",
     "I have read the filing. The choice remains yours.",
 ]
+# Adopted 2026-12-08 (the growth plan doc's "Copy adopted").
+ADDED_LINES = [
+    "'Up to' is a ceiling, not a forecast.",
+    "Core length is what the drill saw. True width is what the deposit has.",
+    "The form says what was bought. It never says why.",
+    "A resource estimates what is there. A reserve is the part a study says pays to mine.",
+]
 
 
 class LinesTests(SimpleTestCase):
-    def test_the_nine_lines_are_the_docs_word_for_word(self):
-        self.assertEqual([line.text for line in wit.CLOSING_LINES], DOC_LINES)
+    def test_the_lines_are_the_docs_word_for_word(self):
+        self.assertEqual([line.text for line in wit.CLOSING_LINES], DOC_LINES + ADDED_LINES)
         self.assertEqual({line.key for line in wit.CLOSING_LINES if line.tone == wit.BOLD},
                          {'warrants', 'fully_funded'})
+
+    def test_the_added_lines_follow_their_own_topics(self):
+        def keys(question):
+            return [line.key for line in wit.eligible_lines(question, about_company=True)]
+        self.assertEqual(keys("Has the up to $5M placement closed?"), ['up_to'])
+        self.assertEqual(keys("What were the best intercepts in the last drill results?"), ['core_length'])
+        self.assertEqual(keys("Did insiders buy in the last 90 days?"), ['insider_form'])
+        self.assertEqual(keys("Does the project have a mineral reserve?"), ['reserve'])
+        # The added topics leave the earlier lines' offers as they were.
+        self.assertEqual(keys("How long will the cash last?"), ['mda'])
+        self.assertEqual(keys("How much of the resource is Inferred?"), ['inferred'])
+
+    def test_an_added_line_is_found_and_stripped_however_its_quotes_are_set(self):
+        text = "The round is open.\n\n‘Up to’ is a ceiling, not a forecast.\n"
+        self.assertEqual([line.key for line in wit.lines_in(text)], ['up_to'])
+        self.assertEqual(wit.strip_lines(text), "The round is open.")
 
     def test_a_question_off_every_topic_is_offered_nothing(self):
         self.assertEqual(wit.topics_of("Who is the CEO, and where is the head office?"), set())

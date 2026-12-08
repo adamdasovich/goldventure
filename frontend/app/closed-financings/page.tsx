@@ -194,21 +194,21 @@ export default function ClosedFinancingsPage() {
                 price further.
               </p>
               <p>
-                The{" "}
                 <Link
                   href="/investor-tools/dilution-tracker"
                   className="text-gold-400 hover:underline"
                 >
-                  Dilution Tracker
-                </Link>{" "}
-                shows that sequence per company, and the{" "}
+                  {toolTitle("dilution-tracker")}
+                </Link>
+                {toolLiteralNote("dilution-tracker")} shows that sequence per
+                company, and{" "}
                 <Link
                   href="/investor-tools/financing-flow"
                   className="text-gold-400 hover:underline"
                 >
-                  Financing Flow Tracker
-                </Link>{" "}
-                shows where capital is moving across the sector as a whole —
+                  {toolTitle("financing-flow")}
+                </Link>
+                {toolLiteralNote("financing-flow")} shows where capital is moving across the sector as a whole —
                 which commodity is attracting money, and whether the window is
                 opening or closing.
               </p>

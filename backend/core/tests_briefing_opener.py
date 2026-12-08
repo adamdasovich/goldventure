@@ -75,6 +75,40 @@ class CandidateTests(SimpleTestCase):
         picks = {opener(b, 7, date(2026, 12, d))['key'] for d in range(1, 29)}
         self.assertGreater(len(picks), 1)
 
+    def test_insider_sales_with_no_buys(self):
+        out = dict(candidates(_briefing([_block(sells=2), _block()], insider_sell_count=2)))
+        self.assertEqual(out['insider_sales'], "Insiders filed sales at 1 of your 2 companies and no buys "
+                                                "in the past 7 days. The form has no field for reasons.")
+        out = dict(candidates(_briefing([_block(sells=1, buys=1)], insider_sell_count=1, insider_buy_count=1)))
+        self.assertNotIn('insider_sales', out)
+
+    def test_five_releases_or_more(self):
+        out = dict(candidates(_briefing([_block(news=4), _block(news=1)], news_count=5)))
+        self.assertEqual(out['many_releases'], "5 releases below from your 2 companies. "
+                                               "Start with the ones that have tables.")
+        self.assertNotIn('many_releases', dict(candidates(_briefing([_block(news=4)], news_count=4))))
+
+    def test_long_documents_only(self):
+        block = _block()
+        block['documents'] = [{'document_type': 'mda'}, {'document_type': 'presentation'},
+                              {'document_type': 'ni43101'}]
+        out = dict(candidates(_briefing([block], document_count=3)))
+        self.assertEqual(out['documents'], "2 technical reports and financial filings arrived at your company "
+                                           "in the past 7 days. They are where the numbers live.")
+        block['documents'] = [{'document_type': 'presentation'}, {'document_type': 'factsheet'}]
+        self.assertNotIn('documents', dict(candidates(_briefing([block], document_count=2))))
+
+    def test_a_quiet_weekend_on_a_monday_only(self):
+        monday = date(2026, 12, 7)
+        friday_release = _block(news=1)
+        friday_release['news'] = [{'date': '2026-12-04'}]
+        b = _briefing([friday_release, _block()], news_count=1)
+        self.assertEqual(dict(candidates(b, monday))['quiet_weekend'],
+                         "The weekend brought no release or financing at your 2 companies. It usually doesn't.")
+        self.assertNotIn('quiet_weekend', dict(candidates(b, date(2026, 12, 8))))
+        friday_release['news'] = [{'date': '2026-12-06'}]
+        self.assertNotIn('quiet_weekend', dict(candidates(b, monday)))
+
     def test_never_raises(self):
         self.assertIsNone(opener({'has_watchlist': True, 'stats': 'bad', 'companies': None}, 1,
                                  date(2026, 12, 8)))

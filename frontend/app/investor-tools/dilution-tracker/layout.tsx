@@ -16,7 +16,8 @@ export const metadata: Metadata = {
     "private placement dilution",
   ],
   openGraph: {
-    title: "Dilution Tracker - Junior Mining Intelligence",
+    title:
+      "Where Did All These Shares Come From? Dilution Tracker | Junior Mining Intelligence",
     description,
     type: "website",
     url,
@@ -31,7 +32,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Dilution Tracker - Junior Mining Intelligence",
+    title: "Where Did All These Shares Come From? Dilution Tracker",
     description,
     images: ["/og-image.png"],
   },

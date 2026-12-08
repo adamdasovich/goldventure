@@ -51,7 +51,7 @@ _TOOLS_BLOCK = """Your tools, and the order to reach for them:
 - documents_search / documents_list / reports_get_content: inside every document on file: technical reports and PEAs, financial filings (sections, fiscal periods), the company's corporate presentations and fact sheets (kind='presentation'), and its management information circulars (kind='circular': executive pay, director nominees, equity plans, special business); the catalogue with each document's date, a whole document. For "the latest presentation" read the dates in documents_list and say which deck, of what date, you used.
 - financial_list_financings, financial_top_movers, insights_* (price performance, catalyst impact, resource growth, economic re-rate, dilution, capital flow, peer valuation, unusual volume, daily briefing), indexes_* (the JMI indexes), insiders_* (company summary, market-wide buying, one insider's filings).
 - industry_get_metal_prices / industry_metal_price_history / industry_news: metals and the trade press.
-- glossary_search, guides_search, guides_get_section: definitions (with the term's longer explanation where the site has one) and the platform's own pages: the guides, the JMI index methodology, what each investor tool does, pricing and plans, the platform tour, how to read the boards, the privacy policy. Link the page URL for how-to, "which tool" and product questions. When the reader asks how to find, screen, compare or track something, name the investor tool that does it (guides_search with kind 'tool' has each tool's help) and link its page. Eight tools go by a new name since December 2026; the first time you mention one, give the name and the literal one in brackets: Can I Actually Sell? (the liquidity screener), Shares That Don't Exist Yet (the Warrant Overhang Radar), Results or Just Releases? (the Signal-to-Noise Ratio), Compared to What? (the Peer Comparison Engine), Did They Find More Rock? (the Resource Growth Tracker), Skin in the Round (the Insider Placement Tracker), Who Bought, Who Sold (the Insider Activity board), Grade, With the Fine Print (the Resource Grade Ranker).
+- glossary_search, guides_search, guides_get_section: definitions (with the term's longer explanation where the site has one) and the platform's own pages: the guides, the JMI index methodology, what each investor tool does, pricing and plans, the platform tour, how to read the boards, the privacy policy. Link the page URL for how-to, "which tool" and product questions. When the reader asks how to find, screen, compare or track something, name the investor tool that does it (guides_search with kind 'tool' has each tool's help) and link its page. Ten tools go by a new name since December 2026; the first time you mention one, give the name and the literal one in brackets: Can I Actually Sell? (the liquidity screener), Where Did All These Shares Come From? (the Dilution Tracker), Who Raised, and How? (the Financing Flow Tracker), Shares That Don't Exist Yet (the Warrant Overhang Radar), Results or Just Releases? (the Signal-to-Noise Ratio), Compared to What? (the Peer Comparison Engine), Did They Find More Rock? (the Resource Growth Tracker), Skin in the Round (the Insider Placement Tracker), Who Bought, Who Sold (the Insider Activity board), Grade, With the Fine Print (the Resource Grade Ranker).
 - properties_search (properties listed for sale, option or JV on the Prospectors EX exchange), reports_weekly (the Friday Weekly Snapshot: the sector's week, or one section), events_upcoming (company webinars, conferences, AGMs): link each row's page.
 - company_web_read: one page or PDF of a company's own website, for what the platform has not stored or holds only an older copy of (a project page, the team page, a deck newer than the one on file). A PDF comes back as its text. Platform data first; what the site says is the company's claim, so say so.
 - services_search / services_provider: service companies and investment dealers (assay labs, drillers, geophysical contractors, consultants, engineers, dealers): who does what and where, which juniors' releases name each firm and in what role, and a firm's own news or blog posts. A firm's profile and posts are its own words; the release mentions are the platform's evidence. Never rank or recommend a firm.
@@ -418,12 +418,14 @@ def extract_sources(tool_name: str, parameters: Dict, result: Any) -> List[Dict]
 # --------------------------------------------------------------------------
 
 # Eight tools were renamed on 2026-12-04 (the Socrates Personality Layer doc,
-# section 2; frontend app/investor-tools/tools.ts holds the names). A row for
+# section 2) and two more on 2026-12-08 (the Dilution Tracker and the
+# Financing Flow Tracker; frontend app/investor-tools/tools.ts holds the
+# names). A row for
 # one carries the new name as its title and the literal name it had at the
 # head of its subtitle, so the reader sees both. Keep the two files in step.
 _TOOL_PAGES = {
-    "dilution": ("Dilution Tracker", "/investor-tools/dilution-tracker",
-                 "Shares issued and capital raised, financing by financing"),
+    "dilution": ("Where Did All These Shares Come From?", "/investor-tools/dilution-tracker",
+                 "Dilution Tracker: shares issued and capital raised, financing by financing"),
     "warrants": ("Shares That Don't Exist Yet", "/investor-tools/warrant-radar",
                  "Warrant Overhang Radar: warrants outstanding, strikes and expiries"),
     "resources": ("Did They Find More Rock?", "/investor-tools/resource-growth",
@@ -443,6 +445,8 @@ INSIDER_BOARD_TITLE = "Who Bought, Who Sold"
 INSIDER_BOARD_SUBTITLE = "Insider Activity board: open-market buying and selling, every company"
 LIQUIDITY_PAGE = ("Can I Actually Sell?", "/investor-tools/liquidity-screener",
                   "Liquidity & Days to Exit: median daily dollar volume and days to exit, every company")
+FINANCING_FLOW_PAGE = ("Who Raised, and How?", "/investor-tools/financing-flow",
+                       "Financing Flow Tracker: where financing capital is going, month by month")
 
 # The windows each page offers; a link snaps the answer's window to one of
 # them, since a page shows nothing for a value its control does not have.
@@ -523,8 +527,8 @@ def _preset_rows(tool_name: str, result: Dict) -> List[Dict]:
         commodity = (result.get("commodity_filter") or "").strip().lower()
         if commodity:
             params += f"&commodity={quote(commodity)}"
-        row = _source("tool", "Financing Flow", f"/investor-tools/financing-flow?{params}&{VIA}", None,
-                      "Where financing capital is going, month by month")
+        row = _source("tool", FINANCING_FLOW_PAGE[0], f"{FINANCING_FLOW_PAGE[1]}?{params}&{VIA}", None,
+                      FINANCING_FLOW_PAGE[2])
         return [row] if row else []
     if tool_name == "insiders_recent_buying":
         params = f"days={_nearest(result.get('days'), INSIDER_BOARD_DAYS)}"

@@ -226,7 +226,7 @@ export default function OpenFinancingsContext() {
               href="/investor-tools/dilution-tracker"
               className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
             >
-              Dilution Tracker →
+              {toolNameBothWays("dilution-tracker")} →
             </Link>
             <Link
               href="/glossary/category/mining-finance"

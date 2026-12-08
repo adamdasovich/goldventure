@@ -2,6 +2,7 @@ import Link from "next/link";
 import ToolPageLayout from "../ToolPageLayout";
 import { WarrantFindings } from "../ToolFindings";
 import WarrantRadarClient from "./WarrantRadarClient";
+import { toolLiteralNote, toolTitle } from "../tools";
 
 export const revalidate = 3600;
 
@@ -28,14 +29,15 @@ export default function WarrantRadarPage() {
       ]}
       relatedNote={
         <>
-          Warrants are only half the dilution picture. The{" "}
+          Warrants are only half the dilution picture.{" "}
           <Link
             href="/investor-tools/dilution-tracker"
             className="text-gold-400 hover:underline"
           >
-            Dilution Tracker
-          </Link>{" "}
-          shows the shares already issued, and{" "}
+            {toolTitle("dilution-tracker")}
+          </Link>
+          {toolLiteralNote("dilution-tracker")} shows the shares already
+          issued, and{" "}
           <Link
             href="/guides/private-placements-and-warrants"
             className="text-gold-400 hover:underline"

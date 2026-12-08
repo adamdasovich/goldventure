@@ -9,6 +9,7 @@ import {
   COMPANY_DATABASE,
 } from "@/components/guides/RelatedResources";
 import { jsonLd } from "@/lib/jsonLd";
+import { toolNameBothWays } from "@/app/investor-tools/tools";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/flow-through-shares-explained";
@@ -1345,7 +1346,7 @@ export default function FlowThroughSharesExplainedGuide() {
                     href="/investor-tools/financing-flow"
                     className="text-gold-400 hover:underline"
                   >
-                    Financing Flow (Tool) →
+                    {toolNameBothWays("financing-flow")} →
                   </Link>
                 </li>
               </ul>

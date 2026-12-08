@@ -1087,7 +1087,7 @@
       "place": "/investor-tools/dilution-tracker, the chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Dilution Tracker",
+      "label": "Where Did All These Shares Come From?",
       "question": "How much of Standard Uranium's share count came from its financings?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1097,7 +1097,7 @@
       "place": "/investor-tools/dilution-tracker?company_id=, the chip",
       "kind": "company",
       "scope": "company",
-      "label": "Dilution Tracker",
+      "label": "Where Did All These Shares Come From?",
       "question": "Why has {company}'s share count grown, and on what terms?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1207,7 +1207,7 @@
       "place": "/investor-tools/financing-flow, the chip",
       "kind": "fixed",
       "scope": null,
-      "label": "Financing Flow Tracker",
+      "label": "Who Raised, and How?",
       "question": "Which commodities have juniors raised the most money for in recent months?",
       "source": "app/investor-tools/tools.ts"
     },
@@ -1217,7 +1217,7 @@
       "place": "/investor-tools/financing-flow?company_id=, the chip",
       "kind": "company",
       "scope": "company",
-      "label": "Financing Flow Tracker",
+      "label": "Who Raised, and How?",
       "question": "How has {company} raised money, and on what terms?",
       "source": "app/investor-tools/tools.ts"
     },

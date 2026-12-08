@@ -900,14 +900,15 @@ export default function CompanyProfileContent({
                 {toolTitle("warrant-radar")}
               </Link>
               {toolLiteralNote("warrant-radar")} tracks the resulting
-              overhang, and the{" "}
+              overhang, and{" "}
               <Link
                 href={`/investor-tools/dilution-tracker?company_id=${company.id}`}
                 className="text-gold-400 hover:underline"
               >
-                Dilution Tracker
-              </Link>{" "}
-              shows how the share count has grown.
+                {toolTitle("dilution-tracker")}
+              </Link>
+              {toolLiteralNote("dilution-tracker")} shows how the share count
+              has grown.
             </p>
           </section>
         )}

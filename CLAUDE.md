@@ -3888,8 +3888,17 @@ item. Shipped that day: rollouts 1 to 5.
   `tape` (the session's up and down with no release in the window: "The
   tape has spoken; the filings have not."). One a day, picked by a hash of
   the reader and the Toronto day. Counts only, no company named. Members'
-  dashboard only (not the sample briefing or the emails). Tests:
-  `core/tests_briefing_opener.py`.
+  dashboard only (not the sample briefing or the emails). Four more the
+  same evening (the growth plan doc's "Copy adopted"): `insider_sales`
+  (sales and no buys: "The form has no field for reasons."),
+  `many_releases` (five or more of the releases listed, at most four a
+  company: "Start with the ones that have tables."), `documents` (a
+  technical report or financial filing, `LONG_DOCUMENTS`, counted by the
+  `document_type` each briefing item now carries: "They are where the
+  numbers live.") and `quiet_weekend` (a Monday with no release or
+  financing dated the weekend: "It usually doesn't."). The doc's "up to"
+  opener is not built: the briefing does not carry how a round was
+  announced. Tests: `core/tests_briefing_opener.py`.
 - **Tool renames** (rollout 2, doc section 2;
   `frontend/app/investor-tools/tools.ts`): eight tools go by a question or
   a plain phrase the page answers, and keep the literal name they had as
@@ -3900,7 +3909,13 @@ item. Shipped that day: rollouts 1 to 5.
   Tracker), Skin in the Round (Insider Placement Tracker), Who Bought, Who
   Sold (Insider Activity Dashboard, the /insiders board), Grade, With the
   Fine Print (Resource Grade Ranker). Slugs, routes and GA4 events did not
-  change.
+  change. Two more on 2026-12-08 (the growth plan doc's "Copy adopted"):
+  Where Did All These Shares Come From? (Dilution Tracker, "Closed rounds,
+  restated to today's share count") and Who Raised, and How? (Financing
+  Flow Tracker, "Equity rounds and loan facilities, counted apart"); their
+  rows in Socrates' Evidence panel are `_TOOL_PAGES["dilution"]` and
+  `FINANCING_FLOW_PAGE`, and the sentences that named them drop the article
+  before the question-form name, as for the first eight.
   - A tool page's h1 is the new name with the literal name as its second
     line and the descriptor under it (`ToolPageLayout` reads the catalogue).
     `<title>` stays the literal one, so searches for it keep their page;
@@ -3943,7 +3958,11 @@ item. Shipped that day: rollouts 1 to 5.
   an answer; the model never decides alone.
   - A closing line is one of the doc's nine sentences (`CLOSING_LINES`,
     pinned word for word by a test), the last paragraph before the follow-up
-    chip. The nine are NOT in the system prompt. A turn that is allowed one
+    chip. Four more since 2026-12-08, each on a topic of its own so no
+    earlier offer changed: "'Up to' is a ceiling, not a forecast."
+    (`placement`), the core-length / true-width line (`drill`), "The form
+    says what was bought. It never says why." (`insiders`) and the resource
+    / reserve line (`reserve`). The lines are NOT in the system prompt. A turn that is allowed one
     gets the eligible lines in its turn context (`Turn.offer`, the
     `closing_offer` argument of `socrates_turn_context`), each with its
     condition (the doc's "use after"), and the model uses one word for word
