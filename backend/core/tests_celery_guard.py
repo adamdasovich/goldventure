@@ -35,14 +35,14 @@ class DueEntriesTests(SimpleTestCase):
     def test_the_2026_12_08_restart_read_in_utc(self):
         # 16:30:23 UTC was taken for Eastern time: it was 11:30:23 ET, the
         # finalize's own minute.
-        due, _ = guard.due_entries(self.every_half_hour, utc(2026, 12, 8, 16, 30, 23))
+        due, _, _ = guard.due_entries(self.every_half_hour, utc(2026, 12, 8, 16, 30, 23))
         self.assertEqual(names(due), ['finalize'])
         self.assertEqual(due[0].at.strftime('%H:%M'), '11:30')
         self.assertAlmostEqual(due[0].minutes_from_now, -23 / 60, places=3)
         self.assertIn('fired 0.4 min ago', due[0].describe())
 
     def test_real_schedule_names_the_financial_finalize_at_1130_et(self):
-        due, unchecked = guard.due_entries(settings.CELERY_BEAT_SCHEDULE,
+        due, unchecked, _ = guard.due_entries(settings.CELERY_BEAT_SCHEDULE,
                                            et(2026, 12, 8, 11, 30, 23))
         self.assertIn('finalize-financial-documents', names(due))
         self.assertEqual(unchecked, [])
@@ -90,7 +90,7 @@ class DueEntriesTests(SimpleTestCase):
 
     def test_summer_offset(self):
         # 15:28 UTC in July is 11:28 EDT (UTC-4).
-        due, _ = guard.due_entries(self.every_half_hour, utc(2026, 7, 7, 15, 28))
+        due, _, _ = guard.due_entries(self.every_half_hour, utc(2026, 7, 7, 15, 28))
         self.assertEqual(names(due), ['finalize'])
         self.assertAlmostEqual(due[0].minutes_from_now, 2.0)
 
@@ -101,15 +101,35 @@ class DueEntriesTests(SimpleTestCase):
     def test_interval_schedule_is_named_unchecked(self):
         from datetime import timedelta
         sched = dict(self.every_half_hour, ping={'task': 't', 'schedule': timedelta(minutes=5)})
-        due, unchecked = guard.due_entries(sched, et(2026, 12, 8, 11, 0))
+        due, unchecked, _ = guard.due_entries(sched, et(2026, 12, 8, 11, 0))
         self.assertEqual(unchecked, ['ping'])
 
     def test_soonest_first_and_window_arguments(self):
         sched = {'a': {'task': 't', 'schedule': crontab(minute=3)},
                  'b': {'task': 't', 'schedule': crontab(minute=1)}}
-        due, _ = guard.due_entries(sched, et(2026, 12, 8, 9, 0))
+        due, _, _ = guard.due_entries(sched, et(2026, 12, 8, 9, 0))
         self.assertEqual(names(due), ['b', 'a'])
         self.assertEqual(names(guard.due_entries(sched, et(2026, 12, 8, 9, 0), after=2)[0]), ['b'])
+
+    def test_an_entry_that_fires_in_every_window_is_not_waited_for(self):
+        # The worker health check fires every 5 minutes, so a window of 2
+        # back and 5 ahead always holds one: first run on production,
+        # 2026-12-08 12:32:33 ET, it was named as due at 12:35.
+        sched = {'health': {'task': 't', 'schedule': crontab(minute='*/5')},
+                 'quarter': {'task': 't', 'schedule': crontab(minute='*/15')}}
+        due, _, constant = guard.due_entries(sched, et(2026, 12, 8, 12, 41))
+        self.assertEqual(names(due), ['quarter'])
+        self.assertEqual(constant, [('health', 5)])
+        self.assertEqual(guard.widest_gap(crontab(minute='15,45')), 30)
+        self.assertEqual(guard.widest_gap(crontab(minute=35)), 60)
+        # In a narrower window (0 back, 4 ahead) a 5-minute entry can be
+        # waited out, so there it is not set aside.
+        self.assertEqual(guard.due_entries(sched, et(2026, 12, 8, 12, 41), before=0, after=4)[2], [])
+
+    def test_real_schedule_at_the_first_production_run(self):
+        due, _, constant = guard.due_entries(settings.CELERY_BEAT_SCHEDULE, et(2026, 12, 8, 12, 32, 33))
+        self.assertEqual(names(due), ['indexnow-sitemap-sweep'])
+        self.assertIn('celery-worker-health-check', [c[0] for c in constant])
 
 
 class HoldingsTests(SimpleTestCase):

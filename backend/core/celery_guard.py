@@ -77,23 +77,39 @@ def fires_at(schedule: crontab, moment: datetime) -> bool:
     )
 
 
+def widest_gap(schedule: crontab) -> int:
+    """The most minutes between two firings within the hours it runs."""
+    minutes = sorted(schedule.minute)
+    if len(minutes) == 1:
+        return 60
+    gaps = [b - a for a, b in zip(minutes, minutes[1:])] + [60 - minutes[-1] + minutes[0]]
+    return max(gaps)
+
+
 def due_entries(beat_schedule: dict, now: datetime,
                 before: int = BEFORE_MIN, after: int = AFTER_MIN):
-    """(due, unchecked) for the minutes from `before` back to `after` ahead.
+    """(due, unchecked, constant) for the minutes from `before` back to `after` ahead.
 
     `due` lists a DueEntry per firing, soonest first; `unchecked` names the
     entries whose schedule is not a crontab (none on 2026-12-08), which this
-    cannot place in time and the caller should name.
+    cannot place in time and the caller should name. `constant` names, with
+    their widest gap, the entries that fire at least once in every such
+    window (the worker health check, every 5 minutes): they cannot be waited
+    out, so they are not counted here; one that is running when the check is
+    made shows in the workers' answer.
     """
     toronto(now)  # refuses a naive time
     # Walk in UTC and read each minute in Toronto, so a DST change is the
     # zone's business, not the arithmetic's.
     start = now.astimezone(dt_timezone.utc).replace(second=0, microsecond=0)
-    due, unchecked = [], []
+    due, unchecked, constant = [], [], []
     for name, entry in beat_schedule.items():
         sched = entry.get('schedule')
         if not isinstance(sched, crontab):
             unchecked.append(name)
+            continue
+        if widest_gap(sched) <= before + after:
+            constant.append((name, widest_gap(sched)))
             continue
         for k in range(-before, after + 1):
             minute = start + timedelta(minutes=k)
@@ -104,7 +120,7 @@ def due_entries(beat_schedule: dict, now: datetime,
                 due.append(DueEntry(name, entry.get('task', '?'),
                                     toronto(minute), offset))
     due.sort(key=lambda d: (d.minutes_from_now, d.name))
-    return due, unchecked
+    return due, unchecked, constant
 
 
 def _short(task_name: str) -> str:

@@ -44,11 +44,14 @@ class Command(BaseCommand):
         self.stdout.write(f'Toronto time: {local:%a %Y-%m-%d %H:%M:%S %Z} '
                           f'({utc:%H:%M:%S} UTC)')
 
-        due, unchecked = guard.due_entries(settings.CELERY_BEAT_SCHEDULE, now,
-                                           opts['before'], opts['after'])
+        due, unchecked, constant = guard.due_entries(settings.CELERY_BEAT_SCHEDULE, now,
+                                                     opts['before'], opts['after'])
         problems = [f'beat: {d.describe()}' for d in due]
         for name in unchecked:
             self.stdout.write(f'note: {name} is not a crontab; not placed in time')
+        for name, gap in constant:
+            self.stdout.write(f'note: {name} fires at least every {gap} min, so it cannot be waited out; '
+                              'only a running one stops the restart')
 
         cannot_tell = False
         if opts['at']:
