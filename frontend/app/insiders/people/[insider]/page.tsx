@@ -10,6 +10,7 @@ import {
 import {
   DESCRIPTION_MAX,
   TITLE_MAX,
+  cutAtWord,
   dateSpan,
   fitDescription,
   withoutLegalForm,
@@ -55,6 +56,12 @@ export async function generateMetadata({
   const data = await load(insider);
   if (!data) return { title: "Insider not found", robots: { index: false } };
   const name = displayInsiderName(data.name);
+  // A filer's name with a bracket ("Sentient Executive GP IV, Limited (for
+  // the general partner of Sentient Global Resources Fund IV, L.P.)", 100
+  // characters) leaves the bracket out of the title and the description
+  // when the whole would pass their limits: one of 806 pages read on
+  // 2026-12-08, title 117, description 186.
+  const short = name.replace(/\s*\([^)]*\)/g, "").trim() || name;
   const t = data.totals;
   // Companies arrive newest filing first, so the lead one is where the
   // insider is active now; it also tells apart two insiders with one name.
@@ -62,16 +69,19 @@ export async function generateMetadata({
   // Up to three company names, newest filing first, and fewer when three
   // take the sentence past 160 characters (lib/metaDescription.ts): 18 of
   // 120 insider pages sampled on 2026-12-08 ran 161 to 203.
-  const sentence = (k: number) => {
+  const sentence = (k: number, who: string = name) => {
     const names = data.companies
       .slice(0, k)
       .map((c) => c.company_name)
       .join(", ");
-    return `${name}'s SEDI insider filings across ${plural(t.companies, "company", "companies")}${names ? ` including ${names}` : ""}: ${plural(t.buy_count, "open-market buy", "open-market buys")} and ${plural(t.sell_count, "sell", "sells")} on record.`;
+    return `${who}'s SEDI insider filings across ${plural(t.companies, "company", "companies")}${names ? ` including ${names}` : ""}: ${plural(t.buy_count, "open-market buy", "open-market buys")} and ${plural(t.sell_count, "sell", "sells")} on record.`;
   };
   const leadSentence =
-    [3, 2, 1, 0].map(sentence).find((s) => s.length <= DESCRIPTION_MAX) ??
-    sentence(0);
+    [3, 2, 1, 0]
+      .map((k) => sentence(k))
+      .concat([3, 2, 1, 0].map((k) => sentence(k, short)))
+      .find((s) => s.length <= DESCRIPTION_MAX) ??
+    cutAtWord(sentence(0, short), DESCRIPTION_MAX);
   return {
     // Within 70 characters (TITLE_MAX): the company without its legal form,
     // then no company, when a long name and company ran past it.
@@ -81,7 +91,11 @@ export async function generateMetadata({
           lead && `${name} (${lead}) Insider Trades`,
           lead && `${name} (${withoutLegalForm(lead)}) Insider Trades`,
           `${name} Insider Trades`,
-        ].find((t) => t && t.length <= TITLE_MAX) || `${name} Insider Trades`,
+          lead && `${short} (${lead}) Insider Trades`,
+          lead && `${short} (${withoutLegalForm(lead)}) Insider Trades`,
+          `${short} Insider Trades`,
+        ].find((t) => t && t.length <= TITLE_MAX) ||
+        `${cutAtWord(short, TITLE_MAX - " Insider Trades".length)} Insider Trades`,
     },
     // 110 to 132 characters on 2026-12-08 (lib/metaDescription.ts): the
     // span of the filings follows while there is room.

@@ -69,6 +69,11 @@ export async function generateMetadata({
           services.length ? `Services: ${services[0]}.` : "",
         ],
         p.hq ? `Based in ${p.hq}.` : "",
+        // The firm's own posts the page lists (Ausenco's description was
+        // 118 on 2026-12-08 with six of them on the page).
+        p.posts.length > 0
+          ? `${p.posts.length} of its own ${p.posts.length === 1 ? "post is" : "posts are"} listed.`
+          : "",
       ]),
       alternates: { canonical: `${BASE}${p.path}` },
       ...NOINDEX,
