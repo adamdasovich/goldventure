@@ -447,7 +447,13 @@ Bing sends about as many clicks as Google (748 in the three months to
   includes ..." sentence, else "Each headline links to the original
   release." or "Newest first." (read in full that day as bingbot: 50 of 407
   archives at 89 to 119, 18 of 658 project pages at 115 to 119; profiles
-  130 to 160). Tests:
+  130 to 160). The groups the first checks sampled were read in full the
+  same day (806 insider pages, 67 service firms, 108 glossary terms): an
+  insider page leaves a bracket in the filer's name out of its title and
+  description when the whole would not fit (one page, 117 and 186), a
+  service firm says how many of its own posts the page lists, and three
+  firms with nothing on file but a name and a category stay under 120.
+  Tests:
   `tests/unit/metaDescription.test.mjs`. The other side the same day: 113
   of 308 pages checked ran over 160 (the financing roundups at 215 to 223,
   guides to 216, /platform 293). The templates drop their last clause or a
@@ -3557,6 +3563,31 @@ cohorts are compared in sequence and a move of 15 points is noise.
   through 2026-12-03; publication is planned for Dec 30 on the owner's
   word, rebuilt through Dec 29's close. Tests:
   `core/tests_index_year_review.py`.
+- **The badge email** (2026-12-08, for links: Bing's Webmaster Tools
+  counted no site linking here, and no site but this one had shown an
+  embed). `manage.py send_badge_outreach [--status | --company ID |
+--send --limit N]`, a dry run by default, gives each JMI member's
+  published contact address its own badge snippet (the `badgeSnippet` HTML;
+  a test compares the two), so a badge on a company's investor page is a
+  link from its own domain. Around a quarterly review it reads the stored
+  proposal (`IndexEvent` kind `proposal`, second Friday): a company it adds
+  is told it "joins the Junior Mining Index at the open on Monday,
+  December 21"; a member it drops, or moves to another sub-index, is left
+  out (its badge would go blank or change name within days); and `--send`
+  is refused in the 14 days before a proposal not stored yet. Rails of
+  `send_claim_outreach`: CASL footer, "The Editor" from "Junior Mining
+  Intelligence", one email per company (`outreach/badge_outreach_log.csv`),
+  none within 30 days of the IR or claim email. Send as root (`outreach/` is
+  root's; the command refuses a log it cannot write). Dry run that day: 295
+  members, 244 to write, 35 with no address, 16 written to in the last 30
+  days. Sending is the owner's call. Tests: `core/tests_badge_outreach.py`.
+- **Do not contact** (2026-12-08): every outreach email says 'Reply "no
+  thanks" and I will not write again', and nothing recorded who had.
+  `outreach/do_not_contact.csv` on the server (one company id or one
+  address per line, a note after a comma, # for comments; not in git) is
+  read by the IR, claim, directory (addresses only: its ids are firms') and
+  badge emails through `send_ir_outreach.do_not_contact()`. Add a line for
+  every "no thanks" reply.
 
 ---
 
