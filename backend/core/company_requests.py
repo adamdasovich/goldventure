@@ -52,6 +52,12 @@ logger = logging.getLogger(__name__)
 # "No company matched 'X'." (socrates_tools, ni43101_reports, the news
 # processor) and 'No company matches "X"' (indexes, insiders).
 MISS_RE = re.compile(r"No company match(?:ed|es) ['\"](.+?)['\"](?:[.\s]|$)")
+# A look-up that matched several companies names them after the miss ("No
+# company matched 'Silver'. Did you mean: A; B?"; the news processor writes
+# "Did you mean one of:"): the company is on file under a fuller name. Not a
+# request, not "Email me when it is added", not a question given back
+# (2026-12-08; none of the 45 misses on file that day had offered any).
+CANDIDATES_RE = re.compile(r"\bDid you mean\b", re.I)
 # An exchange suffix on a ticker: "LAM.TO", "WGX.TO", "ABC.V", "XYZ:CNX".
 TICKER_SUFFIX_RE = re.compile(r'^([A-Za-z][A-Za-z0-9]{0,5})[.\-:](TO|V|VN|CN|CNX|NE|T|TSX|TSXV|CSE|AX)$', re.I)
 _LEGAL = re.compile(r'\b(incorporated|inc|ltd|limited|corp|corporation|plc|llc|co|company|nl|sa|ag)\b\.?', re.I)
@@ -181,17 +187,31 @@ def listing_agrees(name: str, company) -> bool:
     return any(names_agree(name, known) for known in company_names(company))
 
 
+def offered_candidates(entry: Any) -> bool:
+    """Whether a tool call's miss named the companies the name could be."""
+    return isinstance(entry, dict) and bool(
+        entry.get('candidates') or CANDIDATES_RE.search(str(entry.get('error') or '')))
+
+
+def missed_label(entry: Any) -> Optional[str]:
+    """The name a tool call could not resolve, as asked; None when the call
+    did not miss, or missed with candidates (an ambiguous name, on file)."""
+    if not isinstance(entry, dict) or offered_candidates(entry):
+        return None
+    m = MISS_RE.search(str(entry.get('error') or ''))
+    return m.group(1) if m else None
+
+
 def missed_names(tool_log: Iterable[Dict[str, Any]]) -> List[str]:
     """The company names the tool calls of one answer could not resolve, in
-    the order asked, each once (by key)."""
+    the order asked, each once (by key). A name that matched several
+    companies is not one of them."""
     seen, out = set(), []
     for entry in tool_log or []:
-        if not isinstance(entry, dict):
+        found = missed_label(entry)
+        if not found:
             continue
-        m = MISS_RE.search(str(entry.get('error') or ''))
-        if not m:
-            continue
-        label = m.group(1).strip()[:LABEL_MAX]
+        label = found.strip()[:LABEL_MAX]
         key = name_key(label)
         if not key or key in seen or len(label.split()) > MAX_WORDS:
             continue
@@ -283,7 +303,11 @@ def only_not_on_file(tool_log: Iterable[Dict[str, Any]]) -> bool:
     read web results, news or another company's data still counts, as does
     one that found the company on a second try ("lucas mining", "LAM.TO")."""
     entries = [e for e in tool_log or [] if isinstance(e, dict)]
-    if not any(MISS_RE.search(str(e.get('error') or '')) for e in entries):
+    if not any(missed_label(e) for e in entries):
+        return False
+    # Candidates offered for an ambiguous name are a finding: the answer
+    # could say which companies on file the name might be.
+    if any(offered_candidates(e) for e in entries):
         return False
     return not any(e.get('found') is True and e.get('tool') not in LOOKUP_AIDS for e in entries)
 
@@ -366,9 +390,9 @@ def _record(user, question: str, labels: List[str], tool_calls: List[Dict[str, A
     by_staff = bool(user is not None and (getattr(user, 'is_superuser', False) or getattr(user, 'is_staff', False)))
     tool_of = {}
     for entry in tool_calls:
-        m = MISS_RE.search(str((entry or {}).get('error') or ''))
-        if m:
-            tool_of.setdefault(name_key(m.group(1)), (entry.get('tool') or '')[:60])
+        missed = missed_label(entry)
+        if missed:
+            tool_of.setdefault(name_key(missed), (entry.get('tool') or '')[:60])
     now = when or timezone.now()
     new_request = None
     with transaction.atomic():

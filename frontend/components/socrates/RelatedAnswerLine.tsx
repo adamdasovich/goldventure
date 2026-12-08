@@ -56,14 +56,17 @@ export default function RelatedAnswerLine({
       className="mt-1.5 flex min-w-0 items-center gap-1 text-[11px] text-slate-500"
     >
       {/* The padding is taken back by the margin: a taller place to press,
-          the same line. */}
+          the same line. On a phone it reaches 44px (the suite's touch size)
+          by growing downward only, over the plain-text quota line under it:
+          upward it would lie over the bottom of the question box. */}
       <a
         href={`${ASK_SOCRATES_PATH}/q/${answer.slug}`}
         target="_blank"
         rel="noopener"
         title={answer.title}
         onClick={() => trackSocrates("related_click", { surface })}
-        className="-my-1 min-w-0 truncate py-1 text-gold-400 underline-offset-2 transition-colors hover:text-gold-300 hover:underline"
+        data-testid="related-answer-link"
+        className="relative z-[1] -mt-1 -mb-6 min-w-0 truncate pt-1 pb-6 text-gold-400 underline-offset-2 transition-colors hover:text-gold-300 hover:underline sm:-mb-1 sm:pb-1"
       >
         He has answered this: {answer.title}
       </a>

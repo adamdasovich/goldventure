@@ -2970,7 +2970,12 @@ that day (below).
   of a new name mails the report recipients once
   (`tasks_reader_questions.notify_company_request_task`); repeats raise the
   count. The owner's own misses are recorded and never mailed; a preset
-  check or the Saturday re-ask records nothing. It never raises.
+  check or the Saturday re-ask records nothing. It never raises. A miss
+  that offered candidates ("Did you mean: A; B?", an ambiguous name on file;
+  `offered_candidates`, `missed_label`) is not a miss for any of this, nor
+  for the question refund, and the Monday mail's tool table counts it in a
+  column of its own (2026-12-08; none of the 45 misses on file had offered
+  any).
   - On the Gaps tab the owner settles a request: **Same as…** (`alias`),
     found on file after onboarding (`onboarded`, also set by `refresh_open`,
     nightly and when the tab loads, once a spelling names a company, legal
@@ -3069,7 +3074,10 @@ that day (below).
   company's own name, or on "gold"); with the companies' name words and the
   metals left out and two content words required, 2 of 118, both a chip
   whose words are a published answer's. It will rarely show until more
-  answers are published.
+  answers are published. Its link is a 44px target on a phone since
+  2026-12-08, grown downward only (padding taken back by a negative
+  margin, over the plain-text quota line), so the line keeps its height and
+  never lies over the question box.
 - **"Not on file" gives the question back** (2026-12-08, the owner's
   decision): an answer whose only finding is a company not on file
   (`company_requests.only_not_on_file`: a look-up missed, and no tool call

@@ -360,6 +360,20 @@ test.describe("reader pieces", () => {
     await expect(line).toContainText("(asked Nov 22)");
     const b = await boxOf(page, "related-answer");
     inside(b, vw, "related line");
+    if (vw < 640) {
+      // A 44px place to press on a phone (2026-12-08), the line itself the
+      // same height, and the target never over the question box above it.
+      const link = await page
+        .locator('[data-testid="related-answer-link"]')
+        .boundingBox();
+      const lineBox = await line.boundingBox();
+      const boxBox = await box(page).boundingBox();
+      expect(link!.height, "link target height").toBeGreaterThanOrEqual(43.5);
+      expect(lineBox!.height, "the line's own height").toBeLessThan(30);
+      expect(link!.y, "target below the question box").toBeGreaterThanOrEqual(
+        boxBox!.y + boxBox!.height - 1,
+      );
+    }
     await shot(page, "page-related");
     // A question on another subject: the line goes.
     await box(page).fill("Which copper juniors closed a financing this month");

@@ -26,7 +26,14 @@ class OnlyNotOnFileTests(SimpleTestCase):
     def test_a_miss_and_nothing_else(self):
         self.assertTrue(only_not_on_file([MISS]))
         self.assertTrue(only_not_on_file([MISS, MISS, NEWS_NOTHING]))
-        self.assertTrue(only_not_on_file([MISS_DID_YOU_MEAN]))
+
+    def test_an_ambiguous_name_is_not_not_on_file(self):
+        # The company is on file under a fuller name; the candidates offered
+        # are a finding (2026-12-08).
+        self.assertFalse(only_not_on_file([MISS_DID_YOU_MEAN]))
+        self.assertFalse(only_not_on_file([MISS, MISS_DID_YOU_MEAN]))
+        self.assertFalse(only_not_on_file([{"tool": "company_dossier", "found": False,
+                                            "error": "No company matched 'Gold'.", "candidates": ["A", "B"]}]))
 
     def test_candidates_set_aside_are_not_a_finding(self):
         self.assertTrue(only_not_on_file([MISS, ASIDE]))
@@ -114,3 +121,30 @@ class NotOnFileRefundTests(TestCase):
         self.assertIs(done["counted"], True)
         self.assertEqual(done["given_back"], "")
         self.assertEqual(self._usage().messages_today, 1)
+
+
+class AmbiguousNamesTests(SimpleTestCase):
+    """A look-up that matched several companies is not a request for one
+    that is not on file (2026-12-08)."""
+
+    def test_missed_names_leave_it_out(self):
+        from core.company_requests import missed_companies, missed_names
+        news_style = {"tool": "news_search", "found": False,
+                      "error": "No company matched 'Aston'. Did you mean one of: Aston Bay Holdings; Aston Minerals?"}
+        self.assertEqual(missed_names([MISS, MISS_DID_YOU_MEAN, news_style]), ["Thesis Gold"])
+        self.assertEqual(missed_companies([MISS_DID_YOU_MEAN]), [])
+
+
+class QualityToolTableTests(TestCase):
+    def test_an_ambiguous_miss_has_its_own_column(self):
+        from core.models import SocratesDialogue, SocratesTurn
+        from core.socrates_quality import quality_stats, render_report
+        user = get_user_model().objects.create_user(username="q", email="q@x.test", password="x" * 12)
+        dialogue = SocratesDialogue.objects.create(user=user)
+        SocratesTurn.objects.create(dialogue=dialogue, role="assistant", content="...",
+                                    tool_log=[MISS, MISS_DID_YOU_MEAN])
+        stats = quality_stats(days=7)
+        row = next(r for r in stats["tools"] if r["tool"] == "company_dossier")
+        self.assertEqual((row["not_on_file"], row["ambiguous"], row["errors"]), (1, 1, 0))
+        text = render_report(stats)
+        self.assertIn("company not on file / name matched several / errors", text)

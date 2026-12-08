@@ -51,12 +51,15 @@ def quality_stats(days: int = 7) -> Dict[str, Any]:
     tool_empty: Counter = Counter()
     tool_errors: Counter = Counter()
     tool_not_on_file: Counter = Counter()
+    tool_ambiguous: Counter = Counter()
     tool_seconds: Dict[str, List[float]] = {}
     # A look-up of a company that is not on file ("No company matched 'X'")
     # is not a fault of the tool: it has its own column (2026-12-07; the
     # mail of that day read company_dossier 16 / 7 empty / 7 errors, all
     # seven companies not on file), and "Asked for, not on file" names them.
-    from core.company_requests import MISS_RE
+    # A name that matched several companies (the miss offered candidates)
+    # is counted apart: on file, only ambiguous (2026-12-08).
+    from core.company_requests import MISS_RE, offered_candidates
     for log in turns.values_list('tool_log', flat=True):
         for entry in log or []:
             name = entry.get('tool') or '?'
@@ -64,7 +67,9 @@ def quality_stats(days: int = 7) -> Dict[str, Any]:
             if entry.get('found') is False:
                 tool_empty[name] += 1
             if entry.get('error'):
-                if MISS_RE.search(str(entry['error'])):
+                if MISS_RE.search(str(entry['error'])) and offered_candidates(entry):
+                    tool_ambiguous[name] += 1
+                elif MISS_RE.search(str(entry['error'])):
                     tool_not_on_file[name] += 1
                 else:
                     tool_errors[name] += 1
@@ -147,7 +152,8 @@ def quality_stats(days: int = 7) -> Dict[str, Any]:
         'rounds_histogram': dict(Counter(r for r in turns.values_list('rounds', flat=True) if r is not None)),
         'tools': [{
             'tool': name, 'calls': calls, 'empty': tool_empty[name],
-            'not_on_file': tool_not_on_file[name], 'errors': tool_errors[name],
+            'not_on_file': tool_not_on_file[name], 'ambiguous': tool_ambiguous[name],
+            'errors': tool_errors[name],
             'avg_seconds': round(sum(tool_seconds.get(name, [])) / max(len(tool_seconds.get(name, [])), 1), 2),
         } for name, calls in tool_calls.most_common()],
         'negatives': negatives,
@@ -232,11 +238,11 @@ def render_report(stats: Dict[str, Any]) -> str:
         logger.exception('[SOCRATES QUALITY] Bing block failed')
     lines += [
         '',
-        'Tools (calls / empty / company not on file / errors / avg s):',
+        'Tools (calls / empty / company not on file / name matched several / errors / avg s):',
     ]
     for t in stats['tools'][:25]:
         lines.append(f"  {t['tool']:<32} {t['calls']:>4} {t['empty']:>4} {t.get('not_on_file', 0):>4} "
-                     f"{t['errors']:>4} {t['avg_seconds']:>6}")
+                     f"{t.get('ambiguous', 0):>4} {t['errors']:>4} {t['avg_seconds']:>6}")
     if stats['repeated_questions']:
         lines += ['', 'Questions asked more than once:']
         lines += [f"  {r['times']}x {r['question']}" for r in stats['repeated_questions']]
