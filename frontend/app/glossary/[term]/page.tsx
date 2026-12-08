@@ -15,6 +15,11 @@ import {
   termPageAnchors,
 } from "@/lib/glossaryTermExtras";
 import { jsonLd as toJsonLd } from "@/lib/jsonLd";
+import {
+  endSentence,
+  firstSentence,
+  fitDescription,
+} from "@/lib/metaDescription";
 
 const BASE = "https://juniorminingintelligence.com";
 
@@ -62,7 +67,19 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   const canonical = `${BASE}/glossary/${anchor}`;
   const title = `${resolved.term.term} — Mining Term Explained`;
-  const description = extra.summary || resolved.term.definition.slice(0, 155);
+  // The summary alone ran 80 to 126 characters (lib/metaDescription.ts):
+  // the page's own sentences follow it while there is room.
+  const description = fitDescription(
+    extra.summary
+      ? endSentence(extra.summary)
+      : resolved.term.definition.slice(0, 155),
+    [
+      firstSentence(extra.whyItMatters),
+      firstSentence(extra.pitfall),
+      firstSentence(extra.inPractice),
+      "Defined in plain English for junior mining investors.",
+    ],
+  );
 
   return {
     title,

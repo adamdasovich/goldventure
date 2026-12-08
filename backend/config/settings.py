@@ -649,6 +649,9 @@ CELERY_TASK_ROUTES = {
     # The Unimpressed mark (core/terms_mark.py): every live equity round's
     # terms read again from the database, about 10 s an hour.
     'core.tasks_terms_mark.refresh_terms_marks_task':           {'queue': 'default'},
+    # The IndexNow sitemap sweep (core/tasks_indexnow.py): one sitemap read
+    # and one POST an hour.
+    'core.tasks_indexnow.indexnow_sitemap_changes_task':        {'queue': 'default'},
     # Weekly list of wire releases not on file (core/wire_watch.py): one TMX
     # request per company, 1.2 s apart, about 8 minutes.
     'core.tasks_wire_watch.wire_watch_weekly_task':             {'queue': 'scrape'},
@@ -1200,6 +1203,14 @@ CELERY_BEAT_SCHEDULE = {
     'terms-mark-sweep': {
         'task': 'core.tasks_terms_mark.refresh_terms_marks_task',
         'schedule': crontab(minute=40),
+    },
+
+    # IndexNow (core/tasks_indexnow.py): the sitemap addresses whose lastmod
+    # changed since the last send, hourly at :35 (the owner's choice,
+    # 2026-12-08). INDEXNOW_SITEMAP_SWEEP=0 in .env stops it.
+    'indexnow-sitemap-sweep': {
+        'task': 'core.tasks_indexnow.indexnow_sitemap_changes_task',
+        'schedule': crontab(minute=35),
     },
 
     # AI summaries for releases whose body the 3 AM task just fetched. Submit

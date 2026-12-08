@@ -49,6 +49,8 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/platform": "2026-11-03",
   "/daily-briefing": "2026-11-03",
   "/advertise": "2026-11-10",
+  // Its server HTML lists what Socrates can do since 2026-12-08.
+  "/ask-socrates": "2026-12-08",
 
   // Guides
   "/guides": "2026-11-03",

@@ -11,6 +11,7 @@ import {
   providerIdFromSlug,
   type DirectoryProvider,
 } from "@/lib/serviceDirectory";
+import { endSentence, fitDescription } from "@/lib/metaDescription";
 
 const BASE = "https://juniorminingintelligence.com";
 
@@ -41,17 +42,34 @@ export async function generateMetadata({
   if (id !== null) {
     const p = await directoryServer.provider(id);
     if (!p) return { title: "Not found", robots: { index: false } };
+    // A tagline that does not name the firm is led by its name, and every
+    // piece ends a sentence: "Precision & Accuracy Assured Named in 71
+    // releases" ran together on 2026-12-08 (lib/metaDescription.ts).
+    const m = p.mentions;
+    const lead = p.tagline
+      ? endSentence(
+          p.tagline.toLowerCase().includes(p.name.toLowerCase())
+            ? p.tagline
+            : `${p.name}: ${p.tagline}`,
+        )
+      : `${p.name}, ${p.kind_label.toLowerCase()} working with junior miners.`;
     const evidence =
-      p.mentions.companies_12m > 0
-        ? ` Named in ${p.mentions.named_12m} releases from ${p.mentions.companies_12m} junior miners in the last 12 months.`
+      m.companies_12m > 0
+        ? `Named in ${m.named_12m} ${m.named_12m === 1 ? "release" : "releases"} from ${m.companies_12m} ${m.companies_12m === 1 ? "junior miner" : "junior miners"} in the last 12 months.`
         : "";
+    const services = p.categories.map((c) => c.name);
     return {
       title: { absolute: `${p.name}: ${p.kind_label} | Directory` },
-      description:
-        `${p.tagline || `${p.name}, ${p.kind_label.toLowerCase()} working with junior miners.`}${evidence}`.slice(
-          0,
-          300,
-        ),
+      description: fitDescription(lead, [
+        evidence,
+        [
+          services.length > 1
+            ? `Services: ${services.slice(0, 3).join("; ")}.`
+            : "",
+          services.length ? `Services: ${services[0]}.` : "",
+        ],
+        p.hq ? `Based in ${p.hq}.` : "",
+      ]),
       alternates: { canonical: `${BASE}${p.path}` },
       ...NOINDEX,
     };
@@ -62,9 +80,24 @@ export async function generateMetadata({
     title: {
       absolute: `${data.category.name}: firms working with junior miners`,
     },
-    description:
+    // The category line alone ran 86 to 112 characters: the count and the
+    // firms named most often follow it while there is room.
+    description: fitDescription(
       data.category.description ||
-      `${data.category.name} that junior miners work with, by how many companies' releases named each one.`,
+        `${data.category.name} that junior miners work with, by how many companies' releases named each one.`,
+      [
+        data.total > 0
+          ? `${data.total} ${data.total === 1 ? "firm" : "firms"} listed.`
+          : "",
+        [3, 2, 1].map((n) => {
+          const names = data.results.slice(0, n).map((r) => r.name);
+          if (names.length < n) return "";
+          return names.length > 1
+            ? `Including ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}.`
+            : `Including ${names[0]}.`;
+        }),
+      ],
+    ),
     alternates: { canonical: `${BASE}/services/${data.category.slug}` },
     ...NOINDEX,
   };

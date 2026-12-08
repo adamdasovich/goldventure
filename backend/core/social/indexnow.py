@@ -9,6 +9,7 @@ is worth the twenty lines.
 The key is not a secret; its only job is to prove the submitter controls
 the host, which the key file at https://{host}/{key}.txt establishes.
 """
+import html
 import logging
 import re
 
@@ -60,3 +61,100 @@ def sitemap_urls() -> list[str]:
     r = requests.get(f"https://{HOST}/sitemap.xml", timeout=60)
     r.raise_for_status()
     return re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", r.text)
+
+
+# ---------------------------------------------------------------------------
+# The sitemap sweep (2026-12-08): every address whose lastmod moved.
+#
+# Until then IndexNow heard of the weekly report's four pages and nothing
+# else; Bing found every other change on its own crawl. The sitemap's lastmod
+# is the site's own record of a change (a profile and its news archive carry
+# the newest release's date, an insider page its last filing, a published
+# piece its publish time, static pages lib/routeLastModified.ts), so the
+# sweep sends what the sitemap says changed and keeps no list of its own:
+# an address it has never sent, or whose lastmod differs from the one it
+# last sent. An address with no lastmod is sent once, when first seen.
+#
+# The record of what was sent lives in the cache (Redis) with no expiry. Lost,
+# the next run sends the whole sitemap once, which is what
+# `indexnow_submit --sitemap` does by hand. Addresses that leave the sitemap
+# stay in the record, so one that returns with the same lastmod (a render
+# whose company fetch failed, then a good one) is not sent twice.
+# ---------------------------------------------------------------------------
+
+SENT_KEY = "indexnow:sitemap-sent:v1"
+
+_URL_BLOCK = re.compile(r"<url>(.*?)</url>", re.S)
+_LOC = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>")
+_LASTMOD = re.compile(r"<lastmod>\s*([^<\s]+)\s*</lastmod>")
+
+
+def parse_sitemap(xml: str) -> dict[str, str]:
+    """{address: lastmod} for each <url> of a sitemap, '' where it has none,
+    in the sitemap's order."""
+    entries: dict[str, str] = {}
+    for block in _URL_BLOCK.findall(xml or ""):
+        loc = _LOC.search(block)
+        if not loc:
+            continue
+        mod = _LASTMOD.search(block)
+        entries[html.unescape(loc.group(1))] = mod.group(1) if mod else ""
+    return entries
+
+
+def fetch_sitemap() -> dict[str, str]:
+    r = requests.get(f"https://{HOST}/sitemap.xml", timeout=60)
+    r.raise_for_status()
+    return parse_sitemap(r.text)
+
+
+def changed_urls(entries: dict[str, str], sent: dict[str, str]) -> list[str]:
+    """The addresses never sent, or whose lastmod is not the one last sent."""
+    return [u for u, mod in entries.items() if u not in sent or sent[u] != mod]
+
+
+def submit_sitemap_changes(apply: bool = False, entries: dict | None = None) -> dict:
+    """Send IndexNow the sitemap addresses that changed since the last send.
+
+    A dry run (apply=False) sends and records nothing. With apply, each
+    batch accepted is recorded at once, so a refusal later (a 429) leaves
+    the rest for the next run. Raises IndexNowError on a refusal and
+    requests.RequestException when the sitemap cannot be read.
+    """
+    from django.core.cache import cache
+
+    if entries is None:
+        entries = fetch_sitemap()
+    sent = cache.get(SENT_KEY) or {}
+    urls = changed_urls(entries, sent)
+    out = {
+        "sitemap": len(entries),
+        "changed": len(urls),
+        "never_sent": sum(1 for u in urls if u not in sent),
+        "sample": urls[:10],
+        "submitted": 0,
+        "status": None,
+    }
+    if not apply or not urls:
+        return out
+    for start in range(0, len(urls), MAX_PER_REQUEST):
+        batch = urls[start:start + MAX_PER_REQUEST]
+        result = submit_urls(batch)
+        sent.update({u: entries[u] for u in batch})
+        cache.set(SENT_KEY, sent, None)
+        out["submitted"] += result["count"]
+        out["status"] = result["status"]
+    return out
+
+
+def record_sitemap_as_sent(entries: dict | None = None) -> int:
+    """Record the sitemap as sent without sending it (a fresh start that
+    should not resend every address). Returns the number recorded."""
+    from django.core.cache import cache
+
+    if entries is None:
+        entries = fetch_sitemap()
+    sent = cache.get(SENT_KEY) or {}
+    sent.update(entries)
+    cache.set(SENT_KEY, sent, None)
+    return len(entries)

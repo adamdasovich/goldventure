@@ -14,6 +14,11 @@
  *
  * A capability named here is a promise: keep it in step with the tools, and
  * take a line out when a tool is retired.
+ *
+ * Since 2026-12-08 the sections are also the "What he can do" list in
+ * /ask-socrates's server HTML and its JSON-LD `featureList`, which is what
+ * search engines read of him: after changing them, move "/ask-socrates" in
+ * lib/routeLastModified.ts so the sitemap and the IndexNow sweep carry it.
  */
 
 export interface CapabilitySection {

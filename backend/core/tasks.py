@@ -5038,3 +5038,5 @@ from . import tasks_reader_questions  # noqa: E402,F401
 # Missing from 2026-12-06 to 12-07: beat sent the 3:20 AM task and no worker
 # knew it, so nothing was read (core/tests_beat_registered.py since).
 from . import tasks_resources  # noqa: E402,F401
+# The IndexNow sitemap sweep, hourly at :35 (core/tasks_indexnow.py).
+from . import tasks_indexnow  # noqa: E402,F401

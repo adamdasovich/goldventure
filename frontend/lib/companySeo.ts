@@ -67,7 +67,17 @@ const COMMODITY_LABELS: Record<string, string> = {
 };
 
 // Values that were typed into the ticker field in place of a ticker.
-const TICKER_PLACEHOLDERS = new Set(["unknown", "n/a", "na", "none", "tbd", "tba", "pending", "private", "-"]);
+const TICKER_PLACEHOLDERS = new Set([
+  "unknown",
+  "n/a",
+  "na",
+  "none",
+  "tbd",
+  "tba",
+  "pending",
+  "private",
+  "-",
+]);
 const TICKER_SHAPE = /^[A-Z0-9][A-Z0-9.-]{0,9}$/;
 
 const MAX_DESCRIPTION = 160;
@@ -84,7 +94,11 @@ export function exchangeLabel(exchange?: string | null): string {
 /** Ticker as it should read next to its exchange: "MMA.V" on TSXV → "MMA". */
 export function displayTicker(company: SeoCompany): string {
   let ticker = (company.ticker_symbol || "").trim().toUpperCase();
-  if (!ticker || TICKER_PLACEHOLDERS.has(ticker.toLowerCase()) || !TICKER_SHAPE.test(ticker))
+  if (
+    !ticker ||
+    TICKER_PLACEHOLDERS.has(ticker.toLowerCase()) ||
+    !TICKER_SHAPE.test(ticker)
+  )
     return "";
   const key = (company.exchange || "").trim().toLowerCase();
   for (const suffix of EXCHANGE_TICKER_SUFFIXES[key] || []) {
@@ -123,7 +137,10 @@ export function primaryCommodity(company: SeoCompany): string {
 
 /** Private with no ticker: no listing to describe, so say so. */
 export function isPrivate(company: SeoCompany): boolean {
-  return (company.status || "").trim().toLowerCase() === "private" && !displayTicker(company);
+  return (
+    (company.status || "").trim().toLowerCase() === "private" &&
+    !displayTicker(company)
+  );
 }
 
 function capitalize(word: string): string {
@@ -192,7 +209,19 @@ export function companyDescription(company: SeoCompany): string {
     if (candidate.length <= MAX_DESCRIPTION) return candidate;
   }
 
-  const plain = `${lead}.${tail}`;
-  if (plain.length <= MAX_DESCRIPTION) return plain;
-  return truncateAtWord(plain, MAX_DESCRIPTION);
+  // No project names: the lead and the short tail came to about 108
+  // characters (Bing reports descriptions under ~120 as short, 2026-12-08,
+  // lib/metaDescription.ts), so the tail names what the profile holds.
+  // Insider filings come from SEDI, so only for a Canadian listing.
+  const canadian = ["tsx", "tsxv", "cse"].includes(
+    (company.exchange || "").toLowerCase(),
+  );
+  const longTail = canadian
+    ? " News releases, financings, insider filings and NI 43-101 technical reports on file."
+    : " News releases, financings and NI 43-101 technical reports on file.";
+  for (const t of [longTail, tail]) {
+    const plain = `${lead}.${t}`;
+    if (plain.length <= MAX_DESCRIPTION) return plain;
+  }
+  return truncateAtWord(`${lead}.${tail}`, MAX_DESCRIPTION);
 }

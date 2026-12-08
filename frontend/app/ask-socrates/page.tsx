@@ -8,6 +8,7 @@ import AnswerExcerpt, {
 import { fetchPublicAnswers } from "@/lib/publicAnswers";
 import { jsonLd } from "@/lib/jsonLd";
 import { SOCRATES_DESCRIPTION } from "@/lib/socrates";
+import { CAPABILITY_SECTIONS } from "@/lib/socratesCapabilities";
 import { SIGNUP_OFFER_FALLBACK } from "@/lib/signupOffer";
 
 const BASE = "https://juniorminingintelligence.com";
@@ -19,8 +20,9 @@ export const metadata: Metadata = {
   title: {
     absolute: "Junior Mining Research Assistant: Ask Socrates",
   },
+  // 160 characters (2026-12-08): at 207 the snippet was cut before its end.
   description:
-    "Ask Socrates, the research assistant of Junior Mining Intelligence, about any junior mining company: releases, financings, insider filings and NI 43-101 reports, with every source shown so you can check him.",
+    "Ask Socrates, the research assistant of Junior Mining Intelligence, about any junior miner. He answers from releases, filings and insider reports, with sources.",
   openGraph: {
     title: "Ask Socrates - Junior Mining Intelligence",
     description:
@@ -82,6 +84,10 @@ const SOCRATES_JSON_LD = {
   name: "Ask Socrates",
   url: `${BASE}/ask-socrates`,
   description: SOCRATES_DESCRIPTION,
+  // What he can do, from the list the header's button shows
+  // (lib/socratesCapabilities.ts), so search engines and the assistants
+  // built on them read the same capabilities a reader does (2026-12-08).
+  featureList: CAPABILITY_SECTIONS.flatMap((s) => s.items),
   applicationCategory: "BusinessApplication",
   operatingSystem: "Any (web browser)",
   isAccessibleForFree: true,
@@ -134,6 +140,33 @@ function AskSocratesIntro({ answers }: { answers: AnswerExcerptData[] }) {
           </Link>{" "}
           he reads from.
         </p>
+        {/* What he can do (2026-12-08): the list the header's "See what
+            Socrates can do" opens in the pop-up, which no crawler sees.
+            Until then this HTML named five of his abilities in one
+            sentence. */}
+        <section className="mt-8">
+          <h2 className="text-lg font-semibold text-slate-100">
+            What he can do
+          </h2>
+          {CAPABILITY_SECTIONS.map((section) => (
+            <div key={section.title} className="mt-4">
+              <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
+                {section.title}
+              </h3>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-slate-300">
+                {section.items.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          <p className="mt-4 leading-relaxed text-slate-300">
+            <strong className="text-slate-100">What he won&apos;t do:</strong>{" "}
+            recommend buying or selling, give price targets, or pass judgment
+            (cheap, distressed, a takeover target). He reports the figures and
+            the filings&apos; own language, and leaves the conclusions to you.
+          </p>
+        </section>
         {answers.length > 0 && (
           <section className="mt-8">
             <h2 className="text-lg font-semibold text-slate-100">

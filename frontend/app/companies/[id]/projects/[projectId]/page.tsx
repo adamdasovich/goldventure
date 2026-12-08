@@ -202,6 +202,20 @@ function summary(
     ? `. ${c.name}${ticker ? ` (${ticker})` : ""} holds ${own}% of it`
     : `, held by ${c.name}${ticker ? ` (${ticker})` : ""}`;
 
+  return [`${s1}.`, filedSentence(counts)];
+}
+
+/** "2 resource estimates and 14 news releases are filed under it here.",
+ *  naming the first `limit` kinds on file (all of them by default). */
+function filedSentence(
+  counts: {
+    resources: number;
+    studies: number;
+    releases: number;
+    documents: number;
+  },
+  limit = 4,
+): string {
   const parts: string[] = [];
   const add = (n: number, one: string, many: string) => {
     if (n > 0) parts.push(`${n} ${n === 1 ? one : many}`);
@@ -210,15 +224,15 @@ function summary(
   add(counts.studies, "economic study", "economic studies");
   add(counts.releases, "news release", "news releases");
   add(counts.documents, "document", "documents");
+  const shown = parts.slice(0, limit);
   const listed =
-    parts.length > 1
-      ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`
-      : parts[0];
-  const singular = parts.length === 1 && parts[0].startsWith("1 ");
-  const s2 = listed
+    shown.length > 1
+      ? `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`
+      : shown[0];
+  const singular = shown.length === 1 && shown[0].startsWith("1 ");
+  return listed
     ? `${listed} ${singular ? "is" : "are"} filed under it here.`
     : "No resource estimate, study or release is filed under it here yet.";
-  return [`${s1}.`, s2];
 }
 
 function contentCounts(
@@ -274,14 +288,16 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   const canonicalUrl = `${BASE}${projectHref(company, project.id)}`;
   const title = pageTitle(project, company);
-  const [s1, s2] = summary(project, company, counts);
-  const full = `${s1} ${s2}`;
+  const [s1] = summary(project, company, counts);
+  // The whole "filed under it here" sentence, else as many of its kinds as
+  // fit: dropped whole, the description was s1 alone, about 110 characters
+  // (Bing reports those as short, 2026-12-08).
   const description =
-    full.length <= 160
-      ? full
-      : s1.length <= 160
-        ? s1
-        : `${s1.slice(0, 157).replace(/\s+\S*$/, "")}…`;
+    s1.length <= 160
+      ? ([4, 3, 2, 1]
+          .map((n) => `${s1} ${filedSentence(counts, n)}`)
+          .find((d) => d.length <= 160) ?? s1)
+      : `${s1.slice(0, 157).replace(/\s+\S*$/, "")}…`;
 
   // `robots` is set either way: the parent layout's thin-profile rule would
   // otherwise noindex every project of a company without a description.

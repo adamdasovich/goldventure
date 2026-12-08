@@ -1,0 +1,129 @@
+// Run with `npm run test:unit`. lib/metaDescription.ts and lib/companySeo.ts
+// are transpiled with the typescript package and imported from data: URLs,
+// as briefingWhy.test.mjs does (neither imports anything at run time).
+//
+// What these hold in place (2026-12-08, Bing's "meta descriptions on many
+// pages are too short"): a description grows only by sentences that fit
+// under 160 characters and stops once it reaches 120; a list is a set of
+// alternatives, first that fits; nothing is cut mid-word; and a company
+// profile without projects reaches 120 with its tail.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+async function load(rel) {
+  const source = readFileSync(new URL(rel, import.meta.url), "utf8");
+  const out = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+      removeComments: true,
+    },
+  }).outputText;
+  assert.equal(
+    [...out.matchAll(/\bfrom\s+["']([^"']+)["']/g)].length,
+    0,
+    `${rel} now imports something; stub it in this test`,
+  );
+  return import(
+    `data:text/javascript;base64,${Buffer.from(out).toString("base64")}`
+  );
+}
+
+const {
+  fitDescription,
+  firstSentence,
+  endSentence,
+  dateSpan,
+  monthYear,
+  DESCRIPTION_MIN,
+  DESCRIPTION_MAX,
+} = await load("../../lib/metaDescription.ts");
+const { companyDescription } = await load("../../lib/companySeo.ts");
+
+test("adds sentences until the minimum, never past the maximum", () => {
+  const lead =
+    "The length of mineralised rock a drill hole passed through, quoted with its grade.";
+  const out = fitDescription(lead, [
+    "Intercepts are the raw output of exploration and the main driver of junior share prices.",
+    "Headline intercepts are chosen by the company.",
+    "Defined in plain English for junior mining investors.",
+  ]);
+  // The first is too long to fit; the second fits and reaches 120.
+  assert.equal(out, `${lead} Headline intercepts are chosen by the company.`);
+  assert.ok(out.length >= DESCRIPTION_MIN && out.length <= DESCRIPTION_MAX);
+});
+
+test("a lead already long enough is left alone", () => {
+  const lead = "x".repeat(130);
+  assert.equal(fitDescription(lead, ["More words here."]), lead);
+});
+
+test("a list is alternatives: the first that fits, then the next entry", () => {
+  const lead = "a".repeat(100);
+  const out = fitDescription(lead, [
+    ["b".repeat(70), "c".repeat(10)],
+    "d".repeat(5),
+  ]);
+  assert.equal(out, `${lead} ${"c".repeat(10)} ${"d".repeat(5)}`);
+});
+
+test("nothing that fits leaves the lead as it was", () => {
+  const lead = "a".repeat(100);
+  assert.equal(fitDescription(lead, ["b".repeat(80), "", null]), lead);
+});
+
+test("first sentence stops at a real sentence end", () => {
+  assert.equal(
+    firstSentence("Grade is 0.5 g/t over 3.2 m. Then more follows here."),
+    "Grade is 0.5 g/t over 3.2 m.",
+  );
+  assert.equal(firstSentence("No full stop at all"), "No full stop at all.");
+  assert.equal(firstSentence("y".repeat(200) + ". Short."), "");
+  assert.equal(firstSentence(undefined), "");
+});
+
+test("a tagline gets its full stop", () => {
+  assert.equal(
+    endSentence("Precision & Accuracy Assured"),
+    "Precision & Accuracy Assured.",
+  );
+  assert.equal(
+    endSentence("Plan better, build Together."),
+    "Plan better, build Together.",
+  );
+});
+
+test("date span reads months from the string", () => {
+  assert.equal(monthYear("2024-03-05"), "March 2024");
+  assert.equal(monthYear("2026-12-01T00:00:00Z"), "December 2026");
+  assert.equal(
+    dateSpan("Filings", "2024-03-05", "2026-11-28"),
+    "Filings from March 2024 to November 2026.",
+  );
+  assert.equal(
+    dateSpan("Filings", "2026-11-02", "2026-11-28"),
+    "Filings from November 2026.",
+  );
+  assert.equal(dateSpan("Filings", null, null), "");
+});
+
+test("a company without projects reaches 120 with the long tail", () => {
+  const d = companyDescription({
+    name: "Athena Gold Corporation",
+    ticker_symbol: "ATHA",
+    exchange: "cse",
+    projects: [],
+  });
+  assert.ok(d.length >= DESCRIPTION_MIN && d.length <= DESCRIPTION_MAX, d);
+  assert.match(d, /insider filings/);
+  const asx = companyDescription({
+    name: "Southern Cross Gold Consolidated",
+    ticker_symbol: "SX2",
+    exchange: "asx",
+    projects: [],
+  });
+  assert.doesNotMatch(asx, /insider filings/);
+  assert.ok(asx.length <= DESCRIPTION_MAX, asx);
+});

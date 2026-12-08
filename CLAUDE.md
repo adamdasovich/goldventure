@@ -416,6 +416,41 @@ it. Before adding a country, replay the logs against the built file
 (`--write PATH`) and read which named clients (Googlebot, Stripe, the
 preview fetchers) have an address on it.
 
+### Bing: IndexNow and meta descriptions (2026-12-08)
+
+Bing sends about as many clicks as Google (748 in the three months to
+2026-12-08, against Google's 718 in the 90 days to 2026-11-17).
+
+- **IndexNow sweep** (`core/tasks_indexnow.py`, `core/social/indexnow.py`):
+  hourly at :35 (the owner's choice) it reads the live sitemap and sends
+  IndexNow every address it has never sent or whose `<lastmod>` differs from
+  the one it last sent, in one POST. The sitemap's lastmod is the change
+  record (a profile and its news archive carry the newest release's date, an
+  insider page its last filing, published pieces their publish time, static
+  pages `lib/routeLastModified.ts`), so a page whose content changes without
+  its lastmod moving is not sent: keep lastmod honest. The record of what was
+  sent is the cache key `indexnow:sitemap-sent:v1` (Redis, no expiry); lost,
+  the next run sends the whole sitemap once. A refusal (429) records nothing
+  and the next hour sends the same addresses. `manage.py indexnow_submit
+--changes` is the dry run (`--apply` sends, `--seed` records without
+  sending); `INDEXNOW_SITEMAP_SWEEP=0` in `.env` stops it. Until then
+  IndexNow heard of the weekly report's four pages only (that ping stays).
+  Tests: `core/tests_indexnow.py`.
+- **Descriptions**: Bing reported "meta descriptions on many pages are too
+  short" and publishes no threshold; `frontend/lib/metaDescription.ts`
+  (`fitDescription`) adds the page's own sentences to a lead while it is
+  under 120 characters and the next still fits under 160. Used by glossary
+  terms (median 106 before), service firms and categories, insider pages;
+  a company profile without projects takes a longer tail, and a project page
+  keeps as many of its "filed under it here" counts as fit. Tests:
+  `tests/unit/metaDescription.test.mjs`.
+- **Socrates for crawlers**: `/ask-socrates`'s server HTML (the Suspense
+  fallback, which is what a crawler reads) lists `CAPABILITY_SECTIONS` from
+  `lib/socratesCapabilities.ts` as "What he can do", and its WebApplication
+  JSON-LD carries them as `featureList`; that list was only in the pop-up.
+  Keep the file in step with the tools, as its docstring says, and move
+  `"/ask-socrates"` in `routeLastModified.ts` when the list changes.
+
 ---
 
 ## Architecture
@@ -4594,6 +4629,7 @@ Googlebot from the sitemap, which then held it for months. Check with
 | `tasks_indexes.post_index_week_to_x_task` (its flag on) | Monday 8:30 AM ET (`default` queue)     |
 | `tasks_assay.score_releases_task` (Adjective Assay)     | :20 and :50 (`default` queue)           |
 | `tasks_phrase.draft_phrase_of_the_week_task`            | Friday 6:00 AM ET (`default` queue)     |
+| `tasks_indexnow.indexnow_sitemap_changes_task`          | Hourly at :35 (`default` queue)         |
 
 ### Celery Workers — three queues, one worker each
 

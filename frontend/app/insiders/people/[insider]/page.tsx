@@ -7,6 +7,7 @@ import {
   displayInsiderName,
   insiderPageIndexable,
 } from "@/lib/insiderIndexing";
+import { dateSpan, fitDescription } from "@/lib/metaDescription";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -62,7 +63,12 @@ export async function generateMetadata({
         ? `${name} (${lead}) Insider Trades`
         : `${name} Insider Trades`,
     },
-    description: `${name}'s SEDI insider filings across ${plural(t.companies, "company", "companies")}${companies ? ` including ${companies}` : ""}: ${plural(t.buy_count, "open-market buy", "open-market buys")} and ${plural(t.sell_count, "sell", "sells")} on record.`,
+    // 110 to 132 characters on 2026-12-08 (lib/metaDescription.ts): the
+    // span of the filings follows while there is room.
+    description: fitDescription(
+      `${name}'s SEDI insider filings across ${plural(t.companies, "company", "companies")}${companies ? ` including ${companies}` : ""}: ${plural(t.buy_count, "open-market buy", "open-market buys")} and ${plural(t.sell_count, "sell", "sells")} on record.`,
+      [dateSpan("Filings", t.first_date, t.last_date), "Updated nightly."],
+    ),
     ...(!insiderPageIndexable(t.buy_count + t.sell_count) && {
       robots: { index: false, follow: true },
     }),
