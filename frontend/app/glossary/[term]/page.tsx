@@ -77,7 +77,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       firstSentence(extra.whyItMatters),
       firstSentence(extra.pitfall),
       firstSentence(extra.inPractice),
-      "Defined in plain English for junior mining investors.",
+      [
+        "Defined in plain English for junior mining investors.",
+        "Explained for junior mining investors.",
+      ],
+      resolved.category
+        ? `One of the glossary's ${resolved.category.label} terms.`
+        : "",
     ],
   );
 
