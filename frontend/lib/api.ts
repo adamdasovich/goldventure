@@ -622,6 +622,10 @@ export interface ChatStreamResult {
   /** False when the question was given back (the answer was never
    *  written). Absent from servers before 2026-12-04. */
   counted?: boolean;
+  /** Why it was given back: "unwritten", or "not_on_file" (the answer's
+   *  only finding was a company not on file; since 2026-12-08); "" when it
+   *  counted. Absent from older servers. */
+  given_back?: string;
   /** "thesis" when the question was answered as one (Cross-Examine My
    *  Thesis, 2026-12-05); "" otherwise. */
   mode?: string;
@@ -939,6 +943,24 @@ export interface SocratesRelatedRow {
   asked_at: string;
 }
 
+/** A company on file, as GET socrates/company-match/ names it. */
+export interface SocratesMatchedCompany {
+  id: number;
+  name: string;
+  slug: string;
+  ticker: string;
+  exchange: string;
+}
+
+/** GET socrates/company-match/ (2026-12-08): the companies on file a short
+ *  text in the box names, or that nothing on file answers to a text that
+ *  reads as a bare name (`not_covered`, with the closest name on file). */
+export interface SocratesCompanyMatch {
+  matches: SocratesMatchedCompany[];
+  not_covered: boolean;
+  closest: SocratesMatchedCompany | null;
+}
+
 export const socratesAPI = {
   listDialogues: () =>
     apiFetch<{ results: SocratesDialogueRow[] }>("/socrates/dialogues/"),
@@ -1011,6 +1033,11 @@ export const socratesAPI = {
   related: (q: string, companyId?: number | null, signal?: AbortSignal) =>
     apiFetch<{ results: SocratesRelatedRow[] }>(
       `/socrates/related/?${toQuery({ q, company_id: companyId })}`,
+      { anonymous: true, signal },
+    ),
+  companyMatch: (q: string, companyId?: number | null, signal?: AbortSignal) =>
+    apiFetch<SocratesCompanyMatch>(
+      `/socrates/company-match/?${toQuery({ q, company_id: companyId })}`,
       { anonymous: true, signal },
     ),
   agora: () => apiFetch<{ results: SocratesAgoraRow[] }>("/socrates/agora/"),

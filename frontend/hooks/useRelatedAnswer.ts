@@ -62,7 +62,9 @@ function usable(
     : null;
 }
 
-function useShortScreen(): boolean {
+/** A screen 600px tall or less, where the pop-up and a company's dock have
+ *  no line to spare under the box (hooks/useCompanyMatch.ts reads it too). */
+export function useShortScreen(): boolean {
   return useSyncExternalStore(
     (onChange) => {
       const list = window.matchMedia(SHORT_SCREEN);

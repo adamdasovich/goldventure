@@ -55,7 +55,7 @@ from claude_integration import billing
 from claude_integration.client_optimized import OptimizedClaudeClient
 from claude_integration.socrates import merge_sources, socrates_system_prompt, socrates_turn_context
 from core import socrates_thesis, socrates_wit
-from core.company_requests import missed_companies
+from core.company_requests import missed_companies, only_not_on_file
 from core.socrates_publishing import text_unwritten
 # The injection patterns moved to mcp_servers.data_filter on 2026-10-24 so the
 # chat client can run the same check over tool results (flagging, never
@@ -278,11 +278,13 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
 
     recorded = False
     try:
-        unwritten = text_unwritten(result.get('message', ''), bool(result.get('partial')))
-        if unwritten:
+        given_back = _given_back(result.get('message', ''), bool(result.get('partial')),
+                                 result.get('tool_log'), user.id)
+        if given_back:
             # Nothing was written (blank, or the client's RAN_OUT_TEXT /
-            # NO_ANSWER_TEXT stand-in): the question is given back
-            # (2026-12-02). The cost is still in the SocratesSpend ledger.
+            # NO_ANSWER_TEXT stand-in), or the only finding was a company
+            # not on file: the question is given back (2026-12-02,
+            # 2026-12-08). The cost is still in the SocratesSpend ledger.
             _release_if_unrecorded(usage, False)
         else:
             # Record the real cost of the whole tool loop as the API reported it.
@@ -299,13 +301,15 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
         # one): the page labels the turn and the chip by it.
         result['mode'] = options.get('mode') or ''
         # False when the question was given back: the page may then say
-        # "this one did not count" and be telling the truth.
-        result['counted'] = not unwritten
-        result['first_question'] = not unwritten and _is_first_question(usage)
+        # "this one did not count" and be telling the truth. `given_back`
+        # says why ('unwritten', 'not_on_file'; '' when it counted).
+        result['counted'] = not given_back
+        result['given_back'] = given_back
+        result['first_question'] = not given_back and _is_first_question(usage)
         # Company names no tool could resolve: the page offers "Email me
         # when it is added" under the answer (core/company_requests.py).
         result['not_on_file'] = missed_companies(result.get('tool_log'))
-        counter_question = wit.finish(result.get('message', ''), counted=not unwritten,
+        counter_question = wit.finish(result.get('message', ''), counted=not given_back,
                                       partial=bool(result.get('partial')))
         if counter_question:
             result['follow_up'] = counter_question
@@ -332,6 +336,23 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
     result.pop('conversation_history', None)
     result['tool_calls'] = [{'tool': tc.get('tool')} for tc in result.get('tool_calls', [])]
     return result
+
+
+def _given_back(text: str, partial: bool, tool_log, user_id) -> str:
+    """Why a finished answer gives its question back, or '' when it counts:
+    'unwritten' (blank, or the client's stand-in marked partial; 2026-12-02)
+    or 'not_on_file' (its only finding was a company not on file;
+    company_requests.only_not_on_file, the owner's decision of 2026-12-08).
+    Never raises: a rule that fails charges the question, as before."""
+    if text_unwritten(text, partial):
+        return 'unwritten'
+    try:
+        if only_not_on_file(tool_log):
+            logger.info("[SOCRATES] question given back for user %s: only finding was not on file", user_id)
+            return 'not_on_file'
+    except Exception:  # noqa: BLE001
+        logger.exception("[SOCRATES] not-on-file rule failed for user %s", user_id)
+    return ''
 
 
 def _release_if_unrecorded(usage, recorded: bool):
@@ -716,10 +737,13 @@ def _sse_chat_response(client, usage, message, conversation_history,
                 elif event.get('type') == 'sources':
                     sources_seen.extend(event.get('items') or [])
                 if event.get('type') == 'done':
-                    unwritten = text_unwritten(''.join(answer_parts), bool(event.get('partial')))
-                    if unwritten:
-                        # Nothing was written: the question is given back
-                        # (2026-12-02), and the finally below charges nothing.
+                    given_back = _given_back(''.join(answer_parts), bool(event.get('partial')),
+                                             event.get('tool_log'), user_id)
+                    if given_back:
+                        # Nothing was written, or the only finding was a
+                        # company not on file: the question is given back
+                        # (2026-12-02, 2026-12-08), and the finally below
+                        # charges nothing.
                         recorded = True
                         _release_if_unrecorded(usage, False)
                     else:
@@ -731,11 +755,12 @@ def _sse_chat_response(client, usage, message, conversation_history,
                                         event.get('usage', {}))
                     event['usage_remaining'] = _usage_remaining(usage)
                     event['mode'] = mode or ''
-                    event['counted'] = not unwritten
-                    event['first_question'] = not unwritten and _is_first_question(usage)
+                    event['counted'] = not given_back
+                    event['given_back'] = given_back
+                    event['first_question'] = not given_back and _is_first_question(usage)
                     event['not_on_file'] = missed_companies(event.get('tool_log'))
                     if wit is not None:
-                        counter_question = wit.finish(''.join(answer_parts), counted=not unwritten,
+                        counter_question = wit.finish(''.join(answer_parts), counted=not given_back,
                                                       partial=bool(event.get('partial')))
                         if counter_question:
                             event['follow_up'] = counter_question

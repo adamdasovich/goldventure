@@ -90,6 +90,7 @@ from .reader_questions import (  # noqa: F401
     reader_needs_decide,
     company_request_watch,
     socrates_related,
+    socrates_company_match,
 )
 from .phrase_week import (  # noqa: F401
     phrase_week_list,

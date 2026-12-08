@@ -55,6 +55,8 @@ import AnswerNextSteps from "./AnswerNextSteps";
 import NotOnFileNotice from "./NotOnFileNotice";
 import RelatedAnswerLine from "./RelatedAnswerLine";
 import { useRelatedAnswer } from "@/hooks/useRelatedAnswer";
+import CompanyMatchLine from "./CompanyMatchLine";
+import { useCompanyMatch } from "@/hooks/useCompanyMatch";
 import { chipAsksAtOnce } from "@/lib/chipAsk";
 import { isEmailVisit } from "@/lib/emailVisit";
 import { trackSocrates } from "@/lib/analytics";
@@ -792,6 +794,16 @@ export default function SocratesConversation({
     companyId: scope?.companyId,
     compact: variant !== "page",
   });
+  /* The companies on file that a name or ticker in the box names, each a
+     link to its profile, or "No company by that name is covered on this
+     site" (hooks/useCompanyMatch.ts, 2026-12-08). Under the same
+     conditions as the line above; when it has something to say, the
+     published-answer line waits (one line under the box). */
+  const companyMatch = useCompanyMatch(input, {
+    enabled: !isLoading && !capped && !needsAccount && !scopePicking,
+    companyId: scope?.companyId,
+    compact: variant !== "page",
+  });
 
   // Auto-grow the composer to four lines. The placeholder is a dependency
   // too: an empty box is as tall as its placeholder, and "New dialogue"
@@ -999,8 +1011,12 @@ export default function SocratesConversation({
                 <span className="ml-1.5 hidden sm:inline">Ask</span>
               </Button>
             </div>
-            {relatedAnswer && (
-              <RelatedAnswerLine answer={relatedAnswer} surface={variant} />
+            {companyMatch ? (
+              <CompanyMatchLine match={companyMatch} surface={variant} />
+            ) : (
+              relatedAnswer && (
+                <RelatedAnswerLine answer={relatedAnswer} surface={variant} />
+              )
             )}
             {(variant !== "page" || quotaHint) && (
               <div className="mt-1.5 flex items-baseline justify-between gap-3 text-[11px] text-slate-500">

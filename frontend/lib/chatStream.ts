@@ -49,8 +49,12 @@ export type ChatOutcome =
       /** The server marked this answer as the account's first ever. */
       firstQuestion: boolean;
       /** False when the server gave the question back (an answer that was
-       *  never written). True when it did not say. */
+       *  never written, or whose only finding was a company not on file).
+       *  True when it did not say. */
       counted: boolean;
+      /** Why it was given back ("unwritten", "not_on_file"); "" when it
+       *  counted or the server did not say. */
+      givenBack: string;
       /** "thesis" when the server answered the question as one. */
       mode: string;
       /** The company names his tools could not find; [] when the server
@@ -225,6 +229,7 @@ export async function sendChatMessage(
       dialogue: response.dialogue ?? null,
       firstQuestion: response.first_question === true,
       counted: response.counted !== false,
+      givenBack: response.counted === false ? (response.given_back ?? "") : "",
       mode: response.mode ?? "",
       notOnFile: namesNotOnFile(response.not_on_file),
     };
@@ -244,6 +249,7 @@ export async function sendChatMessage(
     dialogue: result.dialogue ?? null,
     firstQuestion: result.first_question === true,
     counted: result.counted !== false,
+    givenBack: result.counted === false ? (result.given_back ?? "") : "",
     mode: result.mode ?? "",
     notOnFile: namesNotOnFile(result.not_on_file),
   });

@@ -26,6 +26,10 @@ For readers:
     GET  socrates/related/?q=&company_id=
         A published answer on the subject being typed: "He has answered
         this". Costs no question; public, as the answers are.
+    GET  socrates/company-match/?q=&company_id=
+        The companies on file a short text in the box names, each a link to
+        its profile, or "No company by that name is covered on this site"
+        (core/company_match.py, 2026-12-08). Costs no question; public.
     PATCH socrates/dialogues/<id>/ {publish_request: "declined"} or
         {publish_consent: true} answers the editor's "Ask to publish"
         (views/socrates.py).
@@ -251,3 +255,16 @@ def socrates_related(request):
         rows = []
     return Response({'results': [{'slug': r['slug'], 'title': r['title'], 'asked_at': r['asked_at']}
                                  for r in rows]})
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def socrates_company_match(request):
+    from core import company_match
+    q = (request.query_params.get('q') or '').strip()[:company_match.MAX_CHARS + 1]
+    try:
+        out = company_match.match(q, _int(request.query_params.get('company_id')))
+    except Exception:  # noqa: BLE001
+        logger.exception('[COMPANY MATCH] failed')
+        out = {'matches': [], 'not_covered': False, 'closest': None}
+    return Response(out)

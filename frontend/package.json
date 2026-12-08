@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "presets": "node tools/socrates-presets.mjs",
-    "test:unit": "node --test tests/unit/boardChair.test.mjs tests/unit/proxy.test.mjs tests/unit/dataExportsQuery.test.mjs tests/unit/format.test.mjs tests/unit/firstQuestion.test.mjs tests/unit/emailVisit.test.mjs tests/unit/chipAsk.test.mjs tests/unit/capCopy.test.mjs tests/unit/socratesPresets.test.mjs tests/unit/forumMembership.test.mjs tests/unit/briefingWhy.test.mjs tests/unit/indexEmbed.test.mjs tests/unit/toolNames.test.mjs tests/unit/dilutionReceipt.test.mjs tests/unit/personalityStates.test.mjs tests/unit/receipts.test.mjs tests/unit/adjectiveAssay.test.mjs tests/unit/reportFlags.test.mjs tests/unit/metaDescription.test.mjs",
+    "test:unit": "node --test tests/unit/boardChair.test.mjs tests/unit/proxy.test.mjs tests/unit/dataExportsQuery.test.mjs tests/unit/format.test.mjs tests/unit/firstQuestion.test.mjs tests/unit/emailVisit.test.mjs tests/unit/chipAsk.test.mjs tests/unit/capCopy.test.mjs tests/unit/socratesPresets.test.mjs tests/unit/forumMembership.test.mjs tests/unit/briefingWhy.test.mjs tests/unit/indexEmbed.test.mjs tests/unit/toolNames.test.mjs tests/unit/dilutionReceipt.test.mjs tests/unit/personalityStates.test.mjs tests/unit/receipts.test.mjs tests/unit/adjectiveAssay.test.mjs tests/unit/reportFlags.test.mjs tests/unit/metaDescription.test.mjs tests/unit/companyMatch.test.mjs",
     "test:mobile": "playwright test",
     "test:mobile:report": "playwright show-report"
   },

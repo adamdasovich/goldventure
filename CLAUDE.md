@@ -3070,6 +3070,40 @@ that day (below).
   metals left out and two content words required, 2 of 118, both a chip
   whose words are a published answer's. It will rarely show until more
   answers are published.
+- **"Not on file" gives the question back** (2026-12-08, the owner's
+  decision): an answer whose only finding is a company not on file
+  (`company_requests.only_not_on_file`: a look-up missed, and no tool call
+  found anything but a description search's candidates, `LOOKUP_AIDS`) does
+  not count against the cap, on both chat paths, beside the unwritten answer
+  of 2026-12-02 (`_given_back` in `core/views/ai_chat.py`; `given_back`
+  'unwritten' / 'not_on_file' on the final payload; GA4
+  `socrates_question_returned` with `kind`). The page's "This one did not
+  count against your three." shows under it. Replayed over the 26 stored
+  answers with a missed look-up: 9 readers' answers qualify; one that read
+  web results, or found the company on a second try ("lucas mining"), still
+  counts. Tests: `core/tests_not_on_file_refund.py`.
+- **The company under the box** (2026-12-08, Reader Needs proposal 1,
+  need:1): while the box holds six words or fewer and no "?",
+  `GET socrates/company-match/` (`core/company_match.py`, public) names up to
+  five companies on file: what `rag_utils.resolve_company` resolves the text
+  to (or offers), a ticker typed in capitals, a name, legal or former name
+  that starts with the text, also without spaces ("Starcopper" is Star
+  Copper). Each is a link to the profile, in a new tab (`CompanyMatchLine`,
+  `hooks/useCompanyMatch.ts`). When the text reads as a bare name
+  (`reads_as_name`: ending in a legal form or a mining word, a suffixed
+  ticker, a bracketed listing, one capitalised word of letters that is not a
+  topic) and the resolver finds nothing at all, the line is "No company by
+  that name is covered on this site." with the closest name on file
+  (`closest_on_file`: "lucas mining" gives Luca Mining). Nothing is said of a
+  bare ticker in capitals ("NFG" is New Found Gold's NYSE ticker; the file
+  has NFGC) or a topic word ("uranium"), and the dialogue's own company is
+  never offered. It takes the place of "He has answered this" when both
+  apply. Replayed over the reader questions of six words or fewer on file:
+  every "not covered" was a company not on file. Answers are cached five
+  minutes under `RESULT_KEY` (bump it with a rule change). GA4
+  `socrates_company_match_shown` / `_click`, `socrates_not_covered_shown`
+  (`surface` only). Tests: `core/tests_company_match.py`,
+  `tests/unit/companyMatch.test.mjs`.
 - **Reader Needs** (`core/reader_needs.py`): what readers wanted, whether
   they got it, what to change. Claude Opus 5.5, three strict tool calls, as
   `financing_extraction.py` calls it (not `claude-sonnet-5`: the bill check

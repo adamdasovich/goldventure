@@ -150,6 +150,11 @@ export type SocratesEvent =
      server says so on the final event, so it is sent once per account:
      the account has now tried Socrates. */
   | "first_question"
+  /* The server gave the question back (`counted` false on the final
+     event): `kind` unwritten (he wrote nothing; since 2026-12-02) or
+     not_on_file (the only finding was a company not on file; since
+     2026-12-08). `surface` too. */
+  | "question_returned"
   /* The first-question offer a new account gets on the page load after its
      registration (components/socrates/FirstQuestionOffer.tsx): the pop-up
      opened by itself, its question was sent, or it was closed with nothing
@@ -204,6 +209,15 @@ export type SocratesEvent =
      opened. `surface` only. */
   | "related_shown"
   | "related_click"
+  /* The companies on file a short text in the box names
+     (components/socrates/CompanyMatchLine.tsx, 2026-12-08):
+     `company_match_shown` once per surface, `company_match_click` when a
+     profile link is opened (`kind` closest for the closest name), and
+     `not_covered_shown` for "No company by that name is covered on this
+     site". `surface` only: never the words typed or a company's name. */
+  | "company_match_shown"
+  | "company_match_click"
+  | "not_covered_shown"
   | "kept_use"
   | "fart";
 

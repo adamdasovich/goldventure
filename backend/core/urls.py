@@ -214,6 +214,8 @@ urlpatterns = [
     # For readers: "Email me when it is added" and "He has answered this"
     path('socrates/company-request/watch/', views.company_request_watch, name='company_request_watch'),
     path('socrates/related/', views.socrates_related, name='socrates_related'),
+    # The companies a short text in the box names (core/company_match.py)
+    path('socrates/company-match/', views.socrates_company_match, name='socrates_company_match'),
     # Phrase of the Week (core/views/phrase_week.py): public, then the editor's
     path('phrase-of-the-week/', views.phrase_week_list, name='phrase_week_list'),
     path('phrase-of-the-week/<str:week>/', views.phrase_week_detail, name='phrase_week_detail'),

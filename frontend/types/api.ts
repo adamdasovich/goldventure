@@ -167,6 +167,9 @@ export interface ChatResponse {
   /** False when the question was given back (the answer was never
    *  written). Absent from servers before 2026-12-04. */
   counted?: boolean;
+  /** Why it was given back ("unwritten", "not_on_file"); "" when it
+   *  counted. Absent from servers before 2026-12-08. */
+  given_back?: string;
   sources?: SocratesSource[];
   /** Markers in the answer's text (lib/receipts.ts). */
   receipts?: import("@/lib/receipts").SocratesReceipt[];

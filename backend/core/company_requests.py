@@ -265,6 +265,29 @@ def missed_companies(tool_log: Iterable[Dict[str, Any]]) -> List[str]:
     return [_primary(group) for group in group_names(missed_names(tool_log))]
 
 
+# A search the model runs to find a missed company under another name. Its
+# rows are candidates, which the answers of 2026-11 set aside each time
+# ("the nearest match, Eminent Gold, isn't a real match"): not a finding.
+LOOKUP_AIDS = frozenset({'mining_find_companies_by_description'})
+
+
+def only_not_on_file(tool_log: Iterable[Dict[str, Any]]) -> bool:
+    """True when an answer's only finding is that a company is not on file:
+    at least one company look-up missed, and no tool call found anything
+    but a look-up aid's candidates. Such an answer gives the reader's
+    question back (the owner's decision of 2026-12-08; core/views/ai_chat.py).
+
+    Replayed over the 26 stored answers with a missed look-up that day: 9
+    readers' answers qualify (Thesis Gold, Westgold, NexGen, Coeur, Denison
+    twice ...), each one "not on file" and nothing else. An answer that
+    read web results, news or another company's data still counts, as does
+    one that found the company on a second try ("lucas mining", "LAM.TO")."""
+    entries = [e for e in tool_log or [] if isinstance(e, dict)]
+    if not any(MISS_RE.search(str(e.get('error') or '')) for e in entries):
+        return False
+    return not any(e.get('found') is True and e.get('tool') not in LOOKUP_AIDS for e in entries)
+
+
 def company_for(term: str):
     """The company the owner said this spelling is, or None. Read by
     rag_utils.resolve_company before it gives up; never raises."""

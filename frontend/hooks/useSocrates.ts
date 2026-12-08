@@ -335,6 +335,14 @@ export function useSocrates(options: UseSocratesOptions) {
             // answer offers one email when the first is added.
             notOnFile: outcome.notOnFile.length ? outcome.notOnFile : undefined,
           });
+          if (outcome.givenBack) {
+            // The question was given back: `kind` says why (unwritten,
+            // not_on_file). Never the question or a company's name.
+            trackSocrates("question_returned", {
+              surface: options.surface,
+              kind: outcome.givenBack,
+            });
+          }
           if (outcome.firstQuestion) {
             // Once per account, decided by the server: the account has
             // now tried Socrates.
