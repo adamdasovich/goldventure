@@ -174,8 +174,13 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
             # A reviewed flag is looked up by when it was decided (the page's
             # Done tab: "did the report I submitted yesterday run?"); pending
             # ones keep the model's order, newest flag first.
+            # The id breaks a tie: two flags made in one instant (a hunt's
+            # batch) share `flagged_at`, and the order between them was the
+            # database's (a full-suite run of 2026-12-08 failed on it).
             if status_filter and status_filter != 'pending':
                 qs = qs.order_by('-reviewed_at', '-id')
+            else:
+                qs = qs.order_by('-flagged_at', '-id')
             # ?job=failed: the flags `reopen` accepts, whatever status was
             # asked for.
             if self.request.query_params.get('job') == 'failed':
