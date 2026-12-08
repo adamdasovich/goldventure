@@ -81,6 +81,34 @@ export function cutAtWord(text: string, max: number): string {
   return `${cut.replace(/[\s,;:—–-]+$/, "")}…`;
 }
 
+/** A project page's title within TITLE_MAX (2026-12-08). `named` is the
+ *  project as the page names it ("Rowan Property Gold Project"), `ticker`
+ *  the listing line or "". First "<project> – <company> (<ticker>)", then
+ *  without the ticker; then both again with the name's bracketed part left
+ *  out ("Caber Complex (Matagami Mining Camp) Zinc Project"); then the name
+ *  alone; last, the name without brackets cut at a word. Of 658 project
+ *  pages read on 2026-12-08 two ran past 70 (93 and 76: the name alone had
+ *  no limit) and six had dropped the company for a bracket. */
+export function projectTitle(
+  named: string,
+  company: string,
+  ticker: string,
+): string {
+  const full = squash(named);
+  const bare = squash(full.replace(/\s*\([^)]*\)/g, ""));
+  const firm = squash(company);
+  const listed = ticker ? ` (${squash(ticker)})` : "";
+  const options = [`${full} – ${firm}${listed}`, `${full} – ${firm}`];
+  if (bare && bare !== full) {
+    options.push(`${bare} – ${firm}${listed}`, `${bare} – ${firm}`);
+  }
+  options.push(full);
+  return (
+    options.find((t) => t.length <= TITLE_MAX) ??
+    cutAtWord(bare || full, TITLE_MAX)
+  );
+}
+
 /** "Prospect Ridge Resources Corp." as "Prospect Ridge Resources": a legal
  *  form at the end of a company's name, for a title that has no room. */
 export function withoutLegalForm(name: string): string {

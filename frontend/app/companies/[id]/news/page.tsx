@@ -10,6 +10,7 @@ import { releaseHref } from "@/lib/newsReleases";
 import AssayBar from "@/components/news/AssayBar";
 import type { AssayBand } from "@/lib/adjectiveAssay";
 import { jsonLd } from "@/lib/jsonLd";
+import { fitDescription } from "@/lib/metaDescription";
 
 /**
  * /companies/{id}-{slug}/news — every press release the site holds for one
@@ -211,7 +212,15 @@ function newsDescription(
         headline.length <= room
           ? headline.replace(/[.\s]+$/, "")
           : `${headline.slice(0, room - 1).trimEnd()}…`;
-      return `${lead}${shown}.${tail}`;
+      // A short headline left 50 of 407 archives under 120 characters
+      // (89 to 119, read 2026-12-08; Bing reports those as short): the
+      // page's own "That includes ..." sentence, else one of two lines that
+      // are true of every archive.
+      const kinds = typeSentence(typeCounts(archive.releases));
+      return fitDescription(`${lead}${shown}.${tail}`, [
+        kinds && `That includes ${kinds}.`,
+        ["Each headline links to the original release.", "Newest first."],
+      ]);
     }
   }
   const kinds = typeSentence(typeCounts(archive.releases));

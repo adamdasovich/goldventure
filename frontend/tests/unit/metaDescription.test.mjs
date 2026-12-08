@@ -39,6 +39,7 @@ const {
   monthYear,
   cutAtWord,
   withoutLegalForm,
+  projectTitle,
   TITLE_MAX,
   DESCRIPTION_MIN,
   DESCRIPTION_MAX,
@@ -122,10 +123,7 @@ test("a title is cut at a word with its ellipsis counted", () => {
     cutAtWord("Can you tell me about Nevgold", 55),
     "Can you tell me about Nevgold",
   );
-  assert.equal(
-    cutAtWord("Grades, widths, and more words here", 14),
-    "Grades…",
-  );
+  assert.equal(cutAtWord("Grades, widths, and more words here", 14), "Grades…");
 });
 
 test("a legal form comes off a company's name, and nothing else", () => {
@@ -165,4 +163,53 @@ test("a company without projects reaches 120 with the long tail", () => {
   });
   assert.doesNotMatch(asx, /insider filings/);
   assert.ok(asx.length <= DESCRIPTION_MAX, asx);
+});
+
+// Project pages (2026-12-08): two of 658 titles ran past 70 because the
+// project name alone had no limit, and six dropped the company where
+// leaving out a bracket would have kept it.
+test("a project title keeps the company, then drops a bracket, then cuts", () => {
+  assert.equal(
+    projectTitle(
+      "Rowan Property Gold Project",
+      "West Red Lake Gold",
+      "TSXV: WRLG",
+    ),
+    "Rowan Property Gold Project – West Red Lake Gold (TSXV: WRLG)",
+  );
+  assert.equal(
+    projectTitle(
+      "Mann Nickel Sulphide Project (Mann West and Mann Central Ni-Co-Pd-Pt Deposits) Nickel Project",
+      "Canada Nickel",
+      "TSXV: CNC",
+    ),
+    "Mann Nickel Sulphide Project Nickel Project – Canada Nickel",
+  );
+  assert.equal(
+    projectTitle(
+      "Caber Complex (Matagami Mining Camp) Zinc Project",
+      "Nuvau Minerals Corp.",
+      "TSXV: NMC",
+    ),
+    "Caber Complex Zinc Project – Nuvau Minerals Corp. (TSXV: NMC)",
+  );
+  const cut = projectTitle(
+    "Ishkoday Property - Sturgeon River Mine Waste Pile and Tailings Gold Project",
+    "Laurion Mineral Exploration Inc.",
+    "TSXV: LME",
+  );
+  assert.equal(
+    cut,
+    "Ishkoday Property - Sturgeon River Mine Waste Pile and Tailings Gold…",
+  );
+  assert.ok(cut.length <= TITLE_MAX);
+  // A name that fits alone, with no bracket to drop, stays whole.
+  assert.equal(
+    projectTitle(
+      "Bayan Khundii and Dark Horse Gold Project",
+      "Erdene Resource Development Corporation",
+      "TSX: ERD",
+    ),
+    "Bayan Khundii and Dark Horse Gold Project",
+  );
 });

@@ -441,8 +441,13 @@ Bing sends about as many clicks as Google (748 in the three months to
   (`fitDescription`) adds the page's own sentences to a lead while it is
   under 120 characters and the next still fits under 160. Used by glossary
   terms (median 106 before), service firms and categories, insider pages;
-  a company profile without projects takes a longer tail, and a project page
-  keeps as many of its "filed under it here" counts as fit. Tests:
+  a company profile without projects takes a longer tail, a project page
+  keeps as many of its "filed under it here" counts as fit, then the compact
+  "On file here: ..." form, and a company news archive adds its "That
+  includes ..." sentence, else "Each headline links to the original
+  release." or "Newest first." (read in full that day as bingbot: 50 of 407
+  archives at 89 to 119, 18 of 658 project pages at 115 to 119; profiles
+  130 to 160). Tests:
   `tests/unit/metaDescription.test.mjs`. The other side the same day: 113
   of 308 pages checked ran over 160 (the financing roundups at 215 to 223,
   guides to 216, /platform 293). The templates drop their last clause or a
@@ -456,7 +461,10 @@ Bing sends about as many clicks as Google (748 in the three months to
   (`cutAtWord`) plus " · Ask Socrates" with no site name (23 of 26 ran 73 to
   163 and lost "Ask Socrates" off the results page; the h1 keeps the whole
   question), an insider page's drops the company's legal form, then the
-  company (`withoutLegalForm`).
+  company (`withoutLegalForm`), a project page's (`projectTitle`) drops the
+  ticker, then the name's bracketed part, then the company, and last cuts the
+  name at a word (two of 658 ran 76 and 93: the name alone had no limit;
+  profiles, 409, and news archives, 407, were all within 70).
 - **Bing's own numbers** (`core/bing_webmaster.py`, `manage.py
 bing_webmaster [--days N] [--top N] [--section traffic,queries,pages,crawl,
 issues,links,feeds] [--json FILE]`): read-only, nothing sent to Bing or

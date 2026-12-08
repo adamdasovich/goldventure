@@ -28,6 +28,7 @@ import {
 import { fmtDate, num } from "@/lib/format";
 import ServiceProvidersPanel from "@/components/services/ServiceProvidersPanel";
 import { toolLiteralNote, toolTitle } from "@/app/investor-tools/tools";
+import { projectTitle } from "@/lib/metaDescription";
 
 /**
  * /companies/{id}-{slug}/projects/{projectId}: one mineral project, with
@@ -170,10 +171,7 @@ function pageTitle(p: ProjectDetail, c: ProjectCompany): string {
   const named = /\bproject$/i.test(p.name.trim())
     ? p.name.trim()
     : `${p.name.trim()}${commodity ? ` ${commodity}` : ""} Project`;
-  const full = `${named} – ${c.name}${ticker ? ` (${ticker})` : ""}`;
-  if (full.length <= 70) return full;
-  const short = `${named} – ${c.name}`;
-  return short.length <= 70 ? short : named;
+  return projectTitle(named, c.name, ticker);
 }
 
 /** Two sentences from fields we hold; nothing asserted that is not stored. */
@@ -206,7 +204,9 @@ function summary(
 }
 
 /** "2 resource estimates and 14 news releases are filed under it here.",
- *  naming the first `limit` kinds on file (all of them by default). */
+ *  naming the first `limit` kinds on file (all of them by default).
+ *  `compact` gives "On file here: 2 resource estimates." for a description
+ *  with less room, and "" when nothing is on file. */
 function filedSentence(
   counts: {
     resources: number;
@@ -215,6 +215,7 @@ function filedSentence(
     documents: number;
   },
   limit = 4,
+  compact = false,
 ): string {
   const parts: string[] = [];
   const add = (n: number, one: string, many: string) => {
@@ -230,6 +231,7 @@ function filedSentence(
       ? `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`
       : shown[0];
   const singular = shown.length === 1 && shown[0].startsWith("1 ");
+  if (compact) return listed ? `On file here: ${listed}.` : "";
   return listed
     ? `${listed} ${singular ? "is" : "are"} filed under it here.`
     : "No resource estimate, study or release is filed under it here yet.";
@@ -291,11 +293,19 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const [s1] = summary(project, company, counts);
   // The whole "filed under it here" sentence, else as many of its kinds as
   // fit: dropped whole, the description was s1 alone, about 110 characters
-  // (Bing reports those as short, 2026-12-08).
+  // (Bing reports those as short, 2026-12-08). Then the compact "On file
+  // here: ..." form: 18 of 658 pages read on 2026-12-08 had an s1 of 115 to
+  // 119 characters that no full sentence fitted after.
   const description =
     s1.length <= 160
       ? ([4, 3, 2, 1]
           .map((n) => `${s1} ${filedSentence(counts, n)}`)
+          .concat(
+            [4, 3, 2, 1]
+              .map((n) => filedSentence(counts, n, true))
+              .filter(Boolean)
+              .map((f) => `${s1} ${f}`),
+          )
           .find((d) => d.length <= 160) ?? s1)
       : `${s1.slice(0, 157).replace(/\s+\S*$/, "")}…`;
 
