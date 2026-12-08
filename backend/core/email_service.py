@@ -1304,7 +1304,7 @@ class EmailService:
             user: recipient User (email_alerts_enabled)
             digest: the dict from core.tasks_alerts.collect_alerts()
             unsubscribe_url: one-click unsubscribe URL for this user
-        The digest is opt-in, but every commercial message needs an
+        The digest is on by default since 2026-12-08, and every commercial message needs an
         unsubscribe link and the sender's postal address (CASL): the send is
         refused without either, as the Friday report's is. Returns True on
         success.

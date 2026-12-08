@@ -3,7 +3,7 @@ import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 
 const CANONICAL = "https://juniorminingintelligence.com/privacy";
-const EFFECTIVE = "December 7, 2026";
+const EFFECTIVE = "December 8, 2026";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
@@ -198,14 +198,16 @@ export default function PrivacyPolicyPage() {
               purchases.
             </li>
             <li>
-              To send the email you asked for: a welcome message, receipts, the
-              daily briefing and weekly industry report if you opted in, a
-              reminder that your daily Ask Socrates questions are back if you
-              asked for one when you reached the limit (we keep the question you
-              could not ask until that email is sent), and notices about your
-              account. We also send one note, two days after you sign up, to an
-              account that has not yet asked Socrates anything. Every bulk email
-              carries an unsubscribe link.
+              To send email: a welcome message, receipts, the weekly industry
+              report, the Saturday briefing and the evening alerts on the
+              companies you watch (all three on for a new account; switch any of
+              them off in your notification settings or with the link in the
+              email), a reminder that your daily Ask Socrates questions are back
+              if you asked for one when you reached the limit (we keep the
+              question you could not ask until that email is sent), and notices
+              about your account. We also send one note, two days after you sign
+              up, to an account that has not yet asked Socrates anything. Every
+              bulk email carries an unsubscribe link.
             </li>
             <li>
               To keep the site secure and working: rate limiting, abuse

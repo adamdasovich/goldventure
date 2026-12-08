@@ -298,6 +298,12 @@ export type WatchEvent =
   | "email_prompt_shown"
   | "email_prompt_accept"
   | "email_prompt_dismiss"
+  /* The other email taken from the prompt's "done" view, after the first
+     (`email`: saturday or alerts; 2026-12-08). `accept` carries `email`
+     too since then, `shown` carries `added`, `active` (companies in the
+     preview with anything recorded, -1 with no preview) and `offer`
+     (both, saturday, alerts), and `dismiss` carries `stage`. */
+  | "email_prompt_second"
   /* The watchlist step after the first-question pop-up closes, for a new
      member with nothing watched (components/socrates/WatchlistNudge.tsx,
      2026-12-02): shown, closed with `watched` (how many were added). */

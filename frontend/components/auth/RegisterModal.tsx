@@ -374,6 +374,15 @@ export function RegisterModal({
                   ? "Create account and get my answer"
                   : "Create free account"}
             </Button>
+            {/* New accounts start with both watchlist emails on (the owner,
+                2026-12-08); said here, before the account exists. */}
+            <p
+              className="-mt-2 text-center text-xs leading-relaxed text-slate-500"
+              data-testid="register-email-note"
+            >
+              We email you about the companies you watch: Saturdays, and the
+              evening something happens. Switch either off in your settings.
+            </p>
 
             <div className="text-center text-sm text-slate-400">
               Already have an account?{" "}

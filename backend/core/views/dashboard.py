@@ -1104,6 +1104,8 @@ def _onboarding(user):
     return {
         'watch_count': watched.count(),
         'email_briefing_enabled': user.email_briefing_enabled,
+        # Start here's email step is done with either email on (2026-12-08).
+        'email_alerts_enabled': user.email_alerts_enabled,
         'has_dialogue': SocratesDialogue.objects.filter(user=user).exists(),
         'briefing_emails_received': WeeklyMailLog.objects.filter(
             user=user, kind='briefing',

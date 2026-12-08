@@ -80,6 +80,35 @@ def week_at_watched(user, now=None) -> Optional[dict]:
     return {'watched': len(watched), 'companies': (digest or {}).get('companies') or []}
 
 
+PREVIEW_ROWS = 3
+
+
+def preview(user, now=None) -> dict:
+    """The same seven days for the email offers on the site (2026-12-08):
+    the first-Watch prompt (components/WatchEmailPrompt.tsx) and Start
+    here's email step show the reader what the email would have said about
+    their own companies before asking. Since 2026-12-02, 5 of 10 new
+    accounts watched five companies and 1 switched an email on.
+
+    {'watched': n, 'active': companies with anything, 'window_days': 7,
+     'companies': [{company_id, name, ticker, line}] busiest first, three}.
+    Counts only: no headline or insider value, so the tier gate on insider
+    amounts has nothing to withhold here.
+    """
+    week = week_at_watched(user, now=now)
+    if week is None:
+        return {'watched': 0, 'active': 0, 'window_days': WINDOW.days, 'companies': []}
+    rows = week['companies']
+    return {
+        'watched': week['watched'],
+        'active': len(rows),
+        'window_days': WINDOW.days,
+        'companies': [{'company_id': b['company_id'], 'name': b['name'],
+                       'ticker': b.get('ticker') or '', 'line': _counts_line(b)}
+                      for b in rows[:PREVIEW_ROWS]],
+    }
+
+
 def _box(heading: str, body: str) -> str:
     """The Socrates block's light frame (core/socrates_emails.snapshot_block_html)."""
     return (

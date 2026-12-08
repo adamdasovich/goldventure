@@ -157,6 +157,8 @@ urlpatterns = [
     path('alerts-email/unsubscribe/', dashboard_views.alerts_email_unsubscribe, name='alerts_email_unsubscribe'),
     path('email/unsubscribe/', dashboard_views.all_email_unsubscribe, name='all_email_unsubscribe'),
     path('account/notifications/', account_notifications_views.account_notifications, name='account_notifications'),
+    path('account/notifications/preview/', account_notifications_views.account_notifications_preview,
+         name='account_notifications_preview'),
     # Saved tool views (core/views/saved_views.py, 2026-12-02)
     path('account/saved-views/', saved_views_views.saved_views, name='saved_views'),
     path('account/saved-views/<int:view_id>/', saved_views_views.saved_view_detail, name='saved_view_detail'),

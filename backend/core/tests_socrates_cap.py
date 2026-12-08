@@ -86,7 +86,8 @@ class UsageEndpointTests(TestCase):
         self.assertLessEqual(u['resets_in'], 25 * 3600)
         self.assertLess(abs((resets - timezone.now()).total_seconds() - u['resets_in']), 5)
         self.assertIsNone(r.data['reminder'])
-        self.assertFalse(r.data['saturday_email'])
+        # On for a new account since 2026-12-08 (migration 0174).
+        self.assertTrue(r.data['saturday_email'])
 
     def test_the_count_as_it_stands_without_an_answer(self):
         cap(self.user, 3)
@@ -454,7 +455,10 @@ class SaturdayOneTapTests(TestCase):
     Saturday email it is mailed in, switched on together."""
 
     def setUp(self):
-        self.user = User.objects.create_user(username='reader', email='reader@x.test', password='x' * 16)
+        # The Saturday email is off here (on for a new account since
+        # 2026-12-08): these tests are about what switches it on.
+        self.user = User.objects.create_user(username='reader', email='reader@x.test', password='x' * 16,
+                                             email_briefing_enabled=False)
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 

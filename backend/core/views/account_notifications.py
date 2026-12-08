@@ -2,9 +2,10 @@
 Account notification settings: GET/PATCH /api/account/notifications/.
 
 One place for every email a reader can get from the platform: the Saturday
-watchlist briefing (opt-in), the Friday industry report (opt-out since
-migration 0081) and the daily watchlist alerts digest (opt-in, migration
-0127), plus what the digest carries. The dashboard's two switches and the
+watchlist briefing, the Friday industry report (on by default since
+migration 0081) and the daily watchlist alerts digest (migration 0127; both
+watchlist emails on by default since migration 0174, 2026-12-08), plus what
+the digest carries. The dashboard's two switches and the
 one-click unsubscribe links write the same three columns.
 """
 
@@ -136,3 +137,24 @@ def account_notifications(request):
         logger.info("Notification settings for user %s: %s", user.pk, sorted(updates))
 
     return Response(_payload(user))
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def account_notifications_preview(request):
+    """
+    GET /api/account/notifications/preview/
+
+    What was recorded at the reader's watched companies in the past seven
+    days, as counts per company (core/snapshot_watchlist.preview): shown
+    beside the email offers so the reader sees their own week first.
+    {"watched": n, "active": n, "window_days": 7,
+     "companies": [{"company_id", "name", "ticker", "line"}]}
+    """
+    from ..snapshot_watchlist import preview
+    try:
+        return Response(preview(request.user))
+    except Exception:  # the offer still shows without it
+        logger.exception("Email preview failed for user %s", request.user.pk)
+        return Response({'error': 'Preview unavailable.'},
+                        status=http_status.HTTP_503_SERVICE_UNAVAILABLE)

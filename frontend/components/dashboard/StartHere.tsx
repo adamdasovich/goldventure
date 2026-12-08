@@ -3,9 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import EmailSwitch from "@/components/dashboard/EmailSwitch";
 import MetalWatchPicker from "@/components/dashboard/MetalWatchPicker";
+import EmailWeekPreview from "@/components/EmailWeekPreview";
+import { ALERTS_EMAIL_ENABLED_EVENT } from "@/components/WatchEmailPrompt";
 import { Button } from "@/components/ui/Button";
 import { useAssistant } from "@/contexts/AssistantContext";
 import { isWatchlistLoaded, useWatchedIds } from "@/hooks/useWatch";
+import {
+  notificationsAPI,
+  type EmailWeekPreview as Preview,
+} from "@/lib/accountApi";
 import { trackDashboard } from "@/lib/analytics";
 import { FIRST_QUESTION_DEFAULT } from "@/lib/firstQuestion";
 import { SOCRATES_ANSWERED_EVENT } from "@/lib/socrates";
@@ -38,7 +44,7 @@ export function startHereEligible(onboarding: Onboarding | undefined) {
   if (!onboarding) return false;
   const allDone =
     onboarding.watch_count > 0 &&
-    onboarding.email_briefing_enabled &&
+    (onboarding.email_briefing_enabled || !!onboarding.email_alerts_enabled) &&
     onboarding.has_dialogue;
   return (
     !allDone &&
@@ -78,7 +84,10 @@ function StepMarker({ n, done }: { n: number; done: boolean }) {
  * "Start here": three steps that turn a new account into one the platform
  * can serve. Ask Socrates one question, watch a few companies (suggested
  * per metal, largest first, each metal with "Watch all" since 2026-12-02),
- * and switch on the Saturday email. Each step's state comes from stored
+ * and switch on an email. Since 2026-12-08 the email step shows the past
+ * seven days at the watched companies (components/EmailWeekPreview.tsx)
+ * and offers the evening alerts digest as a switch of its own beside the
+ * Saturday one; either counts as done. Each step's state comes from stored
  * data (the daily-briefing response's `onboarding`), so nothing new is
  * recorded; the block hides itself once all three are done.
  *
@@ -121,6 +130,19 @@ export default function StartHere({
   } | null>(null);
   const doneFired = useRef(false);
   const refreshPending = useRef(false);
+  // The evening alerts digest: its own switch here, set through the
+  // notifications endpoint (the page's hook carries the Saturday one).
+  const [alertsOn, setAlertsOn] = useState(
+    () => !!onboarding?.email_alerts_enabled,
+  );
+  const [alertsBusy, setAlertsBusy] = useState(false);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  useEffect(() => {
+    const onAlerts = () => setAlertsOn(true);
+    window.addEventListener(ALERTS_EMAIL_ENABLED_EVENT, onAlerts);
+    return () =>
+      window.removeEventListener(ALERTS_EMAIL_ENABLED_EVENT, onAlerts);
+  }, []);
 
   // The shared watchlist copy is empty until it loads; until then the
   // count the page loaded with stands in. Once loaded it is the truth,
@@ -129,7 +151,7 @@ export default function StartHere({
     ? watchedIds.size
     : (onboarding?.watch_count ?? 0);
   const watchDone = watchCount > 0;
-  const emailDone = briefingEmail;
+  const emailDone = briefingEmail || alertsOn;
   const askDone = !!onboarding?.has_dialogue || askedHere;
   const allDone = watchDone && emailDone && askDone;
 
@@ -167,7 +189,35 @@ export default function StartHere({
     return () => window.clearTimeout(timer);
   }, [watchedIds, onWatchlistChanged]);
 
+  // The email step's preview: read once something is watched, again a
+  // moment after the watchlist changes here (a "Watch all" is many adds).
+  useEffect(() => {
+    if (!eligible || watchCount < 1) return;
+    const timer = window.setTimeout(() => {
+      notificationsAPI
+        .preview()
+        .then(setPreview)
+        .catch(() => setPreview(null));
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [eligible, watchCount]);
+
   if (!eligible || allDone || !onboarding) return null;
+
+  const setAlerts = async (next: boolean) => {
+    if (alertsBusy) return;
+    setAlertsOn(next);
+    setAlertsBusy(true);
+    try {
+      await notificationsAPI.update({ email_alerts_enabled: next });
+      trackDashboard("email_toggle", { email: "alerts", enabled: next });
+      if (next) trackDashboard("start_here_step", { step: "alerts" });
+    } catch {
+      setAlertsOn(!next);
+    } finally {
+      setAlertsBusy(false);
+    }
+  };
 
   const doneCount = [watchDone, emailDone, askDone].filter(Boolean).length;
 
@@ -272,23 +322,39 @@ export default function StartHere({
           </div>
         </li>
 
-        {/* 3. the Saturday email */}
+        {/* 3. an email: Saturday, evenings, or both */}
         <li className="flex gap-3">
           <StepMarker n={3} done={emailDone} />
           <div className="min-w-0 flex-1">
-            <EmailSwitch
-              label="Email me my watchlist every Saturday"
-              description="Price moves, releases, financings and insider trades at the companies you watch, Saturday mornings."
-              checked={briefingEmail}
-              busy={emailBusy}
-              onChange={(next) => {
-                if (next) {
-                  trackDashboard("start_here_step", { step: "email" });
-                }
-                onSetBriefingEmail(next);
-              }}
-              name="Saturday watchlist briefing email"
-            />
+            <p className="font-medium text-slate-100">
+              Choose how you hear about them
+            </p>
+            {watchCount > 0 && preview && preview.watched > 0 && (
+              <EmailWeekPreview preview={preview} className="mt-3 max-w-2xl" />
+            )}
+            <div className="mt-3 max-w-2xl space-y-2">
+              <EmailSwitch
+                label="Email me my watchlist every Saturday"
+                description="Price moves, releases, financings and insider trades at the companies you watch, Saturday mornings."
+                checked={briefingEmail}
+                busy={emailBusy}
+                onChange={(next) => {
+                  if (next) {
+                    trackDashboard("start_here_step", { step: "email" });
+                  }
+                  onSetBriefingEmail(next);
+                }}
+                name="Saturday watchlist briefing email"
+              />
+              <EmailSwitch
+                label="Email me the evening something happens"
+                description="One email the evening a release, a financing or a new report is recorded at a company you watch. Nothing on a quiet day."
+                checked={alertsOn}
+                busy={alertsBusy}
+                onChange={(next) => void setAlerts(next)}
+                name="Evening watchlist alerts email"
+              />
+            </div>
           </div>
         </li>
       </ol>

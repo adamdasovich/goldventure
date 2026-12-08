@@ -35,16 +35,23 @@ class User(AbstractUser):
     # When the user last opened their dashboard daily briefing — powers the
     # "since your last visit" framing.
     last_briefing_seen = models.DateTimeField(null=True, blank=True)
-    # Opt-in (default off) for the weekly briefing email.
-    email_briefing_enabled = models.BooleanField(default=False)
+    # The Saturday watchlist briefing email. On for new accounts since
+    # 2026-12-08 (the owner's decision, migration 0174; it was opt-in), and
+    # switched on that day for every active account that had not said no to
+    # email (backup /root/emails_on_backup_20261208-182032.json). Sent only
+    # to a watchlist with companies in it; one-click unsubscribe and the
+    # sender's postal address on every send (CASL).
+    email_briefing_enabled = models.BooleanField(default=True)
     # Opt-out (default on) for the Friday weekly industry report email.
     # Every send carries a one-click unsubscribe link and the sender's postal
     # address (CASL), and the dashboard has a switch. Migration 0081 turned it
     # on for every account that existed on 2026-09-22.
     email_weekly_industry_report_enabled = models.BooleanField(default=True)
-    # Opt-in (default off, CASL) for the daily watchlist alerts digest: one
-    # email an evening listing what happened at watched companies that day.
-    email_alerts_enabled = models.BooleanField(default=False)
+    # The daily watchlist alerts digest: one email an evening listing what
+    # happened at watched companies that day, nothing on a quiet day. On for
+    # new accounts since 2026-12-08, as the Saturday email above (it was
+    # opt-in, migration 0127).
+    email_alerts_enabled = models.BooleanField(default=True)
     # Which events the digest carries. Keys: news, financings, insiders,
     # documents (booleans; documents since 2026-12-02: a new technical report
     # or financial filing processed for a watched company) and price_move_pct

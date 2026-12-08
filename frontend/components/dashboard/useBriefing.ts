@@ -159,6 +159,8 @@ export interface Stats {
 export interface Onboarding {
   watch_count: number;
   email_briefing_enabled: boolean;
+  /** The evening alerts digest (2026-12-08; absent from older responses). */
+  email_alerts_enabled?: boolean;
   has_dialogue: boolean;
   briefing_emails_received: number;
   account_age_days: number;

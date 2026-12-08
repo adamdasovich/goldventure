@@ -1,6 +1,8 @@
 """
-Daily watchlist alerts digest: one email an evening to each reader who
-switched it on (User.email_alerts_enabled, opt-in under CASL), listing what
+Daily watchlist alerts digest: one email an evening to each reader with it
+on (User.email_alerts_enabled; opt-in until 2026-12-08, on by default since
+and switched on that day for every account that had not said no to email,
+the owner's decision), listing what
 was recorded at their watched companies since their previous digest:
 
   news        new NewsRelease rows (title, Haiku summary, link)

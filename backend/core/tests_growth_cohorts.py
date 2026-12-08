@@ -32,6 +32,9 @@ class CohortTests(TestCase):
 
     def _user(self, name, joined, seen=None, **flags):
         u = get_user_model().objects.create_user(username=name, email=f"{name}@x.test", password="x" * 16)
+        # Both watchlist emails are on for a new account since 2026-12-08;
+        # these readers are off unless the test says otherwise.
+        flags = {"email_briefing_enabled": False, "email_alerts_enabled": False, **flags}
         get_user_model().objects.filter(pk=u.pk).update(date_joined=joined, last_seen_at=seen, **flags)
         return u
 

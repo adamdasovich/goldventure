@@ -33,8 +33,26 @@ export type NotificationSettingsPatch = Partial<
   Omit<NotificationSettings, "alert_preferences">
 > & { alert_preferences?: Partial<AlertPreferences> };
 
+/** The past seven days at the reader's watched companies, counts per
+ *  company, busiest first (three at most): what the emails would have said
+ *  (core/snapshot_watchlist.preview). */
+export interface EmailWeekPreview {
+  watched: number;
+  /** Companies with anything recorded in the window. */
+  active: number;
+  window_days: number;
+  companies: {
+    company_id: number;
+    name: string;
+    ticker: string;
+    /** "2 releases · 1 insider buy" */
+    line: string;
+  }[];
+}
+
 export const notificationsAPI = {
   get: () => apiFetch<NotificationSettings>("/account/notifications/"),
+  preview: () => apiFetch<EmailWeekPreview>("/account/notifications/preview/"),
   /** Any subset; alert_preferences is merged server-side. */
   update: (patch: NotificationSettingsPatch) =>
     apiFetch<NotificationSettings>("/account/notifications/", {

@@ -492,7 +492,7 @@ class UnsubscribeFromEverythingTests(TestCase):
             email_briefing_enabled=True, email_alerts_enabled=True)
         self.other = User.objects.create_user(
             username='john-roe', email='john@example.test', password='a long enough phrase',
-            email_briefing_enabled=True)
+            email_briefing_enabled=True, email_alerts_enabled=False)
 
     def flags(self, user):
         user.refresh_from_db()

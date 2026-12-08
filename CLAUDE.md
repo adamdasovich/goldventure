@@ -3149,8 +3149,10 @@ default list per user).
     `/news`, the tools (`CompanyActions`) and the Core Shack card.
   - A signed-out Watch is saved and added after sign-in, wherever the page
     is (`components/PendingActions.tsx`, in `ClientLayout`).
-  - The first Watch offers the Saturday email (`components/WatchEmailPrompt.tsx`).
-    It stays opt-in (CASL).
+  - The first Watch offers the emails that are off
+    (`components/WatchEmailPrompt.tsx`). Both watchlist emails are ON by
+    default since 2026-12-08 (the owner's decision, below, "Watchlist emails
+    on by default"); the prompt reaches only an account with one off.
   - `contexts/AuthModalContext.tsx` (`useAuthModal()`) opens sign-in or
     registration from anywhere.
 - **Dashboard:**
@@ -3212,13 +3214,14 @@ default list per user).
   - Tests: `core/tests_briefing_prices.py`, the index-briefing classes of
     `core/tests_indexes.py`.
 - **Settings:** `/account/notifications` ↔ `GET/PATCH account/notifications/`
-  covers the Saturday briefing (opt-in), the Friday Weekly Snapshot (opt-out)
-  and the daily alerts digest with `alert_preferences` (news, financings,
-  insiders, `price_move_pct`).
+  covers the Saturday briefing, the Friday Weekly Snapshot and the daily
+  alerts digest with `alert_preferences` (news, financings, insiders,
+  `price_move_pct`); all three on by default since 2026-12-08.
 - **Alerts digest:** `tasks_alerts.send_watchlist_alerts_task` runs daily at
   6:15 PM ET on `default`.
-  - It goes only to `email_alerts_enabled` users (opt-in) and covers since
-    the previous digest.
+  - It goes only to `email_alerts_enabled` users (on by default since
+    2026-12-08) and covers since the previous digest (24 hours for a
+    reader's first).
   - De-duplicated with `WeeklyMailLog(kind='alerts')`.
   - One-click unsubscribe; it refuses to send without `OUTREACH_POSTAL_ADDRESS`.
   - `manage.py send_watchlist_alerts` is a dry run by default.
@@ -3335,8 +3338,8 @@ watched a company, 6 of 179 accounts had the Saturday email on.
   several. `MetalWatchPicker` (Start here's step 2, "Watch all N" per
   metal) also opens as `WatchlistNudge` when the first-question pop-up
   closes (`FIRST_OFFER_CLOSED_EVENT`) for a member with nothing watched,
-  once per browser, not on /dashboard. The first-Watch email offer has an
-  unticked box for the evening alerts digest, and is not drawn while a
+  once per browser, not on /dashboard. The first-Watch email offer (two
+  separate choices since 2026-12-08, below) is not drawn while a
   dialog is open (`useAnyDialogOpen` in `components/ui/Modal.tsx`, the
   owner's choice that day): from the Socrates pop-up or the watchlist
   picker it had sat blurred under their overlay; it now appears, on top,
@@ -3600,6 +3603,54 @@ cohorts are compared in sequence and a move of 15 points is noise.
   read by the IR, claim, directory (addresses only: its ids are firms') and
   badge emails through `send_ir_outreach.do_not_contact()`. Add a line for
   every "no thanks" reply.
+
+---
+
+## Watchlist emails on by default (2026-12-08)
+
+The owner's decision that day, after the growth brief's reading: since the
+first-session changes of 12-02, 5 of 10 new accounts watched 5+ companies
+and 1 switched an email on; the alerts digest was on for 0 of 193 readers,
+the Saturday email for 10; 18 of 193 had been seen in 7 days. Both
+watchlist emails had been opt-in (CASL); he chose "Both" and "New accounts
+too" over the CASL note (no express consent: a complaint is the risk;
+every send carries the unsubscribe-all link and the postal address).
+
+- **Existing accounts:** switched on 2026-12-08 13:20 ET by
+  `c:/tmp/decisions/emails_on_for_all_2026_12_08.py` (dry run by default,
+  `APPLY=1`, as root: it reads `/var/log/nginx`): Saturday 173, alerts 183.
+  Left out of both, 11: the 10 with the Friday email off (3 had opened an
+  unsubscribe link in the 14 days of nginx logs) and user 24 (left out of
+  the 2026-11-26 note on the owner's word). Also left out by rule, none
+  that day: a reader who had received a Saturday email or a digest and had
+  it off. Backup `/root/emails_on_backup_20261208-182032.json`
+  (`saturday_switched`, `alerts_switched`, the flags before). Only readers
+  with a watchlist get mail (13 Saturday, 20 alerts that day); the first
+  digest run that evening had 10 to send.
+- **New accounts:** both fields default True (migration 0174, defaults
+  only). The sign-up form says so under its button
+  (`data-testid="register-email-note"`).
+- **The offer** (`components/WatchEmailPrompt.tsx`, for an account with one
+  or both off): opens on the past seven days at the reader's watched
+  companies (`components/EmailWeekPreview.tsx`, from
+  `GET account/notifications/preview/`, `snapshot_watchlist.preview`:
+  counts per company, three rows, busiest first), then "Send me this on
+  Saturdays" and "Evening alerts" as two one-click choices; taking one
+  offers the other as its own click. A "Watch all" burst makes one offer
+  (700 ms debounce). Until then the digest was an unticked box under the
+  Saturday button and could not be had alone. GA4: `watch_email_prompt_shown`
+  (counted when drawn, not when decided; `added`, `active`, `offer`),
+  `_accept` and `_second` (`email`), `_dismiss` (`stage`).
+- **Start here** step 3 is "Choose how you hear about them": the same
+  preview, the Saturday switch and an alerts switch; done with either on
+  (`onboarding.email_alerts_enabled`).
+- To undo for the accounts switched that day: the backup's id lists,
+  `update(email_briefing_enabled=False)` / `update(email_alerts_enabled=False)`;
+  the defaults by a migration back to False.
+- Read after: unsubscribe clicks in nginx (`/api/*email/unsubscribe/`),
+  SendGrid's spam reports and bounces for the Saturday 12-12 send and the
+  evening digests, and the cohort table's "email yes" column.
+- Tests: `core/tests_email_offer.py`.
 
 ---
 
