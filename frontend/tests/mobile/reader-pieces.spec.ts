@@ -60,6 +60,31 @@ const RELATED = {
   asked_at: "2026-11-22T15:00:00Z",
 };
 
+// socrates/company-match/ (2026-12-08): two companies for "Aston" (the
+// second the longest name on file of its kind, to load the row), the closest
+// name for "lucas mining".
+const ASTON = {
+  id: 1,
+  name: "Aston Bay Holdings Inc.",
+  slug: "aston-bay-holdings-inc",
+  ticker: "BAY",
+  exchange: "tsxv",
+};
+const ASTON_TWO = {
+  id: 9001,
+  name: "Aston Minerals and Exploration Holdings Corporation",
+  slug: "aston-minerals",
+  ticker: "ASTN",
+  exchange: "cse",
+};
+const LUCA = {
+  id: 128,
+  name: "Luca Mining",
+  slug: "luca-mining",
+  ticker: "LUCA",
+  exchange: "tsxv",
+};
+
 const USAGE = () => ({
   messages_today: 1,
   message_limit: 3,
@@ -110,6 +135,20 @@ async function asReader(
     if (url.includes("/socrates/related/")) {
       const q = new URL(url).searchParams.get("q") || "";
       return json({ results: /athena/i.test(q) ? [RELATED] : [] });
+    }
+    if (url.includes("/socrates/company-match/")) {
+      const q = new URL(url).searchParams.get("q") || "";
+      if (/^aston/i.test(q)) {
+        return json({
+          matches: [ASTON, ASTON_TWO],
+          not_covered: false,
+          closest: null,
+        });
+      }
+      if (/^lucas mining$/i.test(q)) {
+        return json({ matches: [], not_covered: true, closest: LUCA });
+      }
+      return json({ matches: [], not_covered: false, closest: null });
     }
     if (url.includes("/socrates/company-request/watch/")) {
       return json(
@@ -325,6 +364,73 @@ test.describe("reader pieces", () => {
     // A question on another subject: the line goes.
     await box(page).fill("Which copper juniors closed a financing this month");
     await expect(line).toHaveCount(0, { timeout: 10_000 });
+  });
+
+  test("page and pop-up: the companies a name names, or not covered", async ({
+    page,
+  }, testInfo) => {
+    const vw = testInfo.project.use.viewport!.width;
+    const vh = testInfo.project.use.viewport!.height;
+    await asReader(page, []);
+    await visit(page, "/ask-socrates");
+    await expect(box(page)).toBeVisible({ timeout: 20_000 });
+
+    const row = page.locator('[data-testid="company-match"]');
+    const notCovered = page.locator('[data-testid="company-not-covered"]');
+    await box(page).fill("Aston Bay");
+    await expect(row).toBeVisible({ timeout: 10_000 });
+    const first = row.getByRole("link").first();
+    await expect(first).toHaveAttribute(
+      "href",
+      "/companies/1-aston-bay-holdings-inc",
+    );
+    await expect(first).toHaveAttribute("target", "_blank");
+    await expect(first).toContainText("Aston Bay Holdings Inc. (TSXV: BAY)");
+    inside(await boxOf(page, "company-match"), vw, "company row");
+    if (vw < 640) {
+      // Each link is a 44px target on a phone; the row scrolls, not wraps.
+      const fb = await first.boundingBox();
+      expect(fb!.height, "link height").toBeGreaterThanOrEqual(43.5);
+    }
+    await shot(page, "page-company-match");
+
+    await box(page).fill("lucas mining");
+    await expect(notCovered).toBeVisible({ timeout: 10_000 });
+    await expect(notCovered).toContainText(
+      "No company by that name is covered on this site.",
+    );
+    await expect(notCovered.getByRole("link")).toHaveAttribute(
+      "href",
+      "/companies/128-luca-mining",
+    );
+    inside(await boxOf(page, "company-not-covered"), vw, "not-covered line");
+    await shot(page, "page-not-covered");
+
+    // A question: the line goes.
+    await box(page).fill("What is Aston Bay doing?");
+    await expect(row).toHaveCount(0, { timeout: 10_000 });
+    await expect(notCovered).toHaveCount(0);
+
+    // The pop-up: the same line, except on a screen 600px tall or less.
+    await visit(page, "/companies");
+    await page.keyboard.press("Control+k");
+    await expect(page.locator('[role="dialog"]').first()).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(box(page)).toBeVisible({ timeout: 20_000 });
+    await box(page).fill("Aston Bay");
+    if (vh <= 600) {
+      await page.waitForTimeout(1500);
+      await expect(row).toHaveCount(0);
+    } else {
+      await expect(row).toBeVisible({ timeout: 10_000 });
+      inside(
+        await boxOf(page, "company-match"),
+        vw,
+        "company row in the pop-up",
+      );
+      await shot(page, "popup-company-match");
+    }
   });
 
   test("full page: the editor's request to publish, then Allow", async ({
