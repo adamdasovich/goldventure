@@ -94,6 +94,41 @@ class SupersedeCheckTests(A2Base):
         self.assertEqual(flag.status, 'pending')
         self.assertIn('announced 2025-10-22', out)
 
+    def test_an_unread_flag_is_held_against_a_round_announced_months_later(self):
+        # American Tungsten, a found-late flag (no read): its 2025-06-30
+        # announcement went to #375, a round announced and closed 2025-10-31.
+        flag = self.flag('American Tungsten Announces Non-Brokered Private Placement', date(2025, 6, 30),
+                         review_notes='Found late: stored 2026-12-05')
+        self.round('1189380', date(2025, 10, 31), date(2025, 10, 31), '0.20')
+        out = self.run_cmd('supersede_recorded_flags', '--apply')
+        flag.refresh_from_db()
+        self.assertEqual(flag.status, 'pending')
+        self.assertIsNone(flag.created_financing_id)
+        self.assertIn('not read, and #', out)
+        self.assertIn('123 days after this release', out)
+
+    def test_an_unread_flag_is_linked_to_a_round_announced_within_30_days(self):
+        # Pacific Ridge: the round on file was announced 22 days after the
+        # release and closed six days later; the link stands.
+        flag = self.flag('Pacific Ridge Announces C$7.2 Million Non-Brokered Private Placement', date(2026, 6, 4))
+        rnd = self.round('7200000', date(2026, 6, 26), date(2026, 7, 2), '0.15')
+        self.run_cmd('supersede_recorded_flags', '--apply')
+        flag.refresh_from_db()
+        self.assertEqual(flag.status, 'reviewed_financing')
+        self.assertEqual(flag.created_financing_id, rnd.id)
+
+    def test_a_read_announcement_is_not_held_by_the_unread_rule(self):
+        # Silver Viper: the round was recorded from its closing release
+        # (announced on its closing day, 31 days after this release); the
+        # read terms agree, so the link stands.
+        flag = self.flag('Silver Viper Announces $12 Million Private Placement', date(2025, 11, 18),
+                         'announcement', '12000000', ['0.40'])
+        rnd = self.round('12000000', date(2025, 12, 19), date(2025, 12, 19), '0.40')
+        self.run_cmd('supersede_recorded_flags', '--apply')
+        flag.refresh_from_db()
+        self.assertEqual(flag.status, 'reviewed_financing')
+        self.assertEqual(flag.created_financing_id, rnd.id)
+
     def test_a_rejected_first_round_is_not_replaced_by_a_later_one(self):
         flag = self.flag('Acme Announces Placement', date(2026, 1, 1), 'announcement', '1000000', ['0.10'])
         self.round('9000000', date(2025, 12, 1), date(2026, 1, 20), '0.50')

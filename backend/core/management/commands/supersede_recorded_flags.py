@@ -20,7 +20,8 @@ ones the reviewer records from.
 
 The first round to close after the release is only a candidate: see
 `rejection()`. A rejected flag is held back for the reviewer, never
-linked to the next round along.
+linked to the next round along. An unread flag is held when the candidate
+was announced more than UNREAD_ANNOUNCED_AFTER_DAYS after the release.
 """
 import re
 from datetime import timedelta
@@ -43,6 +44,20 @@ EARLIER_STAGES = ('announcement', 'upsize', 'tranche_closing')
 # at $0.20 went to a C$23M bought deal at $0.38, Lahontan's $2M at $0.15 to
 # $13.6M at $0.41, Wealth's $5M at $0.12 to $1.6M at $0.08.
 AMOUNT_RATIO_RANGE = (Decimal('0.5'), Decimal('3'))
+
+# A flag nobody has read (no stage: a found-late flag, which gets no automatic
+# read, or one raised while the auto-read was off) has no price or amount to
+# check, so the dates are all there is. Such a release cannot be a step of a
+# round announced more than a month after it. On the night of 2026-12-06 the
+# hygiene run linked 181 unread found-late flags (releases of 2024-12 to
+# 2025-12) to rounds of 2025-26 whose own announcement came 46 to 300+ days
+# later, the 2025 rounds not yet being on file. Replayed over the 179 links on
+# file on 2026-12-08: 30 days holds none of the 17 unread links that stand
+# (Pacific Ridge's round was announced 22 days after its release, so 21 would
+# have held it) and every wrong one. A read flag is left to the price and
+# amount check: eight good September links had rounds recorded from their
+# closing release, announced 31 to 50 days after the flag.
+UNREAD_ANNOUNCED_AFTER_DAYS = 30
 
 
 def _decimal(value) -> Optional[Decimal]:
@@ -68,6 +83,11 @@ def rejection(flag: NewsReleaseFlag, candidate: Financing) -> Optional[str]:
     """Why `candidate` cannot be taken as the round `flag` was a step of,
     or None when nothing rules it out."""
     terms = flag.extracted_terms or {}
+    d0 = flag.news_release.release_date
+    if not terms.get('stage') and candidate.announced_date and \
+            (candidate.announced_date - d0).days > UNREAD_ANNOUNCED_AFTER_DAYS:
+        return (f'not read, and #{candidate.id} was announced {candidate.announced_date}, '
+                f'{(candidate.announced_date - d0).days} days after this release')
     ours, theirs = flag_prices(terms), round_prices(candidate)
     total = _decimal(terms.get('total_amount'))
     if ours and theirs and not (ours & theirs) and total and candidate.amount_raised_usd:
@@ -84,7 +104,7 @@ def rejection(flag: NewsReleaseFlag, candidate: Financing) -> Optional[str]:
     between = (
         Financing.objects
         .filter(company_id=candidate.company_id, is_deleted=False,
-                announced_date__gt=flag.news_release.release_date,
+                announced_date__gt=d0,
                 announced_date__lt=candidate.closing_date)
         .exclude(id=candidate.id).order_by('announced_date', 'id').first()
     )
