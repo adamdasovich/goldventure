@@ -1071,6 +1071,22 @@ def _sample_wording(headline):
     return text
 
 
+def saturday_sample_briefing():
+    """The Saturday email's week for a reader who watches no company
+    (2026-12-08, the owner's decision; sent only while
+    SATURDAY_SAMPLE_FOR_EMPTY_WATCHLIST is on): the sample list's week, built
+    as the Saturday email builds a reader's (weekly), with no user (insider
+    money redacted) and the template headline. None when no company is on
+    the list."""
+    data = build_briefing(None, weekly=True, companies=_sample_companies(),
+                          watchlist_name=SAMPLE_LIST_NAME, use_ai=False)
+    if not data.get('companies'):
+        return None
+    data['headline'] = _sample_wording(data.get('headline'))
+    data['sample'] = True
+    return data
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def sample_briefing(request):

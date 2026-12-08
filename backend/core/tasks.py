@@ -3285,11 +3285,16 @@ def send_weekly_briefings_task(self):
     It carries the reader's "Ask this every Saturday" Socrates answers too
     (tasks_socrates.recurring_answers, asked at 6 AM), so a reader with an
     empty watchlist still gets the email when there are answers: that
-    section alone. Skips readers with neither, and readers already mailed
-    for this week.
+    section alone. A reader with neither gets the week at the five largest
+    JMI Gold members and "Pick your metals" while
+    SATURDAY_SAMPLE_FOR_EMPTY_WATCHLIST is on (2026-12-08; about 170 of the
+    accounts with the email on watched nothing that day), and is skipped
+    otherwise. Readers already mailed for this week are skipped.
     """
+    from django.conf import settings
+
     from core.models import User
-    from core.views.dashboard import build_briefing, briefing_email_token
+    from core.views.dashboard import build_briefing, briefing_email_token, saturday_sample_briefing
     from core.email_service import EmailService
     from core.tasks_socrates import recurring_answers
 
@@ -3302,7 +3307,9 @@ def send_weekly_briefings_task(self):
     # send, would otherwise mail everyone twice. (review 2026-10-31)
     week = _most_recent_friday()
     done = _weekly_mail_sent_to('briefing', week)
-    sent = skipped = failed = already = 0
+    sent = skipped = failed = already = sampled = 0
+    sample_on = bool(getattr(settings, 'SATURDAY_SAMPLE_FOR_EMPTY_WATCHLIST', False))
+    sample = None   # the sample list's week, built once, for the first reader who needs it
     try:
         for user in users:
             if user.id in done:
@@ -3318,8 +3325,16 @@ def send_weekly_briefings_task(self):
                     logger.error(f"Recurring answers failed for user {user.id}: {e}")
                     recurring = []
                 if not briefing.get('has_watchlist') and not recurring:
-                    skipped += 1
-                    continue
+                    if not sample_on:
+                        skipped += 1
+                        continue
+                    if sample is None:
+                        sample = saturday_sample_briefing() or {}
+                    if not sample:
+                        skipped += 1
+                        continue
+                    briefing = sample
+                    sampled += 1
                 token = briefing_email_token(user)
                 unsubscribe_url = (
                     'https://juniorminingintelligence.com'
@@ -3341,9 +3356,11 @@ def send_weekly_briefings_task(self):
                      f"the rest go out on the next run")
 
     logger.info(
-        f"Weekly briefings: sent={sent} skipped={skipped} failed={failed} already_sent={already}"
+        f"Weekly briefings: sent={sent} skipped={skipped} failed={failed} already_sent={already} "
+        f"sample={sampled}"
     )
-    return {'sent': sent, 'skipped': skipped, 'failed': failed, 'already_sent': already}
+    return {'sent': sent, 'skipped': skipped, 'failed': failed, 'already_sent': already,
+            'sample': sampled}
 
 
 # =============================================================================

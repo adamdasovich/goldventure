@@ -1026,14 +1026,19 @@ class EmailService:
                     postal_address=postal_address,
                     first=EmailService.is_first_email(user, 'briefing'),
                 ),
-                'saturday_briefing',
+                # The sample week (a reader who watches nothing) is counted
+                # apart, so its clicks can be read on their own.
+                'saturday_sample' if briefing.get('sample') else 'saturday_briefing',
             )
             text_content = html_unescape(strip_tags(html_content))
-            subject = (
-                "Your Saturday watchlist briefing"
-                if briefing.get('has_watchlist')
-                else "Your Saturday questions, answered by Socrates"
-            )
+            if briefing.get('sample'):
+                subject = "Your Saturday briefing: five gold juniors, until you pick your own"
+            else:
+                subject = (
+                    "Your Saturday watchlist briefing"
+                    if briefing.get('has_watchlist')
+                    else "Your Saturday questions, answered by Socrates"
+                )
 
         except SoftTimeLimitExceeded:
             # The task's signal to stop, not a failed email.
@@ -1523,6 +1528,8 @@ class EmailService:
                    "on a quiet day. This is your first."),
         'briefing': ("Since December 8, 2026, watchlist emails are on by default: this "
                      "Saturday round-up of the companies you watch. This is your first."),
+        'briefing_sample': ("Since December 8, 2026, the Saturday email is on by default for "
+                            "every account. This is your first."),
     }
 
     @staticmethod
@@ -1800,6 +1807,11 @@ class EmailService:
             (user.get_full_name() or user.username or 'there').split(' ')[0]
         )
         has_watchlist = bool(briefing.get('has_watchlist'))
+        # A reader who watches no company gets the sample list's week
+        # (tasks.send_weekly_briefings_task, SATURDAY_SAMPLE_FOR_EMPTY_WATCHLIST).
+        sample = bool(briefing.get('sample'))
+        sample_list = briefing.get('watchlist_name') or 'five companies'
+        sample_list = sample_list[:1].lower() + sample_list[1:]
         questions_html = EmailService._render_recurring_answers_html(recurring)
         stats = briefing.get('stats', {}) or {}
         headline = briefing.get('headline') or ''
@@ -1880,13 +1892,24 @@ class EmailService:
         if not active:
             rows = (
                 '<tr><td style="padding:16px 0;color:#94a3b8;font-size:14px;">'
-                'A quiet week across your watchlist — no major moves or news.'
-                '</td></tr>'
+                + ('A quiet week across these companies — no major moves or news.' if sample
+                   else 'A quiet week across your watchlist — no major moves or news.')
+                + '</td></tr>'
             )
 
         indexes_html = EmailService._render_briefing_indexes_html(
             briefing.get('indexes') or [], briefing.get('window_days') or 7,
         )
+
+        sample_html = f'''
+        <tr><td style="padding:8px 32px 4px;">
+          <p style="color:#cbd5e1;font-size:14px;line-height:1.6;margin:0;">
+            You don&#39;t watch any companies yet, so this week&#39;s email shows
+            {escape(sample_list)}.
+            Pick your metals on your dashboard and next Saturday&#39;s is about
+            the companies you choose.
+          </p>
+        </td></tr>''' if sample else ''
 
         watchlist_html = f'''
         <!-- headline -->
@@ -1896,7 +1919,8 @@ class EmailService:
           </p>
           <p style="color:#64748b;font-size:12px;margin:12px 0 0;">
             {escape(' · '.join(stat_bits))} · across
-            {briefing.get('company_count', 0)} watched companies
+            {'these ' if sample else ''}{briefing.get('company_count', 0)}
+            {'companies' if sample else 'watched companies'}
           </p>
         </td></tr>
         {indexes_html}
@@ -1924,8 +1948,9 @@ class EmailService:
             Good morning, {escape(first_name)}.
           </div>
         </td></tr>
-        {EmailService._first_email_notice_html('briefing', unsubscribe_url) if first and has_watchlist else ''}
+        {EmailService._first_email_notice_html('briefing_sample' if sample else 'briefing', unsubscribe_url) if first and has_watchlist else ''}
         {EmailService._announcements_html(user, dark=True)}
+        {sample_html}
         {watchlist_html}
         {questions_html}
         <!-- CTA -->
@@ -1934,7 +1959,7 @@ class EmailService:
              style="display:inline-block;background:#d4af37;color:#0f172a;
                     font-weight:700;font-size:14px;text-decoration:none;
                     padding:12px 28px;border-radius:10px;">
-            Open your full dashboard →
+            {'Pick your metals →' if sample else 'Open your full dashboard →'}
           </a>
         </td></tr>
         <!-- footer -->

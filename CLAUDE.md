@@ -3699,6 +3699,20 @@ every send carries the unsubscribe-all link and the postal address).
 - Read after: unsubscribe clicks in nginx (`/api/*email/unsubscribe/`),
   SendGrid's spam reports and bounces for the Saturday 12-12 send and the
   evening digests, and the cohort table's "email yes" column.
+- **An empty watchlist's Saturday email** (2026-12-08, the owner's yes,
+  after the 2026-12-12 send's complaint reading): the Saturday task skips a
+  reader with no watchlist and no Saturday question (about 170 accounts
+  with the email on that day). While `SATURDAY_SAMPLE_FOR_EMPTY_WATCHLIST`
+  is true in the server `.env` (off until then; restart the four Celery
+  units after changing it) such a reader gets the week at the sample list
+  (`dashboard.saturday_sample_briefing`: the five largest JMI Gold members,
+  as /daily-briefing shows them, insider money redacted), with a line on
+  why and "Pick your metals →" to /dashboard, subject "Your Saturday
+  briefing: five gold juniors, until you pick your own", campaign
+  `saturday_sample`, and the first-email notice's `briefing_sample` text.
+  Logged as a `briefing` WeeklyMailLog like any Saturday email. Switch it
+  on only when the Dec 12 send's complaints are under 0.1%. Tests:
+  `core/tests_saturday_sample.py`.
 - Tests: `core/tests_email_offer.py`.
 
 ---

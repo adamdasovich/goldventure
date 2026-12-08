@@ -416,6 +416,13 @@ X_AUTOPOST_ENABLED = os.getenv('X_AUTOPOST_ENABLED', 'false').lower() in ('1', '
 # preview: `manage.py post_index_week_to_x` prints the text, --post sends it.
 X_INDEX_AUTOPOST_ENABLED = os.getenv('X_INDEX_AUTOPOST_ENABLED', 'false').lower() in ('1', 'true', 'yes')
 
+# The Saturday email for a reader who watches no company: the week at the five
+# largest JMI Gold members and "Pick your metals" (2026-12-08, the owner's
+# decision, after the 2026-12-12 send's complaint reading). Off until then;
+# the four Celery units read it at start.
+SATURDAY_SAMPLE_FOR_EMPTY_WATCHLIST = os.getenv(
+    'SATURDAY_SAMPLE_FOR_EMPTY_WATCHLIST', 'false').lower() in ('1', 'true', 'yes')
+
 # IndexNow (Bing): the key is public by design and is served as
 # frontend/public/{key}.txt. Override only if the key file is replaced.
 INDEXNOW_KEY = os.getenv('INDEXNOW_KEY', '08b3ce5839e3ab5a79615de48414cea4')
