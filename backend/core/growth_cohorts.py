@@ -17,8 +17,14 @@ as in the baseline of 2026-11-26. What a reader of the table has to know:
 - `User.last_seen_at` exists since 2026-12-02 and keeps the latest day only.
   "Back d7+" is therefore "last seen seven days or more after sign-up", and
   for an account opened before that day it knows only the visits made since.
-  The returning-watchers count cannot be worked out afterwards: the mail of
-  each Monday is its record.
+  The returning-watchers count cannot be worked out afterwards: since
+  2026-12-08 the Monday task stores each reading (`GrowthSnapshot`,
+  `record`), and the mail prints the weeks before beside it.
+- Both watchlist emails are on by default since 2026-12-08 and were switched
+  on that day for every account that had not said no to email (CLAUDE.md,
+  "Watchlist emails on by default"). From then "email yes" counts readers
+  who have not switched them off, not a choice to opt in; `saturday_off` and
+  `alerts_off` count the readers who switched each off.
 - A first question is dated from the cost ledger (`SocratesSpend`, every
   answer since 2026-11-07) or a saved turn. An account known only from its
   lifetime counter counts as having asked, not as having asked within a day.
@@ -41,6 +47,8 @@ RETURN_DAYS = (7, 30)
 # baseline's first day up to the day before with those opened since.
 CHANGES_LIVE = date(2026, 12, 2)
 BASELINE_START = date(2026, 11, 3)
+EMAILS_ON_BY_DEFAULT = date(2026, 12, 8)
+HISTORY_WEEKS = 8
 
 
 def _readers():
@@ -140,9 +148,13 @@ def summary(weeks: int = 8, now: Optional[datetime] = None) -> Dict[str, Any]:
         start = this_monday - timedelta(weeks=i)
         cohorts.append({'week': start.isoformat(), **_tally(by_week.get(start, []))})
     watchers = [r for r in rows if r['watching'] >= WATCH_TARGET]
+    readers = _readers()
     return {
         'as_of': today.isoformat(),
         'readers': len(rows),
+        'saturday_off': readers.filter(email_briefing_enabled=False).count(),
+        'alerts_off': readers.filter(email_alerts_enabled=False).count(),
+        'history': _history(today),
         'seen_7d': sum(1 for r in rows if r['seen_7d']),
         'watching_5': len(watchers),
         'returning_watchers': sum(1 for r in watchers if r['seen_7d']),
@@ -153,6 +165,42 @@ def summary(weeks: int = 8, now: Optional[datetime] = None) -> Dict[str, Any]:
         'since': {'from': CHANGES_LIVE.isoformat(),
                   **_tally([r for r in rows if r['joined'] >= CHANGES_LIVE])},
     }
+
+
+def _history(today: date) -> List[Dict[str, Any]]:
+    """The stored readings before `today`, oldest first (HISTORY_WEEKS)."""
+    from .models.users import GrowthSnapshot
+    rows = (GrowthSnapshot.objects.filter(taken_on__lt=today).order_by('-taken_on')
+            .values('taken_on', 'returning_watchers', 'watching_5', 'seen_7d', 'readers',
+                    'saturday_off', 'alerts_off')[:HISTORY_WEEKS])
+    return [{**r, 'taken_on': r['taken_on'].isoformat()} for r in reversed(list(rows))]
+
+
+def record(data: Optional[Dict[str, Any]]):
+    """Store `summary()` as the reading of its day (one row a day; a second
+    write replaces it). Called by the Monday quality task. Never raises: the
+    mail goes out without the row."""
+    import logging
+    if not data:
+        return None
+    try:
+        from .models.users import GrowthSnapshot
+        row, _ = GrowthSnapshot.objects.update_or_create(
+            taken_on=date.fromisoformat(data['as_of']),
+            defaults={
+                'readers': data['readers'],
+                'seen_7d': data['seen_7d'],
+                'watching_5': data['watching_5'],
+                'returning_watchers': data['returning_watchers'],
+                'saturday_off': data.get('saturday_off', 0),
+                'alerts_off': data.get('alerts_off', 0),
+                'data': {k: v for k, v in data.items() if k != 'history'},
+            },
+        )
+        return row
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).exception('[GROWTH] snapshot not stored')
+        return None
 
 
 def _cells(t: Dict[str, int]) -> str:
@@ -181,6 +229,16 @@ def render_lines(data: Optional[Dict[str, Any]]) -> List[str]:
         f"(watching {WATCH_TARGET}+ companies and seen in the past 7 days); "
         f"{data['watching_5']} watch {WATCH_TARGET}+; "
         f"{data['seen_7d']} of {data['readers']} readers seen in 7 days",
+    ]
+    history = data.get('history') or []
+    if history:
+        lines.append('  Returning watchers, weeks before: ' + ' · '.join(
+            f"{h['taken_on'][5:]} {h['returning_watchers']}" for h in history))
+    if 'saturday_off' in data:
+        lines.append(f"  Watchlist emails switched off (both on by default since "
+                     f"{EMAILS_ON_BY_DEFAULT.isoformat()}): Saturday {data['saturday_off']}, "
+                     f"evening alerts {data['alerts_off']} of {data['readers']} readers")
+    lines += [
         f"  {'signed up':<19}{'accounts':>8} {'asked':>6} {'in 24h':>7} {'watch 1+':>9} "
         f"{'watch ' + str(WATCH_TARGET) + '+':>9} {'email yes':>10} {'back d7+':>9} {'back d30+':>10}",
     ]
@@ -192,6 +250,8 @@ def render_lines(data: Optional[Dict[str, Any]]) -> List[str]:
                        ('Email yes', 'consent')):
         lines.append(f"  {label}: {_share(before, key)} before the first-session changes of "
                      f"{CHANGES_LIVE.isoformat()}, {_share(since, key)} since")
+    lines.append(f"  Email yes: from {EMAILS_ON_BY_DEFAULT.isoformat()} both watchlist emails are on "
+                 "unless switched off, so this counts readers who kept one on, not a choice to opt in.")
     lines.append("  back d7+ / d30+: last seen that many days or more after sign-up, of the accounts "
                  "that old; visits are recorded since 2026-12-02 only. "
                  "At ten accounts a week, one account is ten points.")

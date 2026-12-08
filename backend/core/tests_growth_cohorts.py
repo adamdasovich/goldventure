@@ -135,3 +135,46 @@ class CohortTests(TestCase):
         text = render_report(stats)
         self.assertIn("Ask Socrates, last 7 days", text)
         self.assertNotIn("Growth plan", text)
+
+
+class SnapshotTests(TestCase):
+    """The stored weekly reading (GrowthSnapshot, 2026-12-08)."""
+
+    def _reader(self, name, **flags):
+        u = get_user_model().objects.create_user(username=name, email=f"{name}@x.test", password="x" * 16)
+        if flags:
+            get_user_model().objects.filter(pk=u.pk).update(**flags)
+        return u
+
+    def test_record_and_the_history_line(self):
+        from core.models.users import GrowthSnapshot
+        self._reader("a")
+        self._reader("b", email_alerts_enabled=False)
+        first = growth_cohorts.summary(now=NOW - timedelta(days=7))
+        self.assertEqual((first["saturday_off"], first["alerts_off"]), (0, 1))
+        growth_cohorts.record(first)
+        growth_cohorts.record(first)  # the same day again replaces it
+        self.assertEqual(GrowthSnapshot.objects.count(), 1)
+        row = GrowthSnapshot.objects.get()
+        self.assertEqual((row.readers, row.alerts_off), (2, 1))
+        self.assertNotIn("history", row.data)
+
+        now = growth_cohorts.summary(now=NOW)
+        self.assertEqual([h["taken_on"] for h in now["history"]], [first["as_of"]])
+        text = "\n".join(growth_cohorts.render_lines(now))
+        self.assertIn(f"Returning watchers, weeks before: {first['as_of'][5:]} 0", text)
+        self.assertIn("Saturday 0, evening alerts 1 of 2 readers", text)
+
+    def test_record_never_raises(self):
+        self.assertIsNone(growth_cohorts.record(None))
+        self.assertIsNone(growth_cohorts.record({"as_of": "not a date"}))
+
+    def test_the_monday_task_stores_it_only_when_it_sends(self):
+        from core.models.users import GrowthSnapshot
+        from core.tasks_socrates import socrates_quality_report_task
+        self._reader("a")
+        with mock.patch("core.socrates_quality.report_recipients", return_value=[]):
+            socrates_quality_report_task(send=False)
+            self.assertEqual(GrowthSnapshot.objects.count(), 0)
+            socrates_quality_report_task(send=True)
+        self.assertEqual(GrowthSnapshot.objects.count(), 1)

@@ -830,6 +830,17 @@ export default function DailyBriefing({
       ) : (
         /* ===== BRIEFING STATE ===== */
         <div className="relative space-y-5">
+          {/* The opening line: a template whose condition holds on this
+              briefing, picked per reader and day by the server. */}
+          {briefing.opener && (
+            <p
+              data-testid="briefing-opener"
+              className="text-sm italic text-gold-400/90"
+            >
+              {briefing.opener.text}
+            </p>
+          )}
+
           {/* headline */}
           {briefing.headline && (
             <p className="text-lg text-slate-200 leading-relaxed">

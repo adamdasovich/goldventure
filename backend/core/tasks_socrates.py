@@ -72,6 +72,10 @@ def socrates_quality_report_task(days: int = 7, send: bool = True) -> dict:
     logger.info('[SOCRATES QUALITY]\n%s', text)
     sent = []
     if send:
+        # The growth reading of the day, kept (core/growth_cohorts.record):
+        # the returning-watchers count cannot be worked out later.
+        from core.growth_cohorts import record as record_growth
+        record_growth(stats.get('growth'))
         subject = (f"Ask Socrates: {stats['answers']} answers, {stats['negative_answers']} negative, "
                    f"{stats['avg_duration_ms'] / 1000:.0f} s average")
         week = (stats.get('costs') or {}).get('last_7_days')

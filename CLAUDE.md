@@ -3480,8 +3480,15 @@ cohorts are compared in sequence and a move of 15 points is noise.
   (`CHANGES_LIVE`). Its first line is the plan's one number, the
   **returning watchers**: readers watching 5+ and seen in the past 7 days.
   `last_seen_at` keeps the latest day only, so that count cannot be worked
-  out later: each Monday's mail is its record. `admin/socrates-quality/`
-  returns the same under `growth`. Tests: `core/tests_growth_cohorts.py`.
+  out later: since 2026-12-08 the Monday task stores each reading
+  (`GrowthSnapshot`, migration 0175, `growth_cohorts.record`, one row a
+  Toronto day, read-only in the Django admin) and the mail prints the weeks
+  before ("Returning watchers, weeks before: ..."); a run with `send=False`
+  stores nothing. The first row is 2026-12-08's (6). The section also counts
+  readers with each watchlist email switched off, and says that "email yes"
+  counts readers who kept one on from 2026-12-08 (both on by default since).
+  `admin/socrates-quality/` returns the same under `growth`. Tests:
+  `core/tests_growth_cohorts.py`.
 - **Links the site posts on X are tagged** (`utm_source=x`,
   `utm_medium=social`; campaign `weekly_report` in
   `core/social/weekly_post.py`, `socrates_answer` in
@@ -3826,6 +3833,21 @@ item. Shipped that day: rollouts 1 to 5.
     of the same days).
   - Tests: `core/tests_personality_states.py` (24),
     `core/tests_site_content.py`, `tests/unit/personalityStates.test.mjs`.
+- **The briefing's opening line** (2026-12-08, the growth brief;
+  `core/briefing_opener.py`): one italic line over the dashboard briefing's
+  headline (`data-testid="briefing-opener"`), the response's `opener`
+  (`{key, text}` or null), outside the briefing cache. Five fixed
+  templates, each offered only when its condition holds on that briefing's
+  own counts: `quiet` (nothing filed in the window: "Nobody is obliged to
+  have news."), `releases_no_financing` ("Read the tables before the
+  headlines."), `financing` (companies with a financing: "The terms are
+  below; the adjectives stayed in the release."), `insiders` (companies
+  with insider buys and sales, "none" for zero: "Filings, not feelings."),
+  `tape` (the session's up and down with no release in the window: "The
+  tape has spoken; the filings have not."). One a day, picked by a hash of
+  the reader and the Toronto day. Counts only, no company named. Members'
+  dashboard only (not the sample briefing or the emails). Tests:
+  `core/tests_briefing_opener.py`.
 - **Tool renames** (rollout 2, doc section 2;
   `frontend/app/investor-tools/tools.ts`): eight tools go by a question or
   a plain phrase the page answers, and keep the literal name they had as

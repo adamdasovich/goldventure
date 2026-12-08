@@ -158,6 +158,37 @@ class SavedView(models.Model):
         return f"{self.user_id}: {self.path}"
 
 
+class GrowthSnapshot(models.Model):
+    """
+    The growth plan's numbers as they stood on one day (2026-12-08), written
+    by the Monday quality mail's task (core/growth_cohorts.record). The
+    returning-watchers count depends on `User.last_seen_at`, which keeps
+    only the latest day, so it cannot be worked out later: until this table
+    each Monday's email was its only record. One row a Toronto day; a second
+    write the same day replaces it. Imported by module path
+    (core.models.users), not re-exported.
+    """
+    taken_on = models.DateField(unique=True)
+    readers = models.PositiveIntegerField()
+    seen_7d = models.PositiveIntegerField()
+    watching_5 = models.PositiveIntegerField()
+    returning_watchers = models.PositiveIntegerField()
+    # Readers with each watchlist email switched off (both are on by
+    # default since 2026-12-08, so an off is a reader's own choice).
+    saturday_off = models.PositiveIntegerField(default=0)
+    alerts_off = models.PositiveIntegerField(default=0)
+    # The whole of growth_cohorts.summary() that day (cohort table included).
+    data = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'growth_snapshots'
+        ordering = ['-taken_on']
+
+    def __str__(self):
+        return f"{self.taken_on}: {self.returning_watchers} returning watchers"
+
+
 class Company(models.Model):
     """Junior mining companies"""
     COMPANY_STATUS = [

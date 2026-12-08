@@ -996,9 +996,16 @@ def daily_briefing(request):
         cache.set(cache_key, data,
                   CLOSES_PENDING_CACHE_SECONDS if data.get('closes_pending') else BRIEFING_CACHE_SECONDS)
 
+    from ..briefing_opener import opener
+    from ..trading_calendar import today_et
+
     return Response({
         **data,
         'last_visit': last_visit_iso,
+        # One dry line over the headline, from the briefing's own counts
+        # (core/briefing_opener.py); outside the cache so it turns with the
+        # Toronto day, not with the cache.
+        'opener': opener(data, user.id, today_et()),
         'email_briefing_enabled': user.email_briefing_enabled,
         'email_weekly_industry_report_enabled': (
             user.email_weekly_industry_report_enabled

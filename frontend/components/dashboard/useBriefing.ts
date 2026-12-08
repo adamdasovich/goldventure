@@ -192,6 +192,10 @@ export interface Briefing {
   watchlist_name: string;
   company_count: number;
   headline: string | null;
+  /** One dry line over the headline, a fixed template filled with this
+   *  briefing's own counts (core/briefing_opener.py, 2026-12-08); null when
+   *  no template's condition holds. */
+  opener?: { key: string; text: string } | null;
   stats: Stats;
   companies: CompanyBlock[];
   indexes?: IndexRow[];

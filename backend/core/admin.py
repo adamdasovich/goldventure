@@ -1854,3 +1854,24 @@ class ReleaseDateFlagAdmin(admin.ModelAdmin):
         n = queryset.filter(status="open").update(status="dismissed", reviewed_by=request.user,
                                                   reviewed_at=timezone.now())
         self.message_user(request, f"{n} flag(s) dismissed.")
+
+
+from .models.users import GrowthSnapshot  # noqa: E402
+
+
+@admin.register(GrowthSnapshot)
+class GrowthSnapshotAdmin(admin.ModelAdmin):
+    """The growth plan's weekly reading (core/growth_cohorts.record),
+    written by the Monday quality task. Read-only: a reading is a record."""
+    list_display = ('taken_on', 'returning_watchers', 'watching_5', 'seen_7d', 'readers',
+                    'saturday_off', 'alerts_off')
+    ordering = ('-taken_on',)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
