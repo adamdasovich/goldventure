@@ -115,3 +115,65 @@ class OnboardingTests(TestCase):
         block = _onboarding(u)
         self.assertIs(block["email_alerts_enabled"], False)
         self.assertIn("email_briefing_enabled", block)
+
+
+class FirstEmailNoticeTests(TestCase):
+    """A reader's first evening digest and first Saturday email say why they
+    came and how to stop them (2026-12-08); later ones do not."""
+
+    def setUp(self):
+        from core.models import NewsRelease
+        self.user = _user()
+        self.company = _company()
+        _watch(self.user, self.company)
+        NewsRelease.objects.create(company=self.company, title="Drills 10 m of 5 g/t",
+                                   url="https://x.test/r", release_date=timezone.localdate())
+
+    def _digest(self):
+        from datetime import timedelta
+        from core.tasks_alerts import collect_alerts
+        from core.trading_calendar import today_et
+        now = timezone.now()
+        return collect_alerts(self.user, now - timedelta(days=1), now + timedelta(minutes=1), today_et())
+
+    def test_first_alerts_digest_carries_the_notice(self):
+        from core.email_service import EmailService
+        self.assertTrue(EmailService.is_first_email(self.user, "alerts"))
+        html = EmailService._render_watchlist_alerts_html(
+            self.user, self._digest(), "https://x.test/unsub", "1 Main St", first=True)
+        self.assertIn("This is your first.", html)
+        self.assertIn("Switch it off", html)
+        self.assertIn("on by default since December 8, 2026", html)
+        self.assertNotIn("you switched on", html)
+
+    def test_a_later_digest_does_not(self):
+        from datetime import date
+        from core.email_service import EmailService
+        from core.models.users import WeeklyMailLog
+        WeeklyMailLog.objects.create(user=self.user, kind="alerts", week_ending=date(2026, 12, 7))
+        self.assertFalse(EmailService.is_first_email(self.user, "alerts"))
+        self.assertTrue(EmailService.is_first_email(self.user, "briefing"))
+        html = EmailService._render_watchlist_alerts_html(
+            self.user, self._digest(), "https://x.test/unsub", "1 Main St", first=False)
+        self.assertNotIn("This is your first.", html)
+
+    def test_the_send_decides_it_from_the_log(self):
+        from unittest import mock
+        from core.email_service import EmailService
+        with mock.patch.object(EmailService, "is_configured", return_value=True), \
+                mock.patch.dict("os.environ", {"OUTREACH_POSTAL_ADDRESS": "1 Main St"}), \
+                mock.patch.object(EmailService, "_send_html", return_value=True) as send:
+            self.assertTrue(EmailService.send_watchlist_alerts(self.user, self._digest(), "https://x.test/u"))
+        self.assertIn("This is your first.", send.call_args[0][2])
+
+    def test_first_saturday_email_carries_it(self):
+        from core.email_service import EmailService
+        from core.views.dashboard import build_briefing
+        briefing = build_briefing(self.user, weekly=True, use_ai=False)
+        html = EmailService._render_weekly_briefing_html(
+            self.user, briefing, "https://x.test/unsub", [], postal_address="1 Main St", first=True)
+        self.assertIn("Saturday round-up of the companies you watch. This is your first.", html)
+        self.assertIn("on by default since December 8, 2026", html)
+        later = EmailService._render_weekly_briefing_html(
+            self.user, briefing, "https://x.test/unsub", [], postal_address="1 Main St", first=False)
+        self.assertNotIn("This is your first.", later)

@@ -1024,6 +1024,7 @@ class EmailService:
                 EmailService._render_weekly_briefing_html(
                     user, briefing, unsubscribe_url, recurring or [],
                     postal_address=postal_address,
+                    first=EmailService.is_first_email(user, 'briefing'),
                 ),
                 'saturday_briefing',
             )
@@ -1330,6 +1331,7 @@ class EmailService:
         html_content = add_utm(
             EmailService._render_watchlist_alerts_html(
                 user, digest, unsubscribe_url, postal_address,
+                first=EmailService.is_first_email(user, 'alerts'),
             ),
             'alerts_digest',
         )
@@ -1512,8 +1514,45 @@ class EmailService:
         more = len(names) - 2
         return f"Watchlist alerts: {shown}{f' and {more} more' if more > 0 else ''}"
 
+    # Both watchlist emails are on by default since 2026-12-08 (the owner's
+    # decision; CLAUDE.md "Watchlist emails on by default"). A reader's first
+    # email of each kind says why it came and how to stop it, at the top.
+    FIRST_EMAIL_NOTICE = {
+        'alerts': ("Since December 8, 2026, watchlist emails are on by default: an evening "
+                   "email on a day something is recorded at the companies you watch, none "
+                   "on a quiet day. This is your first."),
+        'briefing': ("Since December 8, 2026, watchlist emails are on by default: this "
+                     "Saturday round-up of the companies you watch. This is your first."),
+    }
+
     @staticmethod
-    def _render_watchlist_alerts_html(user, digest, unsubscribe_url, postal_address):
+    def is_first_email(user, kind):
+        """True when `user` has never been sent an email of this
+        WeeklyMailLog kind ('alerts', 'briefing'). Never raises: unknown is
+        not first."""
+        try:
+            from core.models.users import WeeklyMailLog
+            return not WeeklyMailLog.objects.filter(user=user, kind=kind).exists()
+        except Exception:  # noqa: BLE001
+            return False
+
+    @staticmethod
+    def _first_email_notice_html(kind, unsubscribe_url):
+        from django.utils.html import escape
+        text = EmailService.FIRST_EMAIL_NOTICE[kind]
+        return f'''
+        <tr><td style="padding:8px 32px 4px;">
+          <div style="border:1px solid #d4af37;border-radius:10px;padding:12px 14px;
+                      background:#1a1708;color:#e2e8f0;font-size:13px;line-height:1.55;">
+            {escape(text)} Don&#39;t want it?
+            <a href="{escape(unsubscribe_url)}" style="color:#d4af37;font-weight:700;">Switch it off</a>
+            with one click, or choose in
+            <a href="{SITE_URL}/account/notifications" style="color:#d4af37;">notification settings</a>.
+          </div>
+        </td></tr>'''
+
+    @staticmethod
+    def _render_watchlist_alerts_html(user, digest, unsubscribe_url, postal_address, first=False):
         """The digest as dark, inline-styled HTML, matching the Saturday
         briefing: one block per company, its events in a fixed order (price
         move, financings, insider trades, releases)."""
@@ -1612,6 +1651,7 @@ class EmailService:
             Prices are the day&#39;s closes.
           </p>
         </td></tr>
+        {EmailService._first_email_notice_html('alerts', unsubscribe_url) if first else ''}
         <tr><td style="padding:8px 32px 16px;">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
             {blocks}
@@ -1629,8 +1669,8 @@ class EmailService:
         <tr><td style="padding:20px 32px;background:#0c1322;
                        border-top:1px solid #1e293b;">
           <p style="color:#64748b;font-size:12px;margin:0;line-height:1.6;">
-            You're receiving this because you switched on daily watchlist alerts
-            for your Junior Mining Intelligence account.<br>
+            You're receiving this because watchlist alerts are on for your Junior
+            Mining Intelligence account (on by default since December 8, 2026).<br>
             <a href="{escape(unsubscribe_url)}" style="color:#94a3b8;">Unsubscribe</a>
             &nbsp;·&nbsp;
             <a href="{SITE_URL}/account/notifications" style="color:#94a3b8;">Choose what the alerts include</a><br>
@@ -1750,7 +1790,7 @@ class EmailService:
 
     @staticmethod
     def _render_weekly_briefing_html(user, briefing, unsubscribe_url, recurring=(),
-                                     postal_address=''):
+                                     postal_address='', first=False):
         """Render the weekly briefing email as dark-themed, inline-styled HTML.
         Without a watchlist (sent only when `recurring` has answers) it is
         the "Your Saturday questions" section alone."""
@@ -1884,6 +1924,7 @@ class EmailService:
             Good morning, {escape(first_name)}.
           </div>
         </td></tr>
+        {EmailService._first_email_notice_html('briefing', unsubscribe_url) if first and has_watchlist else ''}
         {EmailService._announcements_html(user, dark=True)}
         {watchlist_html}
         {questions_html}
@@ -1900,8 +1941,8 @@ class EmailService:
         <tr><td style="padding:20px 32px;background:#0c1322;
                        border-top:1px solid #1e293b;">
           <p style="color:#64748b;font-size:12px;margin:0;line-height:1.6;">
-            You're receiving this because you enabled the weekly briefing for
-            your Junior Mining Intelligence watchlist.<br>
+            You're receiving this because the weekly briefing is on for your
+            Junior Mining Intelligence account (on by default since December 8, 2026).<br>
             <a href="{unsubscribe_url}" style="color:#94a3b8;">Unsubscribe</a>
             &nbsp;·&nbsp;
             <a href="{SITE_URL}/account/notifications" style="color:#94a3b8;">Notification settings</a><br>

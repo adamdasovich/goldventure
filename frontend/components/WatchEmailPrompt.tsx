@@ -92,6 +92,13 @@ export default function WatchEmailPrompt() {
             bothOn.current = true;
             return;
           }
+          /* A reader who turned the Friday email off (its unsubscribe, the
+             unsubscribe-all link or the switch) has said no to email: no
+             offer for them (the owner, 2026-12-08). */
+          if (s.email_weekly_industry_report_enabled === false) {
+            bothOn.current = true;
+            return;
+          }
           shownTracked.current = false;
           setTook([]);
           setState("ask");

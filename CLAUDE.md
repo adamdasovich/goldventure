@@ -3651,6 +3651,14 @@ every send carries the unsubscribe-all link and the postal address).
 - **Start here** step 3 is "Choose how you hear about them": the same
   preview, the Saturday switch and an alerts switch; done with either on
   (`onboarding.email_alerts_enabled`).
+- **First-email notice** (the owner took the recommendation the same day,
+  over a separate note to every account): a reader's first evening digest
+  and first Saturday email (no `WeeklyMailLog` row of that kind yet,
+  `EmailService.is_first_email`) open with why it came, "This is your
+  first.", and a one-click switch-off (`FIRST_EMAIL_NOTICE`,
+  `_first_email_notice_html`). Both footers say the email is on "by default
+  since December 8, 2026" (they said the reader had switched it on). The
+  first-Watch offer is not made to an account with the Friday email off.
 - To undo for the accounts switched that day: the backup's id lists,
   `update(email_briefing_enabled=False)` / `update(email_alerts_enabled=False)`;
   the defaults by a migration back to False.
