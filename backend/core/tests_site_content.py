@@ -594,6 +594,15 @@ class IndexAndFinancingDetailTests(TestCase):
         # Whole-number ratios still count, whatever joins them.
         for title in ('Completes 10 to 1 Consolidation', 'Announces 3-for-one Rollback', 'Reverse Stock Split'):
             self.assertEqual(len(consolidation_headlines([(8, date(2026, 1, 1), title)])), 1, title)
+        # "Consolidation" alone after an effective date or a completion, not a
+        # land package (2026-12-08).
+        for title, n in (('Vizsla Copper Announces Effective Date for Consolidation and Upsize of Placement', 1),
+                         ('Transpacific Completes Consolidation and Name Change', 1),
+                         ('Triumph Gold Announces Consolidation of Share Capital', 1),
+                         ('Aztec Completes Consolidation of Tombstone Gold-Silver District Land Package', 0),
+                         ('Fury Completes Consolidation of Interests at Eleonore South Gold Project', 0),
+                         ('Renegade Gold Expands Red Lake Land Package; consolidated land position', 0)):
+            self.assertEqual(len(consolidation_headlines([(9, date(2026, 1, 1), title)])), n, title)
 
         c = Company.objects.create(name='Called Off Corp', ticker_symbol='COC', exchange='tsxv', is_active=True,
                                    status='public')

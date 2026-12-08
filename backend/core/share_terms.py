@@ -75,9 +75,20 @@ def priced_in_new_shares(price, close, a: Decimal, b: Decimal) -> bool:
 # ("Waratah Consolidates Spur Gold District", "Consolidates District-Scale
 # Position at Sixtymile"). A ratio is whole numbers: "Expands Golden Gate
 # Zone From 0.85 Km2 To 1.17 Km2" read as "2 To 1" until 2026-12-05.
+# "Consolidation" alone counts after an effective date, a completion, an
+# announcement or a proposal, unless "of" follows (a land package, "of
+# Interests at Eleonore South"), share capital aside: Vizsla Copper's
+# "Announces Effective Date for Consolidation and Upsize ..." (2025-12-01, a
+# 10:1) held nothing and its receipt read 95.4% (2026-12-08). Replayed over
+# every headline on file that day: 19 more, all share consolidations, no
+# receipt changed (each predates the company's first round on file or is on
+# record).
 CONSOLIDATION_TITLE = re.compile(
     r'share consolidation|consolidation of (its |the )?(common )?shares|post-consolidation|'
-    r'\b\d+[- ](to|for)[- ](1|one)\b(?![.,]\d)|reverse (stock )?split', re.I)
+    r'\b\d+[- ](to|for)[- ](1|one)\b(?![.,]\d)|reverse (stock )?split|'
+    r'\beffective date (of|for) (the |its )?consolidation\b|'
+    r'\b(completes?|completion of|announces?|announced|proposed|approval of|approves?) (the |its |a )?(proposed )?'
+    r'consolidation\b(?! of (?!(its |the )?(share capital|shares|common shares)))', re.I)
 
 # A headline that says the consolidation will not go ahead settles the
 # headlines before it: Goliath proposed "up to 1:7" on 2025-12-16 and on
