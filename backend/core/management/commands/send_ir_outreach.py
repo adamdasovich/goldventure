@@ -7,7 +7,10 @@
 
 One email per company, ever: every send is appended to OUTREACH_LOG and a
 company in the log is skipped on later runs. Bounces and replies are not
-tracked here; they land in the reply-to mailbox.
+tracked here; they land in the reply-to mailbox. Whoever replies "no thanks"
+to any of our emails goes into DO_NOT_CONTACT (outreach/do_not_contact.csv on
+the server, one company id or one address per line, # for notes), which
+every outreach command reads (2026-12-08).
 
 Canada's anti-spam law (CASL) applies to these messages. The addresses are
 published business contacts and the message is relevant to the recipient's
@@ -28,6 +31,7 @@ from core.models import Company
 
 SITE = "https://juniorminingintelligence.com"
 OUTREACH_LOG = Path(settings.BASE_DIR) / "outreach" / "ir_outreach_log.csv"
+DO_NOT_CONTACT = Path(settings.BASE_DIR) / "outreach" / "do_not_contact.csv"
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[a-z]{2,}$", re.I)
 
 
@@ -40,6 +44,25 @@ def clean_email(value: str) -> str:
     if re.search(r"\d{3,}$", e) or re.match(r"^\d{3,}", e):
         return ""
     return e.lower()
+
+
+def do_not_contact(path: Path = DO_NOT_CONTACT) -> tuple[set[int], set[str]]:
+    """(company ids, lower-cased addresses) nobody writes to again: the
+    people who replied "no thanks" to any of our emails. A line is a company
+    id or an address, anything after a comma a note; # starts a note line.
+    The service-directory email matches addresses only (its ids are firms')."""
+    ids, emails = set(), set()
+    if not path.exists():
+        return ids, emails
+    for line in path.read_text(encoding="utf-8").splitlines():
+        cell = line.split(",")[0].strip()
+        if not cell or cell.startswith("#"):
+            continue
+        if cell.isdigit():
+            ids.add(int(cell))
+        elif "@" in cell:
+            emails.add(cell.lower())
+    return ids, emails
 
 
 def pick_contact(c: Company) -> tuple[str, str]:
@@ -151,6 +174,8 @@ class Command(BaseCommand):
             companies = companies.filter(id=opts["company"])
         queue = []
         no_email = 0
+        refused = 0
+        dnc_ids, dnc_emails = do_not_contact()
         for c in companies:
             email, source = pick_contact(c)
             if not email:
@@ -158,10 +183,13 @@ class Command(BaseCommand):
                 continue
             if c.id in log:
                 continue
+            if c.id in dnc_ids or email in dnc_emails:
+                refused += 1
+                continue
             queue.append((c, email, source))
 
         self.stdout.write(f"contactable: {len(queue) + len(log)}  already sent: {len(log)}  "
-                          f"remaining: {len(queue)}  no usable email: {no_email}")
+                          f"remaining: {len(queue)}  no usable email: {no_email}  do not contact: {refused}")
         if opts["status"]:
             return
 

@@ -27,7 +27,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Count, Max
 
-from core.management.commands.send_ir_outreach import clean_email
+from core.management.commands.send_ir_outreach import clean_email, do_not_contact
 
 SITE = "https://juniorminingintelligence.com"
 OUTREACH_LOG = Path(settings.BASE_DIR) / "outreach" / "directory_outreach_log.csv"
@@ -167,12 +167,18 @@ class Command(BaseCommand):
         if opts["provider"]:
             firms = firms.filter(id=opts["provider"])
         queue, no_email, few = [], 0, 0
+        # Addresses only: the file's ids are companies', not firms'.
+        dnc_emails = do_not_contact()[1]
+        refused = 0
         for p in firms:
             if p.id in log:
                 continue
             email = contact(p)
             if not email:
                 no_email += 1
+                continue
+            if email.lower() in dnc_emails:
+                refused += 1
                 continue
             ev = evidence(p)
             if ev["named"] < MIN_MENTIONS:
@@ -181,7 +187,7 @@ class Command(BaseCommand):
             queue.append((p, email, ev))
         queue.sort(key=lambda t: -t[2]["companies"])
         self.stdout.write(f"contactable: {len(queue)}  already sent: {len(log)}  no address on record: {no_email}  "
-                          f"under {MIN_MENTIONS} mentions: {few}")
+                          f"under {MIN_MENTIONS} mentions: {few}  do not contact: {refused}")
         if opts["status"]:
             for p, email, ev in queue:
                 self.stdout.write(f"  {ev['companies']:4} companies  {p.name} <{email}>")

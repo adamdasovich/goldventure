@@ -145,3 +145,26 @@ class AroundTheReviewTests(TestCase):
         out = self._run(date(2026, 12, 8), "--status")
         self.assertIn("next proposal 2026-12-11", out)
         self.assertIn("to write: 3 (joining 0, joined 0, member 3)", out)
+
+
+class IrOutreachDoNotContactTests(TestCase):
+    """The IR email (still sent every weekday to new companies) reads the same list."""
+
+    def test_skipped_by_id_and_by_address(self):
+        from core.management.commands import send_ir_outreach as ir
+        Company.objects.create(name="Kept Corp", status="public", exchange="tsxv", is_active=True,
+                               ir_contact_email="ir@kept.test")
+        by_id = Company.objects.create(name="Refused Corp", status="public", exchange="tsxv", is_active=True,
+                                       ir_contact_email="ir@refused.test")
+        Company.objects.create(name="Other Corp", status="public", exchange="tsxv", is_active=True,
+                               ir_contact_email="ir@other.test")
+        out = StringIO()
+        with mock.patch.object(ir, "read_log", return_value={}), \
+                mock.patch.object(ir, "do_not_contact", return_value=({by_id.id}, {"ir@other.test"})):
+            call_command("send_ir_outreach", "--dry-run", "--limit", "5", stdout=out)
+        text = out.getvalue()
+        self.assertIn("remaining: 1", text)
+        self.assertIn("do not contact: 2", text)
+        self.assertIn("Kept Corp", text)
+        self.assertNotIn("Refused Corp", text)
+        self.assertNotIn("Other Corp", text)

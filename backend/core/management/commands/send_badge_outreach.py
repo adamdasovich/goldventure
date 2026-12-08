@@ -42,14 +42,13 @@ from core.dilution_receipt import EXCHANGE_LABELS
 from core.index_calc import basket_on, ensure_definitions, review_dates
 from core.management.commands.send_claim_outreach import CLAIM_LOG
 from core.management.commands.send_ir_outreach import (
-    OUTREACH_LOG as IR_LOG, SITE, pick_contact, profile_url,
+    OUTREACH_LOG as IR_LOG, SITE, do_not_contact, pick_contact, profile_url,
 )
 from core.models import Company, IndexEvent
 from core.trading_calendar import next_trading_day, today_et
 
 OUTREACH_DIR = Path(settings.BASE_DIR) / "outreach"
 BADGE_LOG = OUTREACH_DIR / "badge_outreach_log.csv"
-DO_NOT_CONTACT = OUTREACH_DIR / "do_not_contact.csv"
 COOL_OFF_DAYS = 30
 # A member whose master spell began this recently "joined" at a review.
 JOINED_DAYS = 45
@@ -73,23 +72,6 @@ def append_log(row: dict):
         if new:
             w.writeheader()
         w.writerow(row)
-
-
-def do_not_contact(path: Path = DO_NOT_CONTACT) -> tuple[set[int], set[str]]:
-    """(company ids, lower-cased emails) from the do-not-contact file. Lines
-    starting with # are notes; anything else is an id or an address."""
-    ids, emails = set(), set()
-    if not path.exists():
-        return ids, emails
-    for line in path.read_text(encoding="utf-8").splitlines():
-        cell = line.split(",")[0].strip()
-        if not cell or cell.startswith("#"):
-            continue
-        if cell.isdigit():
-            ids.add(int(cell))
-        elif "@" in cell:
-            emails.add(cell.lower())
-    return ids, emails
 
 
 def recently_written(now: datetime, logs=(IR_LOG, CLAIM_LOG)) -> set[int]:

@@ -39,7 +39,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from core.management.commands.send_ir_outreach import (
-    OUTREACH_LOG as IR_LOG, SITE, pick_contact, profile_url, read_log as read_ir_log,
+    OUTREACH_LOG as IR_LOG, SITE, do_not_contact, pick_contact, profile_url, read_log as read_ir_log,
 )
 from core.models import Company, CompanyAccessRequest, Document, Financing, NewsRelease
 from core.money import financing_amount
@@ -226,7 +226,8 @@ class Command(BaseCommand):
 
         queue, left_out = [], []
         skipped = {"claimed": 0, "sent_before": 0, "ir_recent": 0,
-                   "not_open_to_investors": 0, "past_expected_close": 0, "no_email": 0}
+                   "not_open_to_investors": 0, "past_expected_close": 0, "no_email": 0, "do_not_contact": 0}
+        dnc_ids, dnc_emails = do_not_contact()
         for c in companies:
             if c.id in claimed:
                 skipped["claimed"] += 1
@@ -245,6 +246,9 @@ class Command(BaseCommand):
             email, source = pick_contact(c)
             if not email:
                 skipped["no_email"] += 1
+                continue
+            if c.id in dnc_ids or email in dnc_emails:
+                skipped["do_not_contact"] += 1
                 continue
             queue.append((c, email, source))
 
