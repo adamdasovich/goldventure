@@ -17,10 +17,15 @@ const CANONICAL =
 
 export const metadata: Metadata = {
   title: {
-    absolute: "Gold Grade Explained: g/t, oz/t, ppm and What Is High Grade",
+    // The conversion searches ("g/t to ppm", "ppb to g/t", "oz/t to ppm",
+    // "grams per short ton") were this page's largest group in Bing's 90
+    // days to 2026-12-08, at positions 3.5 to 8.6 with no click: named in
+    // the title, answered in the table under the 30-second answer.
+    absolute:
+      "Gold Grade Explained: g/t to ppm, ppb and oz/t, and What Is High Grade",
   },
   description:
-    "What gold grade means: g/t vs oz/t vs ppm, falling mined grades, what 'high grade' means by mining method, and why grade alone doesn't make a deposit economic.",
+    "What gold grade means, a g/t, ppm, ppb and oz/t conversion table, what 'high grade' means by mining method, and why grade alone doesn't make a deposit economic.",
   keywords: [
     "what is high grade gold",
     "gold grade explained",
@@ -82,7 +87,7 @@ const articleSchema = {
     },
   },
   datePublished: "2026-05-28",
-  dateModified: "2026-05-28",
+  dateModified: "2026-12-08",
   mainEntityOfPage: { "@type": "WebPage", "@id": CANONICAL },
   about: [
     { "@type": "Thing", name: "Gold Mining" },
@@ -221,7 +226,7 @@ export default function GoldGradeExplainedGuide() {
               less than a 1 g/t deposit.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: May 28, 2026</span>
+              <span>Updated: December 8, 2026</span>
               <span>9 min read</span>
               <span>2,200 words</span>
             </div>
@@ -265,6 +270,63 @@ export default function GoldGradeExplainedGuide() {
               bulk-tonnage deposit with 10 million ounces.
             </p>
           </div>
+
+          {/* Quick conversions (2026-12-08): the same figures as the units
+              table below, where a reader searching "g/t to ppm" sees them
+              without scrolling. 1 troy oz = 31.1035 g; short ton 0.907185 t,
+              long ton 1.016047 t. */}
+          <section id="conversions" className="mb-12">
+            <h2 className="text-lg font-bold text-gold-400 mb-3">
+              Quick conversions
+            </h2>
+            <div className="overflow-x-auto">
+              <table className="w-full border border-slate-700 text-slate-300 text-sm">
+                <thead className="bg-slate-800">
+                  <tr>
+                    <th className="border border-slate-700 px-3 py-2 text-left text-gold-400">
+                      Grade
+                    </th>
+                    <th className="border border-slate-700 px-3 py-2 text-left text-gold-400">
+                      In grams per tonne (g/t)
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    ["1 ppm (part per million)", "1 g/t"],
+                    [
+                      "1,000 ppb (parts per billion)",
+                      "1 g/t (so 1 ppb = 0.001 g/t)",
+                    ],
+                    [
+                      "1 oz/t (troy ounce per short ton, 2,000 lb)",
+                      "34.29 g/t",
+                    ],
+                    ["1 oz/t (troy ounce per long ton, 2,240 lb)", "30.61 g/t"],
+                    ["1 gram per short ton", "1.10 g/t"],
+                    ["1 g/t", "0.0292 oz per short ton"],
+                  ].map(([from, to]) => (
+                    <tr key={from}>
+                      <td className="border border-slate-700 px-3 py-2">
+                        {from}
+                      </td>
+                      <td className="border border-slate-700 px-3 py-2 font-medium text-slate-100">
+                        {to}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-slate-400 text-sm mt-2 mb-0">
+              A tonne of 1 g/t rock holds one gram of gold. Where a release
+              writes oz/t without saying which ton, read{" "}
+              <a href="#units" className="text-gold-400 hover:underline">
+                the units section
+              </a>{" "}
+              below.
+            </p>
+          </section>
 
           <p className="text-slate-300 mb-8 leading-relaxed">
             This piece is a focused deep-dive on gold grade as a concept. For

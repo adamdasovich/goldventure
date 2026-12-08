@@ -59,7 +59,7 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/guides/how-to-read-ni-43-101-report": "2026-05-28",
   "/guides/inferred-vs-indicated-vs-measured-resources": "2026-05-28",
   "/guides/how-to-interpret-mining-drill-results": "2026-05-28",
-  "/guides/gold-grade-explained": "2026-05-28",
+  "/guides/gold-grade-explained": "2026-12-08",
   "/guides/how-junior-mining-companies-raise-money": "2026-09-10",
   "/guides/private-placements-and-warrants": "2026-09-10",
   "/guides/data-exports": "2026-11-04",
