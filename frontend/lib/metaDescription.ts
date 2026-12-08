@@ -21,6 +21,10 @@
 
 export const DESCRIPTION_MIN = 120;
 export const DESCRIPTION_MAX = 160;
+/** A title past about 70 characters is cut on the results page. 28 of 308
+ *  titles checked on 2026-12-08 were longer, 23 of them published Socrates
+ *  answers, whose " · Ask Socrates" was the part that fell off. */
+export const TITLE_MAX = 70;
 
 type Piece = string | null | undefined | false;
 
@@ -63,6 +67,27 @@ export function fitDescription(
     }
   }
   return out;
+}
+
+/** The text whole when it fits `max`, else cut at the last word that fits
+ *  with "…" (the "…" counted in `max`), a trailing comma, colon, dash or
+ *  connective's punctuation taken off first. */
+export function cutAtWord(text: string, max: number): string {
+  const s = squash(text);
+  if (s.length <= max) return s;
+  const room = s.slice(0, max - 1);
+  const space = room.lastIndexOf(" ");
+  const cut = space > max / 3 ? room.slice(0, space) : room;
+  return `${cut.replace(/[\s,;:—–-]+$/, "")}…`;
+}
+
+/** "Prospect Ridge Resources Corp." as "Prospect Ridge Resources": a legal
+ *  form at the end of a company's name, for a title that has no room. */
+export function withoutLegalForm(name: string): string {
+  return squash(name).replace(
+    /[,\s]+(inc\.?|corp\.?|corporation|ltd\.?|limited|plc|pty\.? ltd\.?|pty limited|llc)$/i,
+    "",
+  );
 }
 
 const MONTHS = [

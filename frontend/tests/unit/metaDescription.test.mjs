@@ -37,6 +37,9 @@ const {
   endSentence,
   dateSpan,
   monthYear,
+  cutAtWord,
+  withoutLegalForm,
+  TITLE_MAX,
   DESCRIPTION_MIN,
   DESCRIPTION_MAX,
 } = await load("../../lib/metaDescription.ts");
@@ -107,6 +110,42 @@ test("date span reads months from the string", () => {
     "Filings from November 2026.",
   );
   assert.equal(dateSpan("Filings", null, null), "");
+});
+
+test("a title is cut at a word with its ellipsis counted", () => {
+  const q =
+    "Athena Gold Corporation is raising money. On what terms, and were insiders buying before it?";
+  const cut = cutAtWord(q, TITLE_MAX - " · Ask Socrates".length);
+  assert.equal(cut, "Athena Gold Corporation is raising money. On what…");
+  assert.ok(`${cut} · Ask Socrates`.length <= TITLE_MAX);
+  assert.equal(
+    cutAtWord("Can you tell me about Nevgold", 55),
+    "Can you tell me about Nevgold",
+  );
+  assert.equal(
+    cutAtWord("Grades, widths, and more words here", 14),
+    "Grades…",
+  );
+});
+
+test("a legal form comes off a company's name, and nothing else", () => {
+  assert.equal(
+    withoutLegalForm("Prospect Ridge Resources Corp."),
+    "Prospect Ridge Resources",
+  );
+  assert.equal(
+    withoutLegalForm("Regal Funds Management PTY Limited"),
+    "Regal Funds Management",
+  );
+  assert.equal(
+    withoutLegalForm("Visionary Copper and Gold Mines Inc."),
+    "Visionary Copper and Gold Mines",
+  );
+  assert.equal(withoutLegalForm("Snowline Gold"), "Snowline Gold");
+  assert.equal(
+    withoutLegalForm("Limited Edition Metals"),
+    "Limited Edition Metals",
+  );
 });
 
 test("a company without projects reaches 120 with the long tail", () => {

@@ -451,7 +451,23 @@ Bing sends about as many clicks as Google (748 in the three months to
   pages, insider pages, index pages, weekly reports), and 43 hand-written
   descriptions were cut to 120-160 keeping their points. A new description
   goes in that band; measure it as bingbot (Next streams a slow page's
-  metadata into the body for other user agents).
+  metadata into the body for other user agents). Titles: at most 70
+  (`TITLE_MAX`); a published answer's is its question cut at a word
+  (`cutAtWord`) plus " · Ask Socrates" with no site name (23 of 26 ran 73 to
+  163 and lost "Ask Socrates" off the results page; the h1 keeps the whole
+  question), an insider page's drops the company's legal form, then the
+  company (`withoutLegalForm`).
+- **Bing's own numbers** (`core/bing_webmaster.py`, `manage.py
+bing_webmaster [--days N] [--top N] [--section traffic,queries,pages,crawl,
+issues,links,feeds] [--json FILE]`): read-only, nothing sent to Bing or
+  stored. GET `ssl.bing.com/webmaster/api.svc/json/<Method>` with the key
+  as `apikey` (Microsoft's protocols page, 2026-12-08; the legacy SOAP and
+  POX forms were retired 2026-08-31 and no REST address was found, so a
+  refusal is printed with its status and body). The key is
+  `BING_WEBMASTER_API_KEY` in the server `.env` (Webmaster Tools, Settings
+  → API Access); it rides in the query string, so no error message carries
+  a request's URL. Queries and pages are Bing's weekly rows summed over the
+  window. Tests: `core/tests_bing_webmaster.py`.
 - **Socrates for crawlers**: `/ask-socrates`'s server HTML (the Suspense
   fallback, which is what a crawler reads) lists `CAPABILITY_SECTIONS` from
   `lib/socratesCapabilities.ts` as "What he can do", and its WebApplication

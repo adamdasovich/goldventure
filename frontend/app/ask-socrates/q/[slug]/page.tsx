@@ -17,6 +17,9 @@ import {
 import type { SocratesSource } from "@/types/api";
 import { jsonLd } from "@/lib/jsonLd";
 import { fmtDayToronto } from "@/lib/format";
+import { DESCRIPTION_MAX, TITLE_MAX, cutAtWord } from "@/lib/metaDescription";
+
+const ASK_SUFFIX = " · Ask Socrates";
 
 const BASE = "https://juniorminingintelligence.com";
 const API_BASE_URL =
@@ -92,18 +95,23 @@ export async function generateMetadata({
   const d = await fetchDialogue(slug);
   if (!d) return { title: "Ask Socrates" };
   const first = d.turns.find((t) => t.role === "assistant");
-  const description = (first?.content || d.title)
-    .replace(/[*_`#>|]/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 160);
+  // Cut at a word (2026-12-08): sliced at 160, every snippet ended mid-word.
+  const description = cutAtWord(
+    (first?.content || d.title).replace(/[*_`#>|]/g, ""),
+    DESCRIPTION_MAX,
+  );
   // A page that sets `openGraph` replaces the root's, image included, and
   // inherits the root's generic `twitter` block: until 2026-12-02 a link to
   // an answer showed on X as the site's title with no picture. Both carry
   // the answer's own card now (app/og/answer/[slug]/route.tsx).
   const card = `/og/answer/${encodeURIComponent(d.slug)}`;
   return {
-    title: `${d.title} · Ask Socrates`,
+    // The question cut to fit 70 characters with " · Ask Socrates" kept, and
+    // no site name after it (2026-12-08): 23 of 26 titles ran 73 to 163 and
+    // the results page cut "Ask Socrates" off. The h1 keeps the question.
+    title: {
+      absolute: `${cutAtWord(d.title, TITLE_MAX - ASK_SUFFIX.length)}${ASK_SUFFIX}`,
+    },
     description,
     alternates: { canonical: `${BASE}/ask-socrates/q/${d.slug}` },
     openGraph: {

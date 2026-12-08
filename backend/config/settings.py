@@ -419,6 +419,10 @@ X_INDEX_AUTOPOST_ENABLED = os.getenv('X_INDEX_AUTOPOST_ENABLED', 'false').lower(
 # IndexNow (Bing): the key is public by design and is served as
 # frontend/public/{key}.txt. Override only if the key file is replaced.
 INDEXNOW_KEY = os.getenv('INDEXNOW_KEY', '08b3ce5839e3ab5a79615de48414cea4')
+# Bing Webmaster Tools API (core/bing_webmaster.py, read-only): the key from
+# Webmaster Tools' Settings > API Access. Secret: .env only.
+BING_WEBMASTER_API_KEY = os.getenv('BING_WEBMASTER_API_KEY', '')
+BING_WEBMASTER_SITE_URL = os.getenv('BING_WEBMASTER_SITE_URL', 'https://juniorminingintelligence.com/')
 NI43101_NOTIFICATION_EMAIL = os.getenv('NI43101_NOTIFICATION_EMAIL', 'notifications@example.com')
 FINANCING_NOTIFICATION_EMAIL = os.getenv('FINANCING_NOTIFICATION_EMAIL', 'notifications@example.com')
 # Where "Ask the Editor" questions are emailed. Falls back to ADMIN_EMAIL so a

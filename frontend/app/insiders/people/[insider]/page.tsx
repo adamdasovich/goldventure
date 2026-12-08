@@ -9,8 +9,10 @@ import {
 } from "@/lib/insiderIndexing";
 import {
   DESCRIPTION_MAX,
+  TITLE_MAX,
   dateSpan,
   fitDescription,
+  withoutLegalForm,
 } from "@/lib/metaDescription";
 
 const API_BASE_URL =
@@ -71,10 +73,15 @@ export async function generateMetadata({
     [3, 2, 1, 0].map(sentence).find((s) => s.length <= DESCRIPTION_MAX) ??
     sentence(0);
   return {
+    // Within 70 characters (TITLE_MAX): the company without its legal form,
+    // then no company, when a long name and company ran past it.
     title: {
-      absolute: lead
-        ? `${name} (${lead}) Insider Trades`
-        : `${name} Insider Trades`,
+      absolute:
+        [
+          lead && `${name} (${lead}) Insider Trades`,
+          lead && `${name} (${withoutLegalForm(lead)}) Insider Trades`,
+          `${name} Insider Trades`,
+        ].find((t) => t && t.length <= TITLE_MAX) || `${name} Insider Trades`,
     },
     // 110 to 132 characters on 2026-12-08 (lib/metaDescription.ts): the
     // span of the filings follows while there is room.

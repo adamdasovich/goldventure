@@ -13,8 +13,9 @@ export const revalidate = 3600;
 
 export const metadata: Metadata = {
   // The root template appends "| Junior Mining Intelligence", the brand;
-  // "Weekly Snapshot" is the report's own name.
-  title: "Weekly Snapshot: the Week in Junior Mining",
+  // "Weekly Snapshot" is the report's own name. 68 characters with the
+  // suffix ("the Week in Junior Mining" made 71, 2026-12-08).
+  title: "Weekly Snapshot: the Junior Mining Week",
   description:
     "Friday snapshot of junior mining activity: top stock moves with catalysts, new NI 43-101 reports, financings closed, metal price changes, and emerging themes.",
   alternates: { canonical: CANONICAL },

@@ -76,7 +76,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const canonical = `${BASE}/companies/commodity/${facet.slug}`;
   const companies = await loadFacetCompanies(facet);
   const count = companies.length;
-  const title = `${facet.label} Mining Companies — ${count > 0 ? `${count} Junior ` : "Junior "}${facet.label} Stocks`;
+  // The metal's name once when the title would pass 70 characters
+  // ("Critical Minerals" ran to 72, 2026-12-08).
+  const fullTitle = `${facet.label} Mining Companies — ${count > 0 ? `${count} Junior ` : "Junior "}${facet.label} Stocks`;
+  const title =
+    fullTitle.length <= 70
+      ? fullTitle
+      : `${facet.label} Mining Companies — ${count > 0 ? `${count} ` : ""}Junior Stocks`;
   // Within 160 characters (lib/metaDescription.ts): the sector clause goes
   // where the label is long ("critical minerals" ran to 179).
   const description = fitDescription(
