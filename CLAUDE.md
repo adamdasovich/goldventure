@@ -2053,7 +2053,15 @@ in `claude_integration/client_optimized.py` streams it.
 - **Financing hygiene:** 11:30 PM `tasks_financing_hygiene.financing_hygiene_task`
   runs `supersede_recorded_flags --apply`, `backfill_closing_flags --apply`,
   reopens confirmed flags that produced no record, and counts rounds with no
-  close amendment or source flag (listed in the weekly quality mail).
+  close amendment or source flag (listed in the weekly quality mail). Since
+  2026-12-08 (2aebc0f2, 30ca0adc) the supersede pass holds for the reviewer
+  an unread flag (no `stage`: found late, or the auto-read off) whose first
+  round to close was announced more than 30 days after the release, and a
+  headline naming a loan, credit or financing facility, a term loan or a
+  notes offering against an equity round: on 2026-12-06 it had linked 181
+  found-late announcements of 2024-25 to rounds of 2025-26, the 2025 rounds
+  not being on file yet. Replayed over the 1,922 links on file, both rules
+  refuse only wrong ones.
 - **Since 2026-11-03 (engagement overhaul):**
   - A signed-out visitor's question survives sign-up. `useSocrates` saves it
     (`lib/pendingAction.ts`, sessionStorage, 30 min) and fires
@@ -4984,7 +4992,14 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
   of 2025-12-16 held its receipt and marks until 2026-12-05). Taking a
   company off hold lets its rounds be read for the Unimpressed mark for the
   first time: read any mark that appears against its release (VR Resources
-  #387, that day)
+  #387, that day). "Consolidation" without "share" counts after an effective
+  date, a completion, an announcement or a proposal, unless "of" follows (a
+  land package) (9f04cf53, 2026-12-08): Vizsla Copper's "Announces Effective
+  Date for Consolidation" held nothing and its receipt read 95.4%. That day
+  eight consolidations read from releases (Centurion, Mayfair, Tinka,
+  Renegade, Goldgroup, Trident, FireFox, Vizsla Copper) went in as
+  `ShareConsolidation` rows: every history there starts after them or runs
+  continuously across them
 - A round's live warrants are every unit class with an expiry still ahead
   (`warrant_radar.live_warrant_terms`), not the flat `has_warrants` /
   `warrant_expiry_date`, which are the first unit class: the Dilution
