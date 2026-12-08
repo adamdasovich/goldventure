@@ -467,7 +467,16 @@ issues,links,feeds] [--json FILE]`): read-only, nothing sent to Bing or
   `BING_WEBMASTER_API_KEY` in the server `.env` (Webmaster Tools, Settings
   → API Access); it rides in the query string, so no error message carries
   a request's URL. Queries and pages are Bing's weekly rows summed over the
-  window. Tests: `core/tests_bing_webmaster.py`.
+  window. Tests: `core/tests_bing_webmaster.py`. First run 2026-12-08 (90
+  days): the JSON form answered; 721 clicks, 32,400 impressions, guides the
+  top pages (gold grade 124 clicks), 0 crawl issues, 0 incoming links, two
+  sitemaps (the apex's and a harmless www copy). Crawl stats'
+  `BlockedByRobotsTxt` and `InIndex` are running totals, not per day:
+  blocked sat at 27 (each weekly report's "Print view" link into `/api/`)
+  until the `/ask-socrates?q=` Disallow of 2026-11-29, and has risen since
+  as Bing re-crawls pages carrying chips (187 on 2026-12-07). Expected and
+  left as is (the owner, 2026-12-08); `rel="nofollow"` on the chips would
+  only lower the count.
 - **Socrates for crawlers**: `/ask-socrates`'s server HTML (the Suspense
   fallback, which is what a crawler reads) lists `CAPABILITY_SECTIONS` from
   `lib/socratesCapabilities.ts` as "What he can do", and its WebApplication
