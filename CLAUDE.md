@@ -476,7 +476,11 @@ issues,links,feeds] [--json FILE]`): read-only, nothing sent to Bing or
   until the `/ask-socrates?q=` Disallow of 2026-11-29, and has risen since
   as Bing re-crawls pages carrying chips (187 on 2026-12-07). Expected and
   left as is (the owner, 2026-12-08); `rel="nofollow"` on the chips would
-  only lower the count.
+  only lower the count. The Monday quality mail carries a "Bing, past 7
+  days" block from 2026-12-14 (`weekly_summary` / `render_lines`, three
+  reads: clicks and impressions against the week before, pages in the
+  index then and now, the top pages), fenced in `quality_stats`; a refusal
+  is printed in the mail, no key leaves the block out.
 - **Socrates for crawlers**: `/ask-socrates`'s server HTML (the Suspense
   fallback, which is what a crawler reads) lists `CAPABILITY_SECTIONS` from
   `lib/socratesCapabilities.ts` as "What he can do", and its WebApplication

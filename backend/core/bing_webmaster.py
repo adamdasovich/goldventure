@@ -166,3 +166,66 @@ def feeds() -> list[dict]:
     return [{"url": r.get("Url"), "type": r.get("Type"), "status": r.get("Status"),
              "urls": r.get("UrlCount"), "submitted": parse_date(r.get("Submitted")),
              "last_crawled": parse_date(r.get("LastCrawled"))} for r in (call("GetFeeds") or [])]
+
+
+# ---------------------------------------------------------------------------
+# The Monday quality mail's Bing block (core/socrates_quality.py, 2026-12-08)
+# ---------------------------------------------------------------------------
+
+def weekly_summary(days: int = 7, top: int = 5) -> dict | None:
+    """The last `days` of Bing's daily traffic against the `days` before,
+    pages in Bing's index now and `days` earlier, and the top pages of the
+    weekly rows dated in the period. None when no key is set; raises
+    BingApiError on a refusal (the mail prints it)."""
+    if not getattr(settings, "BING_WEBMASTER_API_KEY", ""):
+        return None
+    rows = traffic(days * 2 + 3)
+    out: dict = {"days": days}
+    if rows:
+        end = rows[-1]["date"]
+        start = end - timedelta(days=days)
+        cur = [r for r in rows if r["date"] > start]
+        prev = [r for r in rows if start - timedelta(days=days) < r["date"] <= start]
+        out.update({
+            "through": end,
+            "clicks": sum(r["clicks"] for r in cur),
+            "impressions": sum(r["impressions"] for r in cur),
+            "prev_clicks": sum(r["clicks"] for r in prev),
+            "prev_impressions": sum(r["impressions"] for r in prev),
+        })
+    crawl_rows = crawl(days + 7)
+    if crawl_rows:
+        last = crawl_rows[-1]
+        earlier = [r for r in crawl_rows if r["date"] <= last["date"] - timedelta(days=days)]
+        out["in_index"] = last.get("InIndex")
+        out["in_index_before"] = earlier[-1].get("InIndex") if earlier else None
+        out["crawled"] = sum(r.get("CrawledPages") or 0 for r in crawl_rows
+                             if r["date"] > last["date"] - timedelta(days=days))
+    out["top_pages"] = pages(days)[:top]
+    return out
+
+
+def render_lines(data: dict | None) -> list[str]:
+    """The block of the Monday mail (monospace, as the rest of it)."""
+    if not data:
+        return []
+    if data.get("error"):
+        return ["", f"Bing: could not read Webmaster Tools ({data['error']})"]
+    lines = ["", f"Bing, past {data['days']} days"
+             + (f" to {data['through']}" if data.get("through") else "")]
+    if "clicks" in data:
+        ctr = data["clicks"] / data["impressions"] if data["impressions"] else 0
+        lines.append(f"  {data['clicks']:,} clicks, {data['impressions']:,} impressions, CTR {ctr:.2%} "
+                     f"(the {data['days']} days before: {data['prev_clicks']:,} clicks, "
+                     f"{data['prev_impressions']:,} impressions)")
+    if data.get("in_index") is not None:
+        before = data.get("in_index_before")
+        lines.append(f"  pages in Bing's index: {data['in_index']:,}"
+                     + (f" ({data['in_index_before']:,} {data['days']} days earlier)" if before is not None else "")
+                     + f"; pages crawled: {data.get('crawled', 0):,}")
+    if data.get("top_pages"):
+        lines.append("  top pages (Bing's weekly rows in the period):")
+        for r in data["top_pages"]:
+            path = (r["key"] or "").replace("https://juniorminingintelligence.com", "") or "/"
+            lines.append(f"    {r['clicks']:>4} cl {r['impressions']:>6} imp  {path}")
+    return lines

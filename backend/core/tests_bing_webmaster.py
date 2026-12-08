@@ -107,3 +107,42 @@ class BingWebmasterTests(SimpleTestCase):
                                     "LastCrawled": "/Date(1315781995040-0700)/"}])
         f = bing.feeds()[0]
         self.assertEqual((f["status"], f["urls"], str(f["last_crawled"])), ("Success", 1023, "2011-09-11"))
+
+
+@override_settings(BING_WEBMASTER_API_KEY=KEY)
+class WeeklyBlockTests(SimpleTestCase):
+    """The Monday mail's block (2026-12-08): this week against the one before,
+    pages in the index now and a week earlier, the top pages; a refusal is
+    printed, and no key leaves the block out."""
+
+    def fake_call(self, method, **params):
+        if method == "GetRankAndTrafficStats":
+            return [{"Clicks": 10 if n < 7 else 5, "Impressions": 100, "Date": bing_date(n + 1)}
+                    for n in range(14)]
+        if method == "GetCrawlStats":
+            return [{"Date": bing_date(n + 1), "InIndex": 2400 - n * 10, "CrawledPages": 900}
+                    for n in range(14)]
+        if method == "GetPageStats":
+            return [{"Query": "https://juniorminingintelligence.com/guides/gold-grade-explained",
+                     "Clicks": 9, "Impressions": 300, "AvgImpressionPosition": 4, "Date": bing_date(3)}]
+        raise AssertionError(method)
+
+    def test_week_against_week_before(self):
+        with mock.patch("core.bing_webmaster.call", side_effect=self.fake_call):
+            data = bing.weekly_summary(days=7)
+        self.assertEqual((data["clicks"], data["prev_clicks"]), (70, 35))
+        self.assertEqual((data["impressions"], data["prev_impressions"]), (700, 700))
+        self.assertEqual((data["in_index"], data["in_index_before"]), (2400, 2330))
+        text = "\n".join(bing.render_lines(data))
+        self.assertIn("70 clicks, 700 impressions, CTR 10.00%", text)
+        self.assertIn("pages in Bing's index: 2,400 (2,330 7 days earlier)", text)
+        self.assertIn("/guides/gold-grade-explained", text)
+
+    @override_settings(BING_WEBMASTER_API_KEY="")
+    def test_no_key_no_block(self):
+        self.assertIsNone(bing.weekly_summary())
+        self.assertEqual(bing.render_lines(None), [])
+
+    def test_a_refusal_is_printed(self):
+        lines = bing.render_lines({"error": "GetRankAndTrafficStats: HTTP 400: InvalidApiKey"})
+        self.assertIn("could not read", lines[-1])

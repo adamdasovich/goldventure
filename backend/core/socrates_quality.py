@@ -122,8 +122,18 @@ def quality_stats(days: int = 7) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001
         logger.exception('[SOCRATES QUALITY] growth cohorts failed')
         growth = None
+    # Bing's own numbers (core/bing_webmaster.py, 2026-12-08): three reads
+    # of the Webmaster API, fenced like the cohorts. A refusal is printed in
+    # the mail rather than dropped; no key set leaves the block out.
+    try:
+        from core import bing_webmaster
+        bing = bing_webmaster.weekly_summary(days=days)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning('[SOCRATES QUALITY] Bing numbers failed: %s', exc)
+        bing = {'error': str(exc)[:200]}
     return {
         **demand,
+        'bing': bing,
         'receipts': _receipt_stats(turns),
         'theses': _thesis_stats(since),
         'growth': growth,
@@ -215,6 +225,11 @@ def render_report(stats: Dict[str, Any]) -> str:
     lines += render_cost_lines(stats.get('costs'), stats.get('anthropic'))
     from core.growth_cohorts import render_lines as render_growth_lines
     lines += render_growth_lines(stats.get('growth'))
+    try:
+        from core.bing_webmaster import render_lines as render_bing_lines
+        lines += render_bing_lines(stats.get('bing'))
+    except Exception:  # noqa: BLE001
+        logger.exception('[SOCRATES QUALITY] Bing block failed')
     lines += [
         '',
         'Tools (calls / empty / company not on file / errors / avg s):',
