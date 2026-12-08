@@ -71,8 +71,12 @@ cd /var/www/goldventure && git pull
 #    new code never names it and works on the old schema.
 cd backend && venv/bin/python manage.py migrate --no-input && cd ..
 
-# 4. Restart services (if backend changes) — THREE workers, not one
-systemctl restart celery-worker celery-scrape celery-interactive celery-beat
+# 4. Restart services (if backend changes) — THREE workers, not one, and
+#    only when nothing is due or running: the script refuses while a beat
+#    entry fired in the last 2 min or fires in the next 5 (Toronto clock),
+#    or a worker runs, holds or keeps a countdown task, naming each; wait
+#    and run it again. --check only checks; --force restarts regardless.
+bash backend/deploy/safe_celery_restart.sh
 
 # 5. Reload Gunicorn (zero-downtime, picks up new code)
 systemctl reload gunicorn
