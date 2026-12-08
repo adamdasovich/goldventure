@@ -63,6 +63,14 @@ class RenderTests(SimpleTestCase):
         self.assertIn("/indexes/jmi-gold?utm_source=embed&amp;utm_medium=referral&amp;utm_campaign=jmi_badge",
                       snippet)
         self.assertIn('alt="A &quot;Q&quot; &amp; Co is a member of the JMI Gold index"', snippet)
+        self.assertIn("indexPhrase(indexName)", ts)
+
+    def test_master_index_name_is_not_doubled(self):
+        """The master's name ends in "Index": no second "index" after it."""
+        snippet = cmd.badge_snippet(7, "Co", "jmi", "JMI Junior Mining Index")
+        self.assertIn('alt="Co is a member of the JMI Junior Mining Index"', snippet)
+        self.assertEqual(cmd.index_phrase("JMI Silver"), "JMI Silver index")
+        self.assertEqual(cmd.index_phrase("Reindex"), "Reindex index")
 
 
 class DoNotContactTests(SimpleTestCase):

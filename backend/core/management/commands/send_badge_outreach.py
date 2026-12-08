@@ -32,6 +32,7 @@ the owner decides when that is.
 """
 import csv
 import os
+import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -156,6 +157,12 @@ def ticker_line(c) -> str:
     return f"{ex}: {sym}" if ex else sym
 
 
+def index_phrase(index_name: str) -> str:
+    """indexPhrase in frontend/lib/indexEmbed.ts: "JMI Gold index", but "JMI Junior Mining Index"."""
+    name = index_name.strip()
+    return name if re.search(r"\bindex$", name, re.I) else f"{name} index"
+
+
 def badge_snippet(company_id: int, company_name: str, index_code: str, index_name: str) -> str:
     """The HTML badgeSnippet (frontend/lib/indexEmbed.ts) gives on the site; keep the two the same."""
     def attr(s: str) -> str:
@@ -163,7 +170,7 @@ def badge_snippet(company_id: int, company_name: str, index_code: str, index_nam
     link = f"{SITE}/indexes/{index_code}?utm_source=embed&amp;utm_medium=referral&amp;utm_campaign=jmi_badge"
     return (f'<a href="{link}" target="_blank" rel="noopener">'
             f'<img src="{SITE}/embed/member/{company_id}" '
-            f'alt="{attr(company_name)} is a member of the {attr(index_name)} index" '
+            f'alt="{attr(company_name)} is a member of the {attr(index_phrase(index_name))}" '
             f'width="240" height="80" style="border:0" loading="lazy">'
             f'</a>')
 

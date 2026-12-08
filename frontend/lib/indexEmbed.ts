@@ -282,6 +282,12 @@ export function movedSnippet(code: string, name: string): string {
   );
 }
 
+/** "the JMI Gold index", but "the JMI Junior Mining Index": the word is not
+ *  added to a name that already ends in it. */
+export function indexPhrase(indexName: string): string {
+  return /\bindex$/i.test(indexName.trim()) ? indexName.trim() : `${indexName.trim()} index`;
+}
+
 /** The HTML a member company pastes to show its badge (480 x 160, shown at
  *  half). The image goes blank by itself if the company leaves the index. */
 export function badgeSnippet(
@@ -293,7 +299,7 @@ export function badgeSnippet(
   return (
     `<a href="${linkBack(indexCode, "jmi_badge")}" target="_blank" rel="noopener">` +
     `<img src="${badgeImageUrl(companyId)}" ` +
-    `alt="${attr(companyName)} is a member of the ${attr(indexName)} index" ` +
+    `alt="${attr(companyName)} is a member of the ${attr(indexPhrase(indexName))}" ` +
     `width="240" height="80" style="border:0" loading="lazy">` +
     `</a>`
   );

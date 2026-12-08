@@ -133,6 +133,15 @@ test("the badge snippet names the company and escapes its name", () => {
   assert.ok(html.includes('width="240" height="80"'));
 });
 
+test("the master index's name is not followed by a second 'index'", () => {
+  const html = lib.badgeSnippet(2, "Co", "jmi", "JMI Junior Mining Index");
+  assert.ok(
+    html.includes('alt="Co is a member of the JMI Junior Mining Index"'),
+  );
+  assert.equal(lib.indexPhrase("JMI Silver"), "JMI Silver index");
+  assert.equal(lib.indexPhrase("Reindex"), "Reindex index");
+});
+
 // The "What moved the JMI" card (2026-12-04): signs as the site prints
 // them, the window named as a period, names cut to their column, and a
 // snippet that links the card's own page.
