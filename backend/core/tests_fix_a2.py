@@ -129,6 +129,24 @@ class SupersedeCheckTests(A2Base):
         self.assertEqual(flag.status, 'reviewed_financing')
         self.assertEqual(flag.created_financing_id, rnd.id)
 
+    def test_a_loan_facility_is_not_a_step_of_an_equity_round(self):
+        # Osisko Development's US$450M Appian facility (2025-07-21) went to a
+        # bought deal announced ten days later by date alone.
+        flag = self.flag('Osisko Development Secures US$450 Million Financing Facility', date(2025, 7, 21))
+        self.round('280377668.93', date(2025, 7, 31), date(2025, 8, 15), '2.80', financing_type='bought_deal')
+        out = self.run_cmd('supersede_recorded_flags', '--apply')
+        flag.refresh_from_db()
+        self.assertEqual(flag.status, 'pending')
+        self.assertIn('a facility or notes headline', out)
+
+    def test_a_facility_named_beside_a_placement_is_still_linked(self):
+        flag = self.flag('Acme Announces Private Placement and Credit Facility', date(2025, 7, 21), 'announcement',
+                         '1000000', ['0.10'])
+        rnd = self.round('1000000', date(2025, 7, 21), date(2025, 8, 15), '0.10')
+        self.run_cmd('supersede_recorded_flags', '--apply')
+        flag.refresh_from_db()
+        self.assertEqual(flag.created_financing_id, rnd.id)
+
     def test_a_rejected_first_round_is_not_replaced_by_a_later_one(self):
         flag = self.flag('Acme Announces Placement', date(2026, 1, 1), 'announcement', '1000000', ['0.10'])
         self.round('9000000', date(2025, 12, 1), date(2026, 1, 20), '0.50')

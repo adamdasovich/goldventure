@@ -59,6 +59,20 @@ AMOUNT_RATIO_RANGE = (Decimal('0.5'), Decimal('3'))
 # closing release, announced 31 to 50 days after the flag.
 UNREAD_ANNOUNCED_AFTER_DAYS = 30
 
+# A headline about a loan or credit facility, or a notes offering, is not a
+# step of an equity round. Replayed over the 1,922 flags linked to a round on
+# 2026-12-08, these words with no placement word beside them refused three
+# links, all wrong: Bunker Hill's silver loan facility and Osisko
+# Development's US$450M Appian facility on equity rounds (unread, linked by
+# date alone), and Galleon's non-binding debt term sheet on a placement.
+# Broader words (debentures, royalty, stream, "project financing") refused
+# right links too: a company named "... Royalties", a debenture conversion
+# option beside a placement, a project package that included a bought deal.
+FACILITY_RE = re.compile(r'\b(loan|credit|financing|debt) facilit(y|ies)\b|\bterm loan\b|'
+                         r'\bsenior (secured )?notes\b|\bnotes offering\b', re.I)
+EQUITY_RE = re.compile(r'\b(private placement|placement|bought deal|life offering|flow[- ]through|units?|'
+                       r'public offering|equity financing)\b', re.I)
+
 
 def _decimal(value) -> Optional[Decimal]:
     try:
@@ -84,6 +98,10 @@ def rejection(flag: NewsReleaseFlag, candidate: Financing) -> Optional[str]:
     or None when nothing rules it out."""
     terms = flag.extracted_terms or {}
     d0 = flag.news_release.release_date
+    title = flag.news_release.title or ''
+    if FACILITY_RE.search(title) and not EQUITY_RE.search(title) and \
+            candidate.financing_type in Financing.EQUITY_TYPES:
+        return f'a facility or notes headline, and #{candidate.id} is an equity round'
     if not terms.get('stage') and candidate.announced_date and \
             (candidate.announced_date - d0).days > UNREAD_ANNOUNCED_AFTER_DAYS:
         return (f'not read, and #{candidate.id} was announced {candidate.announced_date}, '
