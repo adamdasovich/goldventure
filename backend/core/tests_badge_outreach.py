@@ -134,6 +134,11 @@ class AroundTheReviewTests(TestCase):
 
         out = self._run(date(2026, 12, 14), "--limit", "5")
         self.assertIn("Subject: Joins Gold joins the Junior Mining Index on December 21", out)
+        # A joining company goes first, whatever its name.
+        self.assertLess(out.index("Joins Gold joins"), out.index("Stays Gold:"))
+        one = self._run(date(2026, 12, 14), "--limit", "1")
+        self.assertIn("Joins Gold joins", one)
+        self.assertNotIn("Stays Gold:", one)
         self.assertIn("its gold sub-index, JMI Gold, at the open on Monday, December 21", out)
         self.assertIn("Subject: Stays Gold: a Junior Mining Index badge", out)
         self.assertNotIn("Leaves Corp", out)

@@ -298,7 +298,10 @@ class Command(BaseCommand):
         queue = []
         skipped = {"sent_before": 0, "do_not_contact": 0, "changes_in_review": 0,
                    "written_recently": 0, "no_email": 0}
-        for c in sorted(companies.values(), key=lambda x: x.name.lower()):
+        # Joining first, then joined, then the rest: a company new to the
+        # index is the likeliest to show the badge, and its news is freshest.
+        first = {"joining": 0, "joined": 1, "member": 2}
+        for c in sorted(companies.values(), key=lambda x: (first[candidates[x.id][0]], x.name.lower())):
             kind, code, first = candidates[c.id]
             if c.id in log:
                 skipped["sent_before"] += 1
