@@ -350,6 +350,11 @@ class Command(BaseCommand):
             if guard:
                 raise CommandError(f"the review proposal of {review['ref']} is not stored yet: members it drops "
                                    f"would be offered a badge that goes blank on {review['opens']}. Send after it.")
+            # A send whose log row cannot be written would be sent again next
+            # run: outreach/ is root's on the server, as for the other campaigns.
+            target = BADGE_LOG if BADGE_LOG.exists() else BADGE_LOG.parent
+            if not os.access(target, os.W_OK):
+                raise CommandError(f"{target} is not writable by this user; send as the user that owns it (root)")
             if not postal:
                 raise CommandError("a postal address is required (OUTREACH_POSTAL_ADDRESS or --postal); CASL")
             if not reply_to:
