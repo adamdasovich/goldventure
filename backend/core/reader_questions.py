@@ -606,18 +606,29 @@ def _company_words() -> Dict[int, frozenset]:
     return words
 
 
+def _companies_asked_about(question: str) -> Optional[set]:
+    """The companies a question names (socrates_context.find_companies), or
+    None when the look-up failed."""
+    from core import socrates_context
+    try:
+        return set(socrates_context.find_companies(question or ''))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def related_answers(question: str, company_id: Optional[int] = None, limit: int = 1,
-                    published: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+                    published: Optional[List[Dict[str, Any]]] = None,
+                    asked_ids: Optional[set] = None) -> List[Dict[str, Any]]:
     """Published answers on the subject of a question being typed: "He has
     answered this", shown under the box, costing no question. ``published``
-    is for a replay; the page's own call reads the public list."""
-    from core import socrates_context
+    is for a replay; the page's own call reads the public list. ``asked_ids``
+    are the companies the question names when the caller has looked them up
+    (cached_related_answers); a failed look-up reads as none."""
     if published is None:
         published = published_index()
-    try:
-        asked_ids = set(socrates_context.find_companies(question or ''))
-    except Exception:  # noqa: BLE001
-        asked_ids = set()
+    if asked_ids is None:
+        asked_ids = _companies_asked_about(question) or set()
+    asked_ids = set(asked_ids)
     if company_id:
         asked_ids.add(int(company_id))
     names = _company_words()
@@ -644,14 +655,18 @@ RELATED_RESULT_TTL = 300
 def cached_related_answers(question: str, company_id: Optional[int] = None) -> List[Dict[str, Any]]:
     """`related_answers` for the page, each result kept five minutes
     (2026-12-08: the endpoint is public and asked at every pause in typing).
-    The key carries a digest of the published index it was worked out from,
-    so a result never outlives the index: an answer taken down leaves the
-    results when it leaves the index."""
+    The key carries a digest of the published index it was worked out from
+    (each answer's slug, heading and companies: a heading retyped or a
+    company added changes the match), so a result never outlives the index:
+    an answer taken down leaves the results when it leaves the index. A
+    result worked out while the company look-up failed is not kept (it reads
+    the question as naming no company)."""
     import hashlib
     from django.core.cache import cache
     published = published_index()
-    index_digest = hashlib.sha1(
-        '|'.join(sorted(p['slug'] for p in published)).encode('utf-8')).hexdigest()[:12]
+    index_digest = hashlib.sha1(json.dumps(
+        sorted((p['slug'], p.get('heading') or '', sorted(p.get('company_ids') or [])) for p in published)
+    ).encode('utf-8')).hexdigest()[:12]
     digest = hashlib.sha1((question or '').encode('utf-8')).hexdigest()
     key = f'{RELATED_RESULT_KEY}:{index_digest}:{int(company_id or 0)}:{digest}'
     try:
@@ -660,7 +675,10 @@ def cached_related_answers(question: str, company_id: Optional[int] = None) -> L
         hit = None
     if hit is not None:
         return hit
-    rows = related_answers(question, company_id, published=published)
+    asked = _companies_asked_about(question)
+    rows = related_answers(question, company_id, published=published, asked_ids=asked or set())
+    if asked is None:
+        return rows
     try:
         cache.set(key, rows, RELATED_RESULT_TTL)
     except Exception:  # noqa: BLE001

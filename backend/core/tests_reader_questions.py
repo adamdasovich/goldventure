@@ -554,6 +554,40 @@ class RelatedEndpointTests(TestCase):
             self.assertEqual(rq.cached_related_answers(q), [])
         self.assertEqual(worked.call_count, 1)
 
+    def test_the_key_follows_headings_and_companies_too(self):
+        # The same slugs with another heading or another company is another
+        # index: the kept result is not served for it (2026-12-09 review).
+        q = 'Which juniors reported the best drill results this month'
+        retitled = [dict(self.INDEX[0], heading='How is Aston Bay financed')]
+        about_one = [dict(self.INDEX[0], company_ids=[38])]
+        for index in (list(self.INDEX), retitled, about_one):
+            with (
+                mock.patch.object(rq, 'published_index', return_value=index),
+                mock.patch.object(rq, 'related_answers', wraps=rq.related_answers) as worked,
+            ):
+                rq.cached_related_answers(q)
+            self.assertEqual(worked.call_count, 1, index)
+
+    def test_a_result_is_not_kept_when_the_company_look_up_failed(self):
+        q = 'Which juniors reported the best drill results this month'
+        with (
+            mock.patch.object(rq, 'published_index', return_value=list(self.INDEX)),
+            mock.patch('core.socrates_context.find_companies', side_effect=RuntimeError('db')),
+            mock.patch.object(rq, 'related_answers', wraps=rq.related_answers) as worked,
+        ):
+            rq.cached_related_answers(q)
+            rq.cached_related_answers(q)
+        self.assertEqual(worked.call_count, 2)
+        # Once the look-up works the result is kept.
+        with (
+            mock.patch.object(rq, 'published_index', return_value=list(self.INDEX)),
+            mock.patch('core.socrates_context.find_companies', return_value=[]),
+            mock.patch.object(rq, 'related_answers', wraps=rq.related_answers) as worked,
+        ):
+            rq.cached_related_answers(q)
+            rq.cached_related_answers(q)
+        self.assertEqual(worked.call_count, 1)
+
     def test_a_burst_is_refused_and_our_own_server_is_not_counted(self):
         from core.throttling import TypingLookupThrottle
         url = '/api/socrates/related/?q=' + 'which juniors drilled best'.replace(' ', '+')
