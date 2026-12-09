@@ -346,6 +346,9 @@ class ProcessingResult:
     # The document on file this job turned out to hold (find_duplicate_document);
     # nothing was stored for it.
     duplicate_of: Optional[int] = None
+    # Added to the completion message (DocumentProcessor.last_note): the
+    # worker's log goes with the droplet, the job row stays.
+    note: Optional[str] = None
 
 
 class DatabaseConnection:
@@ -523,13 +526,19 @@ def _normalised_stream(markdown: str) -> Tuple[str, List[int]]:
 # and the page is read again with full-page OCR.
 GLYPH_LETTER_SHARE = 0.10
 GLYPH_MIN_CHARS = 2000
+# Full-page OCR of a long document has no time bound the worker controls
+# (RapidOCR on a CPU took 258 s for 12 pages; DFR Gold's Labola reports run to
+# hundreds), and the stuck-job cleanup fails a job at 4 h. Above this many
+# pages the glyph layer is kept and the document left for a supervised run.
+GLYPH_OCR_MAX_PAGES = 40
 
 
-def letter_share(text: Optional[str]) -> Optional[float]:
+def letter_share(text: Optional[str], min_chars: int = GLYPH_MIN_CHARS) -> Optional[float]:
     """Letters among the text's non-space characters; None for a text
-    under GLYPH_MIN_CHARS of them, too short to judge."""
+    under `min_chars` of them (GLYPH_MIN_CHARS: too short to judge), or with
+    none at all."""
     nonspace = re.sub(r'\s', '', text or '')
-    if len(nonspace) < GLYPH_MIN_CHARS:
+    if not nonspace or len(nonspace) < min_chars:
         return None
     return sum(1 for ch in nonspace if ch.isalpha()) / len(nonspace)
 
@@ -691,6 +700,9 @@ class DocumentProcessor:
         # The page of each line of the last extracted text, or None
         # (markdown_line_pages); set by extract_text.
         self.last_line_pages: Optional[List[Optional[int]]] = None
+        # What the job's completion message should add about the last
+        # extraction (a glyph layer left for a supervised run), or None.
+        self.last_note: Optional[str] = None
 
     def download_document(self, url: str, max_retries: int = 3) -> Tuple[Optional[Path], Optional[str]]:
         """Download document from URL to temporary file.
@@ -827,6 +839,7 @@ class DocumentProcessor:
     def extract_text(self, file_path: Path) -> Tuple[Optional[str], int, Optional[str]]:
         """Extract text from PDF using Docling (with OCR support for image-based PDFs)"""
         self.last_line_pages = None
+        self.last_note = None
         try:
             from docling.document_converter import DocumentConverter, PdfFormatOption
             from docling.datamodel.base_models import InputFormat
@@ -858,13 +871,22 @@ class DocumentProcessor:
                 return converted, strip_nul(converted.document.export_to_markdown())
 
             result, text = convert(False)
-            if reads_as_glyph_codes(text):
+            first_pages = len(getattr(result.document, 'pages', None) or ())
+            if reads_as_glyph_codes(text) and first_pages > GLYPH_OCR_MAX_PAGES:
+                logger.warning(f"[GLYPH] {file_path.name}: {letter_share(text):.0%} letters, a text layer "
+                               f"of glyph codes; full-page OCR left for a supervised run ({first_pages} pages)")
+                self.last_note = (f'text layer of glyph codes; full-page OCR left for a supervised run '
+                                  f'({first_pages} pages)')
+            elif reads_as_glyph_codes(text):
                 logger.warning(f"[GLYPH] {file_path.name}: {letter_share(text):.0%} letters, a text layer "
                                f"of glyph codes; converting again with full-page OCR")
                 try:
                     ocr_result, ocr_text = convert(True)
-                    if not reads_as_glyph_codes(ocr_text) and (letter_share(ocr_text) or 0) > letter_share(text):
-                        logger.info(f"[GLYPH] {file_path.name}: full-page OCR read {letter_share(ocr_text):.0%} "
+                    # Judged with no length floor: a short OCR text that
+                    # reads as words still beats a layer of digit runs.
+                    ocr_share = letter_share(ocr_text, min_chars=1)
+                    if ocr_share is not None and ocr_share >= GLYPH_LETTER_SHARE and ocr_share > letter_share(text):
+                        logger.info(f"[GLYPH] {file_path.name}: full-page OCR read {ocr_share:.0%} "
                                     f"letters; that text is kept")
                         result, text = ocr_result, ocr_text
                     else:
@@ -1259,6 +1281,8 @@ class GPUWorker:
                 if result and result.duplicate_of:
                     message = (f'Completed by GPU worker: the same report as document '
                                f'{result.duplicate_of}, nothing stored')
+                elif result and result.note:
+                    message = f'Completed by GPU worker: {result.note}'
                 cur.execute("""
                     UPDATE document_processing_jobs
                     SET status = %s,
@@ -1767,7 +1791,8 @@ class GPUWorker:
                 chunks_created=stored_count,
                 processing_time_seconds=processing_time,
                 pages_processed=pages,
-                characters_extracted=len(text)
+                characters_extracted=len(text),
+                note=self.processor.last_note,
             )
 
         except Exception as e:

@@ -23,9 +23,10 @@ TABLE = ('Cash and cash equivalents 1,234,567 2,345,678 Exploration and evaluati
          '12,345,678 11,234,567 Accounts payable 345,678 456,789 ') * 30
 
 
-def docling(plain_text, ocr_text, calls):
+def docling(plain_text, ocr_text, calls, pages=2):
     """Stand-in Docling modules: the conversion gives `plain_text`, or
-    `ocr_text` when full-page OCR is forced; `calls` records each."""
+    `ocr_text` when full-page OCR is forced, over `pages` pages; `calls`
+    records each."""
 
     class PipelineOptions:
         def __init__(self, **kwargs):
@@ -35,7 +36,7 @@ def docling(plain_text, ocr_text, calls):
     class Document:
         def __init__(self, text):
             self.text = text
-            self.pages = {1: None, 2: None}
+            self.pages = {n: None for n in range(1, pages + 1)}
 
         def export_to_markdown(self):
             return self.text
@@ -82,10 +83,11 @@ class GlyphTextTests(SimpleTestCase):
         self.assertIsNone(gw.letter_share('12 34 56 78'))
         self.assertFalse(gw.reads_as_glyph_codes('12 34 56 78'))
 
-    def extract(self, plain, ocr):
+    def extract(self, plain, ocr, pages=2, processor=None):
         calls = []
-        with mock.patch.dict(sys.modules, docling(plain, ocr, calls)):
-            text, pages, error = gw.DocumentProcessor().extract_text(Path('report.pdf'))
+        processor = processor or gw.DocumentProcessor()
+        with mock.patch.dict(sys.modules, docling(plain, ocr, calls, pages=pages)):
+            text, _pages, error = processor.extract_text(Path('report.pdf'))
         return text, error, calls
 
     def test_a_glyph_layer_is_read_again_with_full_page_ocr(self):
@@ -104,3 +106,41 @@ class GlyphTextTests(SimpleTestCase):
         for plain in (WORDS, TABLE):
             text, error, calls = self.extract(plain, GLYPHS)
             self.assertEqual((text, error, calls), (plain, None, [False]))
+
+    def test_a_long_glyph_document_is_left_for_a_supervised_run(self):
+        # Full-page OCR has no time bound: above GLYPH_OCR_MAX_PAGES the
+        # layer is kept, and the job's completion message says why.
+        processor = gw.DocumentProcessor()
+        with self.assertLogs(gw.logger, 'WARNING') as logs:
+            text, error, calls = self.extract(GLYPHS, WORDS, pages=gw.GLYPH_OCR_MAX_PAGES + 1,
+                                              processor=processor)
+        self.assertEqual((text, error, calls), (GLYPHS, None, [False]))
+        self.assertIn(f'left for a supervised run ({gw.GLYPH_OCR_MAX_PAGES + 1} pages)', logs.output[0])
+        self.assertIn('supervised run', processor.last_note)
+        # At the bound it is read again, and the note is cleared.
+        text, error, calls = self.extract(GLYPHS, WORDS, pages=gw.GLYPH_OCR_MAX_PAGES, processor=processor)
+        self.assertEqual((text, calls), (WORDS, [False, True]))
+        self.assertIsNone(processor.last_note)
+
+    def test_the_note_reaches_the_completion_message(self):
+        cur = mock.MagicMock()
+        worker = gw.GPUWorker.__new__(gw.GPUWorker)
+        worker.db = mock.MagicMock()
+        worker.db.cursor.return_value.__enter__.return_value = cur
+        worker.update_job_status(1, 'completed', result=gw.ProcessingResult(
+            success=True, chunks_created=3, processing_time_seconds=1.0,
+            note='text layer of glyph codes; full-page OCR left for a supervised run (90 pages)'))
+        message = cur.execute.call_args[0][1][3]
+        self.assertEqual(message, 'Completed by GPU worker: text layer of glyph codes; '
+                                  'full-page OCR left for a supervised run (90 pages)')
+
+    def test_a_short_ocr_text_that_reads_is_kept(self):
+        # Under GLYPH_MIN_CHARS the share is not judged for glyph codes, but
+        # the comparison with the layer has no floor.
+        short = 'Management Discussion and Analysis for the three months ended March 31, 2026.'
+        text, error, calls = self.extract(GLYPHS, short)
+        self.assertEqual((text, error, calls), (short, None, [False, True]))
+        # A short OCR text of figures, or nothing, does not replace it.
+        for ocr in ('12 34 56 78 90 1234', '   '):
+            text, error, calls = self.extract(GLYPHS, ocr)
+            self.assertEqual((text, calls), (GLYPHS, [False, True]))
