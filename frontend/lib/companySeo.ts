@@ -239,19 +239,30 @@ export function companyDescription(company: SeoCompany): string {
   const plainLead = `${name}${ticker ? ` (${ticker})` : ""}${what}`;
   // The US symbol beside the home listing, "(TSXV: AUMB; OTCQX: AUMBF)":
   // what a US searcher recognises in the snippet. It is kept ahead of a
-  // third project name, and given up before the last one is.
+  // second or third project name, and given up before the last one is.
   const us = ticker ? usListingLine(company) : "";
   const usLead = us ? `${name} (${ticker}; ${us})${what}` : "";
   const tail = " News releases, financings & NI 43-101 reports.";
 
   // Project names give each snippet something no other profile has. Drop
   // them one at a time until the whole thing fits a normal SERP snippet.
-  for (const lead of usLead ? [usLead, plainLead] : [plainLead]) {
+  // With a US symbol the lead is 14 characters or so longer, and one
+  // project name then often no longer fits (1911 Gold's ran to 170): the
+  // projects are given in the short form, ". Projects: A, B.", before the
+  // symbol is given up.
+  const forms: [string, (names: string[]) => string][] = [];
+  const long = (names: string[]) =>
+    ` with projects including ${names.join(", ")}.`;
+  if (usLead) {
+    forms.push([usLead, long]);
+    forms.push([usLead, (names) => `. Projects: ${names.join(", ")}.`]);
+  }
+  forms.push([plainLead, long]);
+  for (const [lead, phrase] of forms) {
     for (let count = 3; count >= 1; count--) {
       const names = projectNames(company, count);
       if (names.length === 0) break;
-      const projects = ` with projects including ${names.join(", ")}.`;
-      const candidate = `${lead}${projects}${tail}`;
+      const candidate = `${lead}${phrase(names)}${tail}`;
       if (candidate.length <= MAX_DESCRIPTION) return candidate;
     }
   }

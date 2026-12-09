@@ -103,13 +103,38 @@ test("the description names the US symbol beside the home ticker", () => {
   assert.ok(d.length <= 160, d);
 });
 
+test("the projects go to their short form before the US symbol is given up", () => {
+  // 1911 Gold on 2026-12-09: the long form with the symbol ran to 170.
+  const d = companyDescription({
+    name: "1911 Gold Corporation",
+    ticker_symbol: "AUMB",
+    exchange: "tsxv",
+    us_symbol: "AUMBF",
+    us_market: "otcqx",
+    projects: [
+      {
+        name: "True North Gold Mine",
+        primary_commodity: "gold",
+        is_flagship: true,
+      },
+    ],
+  });
+  assert.equal(
+    d,
+    "1911 Gold Corporation (TSXV: AUMB; OTCQX: AUMBF) is a gold mining company. Projects: True North Gold Mine. News releases, financings & NI 43-101 reports.",
+  );
+  assert.ok(d.length <= 160, d);
+});
+
 test("the US symbol is given up before the last project name is", () => {
+  // A long market label: the short project form saves 13 characters and
+  // "; NYSE American: PGEZ" costs 21.
   const company = {
     name: "Stillwater Critical Minerals",
     ticker_symbol: "PGE",
     exchange: "tsxv",
-    us_symbol: "PGEZF",
-    us_market: "otcqb",
+    us_symbol: "PGEZ",
+    us_market: "nyse_american",
     projects: [
       {
         name: "Stillwater West",
@@ -120,8 +145,8 @@ test("the US symbol is given up before the last project name is", () => {
   };
   const d = companyDescription(company);
   assert.ok(d.length <= 160, d);
-  assert.match(d, /Stillwater West/);
-  assert.doesNotMatch(d, /PGEZF/);
+  assert.match(d, /with projects including Stillwater West\./);
+  assert.doesNotMatch(d, /PGEZ/);
 });
 
 test("no projects: the symbol rides in the lead when the whole fits", () => {

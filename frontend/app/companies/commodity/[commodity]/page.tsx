@@ -349,6 +349,11 @@ export default async function CommodityFacetPage({ params }: Props) {
                         {capText(c) && (
                           <span className="block sm:hidden text-slate-400">
                             {capText(c)}
+                            {usdCapOf(storedCap(c), c) && (
+                              <span className="block">
+                                {usdCapOf(storedCap(c), c)}
+                              </span>
+                            )}
                           </span>
                         )}
                       </td>
