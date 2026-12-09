@@ -572,3 +572,40 @@ class RagIncludeFilterTests(SimpleTestCase):
         self.assertEqual(rm.collection.query.call_args.kwargs['where'],
                          {'document_type': {'$in': ['presentation', 'fact_sheet']}})
         self.assertEqual(bm25.call_args.kwargs['include_document_types'], ['presentation', 'fact_sheet'])
+
+
+class DiscoveryDeckTypeTests(SimpleTestCase):
+    """The nightly discovery's two crawlers type decks and fact sheets as the
+    deck refresh does (2026-12-08): no fact sheet had reached the refresh
+    since the 2026-11-30 backfill, the main crawler knowing 'presentation'
+    only and the technical-page reader typing a fact sheet 'other'."""
+
+    def _types(self, *links):
+        from mcp_servers.website_crawler import MiningDocumentCrawler
+        crawler = MiningDocumentCrawler()
+        crawler.pdf_urls = [{'url': url, 'link_text': text, 'source_page': 'https://x.com/investors/'}
+                            for text, url in links]
+        return [d['document_type'] for d in crawler._process_discovered_pdfs([])]
+
+    def test_main_crawler_types_fact_sheets_and_decks(self):
+        self.assertEqual(self._types(
+            ('Fact Sheet', 'https://x.com/wp-content/uploads/2026/11/fact-sheet.pdf'),
+            ('Download', 'https://x.com/_resources/factsheets/X-Factsheet.pdf'),
+            ('Corporate Presentation', 'https://x.com/docs/corp-presentation-nov-2026.pdf'),
+            ('Aston Bay Corpdeck_Jan2026_reduced', 'https://x.com/docs/abcorpdeck.pdf'),
+        ), ['fact_sheet', 'fact_sheet', 'presentation', 'presentation'])
+
+    def test_main_crawler_keeps_reports_and_filings_out_of_the_decks(self):
+        self.assertEqual(self._types(
+            ('NI 43-101 Technical Report', 'https://x.com/docs/report.pdf'),
+            ('Q3 Financial Statements', 'https://x.com/docs/q3-fs.pdf'),
+            ('ESG presentation', 'https://x.com/docs/esg.pdf'),
+        ), ['ni43101', 'financial_statement', 'other'])
+
+    def test_technical_page_types_a_fact_sheet(self):
+        from mcp_servers.report_hunter import technical_link_subtype
+        self.assertEqual(technical_link_subtype('Project Fact Sheet', 'https://x.com/t/fs.pdf'), 'fact_sheet')
+        self.assertEqual(technical_link_subtype('Download', 'https://x.com/t/Company_Factsheet_2026.pdf'),
+                         'fact_sheet')
+        self.assertEqual(technical_link_subtype('Corporate Presentation', 'https://x.com/t/p.pdf'), 'presentation')
+        self.assertEqual(technical_link_subtype('Fact Sheet - PEA', 'https://x.com/t/pea.pdf'), 'pea')

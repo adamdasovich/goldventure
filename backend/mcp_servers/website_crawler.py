@@ -2018,9 +2018,14 @@ class MiningDocumentCrawler:
             # NI 43-101 reports
             elif any(kw in combined_text for kw in ['ni 43-101', 'ni43-101', 'ni43101', '43-101', 'technical-report']):
                 doc_type = 'ni43101'
-            # Presentations
-            elif any(kw in combined_text for kw in ['presentation', 'corporate-presentation', '/presentations/']):
-                doc_type = 'presentation'
+            # Decks and fact sheets, by the deck refresh's own reading
+            # (core.company_decks.deck_type). Until 2026-12-08 this branch
+            # knew 'presentation' only: a fact sheet came out 'other' and the
+            # nightly discovery dropped it, so no fact sheet reached the deck
+            # refresh after the 2026-11-30 backfill (0 of 162 decisions logged
+            # 2026-12-01..08), nor did a "Corpdeck" link.
+            elif _deck_type(link_text, url):
+                doc_type = _deck_type(link_text, url)
             # Financial documents
             elif any(kw in combined_text for kw in ['financial', 'annual-report', 'quarterly', '/financial']):
                 doc_type = 'financial_statement'
@@ -2259,6 +2264,18 @@ _DOCUMENT_TYPE_ALIASES = {
     'financial_stmt': 'financial_statement',
     'factsheet': 'fact_sheet',
 }
+
+
+def _deck_type(link_text: str, url: str):
+    """'presentation', 'fact_sheet' or None: the deck refresh's own reading
+    of a link (core.company_decks.deck_type), imported late because this
+    module is loaded outside Django by the crawler's own scripts."""
+    try:
+        from core.company_decks import deck_type
+    except Exception:  # noqa: BLE001 - outside Django: the old keyword reading
+        text = f'{link_text or ""} {url or ""}'.lower()
+        return 'presentation' if 'presentation' in text else None
+    return deck_type(link_text or '', url or '')
 
 
 def canonicalize_document_type(doc_type: str) -> str:

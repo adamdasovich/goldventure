@@ -794,6 +794,11 @@ def technical_link_subtype(link_name: str, pdf_url: str) -> str:
     for subtype, pattern in _TECH_SUBTYPE_PATTERNS:
         if any(pattern.search(v) for v in variants):
             return subtype
+    # A fact sheet is the deck refresh's (core.company_decks), as a
+    # presentation is: until 2026-12-08 it read as 'other' here ('fact
+    # sheet' is in _NEGATIVE_HINT) and the nightly discovery dropped it.
+    if any(re.search(r'fact\s*sheet|factsheet', v) for v in variants):
+        return 'fact_sheet'
     if any(re.search(r'presentation|corporate\s+deck', v) for v in variants):
         return 'presentation'
     if any(NON_REPORT_HINT.search(v) or _NEGATIVE_HINT.search(v) for v in variants):

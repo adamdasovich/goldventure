@@ -324,3 +324,17 @@ class PublishingTests(TestCase):
         SocratesTurn.objects.create(dialogue=d, role='assistant', content="Socrates cites.",
                                     sources=[{'kind': 'release', 'title': 'x'}])
         self.assertEqual(self._publish(d).status_code, 400)
+
+
+class AgoraScreenTests(TestCase):
+    """The Agora lists a reader's own words, so the three flags that refuse a
+    public answer keep a question off it too (2026-12-08; until then only an
+    email address or a phone number did)."""
+
+    def test_the_moderation_flags_keep_a_question_out(self):
+        from core.views.socrates import _looks_personal
+        self.assertTrue(_looks_personal("Is the CEO of Northern Bluff a crook?"))
+        self.assertTrue(_looks_personal("I have $20k in my TFSA in Northern Bluff, should I worry?"))
+        self.assertTrue(_looks_personal("Write to me at reader@example.com"))
+        self.assertFalse(_looks_personal("What did Northern Bluff's last placement raise?"))
+        self.assertFalse(_looks_personal("Is Northern Bluff a scam?"))

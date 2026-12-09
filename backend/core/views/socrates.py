@@ -506,10 +506,18 @@ _PHONE_RE = re.compile(r'\+?\d[\d\s().-]{8,}\d')
 
 def _looks_personal(text: str) -> bool:
     """An email address or a phone number in a question keeps it out of
-    the Agora (phones added 2026-10-24; only the email regex scrubbed)."""
+    the Agora (phones added 2026-10-24; only the email regex scrubbed), and
+    so, since 2026-12-08, does any of the three moderation flags that refuse
+    a public answer (socrates_thesis.privacy_flags: an allegation about a
+    person, the reader's own money, a named third party). The Agora lists
+    the reader's own words, so what keeps a dialogue off its public page
+    keeps the question off this list."""
     if _EMAIL_RE.search(text):
         return True
-    return any(len(re.sub(r'\D', '', m)) >= 10 for m in _PHONE_RE.findall(text))
+    if any(len(re.sub(r'\D', '', m)) >= 10 for m in _PHONE_RE.findall(text)):
+        return True
+    from core.socrates_thesis import privacy_flags
+    return bool(privacy_flags([text]))
 
 
 @api_view(['GET'])

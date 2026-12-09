@@ -310,3 +310,38 @@ class DocumentJobTests(TestCase):
         DocumentProcessingJob.objects.create(url=self.URL, document_type='presentation', company_name='',
                                              status='pending')
         self.assertEqual(_save_documents(karus, self.docs(), None), [])
+
+
+class OnboardingDocumentGateTests(TestCase):
+    """Onboarding queues a technical report or a deck only through the gates
+    the nightly discovery uses (2026-12-08): until then a release PDF or a
+    figure typed 'pea' by the scraper went straight to the GPU."""
+
+    def setUp(self):
+        self.company = Company.objects.create(name='Northern Bluff Resources Inc.', is_active=True,
+                                              status='public', website='https://northernbluff.com')
+
+    def _save(self, *docs):
+        from core.views.onboarding import _save_documents
+        return [j['url'] for j in _save_documents(self.company, list(docs), None)]
+
+    def test_a_report_must_pass_the_discovery_gate(self):
+        big = 'https://northernbluff.com/docs/bluff-pea-technical-report-2026.pdf'
+        small = 'https://northernbluff.com/docs/nr-2026-03-pea-results.pdf'
+        with mock.patch('mcp_servers.report_hunter.head_size_mb', side_effect=lambda u: 14.0 if u == big else 0.4):
+            urls = self._save(
+                {'document_type': 'pea', 'source_url': big, 'title': 'Bluff PEA Technical Report', 'year': 2026},
+                {'document_type': 'ni43101', 'source_url': small, 'title': 'News Release - PEA Results', 'year': 2026},
+            )
+        self.assertEqual(urls, [big])
+        # The refused document is still catalogued.
+        self.assertTrue(CompanyDocument.objects.filter(company=self.company, source_url=small).exists())
+
+    def test_a_deck_whose_name_says_otherwise_is_not_queued(self):
+        deck = 'https://northernbluff.com/docs/corporate-presentation-nov-2026.pdf'
+        mre = 'https://northernbluff.com/docs/galway-ni43-101-mre-presentation.pdf'
+        urls = self._save(
+            {'document_type': 'presentation', 'source_url': deck, 'title': 'Corporate Presentation', 'year': 2026},
+            {'document_type': 'fact_sheet', 'source_url': mre, 'title': 'MRE fact sheet', 'year': 2025},
+        )
+        self.assertEqual(urls, [deck])

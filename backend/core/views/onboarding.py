@@ -864,6 +864,28 @@ def _save_people(company, people_data: list):
         )
 
 
+def _onboarding_job_refusal(company, doc_type: str, url: str, title: str) -> str:
+    """Why onboarding should not queue a GPU job for this document, or ''.
+
+    The nightly discovery queues a technical report only through
+    report_hunter.check_discovered_document (it never reads as a release,
+    deck or filing; it is megabytes, on the company's own host) and a deck
+    only when its words do not make it something else (company_decks'
+    _NOT_A_DECK). Until 2026-12-08 onboarding queued both straight from the
+    scraper's keyword type, so a release PDF or a figure named 'PEA' went
+    to the GPU and only the morning audit caught it afterwards."""
+    if doc_type in ('ni43101', 'pea'):
+        from mcp_servers.report_hunter import check_discovered_document
+        ok, reason = check_discovered_document(url, link_text=title, company_website=company.website or '')
+        return '' if ok else reason
+    if doc_type in ('presentation', 'fact_sheet'):
+        from urllib.parse import urlsplit
+        from core.company_decks import _NOT_A_DECK, _words
+        if _NOT_A_DECK.search(_words(title, urlsplit(url).path)):
+            return 'its name makes it something other than a deck'
+    return ''
+
+
 def _save_documents(company, documents: list, user) -> list:
     """Save scraped documents, create processing jobs for key types. Returns list of created jobs."""
     import re
@@ -913,6 +935,10 @@ def _save_documents(company, documents: list, user) -> list:
         )
 
         if doc_type in processing_job_types and doc_url and '.pdf' in doc_url.lower():
+            refusal = _onboarding_job_refusal(company, doc_type, doc_url, doc_data.get('title', ''))
+            if refusal:
+                logger.info(f"[ONBOARD-DOC] {company.name}: no job for {doc_type} {doc_url}: {refusal}")
+                continue
             # A job this company (or nobody in particular) already has at
             # the address stands; another company's does not. Until
             # 2026-12-03 any job at the address did: Karus Mining's deck had
