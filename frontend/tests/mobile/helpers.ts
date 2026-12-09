@@ -80,6 +80,10 @@ export const PUBLIC_ROUTES = [
   // 2026-12-09: a project page (Honey Badger's Plata): the h1 with its
   // subline, the "Read further" grid and the nearby-projects list.
   "/companies/176-honey-badger-silver/projects/515",
+  // 2026-12-09: a company profile, never in these routes: its header (the
+  // home listing and the US symbol side by side) and the stat strip with
+  // the market cap in two currencies.
+  "/companies/2-1911-gold-corporation",
 ];
 
 /**

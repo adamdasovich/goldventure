@@ -1419,29 +1419,36 @@ export default function CompanyDetailClient({
                   bar directly beneath, and the floating button remains. */}
               <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 lg:gap-8">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-3 mb-3">
-                    {/* Company Logo */}
-                    {company.logo_url ? (
-                      // eslint-disable-next-line @next/next/no-img-element -- external/dynamic host, not in remotePatterns
-                      <img
-                        src={company.logo_url}
-                        alt={company.name}
-                        className="w-12 h-12 rounded-lg object-contain bg-white p-1.5 shrink-0"
-                      />
-                    ) : (
-                      <div className="w-12 h-12 rounded-lg bg-gradient-to-br from-gold-500/20 to-copper-500/20 flex items-center justify-center shrink-0">
-                        <span className="text-xl font-bold text-gold-400">
-                          {company.name.charAt(0)}
-                        </span>
-                      </div>
-                    )}
-                    <h1 className="font-display text-2xl sm:text-3xl font-semibold text-gold-400 break-words tracking-tight italic">
-                      {company.name}
-                    </h1>
+                  {/* The row wraps: the logo and name stay together and
+                      the listing chips drop under them when there is no
+                      room (with the US symbol beside the home ticker a
+                      390px phone had the second chip 63px past its edge,
+                      2026-12-09). */}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      {/* Company Logo */}
+                      {company.logo_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element -- external/dynamic host, not in remotePatterns
+                        <img
+                          src={company.logo_url}
+                          alt={company.name}
+                          className="w-12 h-12 rounded-lg object-contain bg-white p-1.5 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-12 h-12 rounded-lg bg-gradient-to-br from-gold-500/20 to-copper-500/20 flex items-center justify-center shrink-0">
+                          <span className="text-xl font-bold text-gold-400">
+                            {company.name.charAt(0)}
+                          </span>
+                        </div>
+                      )}
+                      <h1 className="font-display text-2xl sm:text-3xl font-semibold text-gold-400 break-words tracking-tight italic">
+                        {company.name}
+                      </h1>
+                    </div>
                     {/* Ticker & Exchange Info */}
                     {company.ticker_symbol && (
                       <span className="shrink-0 px-2 py-0.5 rounded bg-slate-800/80 border border-slate-700 text-sm font-mono text-slate-200">
-                        {exchangeLabel(company.exchange)}:
+                        {exchangeLabel(company.exchange)}:{" "}
                         {company.ticker_symbol}
                       </span>
                     )}
@@ -2724,8 +2731,12 @@ export default function CompanyDetailClient({
                             />
                           </svg>
                         </div>
-                        <div className="flex-1">
-                          <div className="flex items-center gap-3 mb-2">
+                        {/* min-w-0 and a wrapping heading row: at 320px the
+                            badge beside the heading held this column 42px
+                            past the screen (found 2026-12-09, when a profile
+                            first went into the mobile suite). */}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2">
                             <h3 className="text-xl font-bold text-white">
                               Are you a company representative?
                             </h3>
