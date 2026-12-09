@@ -142,6 +142,30 @@ def rebuild_sections(r):
     r.needs_review = _needs_review(r.review_flags, r.reviewed_flags)
 
 
+def recheck_content_kind(r) -> bool:
+    """A person relabelled this processed row: content_kind_mismatch is
+    recomputed from the content audit under its (new) kind, and kept only
+    when the audit still reads the other family. Finalize sets the flag from
+    the audit and from a cover period the kind cannot have; the relabel puts
+    a person's kind and period in place of both readings, so the flag it
+    left behind no longer said anything (2026-12-09: 18 hand-fixed rows,
+    Domestic Metals FD9040 / FD9042 among them, carried it though the audit
+    read no mismatch). Not for the replay, which cannot re-read a cover.
+    Returns True when the flag changed."""
+    from core.financial_sections import audit_document, classify_chunks
+    from core.models import DocumentChunk
+    chunks = list(DocumentChunk.objects.filter(document_id=r.document_id).order_by('chunk_index')
+                  .values_list('chunk_index', 'section_title', 'text'))
+    if not chunks:
+        return False
+    _ok, _reason, mismatch = audit_document(r.doc_kind, [c[2] for c in chunks], classify_chunks(chunks, r.doc_kind))
+    had = 'content_kind_mismatch' in (r.review_flags or [])
+    flags = [f for f in (r.review_flags or []) if f != 'content_kind_mismatch']
+    r.review_flags = merge_flags(flags, ['content_kind_mismatch'] if mismatch else [])
+    r.needs_review = _needs_review(r.review_flags, r.reviewed_flags)
+    return had != bool(mismatch)
+
+
 def keeps_classification(r) -> bool:
     """The link is not this row's source: fixed by hand, read from its cover,
     or re-kinded from its text at finalize (financial_content_decisions)."""

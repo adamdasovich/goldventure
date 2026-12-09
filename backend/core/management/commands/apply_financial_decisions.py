@@ -26,8 +26,10 @@ Every row is matched by id AND a company-name fragment, so a stale file
 cannot touch a renumbered row. A relabel carries financial_quirks.
 HAND_FIXED_MARK, so later replays keep it; a processed row that changes kind
 has its sections re-classified, and every processed row relabelled has its
-Document title and date and its Chroma metadata rewritten (metadata only,
-nothing re-embedded), as fix_financial_document_kinds does. A reject goes
+content_kind_mismatch recomputed from the content audit under its kind
+(recheck_content_kind, 2026-12-09) and its Document title and date and its
+Chroma metadata rewritten (metadata only, nothing re-embedded), as
+fix_financial_document_kinds does. A reject goes
 through the superuser reject, which tears a processed row's Document down.
 'reviewed' flags join the row's reviewed_flags: they stop asking for review
 through every later recompute. A year-end with "lock" is kept by the hunt and
@@ -47,7 +49,7 @@ from django.utils import timezone
 
 from core.financial_quirks import HAND_FIXED_MARK, merge_flags
 from core.management.commands.reclassify_financial_documents import (
-    rebuild_sections, reindex_financial, row_snapshot, write_backup,
+    rebuild_sections, recheck_content_kind, reindex_financial, row_snapshot, write_backup,
 )
 from core.models import FinancialDocument, FinancialHuntState
 from core.tasks_financials import KIND_TO_DOCUMENT_TYPE, _needs_review, reject_financial_document
@@ -141,6 +143,7 @@ class Command(BaseCommand):
                     if kind_changed and fd.status == 'processed' and fd.document_id:
                         rebuild_sections(fd)
                     if fd.status == 'processed' and fd.document_id:
+                        recheck_content_kind(fd)
                         doc = fd.document
                         doc.title = fd.display_title()[:300]
                         doc.document_type = KIND_TO_DOCUMENT_TYPE.get(fd.doc_kind, doc.document_type)

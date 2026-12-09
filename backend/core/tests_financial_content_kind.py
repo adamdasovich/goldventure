@@ -111,3 +111,57 @@ class FinalizeTieBreakTests(TestCase):
             finalize_one(fd, FakeCollection(), pipeline_config())
         fd.refresh_from_db()
         self.assertTrue(keeps_classification(fd))
+
+
+class RelabelRecheckTests(TestCase):
+    """A person's relabel recomputes content_kind_mismatch from the content
+    audit under the new kind (2026-12-09): Domestic Metals FD9040 / FD9042,
+    MD&As relabelled from statements on 2026-12-08, kept the flag though the
+    audit read no mismatch any more."""
+
+    setUp = FinalizeTieBreakTests.setUp
+    make = FinalizeTieBreakTests.make
+    n = 0
+
+    def processed(self, chunks, kind, flags, reviewed=()):
+        self.n += 1
+        fd = self.make(chunks, kind=kind, url=f'https://domesticmetals.com/media/MDA-{self.n}.pdf')
+        FinancialDocument.objects.filter(id=fd.id).update(
+            status='processed', review_flags=list(flags), reviewed_flags=list(reviewed), needs_review=False)
+        fd.refresh_from_db()
+        return fd
+
+    def test_the_flag_follows_the_audit(self):
+        from core.management.commands.reclassify_financial_documents import recheck_content_kind
+        relabelled = self.processed(MDA, 'interim_mda', ['content_kind_mismatch'], ['content_kind_mismatch'])
+        self.assertTrue(recheck_content_kind(relabelled))
+        self.assertEqual((relabelled.review_flags, relabelled.needs_review), ([], False))
+        wrong = self.processed(MDA, 'interim_fs', [])
+        self.assertTrue(recheck_content_kind(wrong))
+        self.assertEqual((wrong.review_flags, wrong.needs_review), (['content_kind_mismatch'], True))
+        self.assertFalse(recheck_content_kind(wrong))
+
+    def test_apply_financial_decisions_rechecks_a_relabel(self):
+        import json
+        import tempfile
+        from io import StringIO
+        from pathlib import Path
+
+        from django.core.management import call_command
+
+        fd = self.processed(MDA, 'interim_fs', ['content_kind_mismatch'])
+        decisions = {'rows': [{'id': fd.id, 'company': 'Domestic', 'action': 'relabel',
+                               'fields': {'doc_kind': 'interim_mda'}, 'reviewed': ['content_kind_mismatch'],
+                               'why': "the 'Download FS' button serves the MD&A"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'decisions.json'
+            path.write_text(json.dumps(decisions), encoding='utf-8')
+            with (
+                patch('core.management.commands.reclassify_financial_documents.backup_dir', return_value=Path(tmp)),
+                patch('core.tasks_financials._chroma_collection', return_value=FakeCollection()),
+                patch('core.management.commands.apply_financial_decisions.reindex_financial'),
+            ):
+                call_command('apply_financial_decisions', str(path), '--apply', stdout=StringIO())
+        fd.refresh_from_db()
+        self.assertEqual(fd.doc_kind, 'interim_mda')
+        self.assertNotIn('content_kind_mismatch', fd.review_flags)
