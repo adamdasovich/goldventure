@@ -87,6 +87,13 @@ export const PUBLIC_ROUTES = [
   // 2026-12-09: a monthly financing report (its chart, six tables, the
   // method box, the CSV button and the embed box).
   "/reports/financings/2026-11",
+  // 2026-12-09: three new guides (a wide comparison table in each, the
+  // record lists) and the data sources and methods page (a definition grid
+  // per dataset).
+  "/guides/life-offerings-explained",
+  "/guides/jorc-vs-ni-43-101",
+  "/guides/how-canadian-mining-stocks-trade-in-the-us",
+  "/methods",
 ];
 
 /**

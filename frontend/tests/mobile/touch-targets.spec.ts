@@ -64,6 +64,15 @@ const ROUTES = [
   // 2026-12-09: a monthly financing report: a release link per round, the
   // CSV button, the embed box and the weeks of the month.
   "/reports/financings/2026-11",
+  // 2026-12-09: a company profile (the header's listing chips, the tab bar,
+  // the Overview's question box and tool chips), in the overflow routes
+  // since that morning and never measured here.
+  "/companies/2-1911-gold-corporation",
+  // 2026-12-09: a new guide with its record list (a company and a release
+  // link per round) and the methods page's contents list.
+  "/guides/life-offerings-explained",
+  "/guides/how-canadian-mining-stocks-trade-in-the-us",
+  "/methods",
   // A published answer's page and its share row (2026-12-02): resolved at
   // run time, its slug changes as answers are published (helpers.ts).
   NEWEST_ANSWER,

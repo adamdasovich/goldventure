@@ -105,7 +105,7 @@ function HeaderLink({
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex items-center gap-1.5 text-slate-300 hover:text-gold-400 transition-colors whitespace-nowrap"
+      className="inline-flex min-h-11 md:min-h-6 lg:min-h-0 items-center gap-1.5 text-slate-300 hover:text-gold-400 transition-colors whitespace-nowrap"
     >
       <svg
         className="w-4 h-4"
@@ -1542,6 +1542,7 @@ export default function CompanyDetailClient({
                     companyId={company.id}
                     companyName={company.name}
                     surface="profile"
+                    className="min-h-11 md:min-h-6 lg:min-h-0"
                     onRequireLogin={() => setShowLogin(true)}
                   />
                   {company.website && (
@@ -1611,7 +1612,7 @@ export default function CompanyDetailClient({
                           block: "start",
                         });
                       }}
-                      className="inline-flex items-center gap-1.5 text-slate-300 hover:text-gold-400 transition-colors whitespace-nowrap"
+                      className="inline-flex min-h-11 md:min-h-6 lg:min-h-0 items-center gap-1.5 text-slate-300 hover:text-gold-400 transition-colors whitespace-nowrap"
                     >
                       <svg
                         className="w-4 h-4"

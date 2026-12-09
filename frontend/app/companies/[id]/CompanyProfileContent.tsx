@@ -941,7 +941,7 @@ export default function CompanyProfileContent({
                       href={n.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-slate-300 hover:text-gold-400 leading-snug"
+                      className="inline-flex min-h-11 md:min-h-6 lg:min-h-0 items-center text-slate-300 hover:text-gold-400 leading-snug"
                     >
                       {n.title}
                     </a>
@@ -980,7 +980,7 @@ export default function CompanyProfileContent({
                 <Link
                   key={c}
                   href={`/companies/commodity/${FACET_SLUGS[c]}`}
-                  className="px-4 py-2 rounded-lg border border-gold-500/30 text-gold-300 hover:bg-gold-500/10 transition-colors text-sm"
+                  className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-gold-500/30 text-gold-300 hover:bg-gold-500/10 transition-colors text-sm"
                 >
                   All {titleCase(c)} companies →
                 </Link>

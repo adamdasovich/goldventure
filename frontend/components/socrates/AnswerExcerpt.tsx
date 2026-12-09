@@ -55,7 +55,7 @@ export default function AnswerExcerpt({
       <Link
         href={href}
         onClick={click}
-        className="mt-2 inline-block text-sm font-medium text-gold-400 hover:underline"
+        className="mt-2 inline-flex min-h-11 md:min-h-6 lg:min-h-0 items-center text-sm font-medium text-gold-400 hover:underline"
       >
         Read the full answer →
       </Link>

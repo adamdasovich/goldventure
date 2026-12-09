@@ -199,7 +199,7 @@ export default function FinancingTimeline({
                 href={s.href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-xs text-gold-400 hover:text-gold-300 hover:underline"
+                className="inline-flex min-h-11 md:min-h-6 lg:min-h-0 items-center text-xs text-gold-400 hover:text-gold-300 hover:underline"
               >
                 Release ↗
               </a>
