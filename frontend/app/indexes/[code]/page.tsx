@@ -26,6 +26,7 @@ import {
   type IndexSummary,
 } from "@/lib/indexes";
 import { chartSnippet, type MovedCard } from "@/lib/indexEmbed";
+import { jsonLd } from "@/lib/jsonLd";
 
 const BASE = "https://juniorminingintelligence.com";
 const API_BASE_URL =
@@ -34,6 +35,48 @@ const API_BASE_URL =
   "http://localhost:8000/api";
 
 export const revalidate = 600;
+
+// The address a reader's browser, and a dataset crawler, downloads from.
+const API_PUBLIC = `${BASE}/api`;
+const CC_BY = "https://creativecommons.org/licenses/by/4.0/";
+
+/**
+ * Dataset markup for an index's daily levels (SEO plan, 2026-12-09: Google
+ * Dataset Search, which journalists and researchers use). The licence is
+ * the owner's decision of that day: CC BY 4.0 on the levels, not on the
+ * closing prices underneath. The CSV is /api/indexes/<code>/csv/.
+ */
+function datasetJsonLd(idx: IndexSummary) {
+  const of = idx.commodity
+    ? `junior ${idx.commodity} mining companies`
+    : "junior mining companies";
+  return {
+    "@context": "https://schema.org",
+    "@type": "Dataset",
+    name: `${idx.name}: daily levels`,
+    description: `Daily levels of the ${idx.name}, a divisor-based price index of ${of} listed on the TSX, the TSX Venture Exchange and the CSE, in Canadian dollars. Members are weighted by market value with a ${Math.round(idx.cap_weight * 100)}% cap (equally while the index has fewer than 15 members). Base ${idx.base_value.toLocaleString("en-US")} on ${idx.base_date}, calculated each trading day from closing prices.${idx.live_from ? ` Levels before ${idx.live_from} are reconstructed from stored closes.` : ""}`,
+    url: `${BASE}/indexes/${idx.code}`,
+    creator: {
+      "@type": "Organization",
+      name: "Junior Mining Intelligence",
+      url: BASE,
+    },
+    temporalCoverage: `${idx.base_date}/..`,
+    spatialCoverage: "Canada",
+    measurementTechnique: `${BASE}/indexes/methodology`,
+    variableMeasured: `Index level (CAD, base ${idx.base_value.toLocaleString("en-US")})`,
+    license: CC_BY,
+    isAccessibleForFree: true,
+    ...(idx.latest ? { dateModified: idx.latest.date } : {}),
+    distribution: [
+      {
+        "@type": "DataDownload",
+        encodingFormat: "text/csv",
+        contentUrl: `${API_PUBLIC}/indexes/${idx.code}/csv/`,
+      },
+    ],
+  };
+}
 
 export function generateStaticParams() {
   return INDEX_CODES.map((code) => ({ code }));
@@ -187,6 +230,12 @@ export default async function IndexDetailPage({ params }: Params) {
   return (
     <div className="min-h-screen">
       <SiteHeader active="/indexes" />
+      {latest && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: jsonLd(datasetJsonLd(idx)) }}
+        />
+      )}
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
         <p className="mb-2 text-sm">
           <Link href="/indexes" className="text-slate-400 hover:text-white">
@@ -291,6 +340,66 @@ export default async function IndexDetailPage({ params }: Params) {
             height={315}
             snippet={chartSnippet(idx.code, idx.name)}
           />
+        )}
+
+        {/* The levels as a file, with the licence and a line to cite
+            (2026-12-09): what the Dataset markup above points to. */}
+        {latest && (
+          <section
+            id="data"
+            className="mt-6 rounded-lg border border-slate-700 bg-slate-900/40 p-4 text-sm leading-relaxed text-slate-300"
+          >
+            <h2 className="mb-2 text-base font-semibold text-white">
+              Use the data
+            </h2>
+            <p>
+              Every daily level since the base of{" "}
+              {idx.base_value.toLocaleString("en-US")} on{" "}
+              {new Date(`${idx.base_date}T00:00:00Z`).toLocaleDateString(
+                "en-US",
+                {
+                  year: "numeric",
+                  month: "long",
+                  day: "numeric",
+                  timeZone: "UTC",
+                },
+              )}
+              , with each day&apos;s status and whether it is reconstructed or
+              live.
+            </p>
+            <p className="mt-3">
+              <a
+                href={`${API_PUBLIC}/indexes/${idx.code}/csv/`}
+                className="inline-flex min-h-11 items-center rounded-lg border border-gold-500/40 px-4 py-2 font-medium text-gold-300 transition-colors hover:bg-gold-500/10"
+              >
+                Download the levels (CSV)
+              </a>
+            </p>
+            <p className="mt-3">
+              Free to republish under{" "}
+              <a
+                href={CC_BY}
+                rel="license noopener"
+                target="_blank"
+                className="text-gold-400 hover:underline"
+              >
+                CC BY 4.0
+              </a>
+              , with a link to this page. The licence covers the index levels,
+              not the closing prices underneath. The rules are on the{" "}
+              <Link
+                href="/indexes/methodology"
+                className="text-gold-400 hover:underline"
+              >
+                methodology
+              </Link>{" "}
+              page.
+            </p>
+            <p className="mt-3 text-slate-400 [overflow-wrap:anywhere]">
+              Cite as: Junior Mining Intelligence, &ldquo;{idx.name}&rdquo;,{" "}
+              {BASE}/indexes/{idx.code} (CC BY 4.0).
+            </p>
+          </section>
         )}
 
         <IndexMovers
