@@ -77,6 +77,21 @@ class CommodityStatsTests(TestCase):
         self.assertEqual(s["largest"], [])
         self.assertIsNone(s["largest_metal"])
 
+    def test_one_exchange_of_the_list(self):
+        s = cs.summary(["gold", "au"], "gold", TODAY, "tsxv")
+        self.assertEqual(s["exchange"], "tsxv")
+        self.assertEqual(s["companies"], 1)
+        self.assertEqual(s["by_exchange"], {"tsxv": 1})
+        # Alpha's placement and its debt; Beta's bought deal is a CSE company's.
+        self.assertEqual((s["equity_rounds"], s["equity_total"]), (1, 1_000_000))
+        self.assertEqual((s["debt_rounds"], s["debt_total"]), (1, 20_000_000))
+        self.assertEqual([r["company"]["name"] for r in s["newest_rounds"]], ["Alpha Gold"])
+        self.assertEqual([r["project"] for r in s["largest"]], ["Alpha Mine"])
+        cse = cs.summary(["gold", "au"], "gold", TODAY, "cse")
+        self.assertEqual((cse["companies"], cse["with_resources"], cse["largest"]), (1, 0, []))
+        # An exchange the pages do not use is no filter.
+        self.assertEqual(cs.summary(["gold", "au"], "gold", TODAY, "nyse")["companies"], 2)
+
     @override_settings(CACHES=LOCMEM)
     def test_endpoint(self):
         cache.clear()
@@ -84,3 +99,6 @@ class CommodityStatsTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["companies"], 2)
         self.assertEqual(APIClient().get("/api/commodity-stats/").status_code, 400)
+        r = APIClient().get("/api/commodity-stats/?commodity=gold,au&metal=gold&exchange=TSXV")
+        self.assertEqual((r.status_code, r.json()["companies"], r.json()["exchange"]), (200, 1, "tsxv"))
+        self.assertEqual(APIClient().get("/api/commodity-stats/?commodity=gold&exchange=moon").status_code, 400)

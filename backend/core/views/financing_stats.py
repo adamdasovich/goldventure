@@ -100,8 +100,9 @@ def commodity_summary(request):
     """GET /api/commodity-stats/?commodity=gold,au&metal=gold: a commodity
     page's figures (core/commodity_stats.py). `commodity` is the facet's
     list as the companies endpoint takes it; `metal` (gold, silver, copper)
-    adds the largest resources. Cached an hour per list and Toronto day."""
-    from core.commodity_stats import METALS_WITH_CONTAINED, summary
+    adds the largest resources; `exchange` (tsx, tsxv, cse, asx) keeps the
+    companies listed there. Cached an hour per list and Toronto day."""
+    from core.commodity_stats import EXCHANGES, METALS_WITH_CONTAINED, summary
 
     raw = request.query_params.get('commodity', '')
     values = sorted({v.strip().lower() for v in raw.split(',') if v.strip()})
@@ -110,10 +111,13 @@ def commodity_summary(request):
     metal = request.query_params.get('metal', '').strip().lower()
     if metal and metal not in METALS_WITH_CONTAINED:
         metal = ''
+    exchange = request.query_params.get('exchange', '').strip().lower()
+    if exchange and exchange not in EXCHANGES:
+        return Response({'error': 'exchange: tsx, tsxv, cse or asx'}, status=400)
     today = today_et()
-    key = f"commodity_stats:v2:{','.join(values)}:{metal}:{today.isoformat()}"
+    key = f"commodity_stats:v3:{','.join(values)}:{metal}:{exchange}:{today.isoformat()}"
     data = cache.get(key)
     if data is None:
-        data = summary(values, metal, today)
+        data = summary(values, metal, today, exchange)
         cache.set(key, data, 3600)
     return Response(data)

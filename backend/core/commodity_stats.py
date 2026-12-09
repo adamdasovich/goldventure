@@ -20,6 +20,10 @@ holding a project whose primary commodity is one of the facet's values (the
   for gold and silver, contained copper (tonnes x grade) for copper.
 
 Amounts are Canadian dollars, as the financing table stores them.
+
+With `exchange` (tsx, tsxv, cse, asx) the same figures for the companies of
+the list whose home listing is that exchange: the commodity x exchange pages
+(/companies/commodity/<slug>/<exchange>, 2026-12-09).
 """
 
 from __future__ import annotations
@@ -32,14 +36,17 @@ ROUND_DAYS = 90
 NEWEST = 5
 LARGEST = 5
 METALS_WITH_CONTAINED = ('gold', 'silver', 'copper')
+EXCHANGES = ('tsx', 'tsxv', 'cse', 'asx')
 
 
-def _companies(commodities):
+def _companies(commodities, exchange: str = ''):
     from core.models import Company
     values = sorted({c.strip().lower() for c in commodities if c and c.strip()})
-    return (Company.objects.filter(is_active=True, is_deleted=False, approval_status='approved',
-                                   projects__primary_commodity__in=values)
-            .distinct()), values
+    companies = Company.objects.filter(is_active=True, is_deleted=False, approval_status='approved',
+                                       projects__primary_commodity__in=values)
+    if exchange:
+        companies = companies.filter(exchange__iexact=exchange)
+    return companies.distinct(), values
 
 
 def _company_ref(c) -> dict:
@@ -93,12 +100,13 @@ def largest_resources(company_ids, metal: str, limit: int = LARGEST) -> list[dic
     return out[:limit]
 
 
-def summary(commodities, metal: str = '', today=None) -> dict:
+def summary(commodities, metal: str = '', today=None, exchange: str = '') -> dict:
     from core.models import Financing, NewsRelease, ResourceEstimate
     from core.trading_calendar import today_et
 
     today = today or today_et()
-    companies, values = _companies(commodities)
+    exchange = exchange if exchange in EXCHANGES else ''
+    companies, values = _companies(commodities, exchange)
     rows = list(companies.only('id', 'name', 'slug', 'ticker_symbol', 'exchange', 'website'))
     ids = [c.id for c in rows]
     by_exchange = Counter((c.exchange or '').lower() or 'unlisted' for c in rows)
@@ -121,6 +129,7 @@ def summary(commodities, metal: str = '', today=None) -> dict:
 
     return {
         'as_of': today.isoformat(),
+        'exchange': exchange or None,
         'companies': len(rows),
         'by_exchange': dict(by_exchange.most_common()),
         'with_resources': with_resources,
