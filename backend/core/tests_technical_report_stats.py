@@ -49,6 +49,7 @@ class TechnicalReportStatsTests(TestCase):
         self.assertEqual([r["date"] for r in s["recent"]], ["2026-11-01", "2026-03-01", "2025-06-01"])
         self.assertEqual(s["recent"][0]["company"]["ticker"], "AGX")
         self.assertEqual(s["recent"][1]["type_label"], "Preliminary economic assessment")
+        self.assertIsNone(s["recent"][0]["project"])
 
     @override_settings(CACHES=LOCMEM)
     def test_endpoint_is_public(self):

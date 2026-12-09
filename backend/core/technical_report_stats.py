@@ -58,9 +58,12 @@ def summary(today=None) -> dict:
     for d in in_window:
         by_type[d.document_type] += 1
     newest = sorted(on_file, key=lambda d: (d.document_date, d.id), reverse=True)[:RECENT]
-    companies = {d.company_id: d for d in newest}
-    from core.models import Company
-    names = {c.id: c for c in Company.objects.filter(id__in=companies)}
+    from core.models import Company, Project
+    names = {c.id: c for c in Company.objects.filter(id__in={d.company_id for d in newest})}
+    # The stored title is often the file's name; the page names the project
+    # the report is linked to instead, where one is.
+    projects = dict(Project.objects.filter(id__in={d.project_id for d in newest if d.project_id})
+                    .values_list('id', 'name'))
     return {
         'as_of': today.isoformat(),
         'since': (since + timedelta(days=1)).isoformat(),
@@ -77,6 +80,7 @@ def summary(today=None) -> dict:
             'title': d.title,
             'type': d.document_type,
             'type_label': TYPE_LABELS[d.document_type],
+            'project': projects.get(d.project_id),
             'date': d.document_date.isoformat(),
             'company': {
                 'id': d.company_id,

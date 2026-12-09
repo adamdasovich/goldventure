@@ -12,6 +12,7 @@ type RecentReport = {
   title: string;
   type: string;
   type_label: string;
+  project: string | null;
   date: string;
   company: {
     id: number;
@@ -112,7 +113,9 @@ export default async function TechnicalReportsRecord() {
                 ? ` (${exch}: ${r.company.ticker})`
                 : ""}
               {": "}
-              {r.title}. {r.type_label}, dated {fmtDate(r.date)}.
+              {r.type_label}
+              {r.project ? ` on the ${r.project}` : ""}, dated {fmtDate(r.date)}
+              .
             </li>
           );
         })}
