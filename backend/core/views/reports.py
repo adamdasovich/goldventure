@@ -247,10 +247,15 @@ def monthly_financings_csv(request, month: str):
     response.write('\ufeff')  # Excel reads UTF-8 only with the mark
     writer = csv.writer(response)
     year, mon = report.month.year, report.month.month
-    writer.writerow([f"# Junior Mining Financings, {figures.get('label', key)}"])
-    writer.writerow([f"# Source: Junior Mining Intelligence, {fm.page_url(year, mon)}"])
-    writer.writerow([f"# Figures as recorded on {figures.get('as_of', '')}; amounts in Canadian dollars"])
-    writer.writerow(['# Licence: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ (credit the source with a link)'])
+    # The notes are plain lines (2026-12-09): through the csv writer a line
+    # with a comma is quoted and no longer starts with #.
+    for line in (
+        f"Junior Mining Financings, {figures.get('label', key)}",
+        f"Source: Junior Mining Intelligence, {fm.page_url(year, mon)}",
+        f"Figures as recorded on {figures.get('as_of', '')}; amounts in Canadian dollars",
+        'Licence: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ (credit the source with a link)',
+    ):
+        response.write(f'# {line}\r\n')
     for row in fm.csv_rows(figures):
         writer.writerow(row)
     return response

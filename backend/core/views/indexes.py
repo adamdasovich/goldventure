@@ -263,18 +263,23 @@ def index_levels_csv(request, code):
         page = f'https://juniorminingintelligence.com/indexes/{idx.code}'
         out = StringIO()
         writer = csv.writer(out, lineterminator='\n')
-        writer.writerow([f'# {idx.name}: daily levels'])
-        writer.writerow([f'# Source: Junior Mining Intelligence, {page}'])
-        base = f'# Base {idx.base_value:,.0f} on {idx.base_date.isoformat()}; Canadian dollars'
+        # The notes are written as plain lines: through the csv writer a
+        # line with a comma is quoted, and no longer starts with #.
+        def note(line):
+            out.write(f'# {line}\n')
+
+        note(f'{idx.name}: daily levels')
+        note(f'Source: Junior Mining Intelligence, {page}')
+        base = f'Base {idx.base_value:,.0f} on {idx.base_date.isoformat()}; Canadian dollars'
         if idx.live_from:
             base += (f'; live from {idx.live_from.isoformat()}, earlier levels are reconstructed'
                      ' from stored closes')
-        writer.writerow([base])
-        writer.writerow(['# Status: published; carried (under 90% of the weight had a fresh close);'
-                         ' held (the day is under review)'])
-        writer.writerow(['# Method: https://juniorminingintelligence.com/indexes/methodology'])
-        writer.writerow(['# Licence: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ (credit the'
-                         ' source with a link). It covers the index levels, not the closing prices underneath'])
+        note(base)
+        note('Status: published; carried (under 90% of the weight had a fresh close);'
+             ' held (the day is under review)')
+        note('Method: https://juniorminingintelligence.com/indexes/methodology')
+        note('Licence: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ (credit the source with a'
+             ' link). It covers the index levels, not the closing prices underneath')
         writer.writerow(['date', 'level', 'status', 'basis'])
         values = IndexValue.objects.filter(index=idx).order_by('date').values_list('date', 'level', 'status')
         for day, level, state in values:

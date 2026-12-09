@@ -225,8 +225,11 @@ class StoreAndServeTests(BuildTests):
         self.assertEqual(res.status_code, 200)
         self.assertTrue(res['Content-Type'].startswith('text/csv'))
         self.assertIn('junior-mining-financings-2026-11.csv', res['Content-Disposition'])
-        rows = list(csv.reader(io.StringIO(res.content.decode('utf-8-sig'))))
-        self.assertEqual(rows[0][0], '# Junior Mining Financings, November 2026')
+        body = res.content.decode('utf-8-sig')
+        # Every note is a plain line that starts with #, commas or not.
+        self.assertEqual(body.splitlines()[0], '# Junior Mining Financings, November 2026')
+        self.assertEqual([line[:1] for line in body.splitlines()[:4]], ['#'] * 4)
+        rows = list(csv.reader(io.StringIO(body)))
         self.assertIn(['equity', 'all equity rounds closed', '2', '33000000.00'], rows)
 
 

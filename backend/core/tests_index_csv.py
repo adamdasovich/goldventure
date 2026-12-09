@@ -35,8 +35,11 @@ class IndexLevelsCsvTests(TestCase):
 
     def _rows(self, response):
         text = response.content.decode("utf-8")
-        self.assertTrue(text.startswith("﻿"))
-        return list(csv.reader(StringIO(text.lstrip("﻿"))))
+        self.assertTrue(text.startswith("\ufeff"))
+        body = text.lstrip("\ufeff")
+        # Every note is a plain line that starts with #, commas or not.
+        self.assertFalse([line for line in body.splitlines() if line.startswith('"')])
+        return list(csv.reader(StringIO(body)))
 
     def test_levels_oldest_first_with_status_and_basis(self):
         r = APIClient().get("/api/indexes/jmi/csv/")
@@ -44,7 +47,7 @@ class IndexLevelsCsvTests(TestCase):
         self.assertEqual(r["Content-Type"], "text/csv; charset=utf-8")
         self.assertIn('filename="jmi-levels.csv"', r["Content-Disposition"])
         rows = self._rows(r)
-        notes = [row[0] for row in rows if row[0].startswith("#")]
+        notes = [",".join(row) for row in rows if row[0].startswith("#")]
         data = [row for row in rows if not row[0].startswith("#")]
         self.assertEqual(data[0], ["date", "level", "status", "basis"])
         self.assertEqual(data[1:], [
