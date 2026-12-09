@@ -215,20 +215,37 @@ def schedule_next_visit(today: date, expected: date, found: bool,
 # at", "AGSM Meeting Results", the company's name between "Voting Results
 # from" and its annual meeting, all resolutions or matters approved or
 # passed at it, directors elected at it, and "Reports on" it.
+# Narrowed 2026-12-09 (the code review of that widening), each a headline
+# about the meeting that is not its result: "Reports on Annual General
+# Meeting Date and Record Date" (a date, record date, notice, materials or
+# postponement after it), "Voting Results from Special Meeting and Notice of
+# Annual General Meeting" (the company-name span may not cross a meeting,
+# "special" or a notice), "Announces Year-End Results Annual Meeting Date"
+# (without "of" / "from", nothing may follow the meeting but the headline's
+# end, "held", "of shareholders", a date or a separator) and "Semi-Annual
+# Meeting Results" ("annual" starts a word).
 _YEAR_ = r'(?:(?:19|20)\d{2}\s+)?'
-_ANNUAL_MEETING = (r'annual(?:\s+general)?(?:\s+(?:and|&)\s+(?:special|general))?\s+(?:general\s+)?'
-                   r"(?:shareholders?['’]?\s+|stockholders?['’]?\s+)?meeting")
+_ANNUAL_MEETING = (r'(?<![a-z-])(?<!semi\s)annual(?:\s+general)?(?:\s+(?:and|&)\s+(?:special|general))?\s+'
+                   r"(?:general\s+)?(?:shareholders?['’]?\s+|stockholders?['’]?\s+)?meeting")
 _THE = r'(?:the\s+|its\s+)?'
+# Words after the meeting that make the headline its date, notice or papers.
+_NOT_ITS_RESULT = r'(?![^,;:|]*?\b(?:date|record|notice|materials|postpone))'
+_MONTH = (r'(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|'
+          r'sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d')
+# What may follow "Results <annual meeting>" with no "of" / "from" between.
+_BARE_RESULTS_END = (r'(?=\s*$|\s*[,;:|&(]|\s+[-–—]\s|\s+held\b|\s+of\s+(?:the\s+)?(?:shareholders|stockholders)\b|'
+                     r'\s+(?:on\s+)?' + _MONTH + ')')
 AGM_RESULTS = re.compile(
-    r'results?\s+(?:(?:of|from)\s+)?(?:voting\s+at\s+)?' + _THE + _YEAR_ + _ANNUAL_MEETING + '|'
+    r'results?\s+(?:of|from)\s+(?:voting\s+at\s+)?' + _THE + _YEAR_ + _ANNUAL_MEETING + '|'
+    r'results?\s+(?:voting\s+at\s+)?' + _THE + _YEAR_ + _ANNUAL_MEETING + _BARE_RESULTS_END + _NOT_ITS_RESULT + '|'
     + _ANNUAL_MEETING + r'\s+(?:voting\s+)?results|'
     r'(?<![a-z])(?:agm|agsm)\s+(?:meeting\s+)?(?:voting\s+)?results|'
     r'(?:voting\s+)?results\s+(?:of|from)\s+' + _THE + _YEAR_ + r'(?:agm|agsm)(?![a-z])|'
-    r'voting\s+results\s+from\s+[^,;:]{2,60}?\s' + _ANNUAL_MEETING + '|'
+    r'voting\s+results\s+from\s+(?:(?!meeting|special|notice)[^,;:]){2,60}?\s' + _ANNUAL_MEETING + '|'
     r'(?:approves?|approved|pass(?:es|ed)?)\s+all\s+(?:matters|resolutions)\s+at\s+' + _THE + _YEAR_
     + r'(?:' + _ANNUAL_MEETING + r'|agm|agsm)(?![a-z])|'
     r'elects?\s+(?:\w+\s+)?directors\s+at\s+' + _THE + _YEAR_ + r'(?:' + _ANNUAL_MEETING + r'|agm|agsm)(?![a-z])|'
-    r'reports?\s+on\s+' + _THE + _YEAR_ + _ANNUAL_MEETING,
+    r'reports?\s+on\s+' + _THE + _YEAR_ + _ANNUAL_MEETING + _NOT_ITS_RESULT,
     re.IGNORECASE,
 )
 # A release that says a circular is coming or out: a special meeting, an

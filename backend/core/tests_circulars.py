@@ -303,6 +303,26 @@ class NewsPatternTests(SimpleTestCase):
                       'Northern Dynasty Reminds Shareholders of Upcoming Annual Meeting'):
             self.assertFalse(is_agm_results(title), title)
 
+    def test_agm_results_narrowed_2026_12_09(self):
+        # Headlines about the meeting that are not its result (the review of
+        # the 2026-12-08 widening).
+        for title in ('Reports on Annual General Meeting Date and Record Date',
+                      'Voting Results from Special Meeting and Notice of Annual General Meeting',
+                      'Announces Year-End Results Annual Meeting Date',
+                      'Semi-Annual Meeting Results',
+                      'Semi Annual Meeting Results',
+                      'Reports on Annual General Meeting Materials',
+                      'Announces Q3 Results Annual General Meeting Postponed'):
+            self.assertFalse(is_agm_results(title), title)
+        # Still read: a bare "Results <meeting>" that ends there, is held, or
+        # is followed by a date.
+        for title in ('Announces Results Annual General Meeting',
+                      'Announces Results Annual General Meeting Held June 17, 2026',
+                      'Announces Results Annual Meeting of Shareholders',
+                      'Results Annual General Meeting, Appoints CFO',
+                      'Announces Results of Annual General Meeting and Grant of Options'):
+            self.assertTrue(is_agm_results(title), title)
+
     def test_triggers(self):
         for title in ('Announces Special Meeting of Shareholders to Approve Arrangement',
                       'Enters into Arrangement Agreement with Big Miner',
