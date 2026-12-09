@@ -5043,3 +5043,5 @@ from . import tasks_reader_questions  # noqa: E402,F401
 from . import tasks_resources  # noqa: E402,F401
 # The IndexNow sitemap sweep, hourly at :35 (core/tasks_indexnow.py).
 from . import tasks_indexnow  # noqa: E402,F401
+# The projects' stored provinces checked, Sundays (core/tasks_project_locations.py).
+from . import tasks_project_locations  # noqa: E402,F401

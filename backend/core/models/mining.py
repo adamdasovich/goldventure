@@ -124,6 +124,15 @@ class Project(models.Model):
     latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
 
+    # Set by core/project_locations (manage.py verify_project_locations,
+    # weekly): the stored province is named in a sentence that names the
+    # project. Page titles name the province only when it is set (SEO plan
+    # of 2026-12-09: Honey Badger's Nanisivik, in Nunavut, was stored under
+    # Yukon). A changed province or country clears it until the next check.
+    location_verified = models.BooleanField(default=False)
+    location_checked_at = models.DateTimeField(null=True, blank=True)
+    location_note = models.CharField(max_length=300, blank=True, default='')
+
     # Project details
     description = models.TextField(blank=True)
     ownership_percentage = models.DecimalField(
@@ -154,7 +163,26 @@ class Project(models.Model):
     def __str__(self):
         return f"{self.name} - {self.company.name}"
 
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        # Only when both were read: a deferred field is not a change.
+        if 'country' in field_names and 'province_state' in field_names:
+            loaded = dict(zip(field_names, values))
+            instance._loaded_location = (loaded['country'], loaded['province_state'])
+        return instance
+
     def save(self, *args, **kwargs):
+        # A province or country changed since this row was read is not the
+        # one the location check verified (core/project_locations.py).
+        loaded = getattr(self, '_loaded_location', None)
+        if (loaded is not None and self.location_verified
+                and loaded != (self.country, self.province_state)):
+            self.location_verified = False
+            self.location_note = 'location changed since the last check'
+            update_fields = kwargs.get('update_fields')
+            if update_fields is not None:
+                kwargs['update_fields'] = set(update_fields) | {'location_verified', 'location_note'}
         # Normalised here rather than in each writer: the verifier, both
         # document-processor paths and onboarding all create through
         # get_or_create, so this one place covers every one of them.

@@ -156,8 +156,10 @@ class ProjectSerializer(serializers.ModelSerializer):
             'acquisition_date', 'last_drill_program',
             'is_flagship', 'is_active',
             'created_at', 'updated_at', 'resource_count',
+            'location_verified',
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
+        # The location check's (core/project_locations.py), never an editor's.
+        read_only_fields = ['id', 'created_at', 'updated_at', 'location_verified']
 
     def get_resource_count(self, obj):
         if hasattr(obj, '_resource_count'):
@@ -534,11 +536,11 @@ class ProjectDetailSerializer(serializers.ModelSerializer):
             'description', 'ownership_percentage',
             'acquisition_date', 'last_drill_program',
             'is_flagship', 'is_active',
-            'created_at', 'updated_at',
+            'created_at', 'updated_at', 'location_verified',
             # Nested serializers
             'resources', 'economic_studies',
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'created_at', 'updated_at', 'location_verified']
 
 
 

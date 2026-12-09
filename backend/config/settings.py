@@ -702,6 +702,9 @@ CELERY_TASK_ROUTES = {
     # The IndexNow sitemap sweep (core/tasks_indexnow.py): one sitemap read
     # and one POST an hour.
     'core.tasks_indexnow.indexnow_sitemap_changes_task':        {'queue': 'default'},
+    # The weekly project location check (core/project_locations.py): every
+    # company's releases read once, about five minutes, no model call.
+    'core.tasks_project_locations.verify_project_locations_task': {'queue': 'default'},
     # Weekly list of wire releases not on file (core/wire_watch.py): one TMX
     # request per company, 1.2 s apart, about 8 minutes.
     'core.tasks_wire_watch.wire_watch_weekly_task':             {'queue': 'scrape'},
@@ -1258,6 +1261,14 @@ CELERY_BEAT_SCHEDULE = {
     # IndexNow (core/tasks_indexnow.py): the sitemap addresses whose lastmod
     # changed since the last send, hourly at :35 (the owner's choice,
     # 2026-12-08). INDEXNOW_SITEMAP_SWEEP=0 in .env stops it.
+    # Project locations (core/project_locations.py): each project's stored
+    # province checked against the sentences that name the project; page
+    # titles name it only when verified. Sundays 5:40 AM ET.
+    'project-locations-weekly': {
+        'task': 'core.tasks_project_locations.verify_project_locations_task',
+        'schedule': crontab(day_of_week=0, hour=5, minute=40),
+    },
+
     'indexnow-sitemap-sweep': {
         'task': 'core.tasks_indexnow.indexnow_sitemap_changes_task',
         'schedule': crontab(minute=35),
