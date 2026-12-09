@@ -53,6 +53,13 @@ const EXCHANGE: Record<string, string> = {
   asx: "ASX",
 };
 
+/** The types as the sentence names them ("106 NI 43-101 reports"). */
+const TYPE_PLURAL: Record<string, string> = {
+  ni43101: "NI 43-101 reports",
+  pea: "preliminary economic assessments",
+  technical_report: "other technical reports",
+};
+
 function plural(n: number, one: string, many: string): string {
   return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 }
@@ -68,10 +75,7 @@ export default async function TechnicalReportsRecord() {
   const s = await fetchSummary();
   if (!s || s.reports_on_file === 0) return null;
   const types = s.in_window_by_type
-    .map(
-      (t) =>
-        `${t.reports} ${t.label.toLowerCase()}${t.reports === 1 ? "" : "s"}`,
-    )
+    .map((t) => `${t.reports} ${TYPE_PLURAL[t.type] ?? t.label}`)
     .join(", ");
   return (
     <section id="in-the-record" className="mb-16">
