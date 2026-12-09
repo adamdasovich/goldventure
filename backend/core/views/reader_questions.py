@@ -32,6 +32,8 @@ For readers:
         The companies on file a short text in the box names, each a link to
         its profile, or "No company by that name is covered on this site"
         (core/company_match.py, 2026-12-08). Costs no question; public.
+        Sixty a minute per account or address in a bucket of its own
+        (CompanyMatchThrottle, 2026-12-09).
     PATCH socrates/dialogues/<id>/ {publish_request: "declined"} or
         {publish_consent: true} answers the editor's "Ask to publish"
         (views/socrates.py).
@@ -51,7 +53,7 @@ from rest_framework.throttling import UserRateThrottle
 from .. import company_requests, reader_needs, reader_questions
 from ..models import Company, CompanyRequest, ReaderNeed, SocratesDialogue
 from ..permissions import IsSuperUser
-from ..throttling import InternalAwareAnonRateThrottle, TypingLookupThrottle
+from ..throttling import CompanyMatchThrottle, InternalAwareAnonRateThrottle, TypingLookupThrottle
 from .socrates import _as_bool
 
 logger = logging.getLogger(__name__)
@@ -264,6 +266,7 @@ def socrates_related(request):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@throttle_classes([InternalAwareAnonRateThrottle, UserRateThrottle, CompanyMatchThrottle])
 def socrates_company_match(request):
     from core import company_match
     q = (request.query_params.get('q') or '').strip()[:company_match.MAX_CHARS + 1]

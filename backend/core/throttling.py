@@ -73,3 +73,11 @@ class TypingLookupThrottle(SimpleRateThrottle):
         user = getattr(request, 'user', None)
         ident = user.pk if user is not None and user.is_authenticated else self.get_ident(request)
         return self.cache_format % {'scope': self.scope, 'ident': ident}
+
+
+class CompanyMatchThrottle(TypingLookupThrottle):
+    """socrates/company-match/ (2026-12-09): asked at the same pauses as
+    socrates/related/ and calling rag_utils.resolve_company, so the same
+    limit, in a bucket of its own: the page makes both look-ups at one pause,
+    and a shared bucket would halve each."""
+    scope = 'socrates_company_match'

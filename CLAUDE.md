@@ -3271,8 +3271,11 @@ that day (below).
   never offered. It takes the place of "He has answered this" when both
   apply. Replayed over the reader questions of six words or fewer on file:
   every "not covered" was a company not on file. Answers are cached five
-  minutes under `RESULT_KEY` (bump it with a rule change). GA4
-  `socrates_company_match_shown` / `_click`, `socrates_not_covered_shown`
+  minutes under `RESULT_KEY` (bump it with a rule change), and since
+  2026-12-09 throttled sixty a minute per account or address in a bucket of
+  its own (`core.throttling.CompanyMatchThrottle`, scope
+  `socrates_company_match`: the page asks it and `related/` at the same
+  pause). GA4 `socrates_company_match_shown` / `_click`, `socrates_not_covered_shown`
   (`surface` only). Tests: `core/tests_company_match.py`,
   `tests/unit/companyMatch.test.mjs`.
 - **Reader Needs** (`core/reader_needs.py`): what readers wanted, whether

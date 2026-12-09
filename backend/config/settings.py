@@ -175,6 +175,8 @@ REST_FRAMEWORK = {
         # the page waits for a half-second pause, so a minute of typing makes a
         # few dozen at most.
         'socrates_typing': '60/min',
+        # socrates/company-match/, asked at the same pauses (CompanyMatchThrottle).
+        'socrates_company_match': '60/min',
     },
     # Count one proxy in front. Without this, DRF identifies an anonymous caller
     # by the WHOLE X-Forwarded-For header, and nginx appends to that header
