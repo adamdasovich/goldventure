@@ -293,6 +293,9 @@ urlpatterns = [
     path('projects/<int:project_id>/service-providers/', views.project_service_providers,
          name='project_service_providers'),
     path('financings/<int:financing_id>/dealers/', views.financing_dealers, name='financing_dealers'),
+    # Figures for the flow-through guide (2026-12-09). Not under financings/:
+    # the router's detail route would take it as a pk.
+    path('financing-stats/flow-through/', views.flow_through_summary, name='flow_through_summary'),
     path('account/service-listings/', views.account_service_listings, name='account_service_listings'),
     path('account/service-listings/<int:provider_id>/', views.account_service_listing_detail,
          name='account_service_listing_detail'),

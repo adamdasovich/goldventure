@@ -1,8 +1,5 @@
 import type { Metadata } from "next";
-import {
-  routeModifiedIso,
-  routeModifiedLong,
-} from "@/lib/routeLastModified";
+import { routeModifiedIso, routeModifiedLong } from "@/lib/routeLastModified";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -14,17 +11,24 @@ import {
 } from "@/components/guides/RelatedResources";
 import { jsonLd } from "@/lib/jsonLd";
 import { toolNameBothWays } from "@/app/investor-tools/tools";
+import FlowThroughRecord from "@/components/guides/FlowThroughRecord";
+
+// The record section reads the financing table (FlowThroughRecord): six
+// hours, FLOW_THROUGH_REVALIDATE. Next wants a literal here.
+export const revalidate = 21600;
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/flow-through-shares-explained";
 
 export const metadata: Metadata = {
   title: {
-    absolute: "Flow-Through Shares Explained: Canada's Exploration Tax Break",
+    absolute:
+      "Flow-Through Shares in Canada: How They Work and Credits by Province",
   },
   description:
-    "How flow-through shares work in Canada: the CEE deduction, the 15% and 30% federal credits, the premium, the four-month hold, and flow-through vs common shares.",
+    "How flow-through shares work in Canada: the CEE deduction, the 15% and 30% federal credits, each province's credit, the premium and the four-month hold.",
   keywords: [
+    "flow through shares canada",
     "what are flow-through shares in canada",
     "how flow-through shares work in canada",
     "what is flow through shares",
@@ -37,12 +41,15 @@ export const metadata: Metadata = {
     "mineral exploration tax credit",
     "critical mineral exploration tax credit",
     "canadian exploration expense",
+    "ontario focused flow-through share tax credit",
+    "bc mining flow-through share tax credit",
+    "saskatchewan mineral exploration tax credit",
   ],
   openGraph: {
     title:
-      "Flow-Through Shares Explained: How Canada's Exploration Tax Incentive Works",
+      "Flow-Through Shares in Canada: How They Work and Credits by Province",
     description:
-      "The CEE deduction, the federal 15% and 30% credits, the premium and the four-month hold, and how flow-through compares with common shares for both the company and the investor.",
+      "The CEE deduction, the federal 15% and 30% credits and their dates, each province's credit, the premium and the four-month hold, with the rounds on file.",
     type: "article",
     url: CANONICAL,
     images: [
@@ -56,9 +63,10 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Flow-Through Shares Explained — Canada's Exploration Tax Incentive",
+    title:
+      "Flow-Through Shares in Canada: How They Work and Credits by Province",
     description:
-      "CEE renunciation, the 15% METC and 30% CMETC, the premium, the hold period, and flow-through vs common shares.",
+      "CEE renunciation, the 15% METC and 30% CMETC, provincial credits, the premium, the hold period, and flow-through vs common shares.",
     images: ["/og-image.png"],
   },
   alternates: {
@@ -70,9 +78,9 @@ const articleSchema = {
   "@context": "https://schema.org",
   "@type": "Article",
   headline:
-    "Flow-Through Shares Explained: How Canada's Exploration Tax Incentive Works for Investors",
+    "Flow-Through Shares in Canada: How They Work and Credits by Province",
   description:
-    "What flow-through shares are, why Canada created them, how Canadian Exploration Expense is renounced to investors, the federal 15% METC and 30% CMETC, the premium and hold period, and how flow-through compares with common shares.",
+    "What flow-through shares are, how Canadian Exploration Expense is renounced to investors, the federal 15% METC and 30% CMETC and their dates, the provincial credits, the premium and hold period, and the flow-through rounds on file.",
   author: {
     "@type": "Organization",
     name: "Junior Mining Intelligence",
@@ -158,7 +166,23 @@ const faqSchema = {
       name: "What is the Critical Mineral Exploration Tax Credit?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "The Critical Mineral Exploration Tax Credit (CMETC) is a federal 30% non-refundable credit on eligible exploration expenses renounced to individual investors through flow-through shares, where the exploration targets minerals on Canada's specified critical minerals list. It is double the 15% Mineral Exploration Tax Credit that applies to other minerals such as gold, and it requires a qualified person to certify that the project is primarily targeting critical minerals. The two credits cannot be stacked on the same expense. Both have legislated end dates that Ottawa has extended more than once, so confirm the current expiry on the CRA website before relying on either.",
+        text: "The Critical Mineral Exploration Tax Credit (CMETC) is a federal 30% non-refundable credit on eligible exploration expenses renounced to individual investors through flow-through shares, where the exploration targets minerals on Canada's specified critical minerals list. It is double the 15% Mineral Exploration Tax Credit that applies to other minerals such as gold, and it requires a qualified person to certify that the project is primarily targeting critical minerals. The two credits cannot be stacked on the same expense. Both apply to flow-through share agreements entered into on or before March 31, 2027, and the federal budget of November 5, 2026 proposes extending both to agreements entered into on or before March 31, 2032.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Which provinces add a flow-through tax credit?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Four provinces add a credit for flow-through money spent on exploration inside their borders, claimed by their own residents: British Columbia 20% (non-refundable), Saskatchewan 30% (non-refundable, raised from 10% on January 1, 2023), Manitoba 30% (non-refundable) and Ontario 5% (refundable, the Ontario Focused Flow-Through Share Tax Credit). Quebec's two additional 10% deductions, which let a Quebec investor deduct 120% of qualifying Quebec exploration, ended for flow-through shares issued after March 25, 2025. A provincial credit stacks on the federal deduction and the federal 15% or 30% credit.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "How much more do flow-through shares cost than regular shares?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "The premium is set by each deal, not by the tax code. In the rounds this site has on file that sold flow-through shares beside hard-dollar shares, or flow-through units beside hard-dollar units, over the 12 months to December 2026, the flow-through price was a median 20% above the hard-dollar price, and half of those rounds sat between about 12% and 39%. A few charged no premium at all. The guide's record section updates the figures from the financing table.",
       },
     },
   ],
@@ -220,17 +244,21 @@ export default function FlowThroughSharesExplainedGuide() {
             </nav>
 
             <h1 className="font-display text-2xl sm:text-3xl md:text-4xl font-semibold text-gold-400 mb-6 tracking-tight italic">
-              Flow-Through Shares Explained
+              Flow-Through Shares in Canada, Explained
             </h1>
             <p className="text-xl text-slate-300 mb-4">
               How Canada&apos;s exploration tax incentive works for investors.
-              What is renounced, what the 15% and 30% credits do, why you pay a
-              premium, and what happens when the four-month hold ends.
+              What is renounced, what the 15% and 30% federal credits and each
+              province&apos;s credit do, why you pay a premium, and what happens
+              when the four-month hold ends.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: {routeModifiedLong("/guides/flow-through-shares-explained")}</span>
-              <span>16 min read</span>
-              <span>4,200 words</span>
+              <span>
+                Updated:{" "}
+                {routeModifiedLong("/guides/flow-through-shares-explained")}
+              </span>
+              <span>18 min read</span>
+              <span>4,800 words</span>
             </div>
             <GuideAskRow
               guide="flow-through-shares-explained"
@@ -257,7 +285,10 @@ export default function FlowThroughSharesExplainedGuide() {
               <li>
                 <strong>You get:</strong> a deduction for the full amount
                 invested, plus a federal credit of 15% (most minerals) or 30%
-                (critical minerals), plus any provincial credit.
+                (critical minerals) on agreements signed by March 31, 2027 (the
+                November 2026 budget proposes 2032), plus a provincial credit of
+                20% to 30% in British Columbia, Saskatchewan and Manitoba, or 5%
+                in Ontario.
               </li>
               <li>
                 <strong>You give up:</strong> you pay a premium over market,
@@ -273,8 +304,8 @@ export default function FlowThroughSharesExplainedGuide() {
               Best suited to high-income Canadian taxpayers who already want the
               stock. Of little or no use to non-residents, registered accounts,
               or low-income investors. This guide is general information, not
-              tax advice; rates and sunset dates change, so check current CRA
-              and provincial rules before you subscribe.
+              tax advice; rates and dates are as of December 2026 and change, so
+              check current CRA and provincial rules before you subscribe.
             </p>
           </div>
 
@@ -328,12 +359,18 @@ export default function FlowThroughSharesExplainedGuide() {
               </li>
               <li>
                 <a href="#tax-credits" className="hover:text-gold-400">
-                  The 15% METC, the 30% CMETC, and provincial stacking
+                  The 15% METC, the 30% CMETC, and the credits province by
+                  province
                 </a>
               </li>
               <li>
                 <a href="#premium-and-hold" className="hover:text-gold-400">
                   The premium and the four-month hold
+                </a>
+              </li>
+              <li>
+                <a href="#in-the-record" className="hover:text-gold-400">
+                  Flow-through in the record: the last 12 months
                 </a>
               </li>
               <li>
@@ -581,7 +618,8 @@ export default function FlowThroughSharesExplainedGuide() {
             {/* Section 4 */}
             <section id="tax-credits" className="mb-16">
               <h2 className="text-3xl font-bold text-gold-400 mb-4">
-                The 15% METC, the 30% CMETC, and provincial stacking
+                The 15% METC, the 30% CMETC, and the credits province by
+                province
               </h2>
               <p className="text-slate-300 mb-4 leading-relaxed">
                 The deduction alone would make flow-through attractive. The
@@ -602,6 +640,10 @@ export default function FlowThroughSharesExplainedGuide() {
                 Introduced as a temporary measure in 2000, it has been extended
                 repeatedly, usually a year or two at a time, and each extension
                 comes with a new expiry date for the agreements that qualify.
+                The federal budget of November 2025 renewed it for flow-through
+                share agreements entered into on or before March 31, 2027, and
+                the budget of November 5, 2026 proposes a five-year extension,
+                to agreements entered into on or before March 31, 2032.
               </p>
               <h3 className="text-xl font-bold text-slate-200 mb-2">
                 The Critical Mineral Exploration Tax Credit (30%)
@@ -609,11 +651,18 @@ export default function FlowThroughSharesExplainedGuide() {
               <p className="text-slate-300 mb-4 leading-relaxed">
                 Introduced in the 2022 federal budget, the CMETC doubles the
                 rate to 30% for exploration that primarily targets minerals on
-                Canada&apos;s specified list, a list that includes copper,
-                nickel, lithium, cobalt, graphite, rare earth elements, uranium
-                and others, and which Ottawa has expanded since. To qualify, a
-                qualified person under NI 43-101 must certify that the project
-                is reasonably expected to be primarily a{" "}
+                Canada&apos;s specified list: copper, nickel, lithium (lithium
+                from brines since 2023), cobalt, graphite, rare earth elements,
+                scandium, titanium, gallium, vanadium, tellurium, magnesium,
+                zinc, the platinum group metals and uranium. The November 2025
+                budget added bismuth, cesium, chromium, fluorspar, germanium,
+                indium, manganese, molybdenum, niobium, tantalum, tin and
+                tungsten for agreements entered into after November 4, 2025, and
+                the November 2026 budget proposes antimony. Gold and silver are
+                not on the list, so a gold explorer&apos;s flow-through earns
+                the 15% METC. To qualify, a qualified person under NI 43-101
+                must certify that the project is reasonably expected to be
+                primarily a{" "}
                 <Link
                   href="/glossary/critical-minerals"
                   className="text-gold-400 hover:underline"
@@ -621,9 +670,10 @@ export default function FlowThroughSharesExplainedGuide() {
                   critical minerals
                 </Link>{" "}
                 project. An investor cannot claim both the METC and the CMETC on
-                the same dollar of expense. The credit has its own legislated
-                end date for qualifying agreements, which has also been pushed
-                out at least once. If you want to see which explorers are
+                the same dollar of expense. The CMETC runs to the same date as
+                the METC, agreements entered into on or before March 31, 2027,
+                and the November 2026 budget proposes the same extension to
+                March 31, 2032. If you want to see which explorers are
                 positioned for the higher credit, our{" "}
                 <Link
                   href="/companies/commodity/critical-minerals"
@@ -634,19 +684,66 @@ export default function FlowThroughSharesExplainedGuide() {
                 is the place to start.
               </p>
               <h3 className="text-xl font-bold text-slate-200 mb-2">
-                Provincial credits stack on top
+                Provincial credits, province by province
               </h3>
               <p className="text-slate-300 mb-4 leading-relaxed">
-                Several provinces add their own incentive for exploration
-                carried out within their borders. Quebec offers additional
-                deductions beyond the federal ones for eligible exploration in
-                the province. British Columbia, Saskatchewan and Manitoba each
-                run a provincial mining flow-through or exploration tax credit
-                that applies alongside the federal credit. Ontario has a smaller
-                focused flow-through credit for eligible Ontario exploration.
-                The rates differ widely between provinces, some are permanent
-                and some are renewed periodically, and the definition of
-                eligible spending is not always identical to the federal one.
+                Four provinces add a credit of their own for flow-through money
+                spent on exploration inside their borders, claimed by their own
+                residents on top of the federal deduction and credit. The work
+                has to be in the province, and the investor generally has to
+                live there at the end of the year. As of December 2026:
+              </p>
+              <ul className="list-disc pl-6 space-y-2 text-slate-300 mb-4">
+                <li>
+                  <strong className="text-gold-400">
+                    British Columbia, 20%, non-refundable.
+                  </strong>{" "}
+                  The B.C. mining flow-through share tax credit, on B.C.
+                  flow-through mining expenditures renounced to a B.C. resident.
+                  Made permanent in 2019, after years of annual renewals.
+                </li>
+                <li>
+                  <strong className="text-gold-400">
+                    Saskatchewan, 30%, non-refundable.
+                  </strong>{" "}
+                  The Saskatchewan Mineral Exploration Tax Credit, raised from
+                  10% to 30% on January 1, 2023. With the federal credit, a
+                  Saskatchewan investor&apos;s credits come to 45% (METC) or 60%
+                  (CMETC) of the amount renounced, before the deduction.
+                </li>
+                <li>
+                  <strong className="text-gold-400">
+                    Manitoba, 30%, non-refundable.
+                  </strong>{" "}
+                  The Manitoba Mineral Exploration Tax Credit, on exploration in
+                  Manitoba; the province has made it permanent.
+                </li>
+                <li>
+                  <strong className="text-gold-400">
+                    Ontario, 5%, refundable.
+                  </strong>{" "}
+                  The Ontario Focused Flow-Through Share Tax Credit, on eligible
+                  Ontario exploration expenses: C$50 on each C$1,000 renounced.
+                  Small, but refundable, so it is paid even to an investor with
+                  no Ontario tax left to pay.
+                </li>
+                <li>
+                  <strong className="text-gold-400">
+                    Quebec: the extra deductions have ended.
+                  </strong>{" "}
+                  Quebec had let its residents deduct up to 120% of qualifying
+                  Quebec exploration through two additional 10% deductions. The
+                  2025-26 Quebec budget ended both for flow-through shares
+                  issued after March 25, 2025, with transitional rules for
+                  offerings already under way.
+                </li>
+              </ul>
+              <p className="text-slate-300 mb-4 leading-relaxed">
+                Other provinces and the territories add no credit of their own:
+                a resident there gets the federal deduction and credit only,
+                wherever the work is done. The definition of eligible spending
+                is not always identical to the federal one, and the rates and
+                end dates above are the provinces&apos; to change.
               </p>
               <p className="text-slate-300 mb-4 leading-relaxed">
                 Because the federal and provincial credits are combined with a
@@ -728,6 +825,8 @@ export default function FlowThroughSharesExplainedGuide() {
                 in February.
               </p>
             </section>
+
+            <FlowThroughRecord />
 
             {/* Section 6 */}
             <section id="liquidity-discount" className="mb-16">

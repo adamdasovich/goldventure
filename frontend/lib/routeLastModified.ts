@@ -76,7 +76,9 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/guides/how-to-invest-in-junior-mining-stocks": "2026-11-17",
   "/guides/how-to-evaluate-junior-mining-stocks": "2026-09-10",
   "/guides/tsxv-mining-stocks": "2026-09-10",
-  "/guides/flow-through-shares-explained": "2026-09-10",
+  // Reworked for "flow through shares" + "canada" (SEO plan, 2026-12-09):
+  // dated federal credits, the provinces, the rounds on file.
+  "/guides/flow-through-shares-explained": "2026-12-09",
   "/guides/junior-uranium-stocks": "2026-09-10",
   "/guides/junior-mining-newsletters": "2026-09-10",
   "/guides/junior-mining-index": "2026-10-17",

@@ -127,6 +127,7 @@ from .financings import (  # noqa: F401
     ResourceEstimateViewSet,
     FinancingViewSet,
 )
+from .financing_stats import flow_through_summary  # noqa: F401
 from .events import (  # noqa: F401
     SpeakerEventViewSet,
     EventQuestionViewSet,
