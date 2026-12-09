@@ -512,6 +512,33 @@ def _normalised_stream(markdown: str) -> Tuple[str, List[int]]:
     return ''.join(chars), where
 
 
+# A PDF set in a font that maps its glyphs to no characters has a text layer
+# of glyph codes, and Docling reads that layer instead of the page: Pirate
+# Gold's Q3 statements and MD&A, Altius's Q1 2025 statements, Northern
+# Dynasty's 2026 circular and DFR Gold's two Labola reports were stored as
+# runs of digits ("233425 6737825 977101136 ..."), unsearchable, and the
+# finalize audits held them (2026-12-08). Over the 6,156 documents on file
+# that day those six had under 5% letters among their non-space characters
+# and the next lowest 26% (a drill table), so under 10% reads as glyph codes
+# and the page is read again with full-page OCR.
+GLYPH_LETTER_SHARE = 0.10
+GLYPH_MIN_CHARS = 2000
+
+
+def letter_share(text: Optional[str]) -> Optional[float]:
+    """Letters among the text's non-space characters; None for a text
+    under GLYPH_MIN_CHARS of them, too short to judge."""
+    nonspace = re.sub(r'\s', '', text or '')
+    if len(nonspace) < GLYPH_MIN_CHARS:
+        return None
+    return sum(1 for ch in nonspace if ch.isalpha()) / len(nonspace)
+
+
+def reads_as_glyph_codes(text: Optional[str]) -> bool:
+    share = letter_share(text)
+    return share is not None and share < GLYPH_LETTER_SHARE
+
+
 def strip_nul(text: Optional[str]) -> Optional[str]:
     """The text without NUL characters, which a PostgreSQL text column
     refuses (2026-12-07, job 9726). None stays None."""
@@ -808,28 +835,43 @@ class DocumentProcessor:
             logger.info(f"Extracting text from {file_path} using Docling")
             start_time = time.time()
 
-            # Configure Docling with OCR enabled for image-based PDFs
-            pipeline_options = PdfPipelineOptions(
-                do_ocr=True,  # Enable OCR for scanned/image PDFs
-                do_table_structure=True  # Extract table structure
-            )
-            
-            # Create converter with PDF format options
-            converter = DocumentConverter(
-                format_options={
-                    InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options)
-                }
-            )
+            def convert(force_ocr: bool):
+                # OCR on for image-based PDFs; forced over every page when
+                # the text layer is glyph codes (reads_as_glyph_codes).
+                pipeline_options = PdfPipelineOptions(
+                    do_ocr=True,
+                    do_table_structure=True  # Extract table structure
+                )
+                if force_ocr:
+                    pipeline_options.ocr_options.force_full_page_ocr = True
+                converter = DocumentConverter(
+                    format_options={
+                        InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options)
+                    }
+                )
+                converted = converter.convert(str(file_path))
+                # Get markdown text (best for preserving structure). PostgreSQL
+                # refuses a NUL in a text column ("A string literal cannot contain
+                # NUL (0x00) characters"): MetalSource's deck, job 9726 of
+                # 2026-12-07, carried some and failed at the insert. Removing them
+                # here, before the page map, keeps the line count the map reads.
+                return converted, strip_nul(converted.document.export_to_markdown())
 
-            # Convert the document
-            result = converter.convert(str(file_path))
-            
-            # Get markdown text (best for preserving structure). PostgreSQL
-            # refuses a NUL in a text column ("A string literal cannot contain
-            # NUL (0x00) characters"): MetalSource's deck, job 9726 of
-            # 2026-12-07, carried some and failed at the insert. Removing them
-            # here, before the page map, keeps the line count the map reads.
-            text = strip_nul(result.document.export_to_markdown())
+            result, text = convert(False)
+            if reads_as_glyph_codes(text):
+                logger.warning(f"[GLYPH] {file_path.name}: {letter_share(text):.0%} letters, a text layer "
+                               f"of glyph codes; converting again with full-page OCR")
+                try:
+                    ocr_result, ocr_text = convert(True)
+                    if not reads_as_glyph_codes(ocr_text) and (letter_share(ocr_text) or 0) > letter_share(text):
+                        logger.info(f"[GLYPH] {file_path.name}: full-page OCR read {letter_share(ocr_text):.0%} "
+                                    f"letters; that text is kept")
+                        result, text = ocr_result, ocr_text
+                    else:
+                        logger.warning(f"[GLYPH] {file_path.name}: full-page OCR did not read better; "
+                                       f"the text layer is kept")
+                except Exception as e:  # the first text is still a text
+                    logger.warning(f"[GLYPH] {file_path.name}: full-page OCR failed: {e}")
 
             # Count pages from the document
             pages = len(result.document.pages) if hasattr(result.document, "pages") else 1
