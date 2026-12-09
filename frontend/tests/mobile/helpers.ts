@@ -31,6 +31,9 @@ export const PUBLIC_ROUTES = [
   "/guides",
   "/guides/gold-grade-explained",
   "/guides/how-to-read-ni-43-101-report",
+  // 2026-12-09: the provinces list and the newest flow-through rounds, one
+  // row each with its company, prices and release.
+  "/guides/flow-through-shares-explained",
   "/guides/data-exports",
   "/data-exports",
   "/about",
