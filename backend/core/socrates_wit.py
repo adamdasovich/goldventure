@@ -124,13 +124,21 @@ _UP_TO_AMOUNT = (r"\bup to\s+(?:(?:c|us|a|au|cad|cdn|usd|aud)?\s?\$\s?\d|(?:cad|
 # hold it") are not funding, "raises questions" is not a raise, and a "proven
 # track record" or team is not a reserve. Every hit of fund, raise and proven
 # in the 290 questions on file that day was the money or reserve sense.
+# Since 2026-12-09 (the review of that change) the kinds of fund are also
+# read with a hyphen ("hedge-fund ownership") or two separators, and "funds"
+# that hold, own, bought or sold something are the holders ("Which funds hold
+# it?", "What institutional funds own shares?"). Lookbehinds are fixed-width
+# in Python's re, hence one for each separator length.
+_NOT_AN_INVESTMENT_FUND = ''.join(
+    f'(?<!{kind}[- ])(?<!{kind}[- ]{{2}})' for kind in ('hedge', 'mutual', 'index', 'pension', 'wealth'))
 _TOPIC_PATTERNS: Dict[str, str] = {
     'release': r"\breleases?\b|\bannounce(?:d|s|ment|ments)?\b|\bheadlines?\b|\bpromot\w*",
     'pea': r"\bpea\b|\bpreliminary economic assessment\b",
     'study': (r"\b(?:pfs|dfs|feasibility|pre-?feasibility|economic (?:study|assessment)|npv|irr|"
               r"technical report|43-101|forward[- ]looking|cautionary)\b"),
     'funding': (r"\b(?:runway|cash|burn(?: rate)?|"
-                r"(?<!hedge )(?<!mutual )(?<!index )(?<!pension )(?<!wealth )fund(?:ed|ing|s)?|"
+                + _NOT_AN_INVESTMENT_FUND
+                + r"(?:fund(?:ed|ing)|funds?(?!\s+(?:hold(?:s|ing|ings)?|own(?:s|ed|ing)?|bought|sold)\b))|"
                 r"financ(?:e|ed|es|ing|ings)|working capital|going concern|treasury|"
                 r"rais(?:e|es|ed|ing)(?!\s+(?:questions?|concerns?|doubts?|eyebrows?)\b))\b"),
     'dilution': r"\bdilut\w*",

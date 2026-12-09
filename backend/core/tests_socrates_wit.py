@@ -76,6 +76,16 @@ class LinesTests(SimpleTestCase):
 
     def test_three_idioms_are_not_their_topics(self):
         self.assertEqual(wit.topics_of("Which hedge funds hold it?"), set())
+        # The review of 2026-12-09: a hyphen, two separators, and funds as holders.
+        for question in ("Which funds hold it?", "What institutional funds own shares?",
+                         "Is there any hedge-fund ownership?", "Do hedge  funds like it?",
+                         "Which pension - funds bought in?", "Have any funds sold out of the stock?",
+                         "Which mutual-funds are holding it?"):
+            self.assertEqual(wit.topics_of(question), set(), question)
+        self.assertEqual(wit.topics_of("Does it have the funds to finish the drill program?"),
+                         {'funding', 'drill'})
+        self.assertEqual(wit.topics_of("How will it fund the next program?"), {'funding'})
+        self.assertEqual(wit.topics_of("Are the funds held in escrow released yet?"), {'funding'})
         self.assertEqual(wit.topics_of("That raises questions about the CEO."), set())
         self.assertEqual(wit.topics_of("Does the CEO have a proven track record?"), set())
         # The money and reserve senses stay.
