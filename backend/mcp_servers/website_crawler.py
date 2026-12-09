@@ -2468,13 +2468,39 @@ async def crawl_company_website(url: str, max_depth: int = 2) -> List[Dict]:
         tech_docs = await crawl_technical_documents(url)
         if tech_docs:
             logger.info(f"[CRAWL] Found {len(tech_docs)} additional technical documents")
-            # Merge and deduplicate by URL
-            seen_urls = {d['url'].split('?')[0].rstrip('/') for d in documents}
+            # Merge and deduplicate by URL. The main crawl's copy of an
+            # address both found is kept, with one exception: a report the
+            # technical page NAMES (its link or file name says 43-101, PEA,
+            # feasibility or resource estimate) that the main crawl typed
+            # 'other' or 'financial_statement' takes the technical page's
+            # type, or the discovery drops it. Measured on the 20 companies of
+            # the 12-08 discovery run (c:/tmp/decisions/jev_audit_2026_12_08/
+            # tech_merge_trial.py): the merge set aside 147 technical-page
+            # copies typed as reports, 141 of them the technical page's own
+            # mistakes (statements linked as "FS" or "Financials", job ads,
+            # releases, decks; its generic 'technical_report' fallback) where
+            # the main crawl was right; the named ones over 'other' or a
+            # statement were Wallbridge's 2025 MRE, Troilus's 2020 PEA and its
+            # 2023 MRE filed under /financials/, Lahontan's 2025 PEA. A named
+            # one over a news release stays a release (a PFS deck, an MRE
+            # announcement in that trial).
+            from mcp_servers.report_hunter import _TECH_SUBTYPE_PATTERNS
+            named_report_subtypes = {subtype for subtype, _pattern in _TECH_SUBTYPE_PATTERNS}
+            by_url = {}
+            for d in documents:
+                by_url.setdefault(d['url'].split('?')[0].rstrip('/'), d)
             for doc in tech_docs:
                 url_norm = doc['url'].split('?')[0].rstrip('/')
-                if url_norm not in seen_urls:
+                kept = by_url.get(url_norm)
+                if kept is None:
                     documents.append(doc)
-                    seen_urls.add(url_norm)
+                    by_url[url_norm] = doc
+                elif (doc.get('document_subtype') in named_report_subtypes
+                      and kept.get('document_type') in ('other', 'financial_statement')):
+                    logger.info(f"[CRAWL] {doc['url'][:120]}: the technical page names it "
+                                f"{doc['document_subtype']} (main crawl: {kept.get('document_type')})")
+                    kept['document_type'] = doc['document_type']
+                    kept['document_subtype'] = doc['document_subtype']
     except Exception as e:
         logger.warning(f"[CRAWL] Technical documents crawl error: {e}")
 
