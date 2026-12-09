@@ -264,7 +264,8 @@ class Command(BaseCommand):
         min_conf, rr_cut = rtd.thresholds()
 
         # The plan: which rows, and how many need a new call.
-        meta = list(self._queryset(opts).order_by('id').values_list('id', 'title', 'company__name'))
+        meta = [(i, t, jev.label_of(n or '', f or '')) for i, t, n, f in self._queryset(opts).order_by('id')
+                .values_list('id', 'title', 'company__name', 'company__former_names')]
         if opts['limit'] is not None:
             meta = meta[:max(opts['limit'], 0)]
         ids = [m[0] for m in meta]
@@ -359,12 +360,12 @@ class _Run:
         rows of the batch not reached because the run stopped).
         """
         rows = list(self.cmd._queryset(self.opts).filter(id__in=chunk).select_related('company')
-                    .only('id', 'title', 'release_date', 'company__name', *FIELDS).order_by('id'))
+                    .only('id', 'title', 'release_date', 'company__name', 'company__former_names', *FIELDS).order_by('id'))
         decided = []
         unreached = i = 0
         try:
             for i, r in enumerate(rows):
-                company = r.company.name if r.company_id else ''
+                company = jev.company_label(r.company) if r.company_id else ''
                 key = answer_key(r.title, company, self.fp)
                 a = self.cache.get(r.id, key)
                 if a is not None:

@@ -79,7 +79,7 @@ class Command(BaseCommand):
             self.stderr.write('Jev is not configured (TYPESAFE_API_KEY / JEV_ENABLED); nothing asked.')
             return
 
-        rows = {r['id']: r for r in NewsRelease.objects.filter(id__in=ids).values('id', 'title', 'company__name')}
+        rows = {r['id']: r for r in NewsRelease.objects.filter(id__in=ids).values('id', 'title', 'company__name', 'company__former_names')}
         t0 = time.monotonic()
         written, failed, tokens = [], 0, 0
 
@@ -89,7 +89,7 @@ class Command(BaseCommand):
             if jev.breaker_open():
                 return rid, None, 0, 'breaker'
             r = rows[rid]
-            state = {'company': (r['company__name'] or '').strip() or 'the company', 'headline': r['title'].strip()}
+            state = {'company': jev.label_of(r['company__name'], r['company__former_names'] or '') or 'the company', 'headline': r['title'].strip()}
             resp = jev.ask(state, release_signals.questions(), purpose='signals_backfill')
             if resp is None:
                 return rid, None, 0, 'failed'

@@ -427,7 +427,10 @@ def save_found(found: Sequence[Found], *, company_id: int, mentioned_on, project
                 and not ServiceMention.objects.filter(**key).exists():
             if company_name is None:
                 from .models import Company
-                company_name = Company.objects.filter(id=company_id).values_list('name', flat=True).first() or ''
+                from .jev import label_of
+                name, former = Company.objects.filter(id=company_id).values_list(
+                    'name', 'former_names').first() or ('', '')
+                company_name = label_of(name or '', former or '')
             p = jev_role_probability(company_name, f.alias, f.role, mention_window(text, f.evidence))
             if p is not None:
                 defaults['jev_role_p'] = round(p, 4)

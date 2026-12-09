@@ -20,6 +20,7 @@ if not apps.ready:
 from core.models import NewsRelease, Company, Project
 from core.news_classification import classify_release_type, is_material_release_type
 from core.project_linking import match_project
+from core.jev import company_label
 from core.release_type_decisions import classify_created_release
 from django.db import transaction
 
@@ -179,7 +180,7 @@ def store_news_releases(company_name: str, news_releases: List[Dict], overwrite_
                 # so the same headline gets the same type whichever path
                 # stored it. This path flags nothing, so the financing
                 # answers in the same call go unused.
-                classify_created_release(release, company.name, release_type)
+                classify_created_release(release, company_label(company), release_type)
 
         except Exception as e:
             stats['errors'].append(f"Error processing {news_item.get('title', 'Unknown')}: {str(e)}")

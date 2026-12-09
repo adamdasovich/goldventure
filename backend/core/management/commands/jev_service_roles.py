@@ -57,7 +57,7 @@ class Command(BaseCommand):
         if not jev.is_enabled():
             self.stderr.write('Jev is not configured; nothing asked.')
             return
-        inputs = {m.id: (m.company.name, m.provider.name, m.role,
+        inputs = {m.id: (jev.company_label(m.company), m.provider.name, m.role,
                          mention_window(m.news_release.full_text or '', m.evidence)) for m in rows}
         t0 = time.monotonic()
         with ThreadPoolExecutor(max_workers=max(1, opts['threads'])) as pool:

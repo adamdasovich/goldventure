@@ -246,11 +246,11 @@ class Command(BaseCommand):
         provenance is still blank, so it can never replace a type the
         crawler or the nightly catch-up set in the meantime (finding 5).
         """
-        from core import release_type_decisions as rtd
+        from core import jev, release_type_decisions as rtd
         asked = changed = 0
         unanswered = []
         for rid, title, keyword_type in blanked:
-            a = rtd.assess(title, company.name)
+            a = rtd.assess(title, jev.company_label(company))
             asked += 1
             if a is None or not a.release_type:
                 unanswered.append(rid)

@@ -13,6 +13,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from core import jev
 from core.financing_decisions import assess
+from core.jev import company_label
 
 PRICE_PER_MTOK = 0.042
 
@@ -48,7 +49,7 @@ class Command(BaseCommand):
         t0 = time.monotonic()
         for flag in flags:
             release = flag.news_release
-            a = assess(title=release.title, company_name=release.company.name)
+            a = assess(title=release.title, company_name=company_label(release.company))
             if a is None:
                 failed += 1
                 continue

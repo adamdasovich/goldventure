@@ -151,6 +151,21 @@ class ConsolidationTests(SimpleTestCase):
         self.assertEqual([r[0] for r in consolidation_headlines(rows)], [1, 3])
 
 
+class CompanyLabelTests(SimpleTestCase):
+    def test_the_name_and_its_former_names(self):
+        self.assertEqual(jev.label_of('Auro Metals Inc.', []), 'Auro Metals Inc.')
+        self.assertEqual(jev.label_of('Auro Metals Inc.', ['Tincorp Metals Inc.']),
+                         'Auro Metals Inc. (formerly Tincorp Metals Inc.)')
+        self.assertEqual(jev.label_of('Auro Metals Inc.', 'Tincorp Metals Inc.\n\nWhitehorse Gold Corp.\n'),
+                         'Auro Metals Inc. (formerly Tincorp Metals Inc.; earlier Whitehorse Gold Corp.)')
+        self.assertEqual(jev.label_of('Auro Metals Inc.', ['auro metals inc.', ' ']), 'Auro Metals Inc.')
+        self.assertEqual(jev.label_of('', ['Tincorp Metals Inc.']), '')
+        self.assertEqual(jev.company_label(None), '')
+        self.assertEqual(jev.company_label(SimpleNamespace(name='Xali Gold Corp.',
+                                                           former_names_list=['Candente Gold Corp.'])),
+                         'Xali Gold Corp. (formerly Candente Gold Corp.)')
+
+
 @override_settings(TYPESAFE_API_KEY='k', JEV=JEV)
 class StoredOnTheReleaseTests(TestCase):
     def setUp(self):
@@ -208,6 +223,31 @@ class StoredOnTheReleaseTests(TestCase):
         self.assertIn(f'R{merger.id}', text)
         self.assertIn(f'R{talk.id}', text)
 
+    LABEL = 'Northern Bluff Resources Inc. (formerly Bluffco Gold Corp.)'
+
+    def test_every_release_state_names_the_former_names(self):
+        """The creation call, the financing flagger's own call, the type
+        backfill (the nightly catch-up) and the weak-text question all name
+        the company with its former names (2026-12-08 replay: a headline
+        under a former name read as another company's news)."""
+        import tempfile
+        from core.news_bodies import jev_weak_text_kind
+        from core.tasks import _maybe_flag_financing
+        r = self._release('Bluffco Gold Closes Private Placement')
+        with patch('core.jev.ask', return_value=full_response()) as ask:
+            from core.release_type_decisions import classify_created_release
+            classify_created_release(r, jev.company_label(self.company), 'other')
+            self.assertEqual(ask.call_args[0][0]['company'], self.LABEL)
+            jev_weak_text_kind(r, 'Investor Webinar Forward Looking Statements ...')
+            self.assertEqual(ask.call_args[0][0]['company'], self.LABEL)
+        with patch('core.financing_decisions.assess', return_value=None) as assess:
+            _maybe_flag_financing(r, self.company, r.title, r.url, r.release_date, False)
+        self.assertEqual(assess.call_args.kwargs['company_name'], self.LABEL)
+        with patch('core.release_type_decisions.assess', return_value=None) as assess:
+            call_command('jev_release_type_backfill', ids=str(r.id), no_cache=True,
+                         backup_dir=tempfile.mkdtemp(), stdout=StringIO())
+        self.assertEqual(assess.call_args[0][1], self.LABEL)
+
     def test_the_history_backfill_writes_only_empty_answers(self):
         due = self._release('Northern Bluff Files NI 43-101 Technical Report')
         done = self._release('Northern Bluff Drills 40 m', signals(item_kind=('press_release', 0.99)))
@@ -221,6 +261,7 @@ class StoredOnTheReleaseTests(TestCase):
             self.assertEqual(ask.call_count, 0)
             call_command('jev_signals_backfill', apply=True, threads=1, stdout=out)
         self.assertEqual(ask.call_count, 1)
+        self.assertEqual(ask.call_args[0][0]['company'], self.LABEL)
         due.refresh_from_db()
         done.refresh_from_db()
         self.assertEqual(rs.choice_of(due.jev_signals, 'report_status'), 'filed')

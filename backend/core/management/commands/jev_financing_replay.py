@@ -25,6 +25,7 @@ from django.utils import timezone
 
 from core import jev
 from core.financing_decisions import FINANCING_TYPES, assess, thresholds
+from core.jev import company_label
 
 PRICE_PER_MTOK = 0.042
 EST_TOKENS_TITLE = 150
@@ -110,7 +111,7 @@ class Command(BaseCommand):
         t0 = time.monotonic()
         for i, (release, label) in enumerate(rows, 1):
             body = release.full_text if with_body else ''
-            a = assess(title=release.title, body=body, company_name=release.company.name)
+            a = assess(title=release.title, body=body, company_name=company_label(release.company))
             if a is None:
                 failed += 1
                 continue

@@ -61,6 +61,14 @@ class SaveFoundTests(TestCase):
         ask, _m = self._save(0.6, 0.95)
         self.assertEqual(ask.call_count, 0)     # the row exists already
 
+    def test_the_question_names_the_former_names(self):
+        """Visionary's Leamington MRE says P&E prepared it "for Callinex
+        Mines": asked about Visionary alone Jev read 0.09, about "Visionary
+        ... (formerly Callinex Mines Inc.)" 0.96 (2026-12-08 replay)."""
+        Company.objects.filter(id=self.company.id).update(former_names='Bluffco Gold Corp.')
+        ask, _m = self._save(0.6, 0.95)
+        self.assertEqual(ask.call_args[0][0], 'Northern Bluff Resources Inc. (formerly Bluffco Gold Corp.)')
+
     def test_window_and_rule(self):
         self.assertIn('Half-core samples', mention_window(TEXT, 'AGAT Laboratories prepared'))
         self.assertEqual(mention_window('', 'only the evidence'), 'only the evidence')

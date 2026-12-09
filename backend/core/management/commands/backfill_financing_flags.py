@@ -176,6 +176,7 @@ class Command(BaseCommand):
             self.stdout.write(f'{"="*80}\n')
 
             from core.financing_decisions import assess, decide, flag_defaults
+            from core.jev import company_label
 
             backup_dir = Path(settings.BASE_DIR) / 'data_backups'
             backup_dir.mkdir(parents=True, exist_ok=True)
@@ -200,7 +201,7 @@ class Command(BaseCommand):
                 # Jev's verdict with the keyword hit as the second signal,
                 # exactly as _maybe_flag_financing decides; keyword-only when
                 # Jev is unavailable.
-                assessment = assess(title=news.title, company_name=news.company.name)
+                assessment = assess(title=news.title, company_name=company_label(news.company))
                 should_flag, source, reason = decide(assessment, keywords)
                 if not should_flag:
                     jev_suppressed += 1

@@ -939,6 +939,21 @@ comments). Thresholds are `settings.JEV`.
   as a deck, a listing, an empty template, an article or an error page;
   filings never (an ASX quarterly is the announcement). Strong texts are
   never asked.
+- **Former names in the state** (`jev.company_label`, the same evening):
+  Jev reads `company` literally, so a headline under a former name read as
+  another company's news. The per-release call, the financing flagger's
+  own call, the backfills (and so the nightly catch-up), the weak-text
+  question and the service-role question name the company as "Name
+  (formerly X; earlier Y)". Replayed both ways over the 35 companies with a
+  former name (`c:/tmp/decisions/jev_audit_2026_12_08/former_replay.py`):
+  of 615 headlines under a former name, `unrelated` at 0.75 went from 136
+  to 0 and real financings from about 0.2 to 0.9 or more; 400 other
+  releases of those companies kept their item kind (one change, also a
+  former name) and moved only at a threshold's edge; rename releases read
+  as name changes more firmly (0.7 to 0.95). Service mentions there: under
+  0.1 from 23 to 7, none fell below it. A company without a former name
+  sends its name as before. Still the name alone: the wire watch, the
+  report pick and the tech-doc audit.
 - `manage.py test` blanks `TYPESAFE_API_KEY` (settings): a test that wants
   Jev sets the key with `override_settings` and mocks `core.jev.ask`.
 - Tests: `core/tests_release_signals.py`, `core/tests_service_roles_jev.py`,

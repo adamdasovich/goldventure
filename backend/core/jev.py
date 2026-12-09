@@ -128,6 +128,35 @@ def ask(state, questions, *, purpose: str = ''):
     return response
 
 
+def company_label(company) -> str:
+    """How a state names `company`: its name, and its former names when it
+    has any, "Auro Metals Inc. (formerly Tincorp Metals Inc.)". '' for None.
+
+    Jev reads `company` literally, so a headline under a former name read as
+    another company's news: of 615 such headlines at the 35 companies with a
+    former name (replay of 2026-12-08), 136 were item_kind 'unrelated' at
+    0.75 or more and real financings were read at about 0.2; named this way,
+    none was unrelated and the financings read 0.9 or more, while 400 other
+    releases of the same companies kept their item kind (the one change was
+    also a former name) and moved only at a threshold's edge."""
+    if company is None:
+        return ''
+    return label_of(getattr(company, 'name', '') or '', getattr(company, 'former_names_list', None) or [])
+
+
+def label_of(name: str, former_names) -> str:
+    """company_label from the parts: a name and its former names, most
+    recent first (Company.former_names_list), or the raw `former_names`
+    text, one per line."""
+    name = (name or '').strip()
+    if isinstance(former_names, str):
+        former_names = former_names.splitlines()
+    former = [f.strip() for f in former_names or () if f and f.strip() and f.strip().casefold() != name.casefold()]
+    if not name or not former:
+        return name
+    return f"{name} (formerly {'; earlier '.join(former)})"
+
+
 def reset_client() -> None:
     """Drop the cached client and close the breaker (tests, key rotation)."""
     global _client

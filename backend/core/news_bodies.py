@@ -1128,7 +1128,7 @@ def jev_weak_text_kind(release, body: str) -> str:
         if not jev.is_enabled():
             return ''
         from typesafe_sdk import Choice
-        state = {'company': (release.company.name if release.company_id else '') or 'the company',
+        state = {'company': (jev.company_label(release.company) if release.company_id else '') or 'the company',
                  'headline': release.title or '', 'text': (body or '')[:4000]}
         response = jev.ask(state, {'text_kind': Choice(
             instructions='What is `text`, the page found at the address of a press release titled `headline` '

@@ -350,7 +350,8 @@ def _maybe_flag_financing(news_release_obj, company, title, url, release_date, i
         return None
 
     if assessment is _ASK_JEV:
-        assessment = assess(title=title, company_name=company.name)
+        from core.jev import company_label
+        assessment = assess(title=title, company_name=company_label(company))
     should_flag, source, reason = decide(assessment, detected_keywords)
     if not should_flag:
         if detected_keywords:
@@ -723,6 +724,7 @@ def scrape_company_news_task(self, company_id):
         from functools import partial
         from core.models import Project, NewsReleaseFlag, NewsReportFlag
         from core.project_linking import match_project
+        from core.jev import company_label
         from core.release_type_decisions import JevBudget, classify_created_release
         from core.news_language import is_not_english_title
         jev_budget = JevBudget()
@@ -850,7 +852,7 @@ def scrape_company_news_task(self, company_id):
                 financing_assessment = _ASK_JEV
                 try:
                     ask_jev = jev_budget.allow()
-                    release_assessment = classify_created_release(obj, company.name, keyword_type, crawler_type,
+                    release_assessment = classify_created_release(obj, company_label(company), keyword_type, crawler_type,
                                                                   ask_jev=ask_jev, budget=jev_budget)
                     # Past the budget, or with Jev unavailable, nothing was
                     # asked, so the financing flagger keeps its own call
@@ -1556,6 +1558,7 @@ def scrape_single_company_news_task(self, company_id: int):
         from functools import partial
         from core.models import Project, NewsReleaseFlag, NewsReportFlag
         from core.project_linking import match_project
+        from core.jev import company_label
         from core.release_type_decisions import JevBudget, classify_created_release
         from core.news_language import is_not_english_title
         jev_budget = JevBudget()
@@ -1639,7 +1642,7 @@ def scrape_single_company_news_task(self, company_id: int):
                 financing_assessment = _ASK_JEV
                 try:
                     ask_jev = jev_budget.allow()
-                    release_assessment = classify_created_release(obj, company.name, keyword_type, crawler_type,
+                    release_assessment = classify_created_release(obj, company_label(company), keyword_type, crawler_type,
                                                                   ask_jev=ask_jev, budget=jev_budget)
                     # Past the budget, or with Jev unavailable, nothing was
                     # asked, so the financing flagger keeps its own call
