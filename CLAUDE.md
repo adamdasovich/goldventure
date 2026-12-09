@@ -1042,6 +1042,18 @@ path. Full doc: `docs/FINANCIAL_DOCUMENTS_PIPELINE.md`.
   (names are `core.tasks_financials.*`); sections `core/financial_sections.py`.
 - Nightly at 04:05 on the `scrape` queue, deliberately 5 min after the
   technical hunt so both crawls put their jobs on ONE GPU droplet.
+- GPU jobs are created on queue nights only (`QUEUE_WEEKDAYS`, Mon/Wed/Fri,
+  `FINANCIAL_QUEUE_WEEKDAYS` in `.env`; keep equal to the orchestrator's
+  `GPU_BATCH_DAYS`, as the circular hunt's are), since 2026-12-09 (the
+  owner's choice): on Tuesday 2026-12-08 the hunt queued 40, past the
+  orchestrator's 10-pending rule, and a droplet started on a day with no
+  batch. Other nights catalogue only; a queue night's `queue_backlog` then
+  queues every active company's `discovered` rows, newest period first,
+  within `MAX_QUEUE_PER_COMPANY` (25) and the run's `MAX_QUEUE_PER_RUN` (250,
+  kept by the owner over 15: about 200 filings a week were queued in the 56
+  days to 12-09, and 577 waited that day). The beat run, onboarding and the
+  admin's hunt-now follow the rule (`queue=None`); the command's
+  `--queue-now` forces jobs on any day, `--no-queue` never.
 - `core/resource_guard.py` checks free memory / load / memory PSI before every
   company (thresholds in `FINANCIAL_PIPELINE` in settings) and ends the run
   under pressure. Each run's readings: `manage.py financial_pipeline_status`.

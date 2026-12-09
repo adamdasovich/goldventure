@@ -8,7 +8,9 @@ in place of the news flag:
                                      filing deadline has arrived (plus a slice
                                      of never-visited ones), catalogues every
                                      statement on their financials page, and
-                                     queues the recent ones as
+                                     on a queue night (QUEUE_WEEKDAYS, the
+                                     GPU batch days) queues the recent ones,
+                                     and the backlog catalogued since, as
                                      DocumentProcessingJob rows for the GPU
                                      orchestrator. Never processes anything
                                      itself.
@@ -100,6 +102,14 @@ DEFAULT_CONFIG = {
     'BACKFILL_YEARS': 3,
     # Kinds that are queued automatically. AIFs are catalogued only.
     'QUEUE_KINDS': ['annual_fs', 'interim_fs', 'annual_mda', 'interim_mda', 'annual_report'],
+    # Nights (Toronto weekday, Monday 0) the hunt creates GPU jobs; on the
+    # others it catalogues only, and the next queue night's backlog pass
+    # (queue_backlog) picks those rows up. Keep equal to the orchestrator's
+    # GPU_BATCH_DAYS, as CIRCULAR_PIPELINE's is (2026-12-09, the owner's
+    # choice): on Tuesday 2026-12-08 the hunt queued 40 jobs, past the
+    # orchestrator's 10-pending rule, and a droplet started on a day with no
+    # batch.
+    'QUEUE_WEEKDAYS': [0, 2, 4],
     # Chroma upsert batch size in the finalize task.
     'CHROMA_BATCH': 100,
     # Hosts whose edge (Kinsta / Cloudflare) 403s the droplet on every
@@ -125,6 +135,10 @@ def pipeline_config() -> Dict:
     cfg = dict(DEFAULT_CONFIG)
     cfg.update(getattr(settings, 'FINANCIAL_PIPELINE', {}) or {})
     return cfg
+
+
+def is_queue_day(today: date, cfg) -> bool:
+    return today.weekday() in set(cfg.get('QUEUE_WEEKDAYS') or [])
 
 
 # ---------------------------------------------------------------------------
@@ -348,6 +362,66 @@ def _queue_document(fd, company, run, cfg, stats) -> bool:
                     f"{fd.source_url[-60:]}")
     else:
         stats['adopted_jobs'] += 1
+    return created
+
+
+def queue_backlog(run, cfg, stats, today, skip_company_ids=(), company_ids=None) -> int:
+    """
+    On a queue night, create GPU jobs for the catalogued backlog: every
+    'discovered' row of an active company whose hunt is not disabled, newest
+    period first, statements before MD&A, at most MAX_QUEUE_PER_COMPANY a
+    company and MAX_QUEUE_PER_RUN for the run (the visits' jobs count). Rows
+    catalogued on the nights between queue nights wait here; so do a
+    company's rows past its own cap, until a later queue night. Companies
+    visited this run (skip_company_ids) have had their turn in the visit.
+    A row no longer inside the queue rules (archive_reason: the backfill
+    window has moved past it) is left for reclassify_financial_documents.
+    Returns the jobs created.
+    """
+    from .models import FinancialDocument
+
+    qs = (FinancialDocument.objects
+          .filter(status='discovered', processing_job__isnull=True,
+                  company__is_active=True, company__is_deleted=False)
+          .exclude(company__financial_hunt_state__hunt_status='disabled')
+          .exclude(company_id__in=list(skip_company_ids))
+          .select_related('company'))
+    if company_ids:
+        qs = qs.filter(company_id__in=company_ids)
+    # The visit's order (newest by fiscal year and quarter, which every row
+    # carries even when period_end is unknown), across companies.
+    rows = sorted(qs, key=lambda fd: (
+        -(fd.fiscal_year or (fd.period_end.year if fd.period_end else 0)),
+        -(fd.fiscal_quarter or 0),
+        -(fd.period_end.toordinal() if fd.period_end else 0),
+        _KIND_PRIORITY.get(fd.doc_kind, 9),
+        fd.id,
+    ))
+    backfill_cutoff = backfill_cutoff_for(today, cfg)
+    per_company: Dict[int, int] = {}
+    created = 0
+    for fd in rows:
+        if run.documents_queued >= cfg['MAX_QUEUE_PER_RUN']:
+            logger.info(f"[FIN-HUNT] Run queue cap {cfg['MAX_QUEUE_PER_RUN']} reached; the rest "
+                        f"waits for the next queue night")
+            break
+        if per_company.get(fd.company_id, 0) >= cfg['MAX_QUEUE_PER_COMPANY']:
+            continue
+        if archive_reason(fd, cfg, backfill_cutoff):
+            stats['backlog_outside_rules'] = stats.get('backlog_outside_rules', 0) + 1
+            continue
+        if fd.document_id:
+            # Adopted document: nothing to queue, finalize will classify.
+            fd.status = 'queued'
+            fd.save(update_fields=['status', 'updated_at'])
+            continue
+        if _queue_document(fd, fd.company, run, cfg, stats):
+            created += 1
+            per_company[fd.company_id] = per_company.get(fd.company_id, 0) + 1
+    stats['backlog_queued'] = created
+    if created:
+        logger.info(f"[FIN-HUNT] Backlog: {created} job(s) from {len(per_company)} company(ies) "
+                    f"catalogued on earlier nights")
     return created
 
 
@@ -625,10 +699,11 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
 
 
 @shared_task(bind=True, time_limit=7200, soft_time_limit=7080, on_failure=log_task_failure)
-def hunt_financial_documents_task(self, company_ids=None, limit=None, dry_run=False, queue=True):
+def hunt_financial_documents_task(self, company_ids=None, limit=None, dry_run=False, queue=None):
     """
-    Nightly: visit due companies, catalogue their financial filings, queue
-    the recent ones for the GPU.
+    Nightly: visit due companies, catalogue their financial filings, and on a
+    queue night (QUEUE_WEEKDAYS) queue the recent ones for the GPU, with the
+    backlog catalogued on the nights between (queue_backlog).
 
     Args:
         company_ids: explicit companies, bypassing the schedule.
@@ -636,7 +711,9 @@ def hunt_financial_documents_task(self, company_ids=None, limit=None, dry_run=Fa
         dry_run: crawl and classify, but write nothing — no catalogue rows,
             no jobs, no schedule changes. The run record is still written,
             flagged dry_run, so the crawl cost is visible.
-        queue: False catalogues without creating GPU jobs.
+        queue: None queues on a queue night only (the beat entry, onboarding,
+            the admin's hunt-now); True queues whatever the day (the
+            command's --queue-now); False never.
     """
     from .models import FinancialHuntState, FinancialPipelineRun
     from .resource_guard import RunMeter, wait_for_headroom
@@ -669,6 +746,7 @@ def hunt_financial_documents_task(self, company_ids=None, limit=None, dry_run=Fa
     try:
         now = timezone.now()
         today = timezone.localdate(now)
+        queue_today = (is_queue_day(today, cfg) if queue is None else bool(queue)) and not dry_run
         limit = limit or cfg['MAX_COMPANIES_PER_RUN']
         companies = _select_companies(now, company_ids, limit)
         run = FinancialPipelineRun.objects.create(dry_run=dry_run, companies_selected=len(companies))
@@ -681,11 +759,13 @@ def hunt_financial_documents_task(self, company_ids=None, limit=None, dry_run=Fa
         'run_id': run.id, 'selected': len(companies), 'crawled': 0, 'unreachable': 0,
         'candidates': 0, 'new': 0, 'archived': 0, 'queued': 0, 'adopted_jobs': 0,
         'gated': 0, 'no_page': 0, 'sedar_only': 0, 'errors': 0, 'needs_review': 0,
-        'stopped_for_resources': False,
+        'stopped_for_resources': False, 'queue_day': queue_today,
     }
     logger.info(f"[FIN-HUNT] Run {run.id}: {len(companies)} company site(s) to visit"
-                f"{' (dry run)' if dry_run else ''}")
+                f"{' (dry run)' if dry_run else ''}"
+                f"{'; queue night' if queue_today else '; catalogue only (not a queue night)'}")
     backfill_cutoff = backfill_cutoff_for(today, cfg)
+    visited = []
 
     try:
         for position, company in enumerate(companies):
@@ -700,9 +780,10 @@ def hunt_financial_documents_task(self, company_ids=None, limit=None, dry_run=Fa
                                f"they stay due for the next run")
                 break
 
+            visited.append(company.id)
             try:
                 _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
-                              dry_run=dry_run, queue=queue, company_ids=company_ids)
+                              dry_run=dry_run, queue=queue_today, company_ids=company_ids)
             except SoftTimeLimitExceeded:
                 # Not a company failure: the run is out of time. Let the
                 # outer handler close the run row; the remaining companies
@@ -724,6 +805,11 @@ def hunt_financial_documents_task(self, company_ids=None, limit=None, dry_run=Fa
                             'last_result': f'error: {str(e)[:250]}',
                         },
                     )
+
+        # Queue even after a resource stop: creating jobs is a few HEAD
+        # requests, and the backlog is what the queue night is for.
+        if queue_today:
+            queue_backlog(run, cfg, stats, today, skip_company_ids=visited, company_ids=company_ids)
 
         if run.status == 'running':
             run.status = 'completed'

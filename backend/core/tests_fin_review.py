@@ -21,7 +21,7 @@ from types import SimpleNamespace as R
 from unittest.mock import patch
 
 from django.core.management import call_command
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from core.financial_quirks import (
@@ -730,3 +730,97 @@ class DecisionsCommandTests(_BackupDir):
         state.refresh_from_db()
         self.assertEqual((stub.doc_kind, stub.period_end), ('annual_fs', date(2025, 12, 31)))
         self.assertEqual(state.fiscal_year_end_month, 12)
+
+
+LOCMEM = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'fin-queue-night'}}
+
+
+@override_settings(CACHES=LOCMEM)
+class QueueNightTests(TestCase):
+    """The hunt creates GPU jobs on queue nights only (QUEUE_WEEKDAYS, the
+    GPU batch days; 2026-12-09, the owner's choice): on Tuesday 2026-12-08 it
+    queued 40, past the orchestrator's 10-pending rule, and a droplet started
+    on a day with no batch. The queue night's backlog pass picks up what the
+    nights between catalogued."""
+
+    def setUp(self):
+        from core.models import FinancialHuntState
+        self.year = timezone.localdate().year
+        self.company = _company('Acme Gold Corp.')
+        FinancialHuntState.objects.create(company=self.company, fiscal_year_end_month=12, fiscal_year_end_day=31)
+        self.row = _fd(self.company, 'https://x.com/acme-q3-fs.pdf', fiscal_year=self.year, fiscal_quarter=3)
+
+    def hunt(self, queue_day, queue=None):
+        from core.tasks_financials import hunt_financial_documents_task
+        from mcp_servers import financial_hunter
+
+        async def no_candidates(*a, **k):
+            return financial_hunter.CrawlResult(reached_site=True)
+
+        with (
+            patch.object(financial_hunter, 'gather_financial_candidates', no_candidates),
+            patch.object(financial_hunter, 'check_financial_candidate', return_value=(True, 0.5, 'ok')),
+            patch('core.tasks_financials.is_queue_day', return_value=queue_day),
+        ):
+            return hunt_financial_documents_task(company_ids=[self.company.id], queue=queue)
+
+    def test_an_off_night_catalogues_only(self):
+        from core.models import DocumentProcessingJob
+        stats = self.hunt(queue_day=False)
+        self.row.refresh_from_db()
+        self.assertEqual((stats['queue_day'], stats['queued'], self.row.status), (False, 0, 'discovered'))
+        self.assertFalse(DocumentProcessingJob.objects.exists())
+
+    def test_a_queue_night_queues(self):
+        stats = self.hunt(queue_day=True)
+        self.row.refresh_from_db()
+        self.assertEqual((stats['queue_day'], stats['queued'], self.row.status), (True, 1, 'queued'))
+        self.assertIsNotNone(self.row.processing_job_id)
+
+    def test_queue_now_forces_and_no_queue_refuses(self):
+        stats = self.hunt(queue_day=False, queue=True)
+        self.assertEqual((stats['queue_day'], stats['queued']), (True, 1))
+        self.row.refresh_from_db()
+        self.assertEqual(self.row.status, 'queued')
+        other = _fd(self.company, 'https://x.com/acme-q2-fs.pdf', fiscal_year=self.year, fiscal_quarter=2)
+        stats = self.hunt(queue_day=True, queue=False)
+        other.refresh_from_db()
+        self.assertEqual((stats['queue_day'], other.status), (False, 'discovered'))
+
+    def test_the_backlog_pass(self):
+        from core.models import Company, FinancialHuntState, FinancialPipelineRun
+        from core.tasks_financials import pipeline_config, queue_backlog
+        from mcp_servers import financial_hunter
+
+        busy = _company('Busy Silver Ltd.')
+        older = _fd(busy, 'https://x.com/busy-q2-fs.pdf', fiscal_year=self.year, fiscal_quarter=2)
+        newest = _fd(busy, 'https://x.com/busy-q3-mda.pdf', doc_kind='interim_mda', fiscal_year=self.year,
+                     fiscal_quarter=3)
+        gone = _company('Gone Copper Inc.')
+        Company.objects.filter(pk=gone.pk).update(is_active=False)
+        _fd(gone, 'https://x.com/gone-q3-fs.pdf', fiscal_year=self.year, fiscal_quarter=3)
+        off = _company('Off Zinc Corp.')
+        FinancialHuntState.objects.create(company=off, hunt_status='disabled')
+        _fd(off, 'https://x.com/off-q3-fs.pdf', fiscal_year=self.year, fiscal_quarter=3)
+        stale = _company('Stale Nickel Ltd.')
+        stale_row = _fd(stale, 'https://x.com/stale-2015-fs.pdf', doc_kind='annual_fs', fiscal_year=2015,
+                        period_end=date(2015, 12, 31))
+
+        cfg = dict(pipeline_config(), MAX_QUEUE_PER_COMPANY=1)
+        run = FinancialPipelineRun.objects.create()
+        stats = defaultdict(int)
+        with patch.object(financial_hunter, 'check_financial_candidate', return_value=(True, 0.5, 'ok')):
+            created = queue_backlog(run, cfg, stats, timezone.localdate(), skip_company_ids=[self.company.id])
+        for fd in (self.row, older, newest, stale_row):
+            fd.refresh_from_db()
+        # One job a company: Busy's newest period (Q3, its MD&A) first; the
+        # visited company, the inactive one, the disabled one and the row
+        # older than the backfill window are left.
+        self.assertEqual(created, 1)
+        self.assertEqual((newest.status, older.status), ('queued', 'discovered'))
+        self.assertEqual((self.row.status, stale_row.status), ('discovered', 'discovered'))
+        self.assertEqual(stats['backlog_outside_rules'], 1)
+        # The run's cap counts the visits' jobs.
+        cfg['MAX_QUEUE_PER_RUN'] = run.documents_queued
+        with patch.object(financial_hunter, 'check_financial_candidate', return_value=(True, 0.5, 'ok')):
+            self.assertEqual(queue_backlog(run, cfg, defaultdict(int), timezone.localdate()), 0)

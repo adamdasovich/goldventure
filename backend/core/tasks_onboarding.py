@@ -278,7 +278,8 @@ def step_financial_documents(company) -> str:
     if not company.website:
         return 'skipped: no website to crawl'
     res = hunt_financial_documents_task.apply_async(kwargs={'company_ids': [company.id]})
-    return f'queued on scrape ({res.id}); filings are catalogued and recent ones queued for the GPU'
+    return (f'queued on scrape ({res.id}); filings are catalogued, and recent ones queued for the GPU '
+            f'on the next queue night (Mon/Wed/Fri)')
 
 
 def step_release_projects(company) -> str:

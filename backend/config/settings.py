@@ -1376,6 +1376,12 @@ FINANCIAL_PIPELINE = {
     # stop mattering — 103 companies filing quarterly is 2-3 documents a night.
     'MAX_QUEUE_PER_RUN': int(os.environ.get('FINANCIAL_MAX_QUEUE_PER_RUN', '250')),
     'MAX_QUEUE_PER_COMPANY': int(os.environ.get('FINANCIAL_MAX_QUEUE_PER_COMPANY', '25')),
+    # GPU jobs are created on these Toronto weekdays only (Monday 0); the other
+    # nights catalogue, and the next queue night queues their rows
+    # (2026-12-09). Keep equal to gpu_orchestrator.env's GPU_BATCH_DAYS, as
+    # CIRCULAR_QUEUE_WEEKDAYS is.
+    'QUEUE_WEEKDAYS': [int(d) for d in os.environ.get('FINANCIAL_QUEUE_WEEKDAYS', '0,2,4').split(',')
+                       if d.strip().isdigit()],
     'BACKFILL_YEARS': 3,
     'QUEUE_KINDS': ['annual_fs', 'interim_fs', 'annual_mda', 'interim_mda', 'annual_report'],
     'CHROMA_BATCH': 100,

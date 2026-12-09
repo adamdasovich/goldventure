@@ -10,6 +10,10 @@ Run the financial-document hunt from the shell.
     # Catalogue without creating GPU jobs (a GPU droplet costs ~$1.57/hr)
     python manage.py hunt_financial_documents --company-id 123 --no-queue
 
+    # Create the GPU jobs now, not only on a queue night (Mon/Wed/Fri, the
+    # GPU batch days): 10 pending start a droplet on any day
+    python manage.py hunt_financial_documents --company-id 123 --queue-now
+
     # Dispatch to Celery (scrape queue) instead of running in this process
     python manage.py hunt_financial_documents --limit 10 --async
 
@@ -31,6 +35,8 @@ class Command(BaseCommand):
         parser.add_argument('--limit', type=int, help='Companies per run (default from settings)')
         parser.add_argument('--dry-run', action='store_true', help='Crawl and classify, write nothing')
         parser.add_argument('--no-queue', action='store_true', help='Catalogue only, no GPU jobs')
+        parser.add_argument('--queue-now', action='store_true',
+                            help='Create GPU jobs whatever the day (by default only on a queue night)')
         parser.add_argument('--async', action='store_true', dest='run_async',
                             help='Dispatch to the Celery scrape queue')
 
@@ -47,11 +53,14 @@ class Command(BaseCommand):
                 raise CommandError("Ambiguous name: " + ', '.join(f'{i}: {n}' for i, n in matches))
             company_ids.append(matches[0][0])
 
+        if opts['no_queue'] and opts['queue_now']:
+            raise CommandError('--no-queue and --queue-now contradict each other')
         kwargs = {
             'company_ids': company_ids or None,
             'limit': opts.get('limit') or (len(company_ids) or None),
             'dry_run': opts['dry_run'],
-            'queue': not opts['no_queue'],
+            # None: queue on a queue night only (QUEUE_WEEKDAYS).
+            'queue': False if opts['no_queue'] else (True if opts['queue_now'] else None),
         }
         if opts['run_async']:
             result = hunt_financial_documents_task.delay(**kwargs)
