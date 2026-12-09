@@ -34,46 +34,12 @@ logger = logging.getLogger(__name__)
 # TASK FAILURE HANDLING - Dead Letter Queue Alternative
 # =============================================================================
 
-def log_task_failure(self, exc, task_id, args, kwargs, einfo):
-    """
-    Handler for permanent task failures (after all retries exhausted).
-    Logs detailed information for debugging and monitoring.
-
-    This serves as a 'dead letter queue' alternative - logging failed tasks
-    so they can be investigated and potentially reprocessed manually.
-    """
-    logger.error(
-        f"TASK PERMANENTLY FAILED: {self.name}\n"
-        f"  Task ID: {task_id}\n"
-        f"  Args: {args}\n"
-        f"  Kwargs: {kwargs}\n"
-        f"  Exception: {exc}\n"
-        f"  Traceback: {einfo}",
-        extra={
-            'task_name': self.name,
-            'task_id': task_id,
-            'task_args': str(args),
-            'task_kwargs': str(kwargs),
-            'exception_type': type(exc).__name__,
-            'exception_message': str(exc),
-        }
-    )
-
-    # Optionally store failed tasks in database for later review
-    try:
-        from .models import FailedTaskLog
-        FailedTaskLog.objects.create(
-            task_name=self.name,
-            task_id=task_id,
-            args=str(args),
-            kwargs=str(kwargs),
-            exception_type=type(exc).__name__,
-            exception_message=str(exc),
-            traceback=str(einfo),
-        )
-    except Exception as e:
-        # FailedTaskLog model may not exist yet - just log to file
-        logger.warning(f"Could not log failed task to database: {e}")
+# Lives in core/task_failures.py (2026-12-08) so a task module can import it
+# without importing this one: tasks_financials did, and since the circulars
+# module (which imports tasks_financials) is imported at the end of this one,
+# any process that imported tasks_financials first failed on a circular
+# import (apply_financial_decisions, reclassify_financial_documents).
+from .task_failures import log_task_failure  # noqa: E402,F401
 
 # =============================================================================
 # CONSTANTS - Centralized configuration for consistency across tasks

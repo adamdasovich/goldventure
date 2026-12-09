@@ -43,7 +43,7 @@ from django.db.models import Count, F, Q
 from django.utils import timezone
 
 from .models import FINANCIAL_JOB_TYPES, MAX_JOB_URL_LENGTH
-from .tasks import log_task_failure
+from .task_failures import log_task_failure
 
 logger = logging.getLogger(__name__)
 
