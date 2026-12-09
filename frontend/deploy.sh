@@ -254,6 +254,24 @@ else
   echo "  cd backend && ./venv/bin/python manage.py import_guides"
 fi
 
+# Every internal link on the pages a person wrote (guides, hubs, tool pages,
+# reports, published answers, the static pages), asked for once each:
+# core/link_check.py. On 2026-12-09 four glossary links typed into two new
+# guides answered 404 for two hours and nothing above read a page's links.
+# About a minute (158 pages and 436 links took 51 s that day).
+#
+# Not part of the rollback: a dead link is a fault in a page's source (or a
+# company taken off the site), and the previous build carries the same link.
+log "Reading the links on the site's own pages"
+if ( cd ../backend && ./venv/bin/python manage.py check_page_links --max-seconds 300 --no-redirects ); then
+  echo "  every link asked for answered"
+else
+  echo ""
+  echo "WARNING: a link on one of the site's own pages does not answer (listed above)."
+  echo "  The deploy stands - fix the link in the page's source and deploy again."
+  echo "  Re-read one page: cd backend && ./venv/bin/python manage.py check_page_links /the/page"
+fi
+
 log "Deployed. Every page and asset checked returned 200."
 echo "Previous build kept at $PREV_DIR until the next deploy."
 pm2 list | grep "$APP" || true

@@ -5049,3 +5049,5 @@ from . import tasks_project_locations  # noqa: E402,F401
 from . import tasks_us_listing  # noqa: E402,F401
 # The monthly financing report, frozen on the month's first trading day (core/tasks_financing_month.py).
 from . import tasks_financing_month  # noqa: E402,F401
+# The links on the site's own pages, read on Sundays (core/tasks_link_check.py).
+from . import tasks_link_check  # noqa: E402,F401

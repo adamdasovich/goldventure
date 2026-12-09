@@ -129,6 +129,50 @@ def cited_sources(t) -> List[dict]:
     return [s for s in (t.sources or []) if isinstance(s, dict) and s.get('kind') not in NOT_CITED]
 
 
+_COMPANY_LINK = re.compile(r'^/companies/(\d+)(?:[-/?#]|$)')
+
+
+def shown_company_ids(ids: Iterable[int]) -> set:
+    """Of these company ids, the ones the site has a page for: active, not
+    deleted, approved (the company endpoints' own rule)."""
+    from core.models import Company
+    ids = {int(i) for i in ids}
+    if not ids:
+        return set()
+    return set(Company.objects.filter(id__in=ids, is_active=True, is_deleted=False,
+                                      approval_status='approved').values_list('id', flat=True))
+
+
+def without_dead_company_rows(turn_rows: List[dict]) -> List[dict]:
+    """A public page's turns less the source rows that link a company the
+    site no longer shows. An answer is published with the sources it had;
+    a company deactivated afterwards leaves its row pointing at a 404
+    (BNT Gold on a published answer, found by the first link check on
+    2026-12-09). The stored turn is untouched: a company shown again gets
+    its row back. One query a page."""
+    linked = set()
+    for row in turn_rows:
+        for src in row.get('sources') or []:
+            m = _COMPANY_LINK.match(str((src or {}).get('url') or '')) if isinstance(src, dict) else None
+            if m:
+                linked.add(int(m.group(1)))
+    if not linked:
+        return turn_rows
+    dead = linked - shown_company_ids(linked)
+    if not dead:
+        return turn_rows
+    out = []
+    for row in turn_rows:
+        kept = []
+        for src in row.get('sources') or []:
+            m = _COMPANY_LINK.match(str(src.get('url') or '')) if isinstance(src, dict) else None
+            if m and int(m.group(1)) in dead:
+                continue
+            kept.append(src)
+        out.append({**row, 'sources': kept})
+    return out
+
+
 def heading(d) -> str:
     """What the public page and the answers list call the dialogue."""
     return d.public_title or d.title

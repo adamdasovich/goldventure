@@ -639,7 +639,7 @@ def socrates_public_detail(request, slug):
         'published_at': d.published_at.isoformat() if d.published_at else None,
         'updated_at': _public_updated_at(d),
         'thesis': socrates_thesis.is_thesis_dialogue(turns),
-        'turns': [_public_turn_row(d, t) for t in turns],
+        'turns': publishing.without_dead_company_rows([_public_turn_row(d, t) for t in turns]),
     })
 
 

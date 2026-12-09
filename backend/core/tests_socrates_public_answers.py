@@ -117,3 +117,31 @@ class AboutCompanyTests(TestCase):
             created_at=d.published_at + timedelta(minutes=1))
         publishing.clear_public_cache()
         self.assertEqual(self.rows()[0]['excerpt'], 'First answer.')
+
+    def test_a_source_row_for_a_company_no_longer_shown_is_left_off(self):
+        # Found by the first link check (2026-12-09): a published answer's
+        # company row pointed at a company deactivated since, a 404.
+        gone = Company.objects.create(name='Gone Gold Ltd.', is_active=True, status='public')
+        d = self.publish('Which gold companies have reserves?', slug='rows')
+        answer = SocratesTurn.objects.get(dialogue=d, role='assistant')
+        answer.sources = [
+            {'kind': 'company', 'title': 'Acme Gold Corp.', 'url': f'/companies/{self.acme.id}-acme-gold-corp'},
+            {'kind': 'company', 'title': 'Gone Gold Ltd.', 'url': f'/companies/{gone.id}-gone-gold'},
+            {'kind': 'release', 'title': 'A release', 'url': 'https://example.com/r'},
+            {'kind': 'tool', 'title': 'Peer comparison', 'url': f'/investor-tools/peer-comparison?company_id={gone.id}'},
+        ]
+        answer.save(update_fields=['sources'])
+
+        def titles():
+            body = self.anon.get('/api/socrates/public/rows/').json()
+            return [s['title'] for t in body['turns'] for s in t.get('sources') or []]
+
+        self.assertEqual(len(titles()), 4)
+        Company.objects.filter(id=gone.id).update(is_active=False)
+        self.assertEqual(titles(), ['Acme Gold Corp.', 'A release', 'Peer comparison'])
+        # the stored turn keeps its row, so a company shown again has it back
+        answer.refresh_from_db()
+        self.assertEqual(len(answer.sources), 4)
+        Company.objects.filter(id=gone.id).update(is_active=True)
+        self.assertEqual(len(titles()), 4)
+

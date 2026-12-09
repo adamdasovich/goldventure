@@ -708,6 +708,9 @@ CELERY_TASK_ROUTES = {
     # The weekly read of each company's US trading symbol from its stored
     # releases (core/us_listing.py): regular expressions only, about a minute.
     'core.tasks_us_listing.refresh_us_symbols_task':            {'queue': 'default'},
+    # The weekly read of the links on the site's own pages (core/link_check.py):
+    # about 150 pages and under a thousand links, one request at a time.
+    'core.tasks_link_check.check_page_links_task':              {'queue': 'default'},
     # The monthly financing report's freeze (core/financing_month.py): a few
     # hundred rows read on the month's first trading day, nothing on others.
     'core.tasks_financing_month.monthly_financing_report_task': {'queue': 'default'},
@@ -1288,6 +1291,12 @@ CELERY_BEAT_SCHEDULE = {
     'us-symbols-weekly': {
         'task': 'core.tasks_us_listing.refresh_us_symbols_task',
         'schedule': crontab(day_of_week=0, hour=5, minute=55),
+    },
+    # Every internal link on the hand-written pages asked for once
+    # (core/link_check.py); ADMIN_EMAIL hears only of a broken one.
+    'page-links-weekly': {
+        'task': 'core.tasks_link_check.check_page_links_task',
+        'schedule': crontab(day_of_week=0, hour=6, minute=5),
     },
 
     'indexnow-sitemap-sweep': {
