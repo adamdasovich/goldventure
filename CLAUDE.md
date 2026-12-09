@@ -876,6 +876,74 @@ and Submit / Dismiss sat on the other.
 
 ---
 
+## Jev beyond release types (2026-12-08)
+
+The audit of that day (the owner: "fix the bugs and then go ahead with
+everything else"). Jev bills input tokens only ($0.042/Mtok) and answers each
+question of a request on its own (docs.typesafe.ai: adding a question leaves
+the others' answers unchanged), so the one call per new release carries eight
+more questions (`core/release_signals.py`, `combined_questions()`), stored on
+`NewsRelease.jev_signals` with `VERSION` (migration 0176). Every rule below
+was replayed read-only on production first (`c:/tmp/decisions/jev_audit_2026_12_08/`:
+`replay.py` 4,866 rows twice, US$0.81; the figures are in each module's
+comments). Thresholds are `settings.JEV`.
+
+- **Report flags** (`report_status`, `report_kind`): `_maybe_flag_report`
+  skips a keyword hit Jev reads as a passing mention, an update about an
+  existing study or no report (0.75), and flags a sure filed / results
+  headline with no keyword (0.90; `detected_keywords` `['jev: results']`).
+  `report_hunter.build_target` takes Jev's category at 0.75 before
+  `classify_release`, and its kind when the type patterns read none.
+- **Not a press release** (`item_kind`): a review list only, the Django
+  release list's "Jev: not a press release" filter and the "Jev reads"
+  column; the verdict stays the editor's "Not a release" action. 'unrelated'
+  on a headline that names the company by a former name is taken back
+  (`names_own_company`); a former name the record lacks reads as another
+  company's news (six were added that day from the companies' rename
+  releases, backup `former_names_jev_audit-*.json`).
+- **Identity events** (`share_consolidation`, `name_or_symbol_change`,
+  `taken_over`, `listing_change`, 0.85): the release list's "Jev: identity
+  event" filter and the Monday quality mail's Jev section. A share
+  consolidation also holds a Dilution Receipt and a terms mark beside
+  `CONSOLIDATION_TITLE` (`share_terms.names_consolidation`; at 0.85 the
+  replay found Rio Silver's unrecorded 5:1 and five more the pattern missed,
+  nothing false). "Called off" stays regex-only (Jev read a terminated
+  business combination as one).
+- **Financing step** (`financing_step`, 0.80): for a flag Claude has not read,
+  the supersede pass (`unread_reads_as_closing`), `backfill_closing_flags`'
+  pre-filter (`reads_as_closing`) and the review page's round match. Not
+  used: `jev_financing_type` as a debt test in `rejection()` (it types "LIFE
+  Financing" as debt; 13 right links would have been refused).
+- The nightly catch-up (`jev_release_type_backfill`) writes the signals with
+  the type and, since that day, the financing answers onto a flag that has
+  none. History: `manage.py jev_signals_backfill [--shown-only] [--apply]`
+  asks only the eight questions (about US$0.0001 a release).
+- **Service mentions** (`service_mentions.jev_role_probability`,
+  `ServiceMention.jev_role_p`, migration 0177): a new mention is asked once
+  at save; a neighbour-sentence (0.6) mention is confirmed at >= 0.9 and
+  rejected under 0.1, and a trusted firm's mention under 0.1 waits for a
+  person (executives' biographies naming a past employer). Existing rows:
+  `manage.py jev_service_roles [--confirmed] [--apply]`.
+- **Socrates answers** (`socrates_quality.jev_answer_labels`,
+  `SocratesTurn.jev_labels`, migration 0178): after each save
+  `label_socrates_turn_task` (default queue, on commit) stores outcome
+  (answered / partly / nothing / declined), a view on a stock and a disputed
+  figure, and `negative` follows the outcome at 0.6 (the phrase regex
+  without an answer). Replayed against Reader Needs' labels: of 23 answers
+  Opus called not served Jev read 10 as nothing (regex 5); of 64 served,
+  none (regex 4). History: `manage.py jev_label_socrates_answers --apply`.
+- **Release texts** (`news_bodies.jev_weak_text_kind`, 0.85): a text that
+  does not read like a release is not kept as the fallback when Jev reads it
+  as a deck, a listing, an empty template, an article or an error page;
+  filings never (an ASX quarterly is the announcement). Strong texts are
+  never asked.
+- `manage.py test` blanks `TYPESAFE_API_KEY` (settings): a test that wants
+  Jev sets the key with `override_settings` and mocks `core.jev.ask`.
+- Tests: `core/tests_release_signals.py`, `core/tests_service_roles_jev.py`,
+  `core/tests_socrates_jev_labels.py`.
+
+---
+
 ## Financial Documents Pipeline (annual reports, quarterly financials, MD&A)
 
 Calendar-driven counterpart of the technical-report hunt; same GPU/Chroma

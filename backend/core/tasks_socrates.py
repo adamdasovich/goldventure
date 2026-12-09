@@ -62,6 +62,26 @@ RECURRING_CLIENT_OPTIONS = {'timeout': RECURRING_REQUEST_TIMEOUT_S, 'max_retries
                             'source': 'recurring'}
 
 
+@shared_task(queue='default', soft_time_limit=60, time_limit=90, ignore_result=True)
+def label_socrates_turn_task(turn_id: int) -> str:
+    """Jev's reading of a saved answer (core.socrates_quality.jev_answer_labels,
+    2026-12-08): stored on the turn, and `negative` set from its outcome.
+    Queued on commit by the save; a turn already labelled is left alone."""
+    from core.models import SocratesTurn
+    from core.socrates_quality import jev_answer_labels, negative_from
+    turn = SocratesTurn.objects.filter(id=turn_id, role='assistant', jev_labels__isnull=True).first()
+    if turn is None:
+        return 'skipped'
+    question = (SocratesTurn.objects.filter(dialogue_id=turn.dialogue_id, role='user', created_at__lte=turn.created_at)
+                .order_by('-created_at', '-id').values_list('content', flat=True).first() or '')
+    labels = jev_answer_labels(question, turn.content or '')
+    if labels is None:
+        return 'no answer'
+    SocratesTurn.objects.filter(id=turn.id, jev_labels__isnull=True).update(
+        jev_labels=labels, negative=negative_from(labels, turn.content or ''))
+    return labels['outcome']
+
+
 @shared_task(queue='default', soft_time_limit=300, time_limit=360)
 def socrates_quality_report_task(days: int = 7, send: bool = True) -> dict:
     from core.notifications import _deliver

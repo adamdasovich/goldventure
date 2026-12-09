@@ -100,14 +100,36 @@ CONSOLIDATION_CALLED_OFF = re.compile(
     r'(cancel|withdraw|abandon|terminat)\w* (the |its |of )*((proposed|share) )*consolidation', re.I)
 
 
+def names_consolidation(title: str, signals=None) -> bool:
+    """A headline naming a share consolidation: CONSOLIDATION_TITLE, or
+    since 2026-12-08 Jev's share_consolidation answer on the release
+    (core/release_signals.py) at JEV['CONSOLIDATION_MIN'] (0.85). Replayed
+    over the 586 headlines a wide word net finds: at 0.85 Jev named six the
+    pattern does not ("RIO SILVER TO COMPLETE 5:1 CONSOLIDATION", Goldgroup's
+    "4:1 Consolidation Ratio", Stallion's "New Consolidation Ratio",
+    Waratah's "Completion of Capital Consolidation", VR's "amends
+    Consolidation", Oreterra's "Commence Trading Post Consolidation") and
+    nothing that is not one. The pattern stays first: Jev is asked about the
+    company by its current name, so a headline under a former name (Allegiant
+    for A2 Gold, Eros for Trident) reads to it as another company's."""
+    if CONSOLIDATION_TITLE.search(title or ''):
+        return True
+    from django.conf import settings
+    from core.release_signals import probability_of
+    p = probability_of(signals, 'share_consolidation')
+    return p is not None and p >= float(getattr(settings, 'JEV', {}).get('CONSOLIDATION_MIN', 0.85))
+
+
 def consolidation_headlines(rows) -> list:
     """Of (id, date, title) rows, oldest first, those whose headline names a
-    share consolidation and that no later headline calls off."""
-    rows = list(rows)
-    called_off = [day for _id, day, title in rows if CONSOLIDATION_CALLED_OFF.search(title or '')]
+    share consolidation (names_consolidation) and that no later headline
+    calls off. A row may carry the release's jev_signals as a fourth item;
+    the result is (id, date, title) rows."""
+    rows = [tuple(r) + (None,) * (4 - len(r)) for r in rows]
+    called_off = [day for _id, day, title, _sig in rows if CONSOLIDATION_CALLED_OFF.search(title or '')]
     settled = max(called_off) if called_off else None
-    return [(rid, day, title) for rid, day, title in rows
-            if CONSOLIDATION_TITLE.search(title or '') and not CONSOLIDATION_CALLED_OFF.search(title or '')
+    return [(rid, day, title) for rid, day, title, sig in rows
+            if names_consolidation(title, sig) and not CONSOLIDATION_CALLED_OFF.search(title or '')
             and (settled is None or day > settled)]
 
 
@@ -125,9 +147,8 @@ def unrecorded_consolidation_releases(company_id: int, start: date, end: date) -
     if any(start <= through <= end for _a, _b, through in known):
         return []
     return consolidation_headlines(
-        (r.id, r.release_date, r.title) for r in
         NewsRelease.objects.filter(company_id=company_id, release_date__gte=start, release_date__lte=end)
-        .order_by('release_date', 'id').only('id', 'release_date', 'title'))
+        .order_by('release_date', 'id').values_list('id', 'release_date', 'title', 'jev_signals'))
 
 
 def to_current_terms(count: Optional[int], on: Optional[date], known: List[Consolidation],

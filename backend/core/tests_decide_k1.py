@@ -75,8 +75,9 @@ class RulingTextTests(SimpleTestCase):
     def test_questions_still_build(self):
         from core.release_type_decisions import combined_questions
         self.assertEqual(sorted(combined_questions()),
-                         ['financing_type', 'is_financing', 'management_change', 'release_type', 'reports_result',
-                          'stage'])
+                         ['financing_step', 'financing_type', 'is_financing', 'item_kind', 'listing_change',
+                          'management_change', 'name_or_symbol_change', 'release_type', 'report_kind',
+                          'report_status', 'reports_result', 'share_consolidation', 'stage', 'taken_over'])
 
 
 # ============================================================================
@@ -209,7 +210,7 @@ class BackfillTests(TestCase):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.backups(), [])            # no backup without --apply
         self.assertEqual(len(fake.calls), 6)            # 5 + the other company; not done/crawler
-        self.assertTrue(all(len(keys) == 6 for _, keys, _ in fake.calls))   # the c01 combined call
+        self.assertTrue(all(len(keys) == 14 for _, keys, _ in fake.calls))   # the c01 combined call
         self.assertIn('6 releases selected', out)
         self.assertIn('drill_results -> corporate', out)
         self.assertIn('other -> study_results', out)

@@ -1086,7 +1086,61 @@ def _weak_refusal(release, text: str) -> str:
         return "only the headline, its date and the company's About paragraph"
     if no_release_sentence(release.title, body):
         return 'only the headline, its date and the page around them'
+    kind = jev_weak_text_kind(release, body)
+    if kind:
+        return f"Jev reads it as {kind.replace('_', ' ')}"
     return ''
+
+
+# Jev's reading of a weak text (2026-12-08). A text that passes the body
+# checks but does not read like a release was kept as the fallback whatever
+# it was. Replayed over 450 such texts on file: at JEV['BODY_TEXT_REFUSE']
+# (0.85) Jev read 22 as one of the kinds below, all right on reading (media
+# pieces and op-eds stored as releases, webinar decks, three error pages in
+# place of a real release's text, a listing); 309 it read as a release.
+# Filings are never refused: an ASX quarterly or a statement is the
+# announcement itself. Jev's "is this the headline's release" was not used:
+# asked under the company's current name, it doubted releases written under
+# a former one (Callinex's at Visionary). Strong texts are never asked.
+WEAK_TEXT_KINDS = {
+    'release': 'A press release or news release: an announcement by the company, with its dateline, its news, '
+               'and usually an About section, a qualified person or cautionary statements.',
+    'presentation_or_fact_sheet': 'The text of a slide presentation, deck or fact sheet.',
+    'listing_or_home_page': "A list of headlines or links (a news listing, a website's home page), or a page's "
+                            'menus and footer with no announcement in them.',
+    'empty_template': 'A page with only a headline, a date and the site around them, and no announcement text.',
+    'newsletter_or_article': 'A newsletter, blog post, interview, article or commentary, not an announcement '
+                             'by the company.',
+    'error_or_banner': 'An error, login or cookie page, or a bot check.',
+    'filing_or_report': 'A regulatory filing, financial statements or a technical report.',
+}
+WEAK_TEXT_REFUSED = ('presentation_or_fact_sheet', 'listing_or_home_page', 'empty_template',
+                     'newsletter_or_article', 'error_or_banner')
+
+
+def jev_weak_text_kind(release, body: str) -> str:
+    """The kind Jev reads a weak text as, when it is one that is not worth
+    keeping (WEAK_TEXT_REFUSED) at the gate; '' otherwise or with no answer.
+    Never raises."""
+    from django.conf import settings
+    try:
+        from core import jev
+        if not jev.is_enabled():
+            return ''
+        from typesafe_sdk import Choice
+        state = {'company': (release.company.name if release.company_id else '') or 'the company',
+                 'headline': release.title or '', 'text': (body or '')[:4000]}
+        response = jev.ask(state, {'text_kind': Choice(
+            instructions='What is `text`, the page found at the address of a press release titled `headline` '
+                         'issued by `company`?', criteria=dict(WEAK_TEXT_KINDS))}, purpose='weak_text')
+        if response is None:
+            return ''
+        answer = response.answers['text_kind']
+        kind, confidence = str(answer.choice), float(answer.confidence)
+    except Exception:  # noqa: BLE001 - a fetch must never fail on the classifier
+        return ''
+    cut = float(getattr(settings, 'JEV', {}).get('BODY_TEXT_REFUSE', 0.85))
+    return kind if kind in WEAK_TEXT_REFUSED and confidence >= cut else ''
 
 
 def _walk(release, url: str, processor, proxy_url: str, allow_browser: bool, sources, strong_only: bool,

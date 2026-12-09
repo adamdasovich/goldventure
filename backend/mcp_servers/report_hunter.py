@@ -638,6 +638,29 @@ class HuntTarget:
     project_aliases: List[str] = field(default_factory=list)
 
 
+def _category(news, title: str) -> str:
+    """The flag's category: Jev's report_status on the release at its gate
+    (core.release_signals.report_category), else classify_release. Replayed
+    2026-12-08 over the flags on file, the two disagreed on 23 whether to
+    hunt and Jev read 22 of the headlines right; see release_signals."""
+    try:
+        from core.release_signals import report_category
+        jev_category = report_category(getattr(news, 'jev_signals', None))
+    except Exception:  # noqa: BLE001 - outside Django, or a malformed answer
+        jev_category = ''
+    return jev_category or classify_release(title)
+
+
+def _jev_report_type(news) -> str:
+    """Jev's report kind for a headline the type patterns read nothing in
+    ("Positive Preliminary Economics Assessment"), or ''."""
+    try:
+        from core.release_signals import report_type
+        return report_type(getattr(news, 'jev_signals', None))
+    except Exception:  # noqa: BLE001
+        return ''
+
+
 def build_target(flag, project_names: List[str],
                  aliases: Optional[Dict[str, List[str]]] = None) -> HuntTarget:
     """Derive a search target from a NewsReportFlag.
@@ -664,8 +687,8 @@ def build_target(flag, project_names: List[str],
         title=title,
         news_url=news.url or '',
         release_date=news.release_date,
-        category=classify_release(title),
-        report_type=detect_report_type(title),
+        category=_category(news, title),
+        report_type=detect_report_type(title) or _jev_report_type(news),
         project=project,
         company_name=company_name,
         company_website=news.company.website or '',

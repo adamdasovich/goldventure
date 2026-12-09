@@ -152,8 +152,10 @@ class AssessTests(Base):
         state, keys, purpose = fake.calls[0]
         self.assertEqual(state, {'company': 'Discovery Silver Corp.',
                                  'headline': 'Discovery Announces C$15 Million Private Placement'})
-        self.assertEqual(keys, ['financing_type', 'is_financing', 'management_change', 'release_type',
-                                'reports_result', 'stage'])
+        # The further questions of core/release_signals.py ride the same call (2026-12-08).
+        self.assertEqual(keys, ['financing_step', 'financing_type', 'is_financing', 'item_kind', 'listing_change',
+                                'management_change', 'name_or_symbol_change', 'release_type', 'report_kind',
+                                'report_status', 'reports_result', 'share_consolidation', 'stage', 'taken_over'])
         self.assertEqual(purpose, 'release_type')
         self.assertEqual((a.release_type, a.confidence, a.reports_result, a.input_tokens),
                          ('financing', 0.99, 0.2, 1700))
@@ -362,7 +364,7 @@ class ScrapeLoopTests(Base):
 
     def check(self, fake):
         self.assertEqual(len(fake.calls), 3)
-        self.assertTrue(all(len(keys) == 6 for _, keys, _ in fake.calls))
+        self.assertTrue(all(len(keys) == 14 for _, keys, _ in fake.calls))
         pp = NewsRelease.objects.get(url__endswith='/pp')
         self.assertEqual((pp.release_type, pp.is_material, pp.release_type_source), ('financing', True, 'jev'))
         self.assertEqual((pp.jev_release_type, pp.jev_release_type_confidence, pp.jev_reports_result, pp.jev_model),

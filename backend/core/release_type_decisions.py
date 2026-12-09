@@ -85,6 +85,7 @@ from django.conf import settings
 
 from core import jev
 from core import financing_decisions
+from core import release_signals
 from core.news_classification import MATERIAL_RELEASE_TYPES, VALID_RELEASE_TYPES
 
 logger = logging.getLogger(__name__)
@@ -229,8 +230,10 @@ def questions():
 
 
 def combined_questions():
-    """Financing questions plus release-type questions, for the one call per release."""
-    return {**financing_decisions.questions(), **questions()}
+    """Financing questions, release-type questions and the further questions of
+    core/release_signals.py, for the one call per release. Jev answers each
+    question on its own, so the further ones leave the six above unchanged."""
+    return {**financing_decisions.questions(), **questions(), **release_signals.questions()}
 
 
 @dataclass
@@ -244,6 +247,7 @@ class ReleaseAssessment:
     reports_result: Optional[float] = None  # Noul, 0..1
     management_change: Optional[float] = None  # Noul, 0..1; None from an answer without the question
     financing: Optional[financing_decisions.FinancingAssessment] = None
+    signals: Optional[dict] = None          # core.release_signals.parse(); None when unreadable
 
 
 def _parse_release_part(response):
@@ -303,6 +307,7 @@ def assess_counted(title: str, company_name: str = '',
         model=str(getattr(response, 'model', '') or ''),
         input_tokens=int(getattr(getattr(response, 'usage', None), 'input_tokens', 0) or 0),
         financing=financing_decisions.parse_response(response),
+        signals=release_signals.parse(response),
     )
     part = _parse_release_part(response)
     if part is not None:
@@ -445,6 +450,8 @@ def release_fields(assessment: Optional[ReleaseAssessment], decision: ReleaseTyp
                                       if assessment.management_change is not None else None),
             'jev_model': assessment.model[:60],
         })
+    if assessment is not None and assessment.signals:
+        fields['jev_signals'] = assessment.signals
     return fields
 
 

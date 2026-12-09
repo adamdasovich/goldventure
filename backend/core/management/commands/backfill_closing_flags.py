@@ -36,6 +36,23 @@ FINANCING_WORDS = re.compile(
 # Words that make a "closes" headline something else.
 NOT_A_ROUND = re.compile(r'\b(acquisition|transaction|merger|arrangement|purchase agreement|sale of|option agreement|earn-in|drill|assay)\b', re.I)
 
+
+def reads_as_closing(release) -> bool:
+    """Whether a release is worth an Opus read as a closing. Jev's
+    financing_step on the release at its gate decides when there is one
+    (2026-12-08): a tranche or final closing is read; anything else
+    (cash from warrants is not a round's closing) is not, which spares a read on "Fully Subscribed" or
+    "To Close" headlines the words take. Without an answer, the words:
+    closing and financing words, and none of NOT_A_ROUND (which also turned
+    away "Closes Private Placement to Fund Drill Program")."""
+    from core.release_signals import financing_step
+    step = financing_step(getattr(release, 'jev_signals', None))
+    if step:
+        return step in ('tranche_closing', 'final_closing')
+    title = release.title or ''
+    return bool(CLOSING_WORDS.search(title) and FINANCING_WORDS.search(title)) and not NOT_A_ROUND.search(title)
+
+
 EST_COST_PER_RELEASE = 0.045
 FOLLOW_STAGES = ('announcement', 'upsize', 'tranche_closing')
 
@@ -85,7 +102,7 @@ class Command(BaseCommand):
                 if r.id in seen_release_ids:
                     continue
                 title = r.title or ''
-                if not (CLOSING_WORDS.search(title) and FINANCING_WORDS.search(title)) or NOT_A_ROUND.search(title):
+                if not reads_as_closing(r):
                     continue
                 # With the release date: a closing reads like the upsize
                 # dismissed weeks before it (Clean Air, +43 days).

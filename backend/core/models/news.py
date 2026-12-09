@@ -532,6 +532,12 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
         max_length=60, blank=True, default='',
         help_text='Versioned model id the API reported, for calibration across releases',
     )
+    jev_signals = models.JSONField(
+        null=True, blank=True,
+        help_text="Jev's answers to the further per-release questions (core/release_signals.py: "
+                  "item kind, technical-report status and kind, financing step, identity events), "
+                  "with their version; null for a row answered before 2026-12-08",
+    )
 
     # The body fetch (core/news_bodies.py): outcome of the last attempt,
     # how many were made, and when. '' means never tried.

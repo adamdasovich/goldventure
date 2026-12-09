@@ -221,17 +221,30 @@ def _maybe_flag_report(news_release_obj, company, title, url, release_date, is_n
 
     `cutoff_days` overrides the default age cutoff. Used by the backfill
     management command (e.g. 120 days) to flag historical releases.
+
+    Since 2026-12-08 Jev's report_status answer on the release (asked in the
+    one call per new release, core/release_signals.py) is read beside the
+    keywords: a keyword hit Jev reads as a passing mention, an update about
+    an existing study or no report at all is not flagged, and a filed or
+    results headline Jev is sure of is flagged without a keyword
+    (release_signals.report_flag_decision). No answer: keywords alone.
     """
     from datetime import timedelta
     from core.models import NewsReportFlag, DismissedNewsURL
+    from core.release_signals import report_flag_decision
 
     if not release_date:
         return
 
     title_lower = (title or '').lower()
     detected = _detect_report_keywords(title_lower)
-    if not detected:
+    should_flag, reason = report_flag_decision(detected, getattr(news_release_obj, 'jev_signals', None))
+    if not should_flag:
+        if detected:
+            logger.info(f"  [SKIP report] {reason}: {title[:60]}")
         return
+    if not detected:
+        detected = [f"jev: {reason.split(' ')[1]}"]
 
     if cutoff_days is None:
         cutoff_days = REPORT_FLAG_DAYS_ONBOARDING if is_new_company else REPORT_FLAG_DAYS_DAILY

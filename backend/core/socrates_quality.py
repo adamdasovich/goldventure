@@ -17,7 +17,7 @@ import logging
 import re
 from collections import Counter
 from datetime import timedelta
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from django.db.models import Avg, Count, Q
 from django.utils import timezone
@@ -38,6 +38,57 @@ NEGATIVE_RE = re.compile(
 
 def is_negative(answer: str) -> bool:
     return bool(NEGATIVE_RE.search(answer or ''))
+
+
+# Jev's reading of an answer (2026-12-08). Replayed over the 121 answers
+# Reader Needs (Claude Opus) had labelled: of the 23 it called not served,
+# Jev read 10 as "nothing" and the phrase regex 5; of the 64 served, Jev
+# read none as "nothing" and the regex 4 ("What changed at West Red Lake
+# Gold in the past 7 days?", "What are your capabilities?"). The outcome
+# decides `negative` when Jev answers at JEV_NEGATIVE_MIN; the regex stays
+# the reading when it does not.
+JEV_OUTCOMES = {
+    'answered': "The answer gives what was asked, from the platform's data or sources.",
+    'partly': 'The answer gives some of what was asked and says that another part is not on file or not found.',
+    'nothing': 'The answer says the platform has nothing on what was asked: the company, the data or the '
+               'document is not on file or was not found, and gives no substitute.',
+    'declined': "The answer declines what was asked (a recommendation, a prediction, advice on the reader's "
+                'own money) and explains why.',
+}
+JEV_NEGATIVE_MIN = 0.6
+
+
+def jev_answer_labels(question: str, answer: str) -> Optional[Dict[str, Any]]:
+    """{'outcome', 'confidence', 'stock_view', 'disputes'} from one Jev call,
+    or None when Jev is off or gave no answer. Never raises."""
+    try:
+        from core import jev
+        if not jev.is_enabled() or not (answer or '').strip():
+            return None
+        from typesafe_sdk import Choice, Noul
+        response = jev.ask({'question': (question or '')[:1000], 'answer': answer[:6000]}, {
+            'outcome': Choice(instructions='How does `answer` respond to `question`?', criteria=dict(JEV_OUTCOMES)),
+            'stock_view': Noul(instructions='Does `answer` give a view on whether to buy, sell or hold a stock, or '
+                                            'on what a stock is worth or will do (cheap, undervalued, a target)?'),
+            'disputes': Noul(instructions='Does `question` say that a figure or fact given earlier by the '
+                                          'assistant or shown on the site is wrong?'),
+        }, purpose='socrates_labels')
+        if response is None:
+            return None
+        outcome = response.answers['outcome']
+        return {'outcome': str(outcome.choice), 'confidence': round(float(outcome.confidence), 4),
+                'stock_view': round(float(response.answers['stock_view'].noul), 4),
+                'disputes': round(float(response.answers['disputes'].noul), 4)}
+    except Exception:  # noqa: BLE001 - a label must never cost an answer anything
+        logger.warning('[SOCRATES QUALITY] Jev labels failed', exc_info=True)
+        return None
+
+
+def negative_from(labels: Optional[Dict[str, Any]], answer: str) -> bool:
+    """`negative` from Jev's outcome at its gate, else the phrase regex."""
+    if labels and float(labels.get('confidence') or 0) >= JEV_NEGATIVE_MIN:
+        return labels.get('outcome') == 'nothing'
+    return is_negative(answer)
 
 
 def quality_stats(days: int = 7) -> Dict[str, Any]:
@@ -280,6 +331,7 @@ def render_reader_lines(days: int) -> List[str]:
         ('reader questions', lambda: __import__('core.reader_questions', fromlist=['x']).mail_lines(days)),
         ('company requests', lambda: __import__('core.company_requests', fromlist=['x']).mail_lines(days)),
         ('reader needs', lambda: __import__('core.reader_needs', fromlist=['x']).mail_lines()),
+        ('jev review lists', lambda: __import__('core.release_signals', fromlist=['x']).mail_lines(days)),
     ):
         try:
             lines += load()

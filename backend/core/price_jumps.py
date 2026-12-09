@@ -111,7 +111,7 @@ def _consolidation_steps(companies: Dict, since, accepted: Dict[int, List], rows
         first = min(s[2] for s in own) - timedelta(days=HEADLINE_BEFORE_DAYS)
         last = max(s[2] for s in own) + timedelta(days=HEADLINE_AFTER_DAYS)
         titles = list(NewsRelease.objects.filter(company_id=cid, release_date__gte=first, release_date__lte=last)
-                      .order_by('release_date', 'id').values_list('id', 'release_date', 'title'))
+                      .order_by('release_date', 'id').values_list('id', 'release_date', 'title', 'jev_signals'))
         # A consolidation on record (a split-adj marker or a ShareConsolidation
         # row whose last old-share day follows the headline within
         # RECORDED_WINDOW_DAYS) was looked at: Avalon's 180:1 of July 2026 is

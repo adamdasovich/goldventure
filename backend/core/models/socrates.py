@@ -153,6 +153,11 @@ class SocratesTurn(models.Model):
     # old worker's INSERT between `migrate` and the reload still lands.
     receipts = models.JSONField(null=True, blank=True)
     negative = models.BooleanField(default=False)
+    # Jev's reading of an answer (core.socrates_quality.jev_answer_labels,
+    # 2026-12-08): outcome (answered / partly / nothing / declined) and its
+    # confidence, a view on a stock, a disputed figure. Filled after the
+    # turn is saved; when it answers, `negative` follows its outcome.
+    jev_labels = models.JSONField(null=True, blank=True)
     # The reader left before the stream finished: content is what was
     # streamed, not the whole answer (2026-10-24; such turns were dropped).
     partial = models.BooleanField(default=False)

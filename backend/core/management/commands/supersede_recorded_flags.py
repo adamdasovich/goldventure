@@ -101,6 +101,20 @@ def round_prices(financing: Financing) -> set:
     return prices
 
 
+def unread_reads_as_closing(flag: NewsReleaseFlag) -> bool:
+    """For a flag no one has read: whether its release is a closing (or cash
+    received), which the earlier-step link must never take. Jev's
+    financing_step on the release at its gate decides (since 2026-12-08;
+    1,500 read flags replayed, release_signals); without it the closing
+    words do, which also caught "Completes Drill Program and Announces
+    Placement" and held "Closes First Tranche" back with real closings."""
+    from core.release_signals import CLOSING_STEPS, financing_step
+    step = financing_step(getattr(flag.news_release, 'jev_signals', None))
+    if step:
+        return step in CLOSING_STEPS
+    return bool(CLOSING_RE.search(flag.news_release.title or ''))
+
+
 def rejection(flag: NewsReleaseFlag, candidate: Financing) -> Optional[str]:
     """Why `candidate` cannot be taken as the round `flag` was a step of,
     or None when nothing rules it out."""
@@ -185,7 +199,7 @@ def recorded_round(flag: NewsReleaseFlag, window: timedelta) -> tuple[Optional[F
                 return cand, None
         return None, None
 
-    if stage is None and CLOSING_RE.search(flag.news_release.title or ''):
+    if stage is None and unread_reads_as_closing(flag):
         return None, None
     if stage is not None and stage not in EARLIER_STAGES:
         return None, None

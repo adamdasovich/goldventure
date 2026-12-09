@@ -140,11 +140,76 @@ class CommodityPriceAdmin(admin.ModelAdmin):
     list_filter = ['commodity']
 
 
+class JevItemKindFilter(admin.SimpleListFilter):
+    """Review list: rows still shown that Jev, at its gate, reads as
+    something other than a press release (core.release_signals.item_kind,
+    2026-12-08). The verdict is the editor's: select and use "Not a
+    release". A headline under a former name the company record lacks reads
+    as 'unrelated'; add the name to the company instead."""
+    title = 'Jev: not a press release'
+    parameter_name = 'jev_kind'
+
+    def lookups(self, request, model_admin):
+        from core.release_signals import ITEM_KINDS
+        return [('any', 'Any of these')] + [(k, k.replace('_', ' ')) for k in ITEM_KINDS if k != 'press_release']
+
+    def queryset(self, request, queryset):
+        from django.conf import settings
+        from core.release_signals import ITEM_KINDS
+        value = self.value()
+        if not value:
+            return queryset
+        kinds = [k for k in ITEM_KINDS if k != 'press_release'] if value == 'any' else [value]
+        cut = float(getattr(settings, 'JEV', {}).get('ITEM_KIND_MIN_CONFIDENCE', 0.75))
+        return (queryset.filter(NewsRelease.shown_q(), jev_signals__item_kind__choice__in=kinds,
+                                jev_signals__item_kind__confidence__gte=cut)
+                .exclude(summary_model='editor_not_a_release'))
+
+
+class JevIdentityFilter(admin.SimpleListFilter):
+    """Review list: headlines Jev reads as an identity event at
+    JEV['IDENTITY_MIN'] (a share consolidation, a name or symbol change, a
+    takeover or merger, a halt, cease trade, delisting or exchange move):
+    the company record, its ticker or its index membership may need a
+    change (core.release_signals, 2026-12-08)."""
+    title = 'Jev: identity event'
+    parameter_name = 'jev_identity'
+
+    def lookups(self, request, model_admin):
+        from core.release_signals import IDENTITY_LABELS
+        return list(IDENTITY_LABELS.items())
+
+    def queryset(self, request, queryset):
+        from django.conf import settings
+        from core.release_signals import IDENTITY_LABELS
+        value = self.value()
+        if value not in IDENTITY_LABELS:
+            return queryset
+        cut = float(getattr(settings, 'JEV', {}).get('IDENTITY_MIN', 0.85))
+        return queryset.filter(**{f'jev_signals__{value}__gte': cut})
+
+
 @admin.register(NewsRelease)
 class NewsReleaseAdmin(admin.ModelAdmin):
-    list_display = ['title', 'company', 'release_type', 'release_date', 'is_material']
+    list_display = ['title', 'company', 'release_type', 'release_date', 'is_material', 'jev_reading']
     list_select_related = ['company']
-    list_filter = ['release_type', 'is_material']
+    list_filter = ['release_type', 'is_material', JevItemKindFilter, JevIdentityFilter]
+
+    @admin.display(description='Jev reads')
+    def jev_reading(self, obj):
+        """What the further per-release questions found, when anything:
+        not a press release, a report event, an identity event."""
+        from core.release_signals import IDENTITY_LABELS, choice_of, identity_events
+        sig = obj.jev_signals or {}
+        parts = []
+        kind = choice_of(sig, 'item_kind', 0.75)
+        if kind and kind != 'press_release':
+            parts.append(kind.replace('_', ' '))
+        status = choice_of(sig, 'report_status', 0.75)
+        if status in ('filed', 'results'):
+            parts.append(f'report {status}')
+        parts += [IDENTITY_LABELS[e] for e in identity_events(sig)]
+        return '; '.join(parts) or '-'
     search_fields = ['title', 'company__name']
     actions = ['mark_not_a_release']
 

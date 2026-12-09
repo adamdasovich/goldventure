@@ -21,9 +21,11 @@ would have stored at creation:
     is_material from the type and Jev's reports_result (decide())
     Jev's own answer in the jev_* columns either way
 
-The three financing answers in the same call are ignored, and no
-NewsReleaseFlag is created or changed: flags cover the last 7/90 days, and
-these releases are history.
+No NewsReleaseFlag is created: flags cover the last 7/90 days, and these
+releases are history. Since 2026-12-08 the three financing answers of a
+fresh call are written (--apply) onto the release's flag when the flag has
+none: a flag raised while Jev was down otherwise kept no jev_* values until
+jev_backfill_flags was run by hand.
 
     manage.py jev_release_type_backfill --limit 200                 # dry run, 200 rows
     manage.py jev_release_type_backfill --max-calls 20000           # dry run, every row
@@ -89,7 +91,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from core import financing_decisions, jev
+from core import financing_decisions, jev, release_signals
 from core import release_type_decisions as rtd
 from core.models import NewsRelease
 from core.news_classification import classify_release_type
@@ -113,6 +115,9 @@ def question_fingerprint() -> str:
         financing_decisions.IS_FINANCING_INSTRUCTIONS, financing_decisions.FINANCING_TYPE_INSTRUCTIONS,
         financing_decisions.FINANCING_TYPES, financing_decisions.FINANCING_STAGE_INSTRUCTIONS,
         financing_decisions.FINANCING_STAGES, getattr(settings, 'JEV', {}).get('MODEL', 'jev-latest'),
+        # The further questions ride the same call (2026-12-08); a cached
+        # answer from before them carries no signals.
+        release_signals.CHOICES, release_signals.IDENTITY_QUESTIONS, release_signals.VERSION,
     ], sort_keys=True)
     return hashlib.sha1(text.encode('utf-8')).hexdigest()[:16]
 
@@ -143,12 +148,13 @@ class AnswerCache:
             return None
         return rtd.ReleaseAssessment(model=e['model'], input_tokens=0, release_type=e['release_type'],
                                      confidence=e['confidence'], reports_result=e['reports_result'],
-                                     management_change=e.get('management_change'))
+                                     management_change=e.get('management_change'),
+                                     signals=e.get('signals'))
 
     def put(self, row_id, key, a):
         e = {'id': row_id, 'key': key, 'model': a.model, 'release_type': a.release_type,
              'confidence': a.confidence, 'reports_result': a.reports_result,
-             'management_change': a.management_change,
+             'management_change': a.management_change, 'signals': a.signals,
              'input_tokens': a.input_tokens, 'asked_at': timezone.now().isoformat()}
         self.entries[(row_id, key)] = e
         if self.path is None:
@@ -391,6 +397,7 @@ class _Run:
                             break
                         continue
                     self.tokens += a.input_tokens
+                    self._flag_answers(r, a)
                     if not a.release_type:
                         self.stats['unreadable'] += 1
                         continue
@@ -401,7 +408,10 @@ class _Run:
                 old = {f: getattr(r, f) for f in FIELDS}
                 self._tally(r, old, new, a)
                 self.last_id = r.id
-                if any(old[f] != v for f, v in new.items()):
+                # jev_signals is written with the rest but is not one of the
+                # compared FIELDS: the race check filters on them, and
+                # filter(json=None) matches a JSON null, not an empty column.
+                if any(old[f] != v for f, v in new.items() if f in old):
                     decided.append((r, old, new))
         except KeyboardInterrupt:
             self.stopped = 'interrupted'
@@ -471,6 +481,18 @@ class _Run:
             json.dump(payload, fh, cls=DjangoJSONEncoder, indent=1, ensure_ascii=False)
         os.replace(tmp, self.backup_path)
 
+    def _flag_answers(self, r, a):
+        """The financing answers of a fresh call onto the release's flag,
+        when it has none (--apply only)."""
+        f = a.financing
+        if f is None or not self.opts['apply']:
+            return
+        from core.models import NewsReleaseFlag
+        n = NewsReleaseFlag.objects.filter(news_release_id=r.id, jev_model='').update(
+            jev_probability=round(f.probability, 4), jev_financing_type=f.financing_type,
+            jev_stage=f.stage, jev_model=f.model[:60])
+        self.stats['flag_answers'] += n
+
     def _write(self, decided):
         """One transaction; each UPDATE only if the row still holds what was read."""
         written = raced = 0
@@ -494,6 +516,8 @@ class _Run:
           + (f', {elapsed / s["decided"]:.3f} s per row' if s['decided'] else '') + '.')
         w('Confidence of the release_type answer: '
           + ', '.join(f'{k} {self.conf[k]}' for k in ('<0.5', '0.5-0.75', '0.75-0.9', '>=0.9')))
+        if s['flag_answers']:
+            w(f"{s['flag_answers']} financing flag(s) given the call's financing answers (they had none).")
 
         w(f'\nPer type, decided rows before -> after:')
         for t in sorted(set(self.before_types) | set(self.after_types),

@@ -144,7 +144,7 @@ def persist_turns(user, options: dict, company, question: str, answer: str,
             from core.socrates_quality import is_negative
             stats = stats or {}
             usage = stats.get('usage') or {}
-            SocratesTurn.objects.create(
+            answer_turn = SocratesTurn.objects.create(
                 dialogue=dialogue, role='assistant', content=answer or '',
                 sources=list(sources or []), follow_up=(follow_up or '')[:300],
                 tools_called=[t for t in (tools_called or []) if t][:40],
@@ -158,6 +158,7 @@ def persist_turns(user, options: dict, company, question: str, answer: str,
                 partial=bool(stats.get('partial')),
             )
             dialogue.save(update_fields=['company', 'updated_at'])
+            _queue_jev_labels(answer_turn.id)
             return dialogue_brief(dialogue)
     except SoftTimeLimitExceeded:
         # A Celery task's signal to stop (the Saturday re-ask), not a save
@@ -502,6 +503,17 @@ _EMAIL_RE = re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]+')
 # A run of digits with phone separators; counted as a phone number only
 # when it holds ten or more digits, so a date or a dollar amount passes.
 _PHONE_RE = re.compile(r'\+?\d[\d\s().-]{8,}\d')
+
+
+def _queue_jev_labels(turn_id: int) -> None:
+    """Jev's reading of the answer, after the commit and off the request
+    (core.tasks_socrates.label_socrates_turn_task). Never raises."""
+    from django.db import transaction
+    try:
+        from core.tasks_socrates import label_socrates_turn_task
+        transaction.on_commit(lambda: label_socrates_turn_task.apply_async(args=[turn_id], countdown=5))
+    except Exception:  # noqa: BLE001
+        logger.warning('Socrates: could not queue Jev labels for turn %s', turn_id, exc_info=True)
 
 
 def _looks_personal(text: str) -> bool:

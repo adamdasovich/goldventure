@@ -312,6 +312,30 @@ JEV = {
     # decision, 2026-09-29). Regex picks still queue on their own. false
     # restores automatic queueing of Jev picks (core/report_queue.py).
     'REPORT_PICK_REQUIRE_APPROVAL': os.getenv('JEV_REPORT_PICK_REQUIRE_APPROVAL', 'true').strip().lower() not in ('0', 'false', 'no', 'off'),
+    # The further per-release questions (core/release_signals.py, 2026-12-08;
+    # the replay figures are in that module). report_status at the first
+    # gate decides a keyword hit's flag and the hunt's triage; without a
+    # keyword, filed or results at the second gate flags on its own.
+    'REPORT_STATUS_MIN_CONFIDENCE': float(os.getenv('JEV_REPORT_STATUS_MIN_CONFIDENCE', '0.75')),
+    'REPORT_JEV_ONLY_CONFIDENCE': float(os.getenv('JEV_REPORT_JEV_ONLY_CONFIDENCE', '0.90')),
+    # financing_step for a flag no one has read (supersede, closing backfill).
+    'FINANCING_STEP_MIN_CONFIDENCE': float(os.getenv('JEV_FINANCING_STEP_MIN_CONFIDENCE', '0.80')),
+    # Review lists: item_kind (not a release) and the identity events.
+    'ITEM_KIND_MIN_CONFIDENCE': float(os.getenv('JEV_ITEM_KIND_MIN_CONFIDENCE', '0.75')),
+    'IDENTITY_MIN': float(os.getenv('JEV_IDENTITY_MIN', '0.85')),
+    # share_consolidation that holds a Dilution Receipt beside the headline
+    # pattern (share_terms.names_consolidation).
+    'CONSOLIDATION_MIN': float(os.getenv('JEV_CONSOLIDATION_MIN', '0.85')),
+    # A new service mention (core.service_mentions.jev_role_probability):
+    # one found in a neighbouring sentence (0.6) is confirmed at or above the
+    # first and rejected below the second; a trusted firm's mention below the
+    # second waits for review instead of being confirmed.
+    'SERVICE_ROLE_CONFIRM': float(os.getenv('JEV_SERVICE_ROLE_CONFIRM', '0.90')),
+    'SERVICE_ROLE_REJECT': float(os.getenv('JEV_SERVICE_ROLE_REJECT', '0.10')),
+    # A release text that does not read like a release is not kept when Jev
+    # reads it as a deck, a listing, an empty template, an article or an
+    # error page at this confidence (core.news_bodies.jev_weak_text_kind).
+    'BODY_TEXT_REFUSE': float(os.getenv('JEV_BODY_TEXT_REFUSE', '0.85')),
 }
 
 # Alpha Vantage API Key
@@ -603,6 +627,11 @@ import sys as _sys  # noqa: E402
 if len(_sys.argv) > 1 and _sys.argv[1] == 'test':
     CELERY_BROKER_URL = 'memory://'
     CELERY_RESULT_BACKEND = 'cache+memory://'
+    # No test reaches Jev: a test that wants it sets TYPESAFE_API_KEY with
+    # override_settings and mocks core.jev.ask. A key read from a local .env
+    # let code paths a test did not mock call the real API (2026-12-08: the
+    # body walk's weak-text check would have).
+    TYPESAFE_API_KEY = ''
 
 # ----------------------------------------------------------------------------
 # Task routing — three queues, one dedicated worker each.

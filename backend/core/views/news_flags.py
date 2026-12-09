@@ -168,8 +168,19 @@ def match_round(flag):
     d0 = release.release_date
     terms = flag.extracted_terms or {}
     stage = terms.get('stage')
+    read_by = 'Claude'
+    if stage is None:
+        read_by = 'Jev'
+        # Not read by Claude (a found-late flag, or the auto-read off): Jev's
+        # financing step on the release, in Claude's words, at its gate
+        # (core.release_signals). Until 2026-12-08 such a flag was matched
+        # as an announcement whatever it said.
+        from core.release_signals import financing_step
+        stage = {'announcement': 'announcement', 'amendment': 'upsize', 'tranche_closing': 'tranche_closing',
+                 'final_closing': 'final_closing', 'proceeds': 'other'}.get(
+            financing_step(getattr(release, 'jev_signals', None)))
     if stage == 'other':
-        return None, 'Claude read this release as not a step of a financing'
+        return None, f'{read_by} read this release as not a step of a financing'
     slack = timedelta(days=ROUND_SLACK_DAYS)
     rounds = Financing.objects.filter(
         company_id=release.company_id, is_deleted=False,

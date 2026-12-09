@@ -269,6 +269,10 @@ class ServiceMention(models.Model):
     evidence = models.CharField(max_length=500, help_text="The sentence that names the firm")
     mentioned_on = models.DateField()
     confidence = models.FloatField(default=0.8)
+    jev_role_p = models.FloatField(
+        null=True, blank=True,
+        help_text="Jev's probability that the text says the firm did this work for the company "
+                  "(core.service_mentions.jev_role_probability, 2026-12-08); null when not asked")
     status = models.CharField(max_length=10, choices=STATUS, default='pending')
     reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                     on_delete=models.SET_NULL, related_name='+')

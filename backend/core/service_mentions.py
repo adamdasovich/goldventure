@@ -15,8 +15,9 @@ Two confidences:
 A financing record's lead_agent field gives 0.9: it is a structured field
 that already says "agent".
 
-Regex only, no model: 6,842 releases a year run in well under a minute, and
-the admin's review is the check. The pure part (split_sentences,
+Regex finds the mentions (6,842 releases a year run in well under a
+minute); since 2026-12-08 a new mention is also put to Jev once
+(jev_role_probability), which settles the review queue's surest cases. The pure part (split_sentences,
 find_mentions, roles) takes plain arguments so core/tests_service_mentions
 needs no database.
 """
@@ -307,18 +308,104 @@ def trusted_provider_ids() -> set:
     return set(ServiceProvider.objects.filter(mentions_trusted_at__isnull=False).values_list('id', flat=True))
 
 
+# ---------------------------------------------------------------------------
+# Jev's reading of a mention (2026-12-08)
+# ---------------------------------------------------------------------------
+#
+# The extractor finds a firm and a role word; whether the sentence says the
+# firm did that work for the company is a reader's call. Replayed 2026-12-08
+# over the 262 mentions at 0.6 and 200 confirmed at 0.8, the question below:
+# of the 173 pending at 0.6, 59 scored >= 0.9 (labs named for the core they
+# assayed, an agent named in the agency agreement) and 31 under 0.1 (a QA/QC
+# paragraph naming no survey, co-founders' and executives' biographies);
+# the reviewed rows' labels are noisy (bulk confirmations include such
+# biographies), and the two rejected rows Jev scored >= 0.9 were a bare
+# firm-name line and "Labwork will be performed by SGS". Of the 200
+# confirmed at 0.8, ten scored under 0.3, nearly all biographies.
+
+ROLE_TEXT = {
+    'assay_lab': 'prepared or analysed samples, as the assay or analytical laboratory,',
+    'driller': 'did the drilling, as the drilling contractor,',
+    'geophysics': 'flew or ran a geophysical survey, as the survey contractor,',
+    'report_author': 'prepared or authored a technical report, mineral resource estimate or economic study, '
+                     'or supplied a qualified person for one,',
+    'lead_agent': 'acted as agent, underwriter or bookrunner of a financing',
+    'finder': "acted as a finder of a financing (received a finder's fee)",
+    'consultant': 'was engaged or retained to do work as a consultant or contractor',
+}
+WINDOW_CHARS = 600
+
+
+def mention_window(text: str, evidence: str) -> str:
+    """The evidence sentence with about WINDOW_CHARS either side, from the
+    release text (the neighbouring sentence is where a 0.6 cue sits)."""
+    text = text or ''
+    ev = evidence or ''
+    i = text.find(ev[:80]) if ev else -1
+    if i < 0:
+        return ev
+    return text[max(0, i - WINDOW_CHARS): i + len(ev) + WINDOW_CHARS]
+
+
+def jev_role_probability(company: str, firm: str, role: str, text: str) -> Optional[float]:
+    """Jev's probability that `text` says `firm` did `role`'s work for
+    `company`; None when Jev is off or gave no answer."""
+    from . import jev
+    if role not in ROLE_TEXT or not (text or '').strip() or not jev.is_enabled():
+        return None
+    try:
+        from typesafe_sdk import Noul
+    except ImportError:
+        return None
+    question = Noul(instructions=(
+        f"Does `text` say that `firm` {ROLE_TEXT[role]} for `company`? Answer no when `firm` is only "
+        "named (as a peer, a shareholder, an analyst, an award, a past employer of a person) or did work "
+        "for another company or of another kind."))
+    response = jev.ask({'company': company or 'the company', 'firm': firm, 'text': text[:2500]},
+                       {'did_role': question}, purpose='service_role')
+    try:
+        return float(response.answers['did_role'].noul) if response is not None else None
+    except (KeyError, AttributeError, TypeError, ValueError):
+        return None
+
+
+def jev_role_status(p: float, confidence: float, trusted: bool) -> str:
+    """'confirmed', 'rejected' or '' (leave to the usual rule) for a new
+    mention Jev scored `p`. JEV['SERVICE_ROLE_CONFIRM'] / ['SERVICE_ROLE_REJECT']."""
+    from django.conf import settings
+    from .models.services import ServiceMention
+    conf = getattr(settings, 'JEV', {})
+    yes, no = float(conf.get('SERVICE_ROLE_CONFIRM', 0.9)), float(conf.get('SERVICE_ROLE_REJECT', 0.1))
+    if confidence < ServiceMention.CONFIRM_THRESHOLD:
+        if p >= yes:
+            return 'confirmed'
+        if p < no:
+            return 'rejected'
+    elif trusted and p < no:
+        return 'pending'        # a trusted firm's mention waits for a person
+    return ''
+
+
 def save_found(found: Sequence[Found], *, company_id: int, mentioned_on, project_id=None,
                news_release_id=None, financing_id=None, source: str = 'release',
-               trusted_ids: Optional[set] = None) -> Tuple[int, int]:
+               trusted_ids: Optional[set] = None, text: str = '') -> Tuple[int, int]:
     """(created, updated). A rejected mention is never revived; a pending one
     takes a more confident reading's evidence. A new mention of a trusted
     firm at or above CONFIRM_THRESHOLD is saved confirmed (reviewed_by empty:
-    confirmed by the firm-level trust, not by a person)."""
+    confirmed by the firm-level trust, not by a person).
+
+    With the release's `text`, a new mention is also put to Jev once
+    (jev_role_status, 2026-12-08): a neighbour-sentence mention (0.6) Jev is
+    sure of is saved confirmed, one it is sure is not that work rejected,
+    and a trusted firm's mention Jev is sure is not that work (an
+    executive's biography naming a past employer) waits for review instead
+    of being confirmed. Jev's probability is kept on the row."""
     from django.utils import timezone
     from .models.services import ServiceMention
 
     trusted_ids = trusted_ids or set()
     created = updated = 0
+    company_name = None
     for f in found:
         key = {'provider_id': f.provider_id, 'role': f.role}
         if news_release_id:
@@ -330,8 +417,20 @@ def save_found(found: Sequence[Found], *, company_id: int, mentioned_on, project
         defaults = {'company_id': company_id, 'project_id': project_id, 'source': source,
                     'alias': f.alias[:200], 'evidence': f.evidence[:MAX_EVIDENCE],
                     'mentioned_on': mentioned_on, 'confidence': f.confidence}
-        if f.provider_id in trusted_ids and f.confidence >= ServiceMention.CONFIRM_THRESHOLD:
+        trusted = f.provider_id in trusted_ids and f.confidence >= ServiceMention.CONFIRM_THRESHOLD
+        if trusted:
             defaults.update(status='confirmed', reviewed_at=timezone.now())
+        if text and source == 'release' and (trusted or f.confidence < ServiceMention.CONFIRM_THRESHOLD) \
+                and not ServiceMention.objects.filter(**key).exists():
+            if company_name is None:
+                from .models import Company
+                company_name = Company.objects.filter(id=company_id).values_list('name', flat=True).first() or ''
+            p = jev_role_probability(company_name, f.alias, f.role, mention_window(text, f.evidence))
+            if p is not None:
+                defaults['jev_role_p'] = round(p, 4)
+                status = jev_role_status(p, f.confidence, trusted)
+                if status:
+                    defaults.update(status=status, reviewed_at=None if status == 'pending' else timezone.now())
         row, made = ServiceMention.objects.get_or_create(**key, defaults=defaults)
         if made:
             created += 1
@@ -390,7 +489,7 @@ def extract(days: int = 365, company_id: Optional[int] = None, provider_ids=None
         if apply:
             c, u = save_found(found, company_id=r.company_id, project_id=r.project_id,
                               mentioned_on=r.release_date, news_release_id=r.id, source='release',
-                              trusted_ids=trusted)
+                              trusted_ids=trusted, text=r.full_text)
             summary['created'] += c
             summary['updated'] += u
 
