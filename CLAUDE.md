@@ -979,6 +979,12 @@ comments). Thresholds are `settings.JEV`.
   980 decks on file (`deck_content_replay.py`, `deck_link_replay.py`): 84 had
   come in by such words, 75 decks and 9 not; the link reading put 7 of the 9
   at 0.98-1.00 and no deck above 0.94.
+- **Financing type wording** (`financing_decisions.FINANCING_TYPES`, the
+  same evening): private_placement names LIFE and a bare share or unit
+  "financing", debt is money borrowed. Replayed over the 1,959 flags linked
+  to a round (`fin_type_replay.py`): equity typed equity 1,778 to 1,825, as
+  debt 14 to 6, as none 61 to 23; debt 37 to 36. The flag decision is its
+  own question and does not move.
 - **Not built, calibrated (2026-12-08):** a Jev question on circular links
   (`circ_link_replay.py`: on the 153 processed or rejected rows it would
   stop 3 non-circulars and read 2 real ones, notices bound with their

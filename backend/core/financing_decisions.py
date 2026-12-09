@@ -36,12 +36,22 @@ from core import jev
 # capped so the state stays well inside the 32k-token limit.
 MAX_BODY_CHARS = 8000
 
+# private_placement names LIFE and a bare "financing", and debt is money
+# borrowed (2026-12-08): the old wording read LIFE offerings as debt or a
+# royalty (Graycliff, ONGold, Tectonic, New Age) and "Closes $5.3M Financing"
+# as none. Replayed over the 1,959 flags linked to a recorded round, title
+# only (c:/tmp/decisions/jev_audit_2026_12_08/fin_type_replay.py): equity
+# rounds typed equity 1,778 -> 1,825, as debt 14 -> 6, as none 61 -> 23; debt
+# typed debt 37 -> 36; royalties 9/9 and warrant exercises 52/52 both ways.
 FINANCING_TYPES = {
-    'private_placement': 'A brokered or non-brokered private placement of shares, units or subscription receipts.',
+    'private_placement': ('A brokered or non-brokered private placement of shares, units or subscription receipts, '
+                          'including an offering under the listed issuer financing exemption (a LIFE offering) and '
+                          'a share or unit "financing" the headline does not otherwise describe.'),
     'bought_deal': 'An underwritten bought deal or overnight marketed offering.',
     'public_offering': 'A prospectus offering, shelf offering, registered direct offering or at-the-market program.',
     'flow_through': 'A flow-through or charity flow-through share financing.',
-    'debt': 'A loan, credit facility, convertible debenture, note or bridge financing.',
+    'debt': ('Money the company borrows and must repay: a loan, credit facility, convertible debenture, note or '
+             'bridge loan. A share, unit or LIFE offering is not debt, whatever it is called.'),
     'royalty_or_stream': 'Sale of a royalty or metal stream, or a streaming or prepayment deal, in exchange for cash.',
     'strategic_investment': 'An equity investment in the company by another mining company or a strategic partner.',
     'warrant_exercise': 'Cash received from the exercise of warrants or options, including a warrant exercise incentive program.',
