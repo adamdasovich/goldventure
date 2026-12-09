@@ -127,3 +127,29 @@ class RenderTests(SimpleTestCase):
         subject, text, body = ww.render(result)
         self.assertIn('0 at 0 companies', subject)
         self.assertIn('Nothing to list this week.', text)
+
+
+class SecondOpinionTests(SimpleTestCase):
+    """Jev is asked only about a headline the media pattern took on its words
+    and that names the company (2026-12-08)."""
+
+    def _item(self, head, source='GlobeNewswire'):
+        from datetime import date
+        return {'headline': head, 'source': source, 'date': date(2026, 12, 1)}
+
+    def test_a_release_the_media_words_took_is_rescued(self):
+        from core.wire_watch import classify
+        yes = lambda *a: True  # noqa: E731
+        head = 'Epic Gold Announces SEDAR+ Filing of Mineral Resource Technical Report on the Hawkins Gold Project'
+        self.assertEqual(classify(self._item(head), 'Epic Gold Corp.', 'EPIC', [], second_opinion=yes), 'listed')
+        self.assertEqual(classify(self._item(head), 'Epic Gold Corp.', 'EPIC', []), 'media')
+
+    def test_never_asked_for_a_media_source_or_an_unnamed_headline(self):
+        from core.wire_watch import classify
+        asked = []
+        ask = lambda *a: asked.append(a) or True  # noqa: E731
+        self.assertEqual(classify(self._item('Epic Gold Reports On Drilling', 'Stockhouse'), 'Epic Gold Corp.',
+                                  'EPIC', [], second_opinion=ask), 'media')
+        self.assertEqual(classify(self._item('A Goldfield Reports On Its New Resource'), 'Epic Gold Corp.',
+                                  'EPIC', [], second_opinion=ask), 'media')
+        self.assertEqual(asked, [])

@@ -336,6 +336,10 @@ JEV = {
     # reads it as a deck, a listing, an empty template, an article or an
     # error page at this confidence (core.news_bodies.jev_weak_text_kind).
     'BODY_TEXT_REFUSE': float(os.getenv('JEV_BODY_TEXT_REFUSE', '0.85')),
+    # The weekly wire watch keeps a headline the media pattern took when it
+    # names the company and Jev reads it as the company's release at this
+    # confidence (core.wire_watch.jev_reads_as_release).
+    'WIRE_RELEASE_MIN': float(os.getenv('JEV_WIRE_RELEASE_MIN', '0.95')),
 }
 
 # Alpha Vantage API Key

@@ -161,11 +161,21 @@ def names_company(headline: str, company_name: str, symbol: str = '') -> bool:
     return len(sym) >= 3 and re.search(r'\b' + re.escape(sym) + r'\b', h) is not None
 
 
-def classify(item: dict, company_name: str, symbol: str, stored) -> str:
-    """'media', 'on_file', a noise class, 'unnamed', or 'listed'."""
+def classify(item: dict, company_name: str, symbol: str, stored, second_opinion=None) -> str:
+    """'media', 'on_file', a noise class, 'unnamed', or 'listed'.
+
+    `second_opinion(item, company_name, symbol) -> bool` (the weekly run
+    passes jev_reads_as_release) is asked only of a headline the media
+    pattern took on its words alone (not its source) that names the
+    company: Epic Gold's "Announces SEDAR+ Filing of Mineral Resource
+    Technical Report on the Hawkins" and "Resouro reports on advancements at
+    Tiros" were set aside as media ("reports? on") in the four weeks to
+    2026-12-04."""
     head, source = item.get('headline') or '', item.get('source') or ''
     if MEDIA_RE.search(head) or MEDIA_RE.search(source):
-        return 'media'
+        if not (second_opinion and not MEDIA_RE.search(source) and names_company(head, company_name, symbol)
+                and second_opinion(item, company_name, symbol)):
+            return 'media'
     if on_file(head, item['date'], stored):
         return 'on_file'
     reason = noise_reason(head, company_name)
@@ -174,6 +184,52 @@ def classify(item: dict, company_name: str, symbol: str, stored) -> str:
     if not names_company(head, company_name, symbol):
         return 'unnamed'
     return 'listed'
+
+
+# Jev's reading of a wire headline (2026-12-08). Replayed over the 676
+# headlines of four weeks: on the regex's noise classes it agreed (halts
+# 21 of 21, conferences 33 of 35); of the 27 headlines that do not name the
+# company it called 11 the company's own, most of them media pieces ("A New
+# Zealand Gold Mine That Closed in 2016 Has a New Underground Resource" under
+# four companies), so it is not asked about those; of the 8 the media pattern
+# set aside it called 2 the company's release, both right. It is asked only
+# there (classify's second_opinion), at JEV['WIRE_RELEASE_MIN'].
+WIRE_KINDS = {
+    'company_release': "An announcement issued by `company` about its own business: results, drilling, a "
+                       "financing, a deal, a filing, a meeting's outcome, a management change, a corporate update.",
+    'other_issuer': 'News issued by or about another company in which `company` takes no part.',
+    'media_or_interview': 'An article, interview, podcast, video or commentary about `company` or its sector, '
+                          'not issued by it.',
+    'halt_or_regulator_notice': "A regulator's or exchange's trading halt, resumption or cease trade notice.",
+    'conference_or_event': 'A notice that the company will present at, attend or host a conference, webinar or event.',
+    'paid_promotion': 'A paid or sponsored feature, a stock promotion, or an advertorial.',
+    'law_firm_notice': "A law firm's class action, investigation or shareholder alert.",
+    'holder_report': "A shareholder's early warning report or a filing about another holder's position.",
+    'research_or_exchange': "An analyst's coverage note or an exchange item (market open ceremony, listing notice).",
+}
+
+
+def jev_reads_as_release(item: dict, company_name: str, symbol: str) -> bool:
+    """Whether Jev reads a wire headline as the company's own release at the
+    gate. False with no answer. Never raises."""
+    from django.conf import settings
+    try:
+        from core import jev
+        if not jev.is_enabled():
+            return False
+        from typesafe_sdk import Choice
+        r = jev.ask({'company': company_name, 'symbol': symbol, 'headline': item.get('headline') or '',
+                     'source': item.get('source') or ''},
+                    {'wire_kind': Choice(instructions='What is `headline`, a news item listed on a newswire under '
+                                                      "`company`'s trading symbol `symbol`?",
+                                         criteria=dict(WIRE_KINDS))}, purpose='wire_watch')
+        if r is None:
+            return False
+        a = r.answers['wire_kind']
+        cut = float(getattr(settings, 'JEV', {}).get('WIRE_RELEASE_MIN', 0.95))
+        return str(a.choice) == 'company_release' and float(a.confidence) >= cut
+    except Exception:  # noqa: BLE001
+        return False
 
 
 RETRANSMISSION_RE = re.compile(r'^\s*retransmission\s*:\s*', re.I)
@@ -268,7 +324,7 @@ def run(days: int = DAYS, lag: int = LAG_DAYS, company_ids: Optional[Iterable[in
                 stats['same headline on another wire'] += 1
                 continue
             seen.append(item)
-            cls = classify(item, company.name, used, stored)
+            cls = classify(item, company.name, used, stored, second_opinion=jev_reads_as_release)
             classes[cls] += 1
             if cls == 'listed':
                 rows.append({'company_id': company.id, 'company': company.name, 'symbol': used,
