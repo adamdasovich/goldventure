@@ -54,7 +54,7 @@ export const GLOSSARY_CATEGORIES: GlossaryCategory[] = [
     related: [
       {
         href: "/guides/how-to-read-ni-43-101-report",
-        text: "How to read an NI 43-101 report",
+        text: "NI 43-101 explained: how to read a technical report",
       },
       {
         href: "/guides/inferred-vs-indicated-vs-measured-resources",
@@ -174,7 +174,7 @@ export const GLOSSARY_CATEGORIES: GlossaryCategory[] = [
     related: [
       {
         href: "/guides/how-to-read-ni-43-101-report",
-        text: "How to read an NI 43-101 report",
+        text: "NI 43-101 explained: how to read a technical report",
       },
       {
         href: "/guides/critical-minerals-guide",

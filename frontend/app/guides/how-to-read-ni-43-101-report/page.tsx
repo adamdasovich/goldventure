@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
 import { FLOORS } from "@/lib/countFloors";
-import {
-  routeModifiedIso,
-  routeModifiedLong,
-} from "@/lib/routeLastModified";
+import { routeModifiedIso, routeModifiedLong } from "@/lib/routeLastModified";
 import TechnicalReviewLine from "@/components/guides/TechnicalReviewLine";
+import TechnicalReportsRecord from "@/components/guides/TechnicalReportsRecord";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -21,11 +19,20 @@ import { toolNameBothWays } from "@/app/investor-tools/tools";
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/how-to-read-ni-43-101-report";
 
+// The record section reads the documents table (TechnicalReportsRecord):
+// six hours. Next wants a literal here.
+export const revalidate = 21600;
+
 export const metadata: Metadata = {
-  title: { absolute: "How to Read an NI 43-101 Report: A Plain-English Guide" },
+  title: {
+    absolute: "NI 43-101 Explained: How to Read a Mining Technical Report",
+  },
   description:
-    "Reading an NI 43-101 technical report step by step: which sections to skim, which to read, what resource categories mean, and 10 red flags of a weak report.",
+    "What NI 43-101 requires and how to read a technical report: the sections to read, resource categories, PEA vs PFS vs DFS, and 10 red flags of a weak report.",
   keywords: [
+    "ni 43-101",
+    "what is a 43-101 report",
+    "ni 43-101 technical report",
     "how to read NI 43-101",
     "NI 43-101 explained",
     "NI 43-101 sections",
@@ -38,7 +45,7 @@ export const metadata: Metadata = {
     "mineral reserve mineral resource",
   ],
   openGraph: {
-    title: "How to Read an NI 43-101 Report: A Plain-English Guide",
+    title: "NI 43-101 Explained: How to Read a Mining Technical Report",
     description:
       "Skip the 300 pages of jargon. Learn the 5 sections that actually matter, what resource categories mean, and 10 red flags that signal a weak report.",
     type: "article",
@@ -54,7 +61,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "How to Read an NI 43-101 Report — Plain English Guide",
+    title: "NI 43-101 Explained: How to Read a Mining Technical Report",
     description:
       "Skip the 300-page wall of jargon. The 5 sections that matter and 10 red flags to spot a weak report.",
     images: ["/og-image.png"],
@@ -67,8 +74,7 @@ export const metadata: Metadata = {
 const articleSchema = {
   "@context": "https://schema.org",
   "@type": "Article",
-  headline:
-    "How to Read an NI 43-101 Report: A Plain-English Guide for Investors",
+  headline: "NI 43-101 Explained: How to Read a Mining Technical Report",
   description:
     "Step-by-step guide to reading an NI 43-101 technical report — which sections matter, what resource categories mean, and the red flags that signal a weak report.",
   author: {
@@ -283,14 +289,17 @@ export default function HowToReadNI43101Guide() {
             </nav>
 
             <h1 className="font-display text-2xl sm:text-3xl md:text-4xl font-semibold text-gold-400 mb-6 tracking-tight italic">
-              How to Read an NI 43-101 Report
+              NI 43-101 Explained: How to Read a Technical Report
             </h1>
             <p className="text-xl text-slate-300 mb-4">
               A plain-English guide to skimming a 300-page technical report and
               extracting the five things that actually matter to investors.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: {routeModifiedLong("/guides/how-to-read-ni-43-101-report")}</span>
+              <span>
+                Updated:{" "}
+                {routeModifiedLong("/guides/how-to-read-ni-43-101-report")}
+              </span>
               <span>20 min read</span>
               <TechnicalReviewLine path="/guides/how-to-read-ni-43-101-report" />
               <span>5,200 words</span>
@@ -402,6 +411,11 @@ export default function HowToReadNI43101Guide() {
               <li>
                 <a href="#worked-example" className="hover:text-gold-400">
                   Worked example — translating a real resource table
+                </a>
+              </li>
+              <li>
+                <a href="#in-the-record" className="hover:text-gold-400">
+                  NI 43-101 reports in the record
                 </a>
               </li>
               <li>
@@ -1528,6 +1542,8 @@ export default function HowToReadNI43101Guide() {
               </p>
             </section>
 
+            <TechnicalReportsRecord />
+
             {/* Section 10 — Common mistakes */}
             <section id="common-mistakes" className="mb-16">
               <h2 className="text-3xl font-bold text-gold-400 mb-4">
@@ -1635,9 +1651,9 @@ export default function HowToReadNI43101Guide() {
                     Company Database →
                   </h3>
                   <p className="text-sm text-slate-300 mb-0">
-                    Browse {FLOORS.companies} junior miners. Each company page links to its
-                    most recent NI 43-101 reports, resource estimates, and news
-                    releases.
+                    Browse {FLOORS.companies} junior miners. Each company page
+                    links to its most recent NI 43-101 reports, resource
+                    estimates, and news releases.
                   </p>
                 </Link>
               </div>

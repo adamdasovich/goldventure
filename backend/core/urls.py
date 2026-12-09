@@ -296,6 +296,7 @@ urlpatterns = [
     # Figures for the flow-through guide (2026-12-09). Not under financings/:
     # the router's detail route would take it as a pk.
     path('financing-stats/flow-through/', views.flow_through_summary, name='flow_through_summary'),
+    path('report-stats/technical-reports/', views.technical_reports_summary, name='technical_reports_summary'),
     path('account/service-listings/', views.account_service_listings, name='account_service_listings'),
     path('account/service-listings/<int:provider_id>/', views.account_service_listing_detail,
          name='account_service_listing_detail'),

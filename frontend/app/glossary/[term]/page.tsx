@@ -289,6 +289,30 @@ export default async function GlossaryTermPage({ params }: Props) {
           </section>
         )}
 
+        {/* The category's guides and tools (lib/glossaryCategories.ts), on
+            every term's page since 2026-12-09: until then only the
+            category pages linked them, and a term such as NI 43-101 sent
+            its readers nowhere further (SEO plan, the NI 43-101 guide). */}
+        {category && category.related.length > 0 && (
+          <section className="mt-12">
+            <h2 className="text-2xl font-bold text-gold-400 mb-4">
+              Read further
+            </h2>
+            <ul className="flex flex-col gap-3">
+              {category.related.map((r) => (
+                <li key={r.href}>
+                  <Link
+                    href={r.href}
+                    className="text-gold-400 hover:underline font-medium"
+                  >
+                    {r.text}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {category && (
           <section className="mt-12 pt-10 border-t border-slate-800">
             <h2 className="text-2xl font-bold text-gold-400 mb-4">
