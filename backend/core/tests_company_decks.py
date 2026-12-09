@@ -609,3 +609,52 @@ class DiscoveryDeckTypeTests(SimpleTestCase):
                          'fact_sheet')
         self.assertEqual(technical_link_subtype('Corporate Presentation', 'https://x.com/t/p.pdf'), 'presentation')
         self.assertEqual(technical_link_subtype('Fact Sheet - PEA', 'https://x.com/t/pea.pdf'), 'pea')
+
+
+class JevLinkCheckTests(SimpleTestCase):
+    """2026-12-08: a candidate whose own words name no deck is put to Jev
+    (company_decks.jev_refuses_link); a sure other reading skips it and does
+    not use up one of the candidates tried."""
+
+    def setUp(self):
+        from types import SimpleNamespace
+        self.company = SimpleNamespace(name='Athena Gold Corporation', former_names_list=[],
+                                       use_egress_proxy=False, id=1)
+
+    def _answer(self, kind, conf):
+        from types import SimpleNamespace
+        return SimpleNamespace(answers={'kind': SimpleNamespace(choice=kind, confidence=conf)})
+
+    def _decide(self, cands, answer):
+        from django.test import override_settings
+        fetch = mock.Mock(return_value=('https://x.com/deck.pdf', b'%PDF-1.4'))
+        with override_settings(TYPESAFE_API_KEY='k', JEV={'ENABLED': True}), \
+                mock.patch('core.jev.ask', **answer) as ask, \
+                mock.patch('core.company_decks.fetch_pdf', side_effect=lambda url, **kw: (url, b'%PDF-1.4')) as pdf, \
+                mock.patch('core.company_decks.assess', side_effect=lambda c, t, url, *a: {'url': url, 'type': t}):
+            decisions, notes = decks.decide(self.company, cands, fetch=fetch)
+        return ask, pdf, decisions, notes
+
+    def test_a_sure_other_reading_is_skipped_and_not_counted(self):
+        cands = [{'url': f'https://x.com/policy-{i}.pdf', 'title': 'Privacy Policy', 'type': 'presentation',
+                  'position': i} for i in range(4)]
+        cands.append({'url': 'https://x.com/z-deck.pdf', 'title': 'Download', 'type': 'presentation', 'position': 9})
+        answers = iter([self._answer('other', 1.0)] * 4 + [self._answer('deck', 0.97)])
+        ask, pdf, decisions, notes = self._decide(cands, {'side_effect': lambda *a, **k: next(answers)})
+        self.assertEqual([d['url'] for d in decisions], ['https://x.com/z-deck.pdf'])
+        self.assertEqual(pdf.call_count, 1)
+        self.assertEqual(sum('Jev reads the link as other' in n for n in notes), 4)
+        self.assertIn('Athena Gold', ask.call_args[0][0]['company'])
+
+    def test_words_naming_a_deck_are_not_asked_and_an_unsure_reading_is_taken(self):
+        cands = [{'url': 'https://x.com/a.pdf', 'title': 'Corporate Presentation', 'type': 'presentation',
+                  'position': 0}]
+        ask, _pdf, decisions, _ = self._decide(cands, {'return_value': self._answer('other', 1.0)})
+        self.assertEqual(ask.call_count, 0)
+        self.assertEqual(len(decisions), 1)
+        cands = [{'url': 'https://x.com/2025_09_fff_cp.pdf', 'title': '2025 09 fff cp', 'type': 'presentation',
+                  'position': 0}]
+        _ask, _pdf, decisions, _ = self._decide(cands, {'return_value': self._answer('filing_or_meeting_paper', 0.94)})
+        self.assertEqual(len(decisions), 1)
+        _ask, _pdf, decisions, _ = self._decide(cands, {'side_effect': RuntimeError('down')})
+        self.assertEqual(len(decisions), 1)

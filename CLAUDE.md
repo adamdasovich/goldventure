@@ -971,6 +971,21 @@ comments). Thresholds are `settings.JEV`.
   (Domestic Metals' "MD&A ... Download FS" over MDA-Q1-2026.pdf), and the
   file was right each time. Not a rescue for held rows: the three held rows
   Jev read as filings were glyph-coded digits and it read the filename.
+- **Deck links** (`company_decks.jev_refuses_link`, in `decide()`, both the
+  finder and the nightly discovery): a candidate whose own words name no
+  deck is asked about from its words and file name; read as something else
+  at 0.95 (`DECK_LINK_REFUSE`) it is skipped (a note) and does not use up
+  one of the three tried. Calibrated against Jev's content reading of the
+  980 decks on file (`deck_content_replay.py`, `deck_link_replay.py`): 84 had
+  come in by such words, 75 decks and 9 not; the link reading put 7 of the 9
+  at 0.98-1.00 and no deck above 0.94.
+- **Not built, calibrated (2026-12-08):** a Jev question on circular links
+  (`circ_link_replay.py`: on the 153 processed or rejected rows it would
+  stop 3 non-circulars and read 2 real ones, notices bound with their
+  circular, as notices at 0.98; a wrong link costs one GPU job and a hold);
+  a link-time question for financial kinds (every family error on file was
+  a link naming one kind over a file named for the other, and the content
+  settles it at finalize, above).
 - `manage.py test` blanks `TYPESAFE_API_KEY` (settings): a test that wants
   Jev sets the key with `override_settings` and mocks `core.jev.ask`.
 - Tests: `core/tests_release_signals.py`, `core/tests_service_roles_jev.py`,

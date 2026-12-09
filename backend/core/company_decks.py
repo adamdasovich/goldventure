@@ -120,6 +120,60 @@ def deck_type(text: str, url: str = '') -> Optional[str]:
     return None
 
 
+# Jev on a candidate whose own words name no deck (2026-12-08, the Jev
+# audit's document-kind item): a PDF on a page read as a deck page is taken
+# as a deck unless _NOT_A_DECK, and the discovery's crawl types links on its
+# own. Of the 980 decks and fact sheets on file, Jev's content reading (the
+# calibrated tech_doc_decisions question) put 10 surely elsewhere; 84 of the
+# decks had come in through such words, 75 real and 9 not. Asked about the
+# link alone (words and file name), Jev read 7 of the 9 as something else at
+# 0.98-1.00 (a privacy policy, purchase-order terms, notices of meeting, an
+# Appendix 5B, a release, an MRE) and no real deck above 0.94 (55 North's
+# "2025 09 fff cp", Solstice's "technical update level plans"), hence 0.95
+# (JEV['DECK_LINK_REFUSE']). c:/tmp/decisions/jev_audit_2026_12_08/
+# deck_content_replay.py and deck_link_replay.py.
+LINK_KINDS = {
+    'deck': "A corporate, investor or conference presentation (slide deck) or a fact sheet.",
+    'news_release': "A news or press release, including one about a presentation or a conference.",
+    'filing_or_meeting_paper': ("Financial statements, an MD&A, a quarterly or cash flow report, an offering "
+                                "document, a notice of meeting, a circular, a form of proxy or another "
+                                "regulatory filing."),
+    'technical_report': "A technical report, resource estimate or economic study.",
+    'map_or_figure': "A map, figure, drill plan or section.",
+    'other': "Anything else: a policy, terms and conditions, a form, a newsletter.",
+}
+LINK_INSTRUCTIONS = ("On a company's presentations or investor page, a PDF is linked with the words "
+                     "`link_text`; the file is `filename`. What is the linked document?")
+
+
+def jev_refuses_link(company, title: str, url: str) -> str:
+    """'' to take the candidate, or why not: Jev reads a link whose own words
+    name no deck as something else at JEV['DECK_LINK_REFUSE'] or more. Never
+    raises; Jev unavailable takes the candidate, as before."""
+    if deck_type(title or '', url):
+        return ''
+    try:
+        from django.conf import settings
+        from typesafe_sdk import Choice
+
+        from core import jev
+        if not jev.is_enabled() or jev.breaker_open():
+            return ''
+        response = jev.ask({'company': jev.company_label(company), 'link_text': title or '',
+                            'filename': unquote(urlsplit(url).path.rsplit('/', 1)[-1])},
+                           {'kind': Choice(instructions=LINK_INSTRUCTIONS, criteria=dict(LINK_KINDS))},
+                           purpose='deck_link')
+        answer = response.answers['kind'] if response is not None else None
+        if answer is None:
+            return ''
+        kind, confidence = str(answer.choice), float(answer.confidence)
+        if kind != 'deck' and confidence >= float(getattr(settings, 'JEV', {}).get('DECK_LINK_REFUSE', 0.95)):
+            return f'Jev reads the link as {kind.replace("_", " ")} at {confidence:.2f}'
+    except Exception:  # noqa: BLE001 - the candidate is taken as before
+        logger.debug('[DECKS] Jev link check failed for %s', url, exc_info=True)
+    return ''
+
+
 def _year(words: str) -> int:
     """The newest year the words name, counted only from last year on: an
     older year marks an old file, which must not outrank a current deck whose
@@ -538,7 +592,15 @@ def decide(company, candidates: List[Dict], fetch: Optional[Callable] = None,
             else:
                 usable.append(cand)
         ranked = rank_candidates(usable)
-        for cand in ranked[:CANDIDATES_TRIED]:
+        tried = 0
+        for cand in ranked:
+            if tried >= CANDIDATES_TRIED:
+                break
+            refused = jev_refuses_link(company, cand.get('title') or '', cand['url'])
+            if refused:
+                notes.append(f"{doc_type} {cand['url']}: {refused}")
+                continue
+            tried += 1
             if proxy is None:
                 proxy = proxy_url_for(company, 'deck fetch')
             try:
