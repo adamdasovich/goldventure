@@ -64,7 +64,7 @@ def commodity_summary(request):
     if metal and metal not in METALS_WITH_CONTAINED:
         metal = ''
     today = today_et()
-    key = f"commodity_stats:v1:{','.join(values)}:{metal}:{today.isoformat()}"
+    key = f"commodity_stats:v2:{','.join(values)}:{metal}:{today.isoformat()}"
     data = cache.get(key)
     if data is None:
         data = summary(values, metal, today)

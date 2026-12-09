@@ -14,8 +14,8 @@ holding a project whose primary commodity is one of the facet's values (the
   many placements (financing flow, 2026-12-02);
 - their five newest releases (the public lists' rows, NewsRelease.shown_q)
   and five newest closed equity rounds;
-- for gold, silver and copper, the five largest resources on file: each
-  project's newest estimate through the Grade Ranker's summarize_resources
+- for gold, silver and copper, the five largest resources on file, one
+  project a company: each project's newest estimate through the Grade Ranker's summarize_resources
   (Measured, Indicated and Inferred; reserves not added), contained ounces
   for gold and silver, contained copper (tonnes x grade) for copper.
 
@@ -81,7 +81,16 @@ def largest_resources(company_ids, metal: str, limit: int = LARGEST) -> list[dic
             'report_date': s['report_date'].isoformat() if s['report_date'] else None,
         })
     rows.sort(key=lambda r: -r['contained'])
-    return rows[:limit]
+    # One project a company: a project stored twice under two names (ATEX's
+    # "Valeriano Copper-Gold Project" and "Valeriano Project", 2026-12-09)
+    # took two of the five places.
+    seen, out = set(), []
+    for r in rows:
+        if r['company']['id'] in seen:
+            continue
+        seen.add(r['company']['id'])
+        out.append(r)
+    return out[:limit]
 
 
 def summary(commodities, metal: str = '', today=None) -> dict:

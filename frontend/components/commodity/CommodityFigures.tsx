@@ -84,7 +84,8 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 function cad(x: number): string {
-  if (x >= 1_000_000) return `C$${(x / 1_000_000).toFixed(1)} million`;
+  if (x >= 1_000_000)
+    return `C$${(x / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} million`;
   return `C$${Math.round(x / 1000).toLocaleString("en-US")}K`;
 }
 
@@ -157,7 +158,7 @@ export default async function CommodityFigures({
           equity {s.equity_rounds === 1 ? "round" : "rounds"}
           {s.equity_rounds ? ` for ${cad(s.equity_total)}` : ""}
           {s.debt_rounds
-            ? `; ${s.debt_rounds} debt ${s.debt_rounds === 1 ? "financing" : "financings"} for ${cad(s.debt_total)} are counted apart`
+            ? `; ${s.debt_rounds === 1 ? "1 debt financing" : `${s.debt_rounds} debt financings`} for ${cad(s.debt_total)} ${s.debt_rounds === 1 ? "is" : "are"} counted apart`
             : ""}
           .
         </li>
@@ -171,7 +172,7 @@ export default async function CommodityFigures({
             </h3>
             <p className="text-xs text-slate-500 mb-3">
               Contained metal in Measured, Indicated and Inferred, each
-              project&apos;s newest estimate.
+              project&apos;s newest estimate, one project a company.
             </p>
             <ol className="list-decimal pl-5 space-y-2 text-sm text-slate-300">
               {s.largest.map((r) => (
