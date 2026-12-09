@@ -18,6 +18,7 @@ import {
   fetchCompany,
   fetchDisclosures,
   fetchProject,
+  fetchNearbyProjects,
   fetchSiblingProjects,
   parseProjectIdParam,
   projectCompanyId,
@@ -165,13 +166,133 @@ function resourceRows(rows: ResourceRow[]): ResourceRow[] {
   );
 }
 
+// A name that already says what the place is keeps its words (SEO plan of
+// 2026-12-09: no "{Metal} Project" after Mine, Project, Property, Deposit).
+const NAMED_TAIL =
+  /\b(projects?|propert(y|ies)|mines?|deposits?|claims?|area|complex|district|belt|camp|plant|mill|prospects?)$/i;
+
+/** "Plata Silver Project": the page's title and h1. The metal is left out
+ *  when the name already holds it ("Eliza Silver" is "Eliza Silver
+ *  Project"). */
+function projectNamed(p: ProjectDetail): string {
+  const name = p.name.trim();
+  if (NAMED_TAIL.test(name)) return name;
+  const word = commodityWord(p.primary_commodity);
+  const metal =
+    word && !name.toLowerCase().includes(word.toLowerCase())
+      ? ` ${titleCase(word)}`
+      : "";
+  return `${name}${metal} Project`;
+}
+
+/** The province a title may name: only one the location check verified
+ *  (Project.location_verified; backend core/project_locations.py). */
+function verifiedPlace(p: ProjectDetail): string {
+  return p.location_verified && p.province_state ? p.province_state.trim() : "";
+}
+
 function pageTitle(p: ProjectDetail, c: ProjectCompany): string {
-  const ticker = tickerLine(c);
-  const commodity = titleCase(commodityWord(p.primary_commodity));
-  const named = /\bproject$/i.test(p.name.trim())
-    ? p.name.trim()
-    : `${p.name.trim()}${commodity ? ` ${commodity}` : ""} Project`;
-  return projectTitle(named, c.name, ticker);
+  return projectTitle(projectNamed(p), c.name, tickerLine(c), verifiedPlace(p));
+}
+
+// The commodity pages (lib/commodityFacets.ts) by the project's metal.
+const COMMODITY_PAGE: Record<string, [string, string]> = {
+  gold: ["gold", "Junior gold companies"],
+  silver: ["silver", "Junior silver companies"],
+  copper: ["copper", "Junior copper companies"],
+  lithium: ["lithium", "Junior lithium companies"],
+  nickel: ["nickel", "Junior nickel companies"],
+  cobalt: ["cobalt", "Junior cobalt companies"],
+  uranium: ["uranium", "Junior uranium companies"],
+  rare_earths: ["rare-earths", "Junior rare earth companies"],
+  graphite: ["graphite", "Junior graphite companies"],
+};
+const CRITICAL = new Set([
+  "lithium",
+  "nickel",
+  "cobalt",
+  "graphite",
+  "rare_earths",
+  "copper",
+  "uranium",
+  "vanadium",
+  "manganese",
+  "tin",
+]);
+const STAGE_TERM: Record<string, [string, string]> = {
+  grassroots: ["greenfield-exploration", "Greenfield exploration"],
+  early_exploration: ["greenfield-exploration", "Greenfield exploration"],
+  advanced_exploration: ["drill-program", "Drill program"],
+  resource: ["mineral-resource", "Mineral resource"],
+  pea: [
+    "preliminary-economic-assessment-pea",
+    "Preliminary economic assessment (PEA)",
+  ],
+  pfs: ["feasibility-study", "Feasibility study"],
+  fs: ["feasibility-study", "Feasibility study"],
+};
+const METAL_TERM: Record<string, [string, string]> = {
+  gold: ["grade-g-t", "Grade (g/t)"],
+  silver: ["silver-grade-g-t", "Silver grade (g/t)"],
+  uranium: ["uranium-u3o8", "Uranium (U3O8)"],
+  rare_earths: ["ree-rare-earth-elements", "Rare earth elements"],
+  lithium: ["battery-grade-lithium", "Battery-grade lithium"],
+  nickel: ["class-1-nickel", "Class 1 nickel"],
+  graphite: ["graphite-natural-vs-synthetic", "Natural vs synthetic graphite"],
+  copper: ["copper-equivalent-cueq", "Copper equivalent (CuEq)"],
+};
+
+/** Guides and glossary terms for this project's metal, stage and what is
+ *  filed under it (SEO plan of 2026-12-09: a project page carried one guide
+ *  link against about ten on a profile). */
+function readFurther(
+  p: ProjectDetail,
+  counts: { resources: number; releases: number; documents: number },
+): { href: string; text: string }[] {
+  const metal = (p.primary_commodity || "").toLowerCase();
+  const out: { href: string; text: string }[] = [];
+  const page = COMMODITY_PAGE[metal];
+  if (page)
+    out.push({ href: `/companies/commodity/${page[0]}`, text: page[1] });
+  out.push({
+    href: "/guides/how-to-read-ni-43-101-report",
+    text: "NI 43-101 explained: how to read a technical report",
+  });
+  if (
+    counts.resources > 0 ||
+    ["resource", "pea", "pfs", "fs"].includes(p.project_stage || "")
+  )
+    out.push({
+      href: "/guides/inferred-vs-indicated-vs-measured-resources",
+      text: "Inferred vs indicated vs measured resources",
+    });
+  if (counts.releases > 0)
+    out.push({
+      href: "/guides/how-to-interpret-mining-drill-results",
+      text: "How to read mining drill results",
+    });
+  if (metal === "gold" || metal === "silver")
+    out.push({
+      href: "/guides/gold-grade-explained",
+      text: "Gold grade explained",
+    });
+  if (metal === "uranium")
+    out.push({
+      href: "/guides/junior-uranium-stocks",
+      text: "Junior uranium stocks",
+    });
+  else if (CRITICAL.has(metal))
+    out.push({
+      href: "/guides/critical-minerals-guide",
+      text: "Critical minerals guide",
+    });
+  const stage = STAGE_TERM[p.project_stage || ""];
+  if (stage) out.push({ href: `/glossary/${stage[0]}`, text: stage[1] });
+  const term = METAL_TERM[metal];
+  if (term) out.push({ href: `/glossary/${term[0]}`, text: term[1] });
+  if (counts.documents > 0)
+    out.push({ href: "/glossary/qualified-person", text: "Qualified person" });
+  return out;
 }
 
 /** Two sentences from fields we hold; nothing asserted that is not stored. */
@@ -514,9 +635,10 @@ export default async function ProjectPage({ params }: Props) {
   if (!loaded) notFound();
   const { company, project } = loaded;
 
-  const [disclosures, siblings] = await Promise.all([
+  const [disclosures, siblings, nearby] = await Promise.all([
     fetchDisclosures(company.id, project.id),
     fetchSiblingProjects(company.id),
+    fetchNearbyProjects(project.id),
   ]);
   if (!disclosures) notFound();
 
@@ -601,12 +723,18 @@ export default async function ProjectPage({ params }: Props) {
             </nav>
 
             <h1 className="font-display text-2xl sm:text-3xl md:text-4xl font-semibold text-gold-400 tracking-tight italic break-words">
-              {project.name}
+              {projectNamed(project)}
             </h1>
             <p className="text-slate-400 mt-1 text-sm">
               {[
-                titleCase(commodityWord(project.primary_commodity)),
                 location(project),
+                project.project_stage
+                  ? titleCase(
+                      STAGE_LABELS[project.project_stage] ||
+                        project.project_stage.replace(/_/g, " "),
+                    )
+                  : "",
+                `${company.name}${ticker ? ` (${ticker})` : ""}`,
                 project.is_flagship ? "Flagship project" : "",
               ]
                 .filter(Boolean)
@@ -825,8 +953,47 @@ export default async function ProjectPage({ params }: Props) {
 
           <ServiceProvidersPanel projectId={project.id} name={company.name} />
 
+          <section id="read-further">
+            <h2 className="text-2xl font-bold text-gold-400 mb-4">
+              Read further
+            </h2>
+            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
+              {readFurther(project, counts).map((l) => (
+                <li key={l.href}>
+                  <Link href={l.href} className="text-gold-300 hover:underline">
+                    {l.text}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+
           <section id="related">
             <h2 className="text-2xl font-bold text-gold-400 mb-4">Related</h2>
+            {nearby.length > 0 && (
+              <div className="mb-8">
+                <h3 className="text-lg font-semibold text-slate-200 mb-3">
+                  Other {commodityWord(project.primary_commodity)} projects in{" "}
+                  {verifiedPlace(project)}
+                </h3>
+                <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2 text-sm">
+                  {nearby.map((p) => (
+                    <li key={p.id}>
+                      <Link
+                        href={projectHref(p.company, p.id)}
+                        className="text-gold-300 hover:underline"
+                      >
+                        {p.name}
+                      </Link>
+                      <span className="text-slate-500">
+                        {" "}
+                        · {p.company.name}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {others.length > 0 && (
               <div className="mb-8">
                 <h3 className="text-lg font-semibold text-slate-200 mb-3">
@@ -870,12 +1037,6 @@ export default async function ProjectPage({ params }: Props) {
                 className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
               >
                 {company.name} news &rarr;
-              </Link>
-              <Link
-                href="/guides/how-to-read-ni-43-101-report"
-                className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
-              >
-                Reading an NI 43-101 &rarr;
               </Link>
             </div>
           </section>

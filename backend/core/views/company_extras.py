@@ -541,3 +541,54 @@ def project_pages(request):
     payload = {'projects': rows}
     cache.set(key, payload, PROJECT_PAGES_CACHE_S)
     return Response(payload)
+
+
+NEARBY_PROJECTS_LIMIT = 6
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def project_nearby(request, project_id):
+    """GET /api/projects/<id>/nearby/: other companies' active projects with
+    the same primary commodity in the same verified province (SEO plan of
+    2026-12-09, project pages' related projects). Only verified locations
+    on both sides (Project.location_verified, core/project_locations.py):
+    an unverified province is the error the check was built to keep out."""
+    from django.db.models import Count
+
+    project = (Project.objects.filter(pk=project_id, is_active=True, company__is_active=True,
+                                      company__is_deleted=False)
+               .only('id', 'company_id', 'primary_commodity', 'country', 'province_state',
+                     'location_verified').first())
+    if project is None:
+        return Response({'error': 'Project not found'}, status=status.HTTP_404_NOT_FOUND)
+    if not (project.location_verified and project.province_state and project.primary_commodity
+            and project.primary_commodity not in ('other', 'multi_metal')):
+        return Response({'province': None, 'nearby': []})
+    rows = (Project.objects.filter(
+                is_active=True, location_verified=True,
+                primary_commodity=project.primary_commodity,
+                country=project.country, province_state=project.province_state,
+                company__is_active=True, company__is_deleted=False,
+                company__approval_status='approved')
+            .exclude(company_id=project.company_id)
+            .select_related('company')
+            .annotate(n_resources=Count('resources'))
+            .order_by('-n_resources', '-is_flagship', 'name')[:NEARBY_PROJECTS_LIMIT])
+    return Response({
+        'province': project.province_state,
+        'commodity': project.primary_commodity,
+        'nearby': [{
+            'id': p.id,
+            'name': p.name,
+            'project_stage': p.project_stage,
+            'has_resources': p.n_resources > 0,
+            'company': {
+                'id': p.company_id,
+                'name': p.company.name,
+                'slug': p.company.slug or None,
+                'ticker': p.company.ticker_symbol or None,
+                'exchange': p.company.exchange or None,
+            },
+        } for p in rows],
+    })

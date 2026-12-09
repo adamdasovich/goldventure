@@ -83,7 +83,9 @@ export function cutAtWord(text: string, max: number): string {
 
 /** A project page's title within TITLE_MAX (2026-12-08). `named` is the
  *  project as the page names it ("Rowan Property Gold Project"), `ticker`
- *  the listing line or "". First "<project> – <company> (<ticker>)", then
+ *  the listing line or "", `place` the verified province or "". With a
+ *  place, "<project>, <place> – <company> (<ticker>)" and the same without
+ *  the ticker come first (2026-12-09). Then "<project> – <company> (<ticker>)", then
  *  without the ticker; then both again with the name's bracketed part left
  *  out ("Caber Complex (Matagami Mining Camp) Zinc Project"); then the name
  *  alone; last, the name without brackets cut at a word. Of 658 project
@@ -93,15 +95,26 @@ export function projectTitle(
   named: string,
   company: string,
   ticker: string,
+  place = "",
 ): string {
   const full = squash(named);
   const bare = squash(full.replace(/\s*\([^)]*\)/g, ""));
   const firm = squash(company);
   const listed = ticker ? ` (${squash(ticker)})` : "";
-  const options = [`${full} – ${firm}${listed}`, `${full} – ${firm}`];
+  // The verified province after the name (SEO plan, 2026-12-09: searchers
+  // type the place, "plata yukon"), kept before the ticker is.
+  const at = place ? `, ${squash(place)}` : "";
+  const options: string[] = [];
+  if (at) {
+    options.push(`${full}${at} – ${firm}${listed}`, `${full}${at} – ${firm}`);
+    if (bare && bare !== full)
+      options.push(`${bare}${at} – ${firm}${listed}`, `${bare}${at} – ${firm}`);
+  }
+  options.push(`${full} – ${firm}${listed}`, `${full} – ${firm}`);
   if (bare && bare !== full) {
     options.push(`${bare} – ${firm}${listed}`, `${bare} – ${firm}`);
   }
+  if (at) options.push(`${full}${at}`);
   options.push(full);
   return (
     options.find((t) => t.length <= TITLE_MAX) ??

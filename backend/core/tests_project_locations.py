@@ -134,3 +134,39 @@ class VerifyWriteTests(TestCase):
         from core.models import Project
         pl.verify(apply=False)
         self.assertFalse(Project.objects.get(pk=self.plata.pk).location_verified)
+
+
+class NearbyProjectsTests(TestCase):
+    def setUp(self):
+        from core.models import Company, Project
+
+        def co(name):
+            return Company.objects.create(name=name, status="public", is_active=True,
+                                          approval_status="approved", ticker_symbol=name[:3].upper(),
+                                          exchange="tsxv")
+
+        def pr(company, name, verified=True, commodity="silver", province="Yukon"):
+            return Project.objects.create(company=company, name=name, country="Canada",
+                                          province_state=province, project_stage="exploration",
+                                          primary_commodity=commodity, location_verified=verified)
+
+        a, b, c = co("Alpha"), co("Beta"), co("Gamma")
+        self.plata = pr(a, "Plata")
+        pr(a, "Alpha Two")                          # same company: left out
+        self.keno = pr(b, "Keno")                   # listed
+        pr(b, "Unverified", verified=False)         # unverified: left out
+        pr(c, "Gold One", commodity="gold")         # another metal: left out
+        pr(c, "Elsewhere", province="Nunavut")      # another province: left out
+        self.lone = pr(c, "Lone", verified=False)
+
+    def test_same_metal_same_verified_province_other_companies(self):
+        from rest_framework.test import APIClient
+        r = APIClient().get(f"/api/projects/{self.plata.id}/nearby/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([p["name"] for p in r.json()["nearby"]], ["Keno"])
+        self.assertEqual(r.json()["province"], "Yukon")
+
+    def test_an_unverified_project_gets_none(self):
+        from rest_framework.test import APIClient
+        r = APIClient().get(f"/api/projects/{self.lone.id}/nearby/")
+        self.assertEqual(r.json()["nearby"], [])

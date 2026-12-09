@@ -290,6 +290,9 @@ urlpatterns = [
     path('services/<int:provider_id>/claim/', views.services_claim, name='services_claim'),
     path('companies/<int:company_id>/service-providers/', views.company_service_providers,
          name='company_service_providers'),
+    # Other companies' projects of the same metal in the same verified
+    # province, for the project page (2026-12-09).
+    path('projects/<int:project_id>/nearby/', company_extras_views.project_nearby, name='project_nearby'),
     path('projects/<int:project_id>/service-providers/', views.project_service_providers,
          name='project_service_providers'),
     path('financings/<int:financing_id>/dealers/', views.financing_dealers, name='financing_dealers'),

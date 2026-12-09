@@ -69,6 +69,9 @@ export type ProjectDetail = {
   acquisition_date?: string | null;
   last_drill_program?: string | null;
   is_flagship?: boolean;
+  /** The stored province is named in a sentence naming the project
+   *  (backend core/project_locations.py). Titles name it only then. */
+  location_verified?: boolean;
   resources?: ResourceRow[];
   economic_studies?: EconomicStudyRow[];
 };
@@ -125,6 +128,38 @@ export function fetchDisclosures(companyId: number, projectId: number) {
 }
 
 /** The company's other projects, for links; optional, so [] on failure. */
+export type NearbyProject = {
+  id: number;
+  name: string;
+  project_stage: string | null;
+  has_resources: boolean;
+  company: {
+    id: number;
+    name: string;
+    slug: string | null;
+    ticker: string | null;
+    exchange: string | null;
+  };
+};
+
+/** Other companies' projects of the same metal in the same verified
+ *  province (`projects/<id>/nearby/`); [] on any failure. */
+export async function fetchNearbyProjects(
+  projectId: number,
+): Promise<NearbyProject[]> {
+  try {
+    const res = await fetch(
+      `${API_BASE_URL}/projects/${projectId}/nearby/`,
+      OPTS,
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.nearby) ? data.nearby : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchSiblingProjects(
   companyId: number,
 ): Promise<SiblingProject[]> {
