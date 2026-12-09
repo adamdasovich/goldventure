@@ -708,6 +708,9 @@ CELERY_TASK_ROUTES = {
     # The weekly read of each company's US trading symbol from its stored
     # releases (core/us_listing.py): regular expressions only, about a minute.
     'core.tasks_us_listing.refresh_us_symbols_task':            {'queue': 'default'},
+    # The monthly financing report's freeze (core/financing_month.py): a few
+    # hundred rows read on the month's first trading day, nothing on others.
+    'core.tasks_financing_month.monthly_financing_report_task': {'queue': 'default'},
     # Weekly list of wire releases not on file (core/wire_watch.py): one TMX
     # request per company, 1.2 s apart, about 8 minutes.
     'core.tasks_wire_watch.wire_watch_weekly_task':             {'queue': 'scrape'},
@@ -1274,6 +1277,14 @@ CELERY_BEAT_SCHEDULE = {
     # US trading symbols (core/us_listing.py): the OTC or US exchange symbol
     # each company's own releases state beside its home ticker, shown on
     # profiles for US readers. Sundays 5:55 AM ET.
+    # The monthly financing report (core/financing_month.py): the month
+    # before is counted and frozen on the month's first trading day (the task
+    # returns at once on any other day), 6:20 AM ET, and the report
+    # recipients get the figures and the press note as a draft.
+    'monthly-financing-report': {
+        'task': 'core.tasks_financing_month.monthly_financing_report_task',
+        'schedule': crontab(hour=6, minute=20, day_of_month='1-7'),
+    },
     'us-symbols-weekly': {
         'task': 'core.tasks_us_listing.refresh_us_symbols_task',
         'schedule': crontab(day_of_week=0, hour=5, minute=55),

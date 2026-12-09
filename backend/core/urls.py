@@ -412,6 +412,13 @@ urlpatterns = [
 
     # Weekly Financing Roundup (native SEO pages — JSON for the Next.js routes)
     path('reports/financings/', views.weekly_financings_list, name='weekly_financings_list'),
+    # The monthly financing report; before the week pattern, which would
+    # read "monthly" as a week.
+    path('reports/financings/monthly/', views.monthly_financings_list, name='monthly_financings_list'),
+    path('reports/financings/monthly/<str:month>/', views.monthly_financings_detail,
+         name='monthly_financings_detail'),
+    path('reports/financings/monthly/<str:month>/csv/', views.monthly_financings_csv,
+         name='monthly_financings_csv'),
     path('reports/financings/<str:week_ending>/', views.weekly_financings_detail, name='weekly_financings_detail'),
 
     # ViewSet routes

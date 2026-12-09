@@ -332,6 +332,9 @@ from .reports import (  # noqa: F401
     weekly_report_latest,
     weekly_financings_list,
     weekly_financings_detail,
+    monthly_financings_list,
+    monthly_financings_detail,
+    monthly_financings_csv,
 )
 
 from .exports import (  # noqa: F401

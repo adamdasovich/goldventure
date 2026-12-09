@@ -57,6 +57,30 @@ class WeeklyIndustryReport(models.Model):
         return f"Weekly Industry Report — week ending {self.week_ending} ({self.status})"
 
 
+class MonthlyFinancingReport(models.Model):
+    """
+    One month's financing report, frozen (core/financing_month.py, SEO plan
+    of 2026-12-09). `data` is what the page at /reports/financings/<YYYY-MM>
+    shows; `checks` is what an editor reads before quoting it. Stored on the
+    month's first trading day by tasks_financing_month; a later count is a
+    revision and carries `revised_at`. A row is public the moment it exists.
+    """
+
+    # The first day of the month the report covers (unique key).
+    month = models.DateField(unique=True)
+    data = models.JSONField(default=dict, blank=True)
+    checks = models.JSONField(default=dict, blank=True)
+    generated_at = models.DateTimeField(default=timezone.now)
+    revised_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'monthly_financing_reports'
+        ordering = ['-month']
+
+    def __str__(self):
+        return f"Monthly financing report, {self.month:%B %Y}"
+
+
 class XPost(models.Model):
     """
     A post made to X that has no row of its own to carry its id (2026-12-04):

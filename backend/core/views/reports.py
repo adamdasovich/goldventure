@@ -17,7 +17,7 @@ from django.shortcuts import get_object_or_404
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_GET
 
-from core.models import Company, WeeklyIndustryReport
+from core.models import Company, MonthlyFinancingReport, WeeklyIndustryReport
 from core.reports.insider_activity import public_insider_view
 
 
@@ -172,6 +172,88 @@ def weekly_financings_detail(request, week_ending: str):
         'by_commodity': fin.get('by_commodity') or [],
         'items': items,
     })
+
+
+# ---------------------------------------------------------------------------
+# Monthly financing report (core/financing_month.py, 2026-12-09): the frozen
+# snapshot of a month's closed rounds, for /reports/financings/<YYYY-MM>.
+# Routed before the weekly <str:week_ending> pattern, which would take
+# "monthly" for a week.
+# ---------------------------------------------------------------------------
+
+def _monthly_report(month: str):
+    """(report, error response). `latest` is the newest month on file."""
+    from core import financing_month as fm
+
+    if month == 'latest':
+        report = MonthlyFinancingReport.objects.order_by('-month').first()
+        if report is None:
+            return None, JsonResponse({'error': 'No monthly financing report yet'}, status=404)
+        return report, None
+    try:
+        year, mon = fm.parse_month(month)
+    except ValueError:
+        return None, JsonResponse({'error': 'Invalid month: expected YYYY-MM'}, status=400)
+    report = MonthlyFinancingReport.objects.filter(month=date(year, mon, 1)).first()
+    if report is None:
+        return None, JsonResponse({'error': 'No report for that month'}, status=404)
+    return report, None
+
+
+@require_GET
+def monthly_financings_list(request):
+    """The months with a report, newest first."""
+    months = []
+    for report in MonthlyFinancingReport.objects.order_by('-month')[:60]:
+        data = report.data or {}
+        equity = data.get('equity') or {}
+        months.append({
+            'month': data.get('month') or report.month.strftime('%Y-%m'),
+            'label': data.get('label') or report.month.strftime('%B %Y'),
+            'equity_rounds': equity.get('rounds', 0),
+            'equity_amount': equity.get('amount', 0),
+            'generated_at': report.generated_at.isoformat() if report.generated_at else None,
+            'revised_at': report.revised_at.isoformat() if report.revised_at else None,
+        })
+    return JsonResponse({'count': len(months), 'months': months})
+
+
+@require_GET
+def monthly_financings_detail(request, month: str):
+    """One month's snapshot with its title and summary sentences."""
+    from core import financing_month as fm
+
+    report, error = _monthly_report(month)
+    if error:
+        return error
+    return JsonResponse(fm.public_payload(report))
+
+
+@require_GET
+def monthly_financings_csv(request, month: str):
+    """The month's summary as a CSV download (CC BY 4.0, said in its first
+    lines, which start with # so a reader's import can skip them)."""
+    import csv
+
+    from core import financing_month as fm
+
+    report, error = _monthly_report(month)
+    if error:
+        return error
+    figures = report.data or {}
+    key = figures.get('month') or report.month.strftime('%Y-%m')
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="junior-mining-financings-{key}.csv"'
+    response.write('\ufeff')  # Excel reads UTF-8 only with the mark
+    writer = csv.writer(response)
+    year, mon = report.month.year, report.month.month
+    writer.writerow([f"# Junior Mining Financings, {figures.get('label', key)}"])
+    writer.writerow([f"# Source: Junior Mining Intelligence, {fm.page_url(year, mon)}"])
+    writer.writerow([f"# Figures as recorded on {figures.get('as_of', '')}; amounts in Canadian dollars"])
+    writer.writerow(['# Licence: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ (credit the source with a link)'])
+    for row in fm.csv_rows(figures):
+        writer.writerow(row)
+    return response
 
 
 def _refresh_material_releases(items: list[dict]) -> list[dict]:
