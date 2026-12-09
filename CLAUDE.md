@@ -4815,6 +4815,10 @@ the site at a better position than Canada and clicked a quarter as often.
 - Not read by the rule (set by hand or wait): a symbol written in a long
   form of its own (Globex), named only in a headline (Axo), or stated in one
   release.
+- The tier is the newest statement's, unless that is the plain "OTC" and
+  one of the symbol's last six statements names a tier (`_tier`,
+  2026-12-09 part 4: Rua Gold's form; the newest named tier, not the best,
+  so a move down is still read).
 - Tests: `core/tests_us_listing.py`, `tests/unit/usListing.test.mjs`.
 
 ---
@@ -4881,7 +4885,8 @@ published answers' markup; plan doc claude.ai/artifact/NCXUiWZmWDv7NxwsqyGchJ).
     (`core/life_stats.py`: `Financing.is_life` rounds closed in 12 months;
     a round's amount is the whole round, a concurrent placement recorded
     with it included; an open LIFE round older than 60 days is a closing
-    nobody recorded and is not listed).
+    nobody recorded and is not listed). The mark itself is read from the
+    releases: the section "LIFE marks, the link check and the title rule".
   - `/guides/jorc-vs-ni-43-101`: lists the companies whose home listing is
     the ASX (`AsxCompaniesList`, `listing-stats/asx/`).
   - `/guides/how-canadian-mining-stocks-trade-in-the-us`: facts only, nothing
@@ -4931,6 +4936,90 @@ published answers' markup; plan doc claude.ai/artifact/NCXUiWZmWDv7NxwsqyGchJ).
   `core/tests_index_csv.py`, the exchange case in
   `core/tests_commodity_stats.py`; `tests/unit/newsArchiveTitle.test.mjs`,
   `tests/unit/commodityExchange.test.mjs`.
+
+---
+
+## LIFE marks, the link check and the title rule (2026-12-09, part 4)
+
+The part 3 session review's five items. Every call is on BACKLOG lines of
+that day.
+
+- **LIFE marks are read from the releases** (`core/life_flags.py`, whose
+  docstring is the story). `Financing.is_life` feeds the LIFE guide, the
+  monthly report and the weekly roundups. The old `backfill_life_flag`
+  matched a round's notes: 81 of its 82 hits said "LIFE is not mentioned"
+  or "separate from the LIFE offering", and its --apply would have marked
+  about 80 wrong rounds. Of the 51 unmarked equity rounds with a tied
+  release whose text names the exemption, 32 were LIFE rounds (the guide's
+  12 months went from 50 rounds and C$902M to 78 of 442 and C$1.40B;
+  November's report was revised to 5) and 19 were not: another round's
+  exemption, a footer, a plan dropped before closing, a prospectus
+  offering. So a hit is a round to READ. `manage.py backfill_life_flag`
+  lists them with the sentence, marks only `--ids`, settles the rest with
+  `--not-life IDS --reason "..."` (a `LIFE read <day>` line in the notes,
+  after which the round is not listed) and refuses a bare `--apply`. The
+  nightly financing hygiene counts what waits (`life_marks_to_read`, log
+  tag `[FIN HYGIENE]`) and the Monday quality mail prints a line when it
+  is not zero. A batch script that records a round through the lifecycle
+  must pass `is_life` itself. Tests: `core/tests_life_flags.py`.
+- **The link check** (`core/link_check.py`): four glossary links typed
+  into two guides answered 404 for two hours that day and nothing read a
+  page's links. It reads the sitemap, opens the pages a person wrote
+  (every address outside the data families, of which two a family are
+  sampled; `DATA_FAMILIES`) and asks for each internal link once: more
+  than 25 links into one family on a page is a list and its first three
+  are asked for, fewer are written links and all are. A redirect is listed
+  and is not a fault. The command is
+  `manage.py check_page_links [PATHS] [--base URL] [--max-seconds N] [--pages]`
+  and exits 1 on a broken link (in Git Bash give the paths without their
+  leading slash, or it rewrites them); `deploy.sh`
+  runs it after every deploy as a warning, never a rollback (about 75 s:
+  158 pages, 435 links); `tasks_link_check.check_page_links_task` runs
+  Sundays 6:05 AM ET and mails ADMIN_EMAIL only when something is broken
+  (`LINK_CHECK_WEEKLY=0` stops it; log tag `[LINK CHECK]`). It reads the
+  public site, so nginx's log shows the server's own address with the
+  agent `JMI-link-check/1.0`. A new data family (one template, many rows)
+  goes into `DATA_FAMILIES`, or every member is opened. Its first run
+  found a published answer whose source row linked a company deactivated
+  since: a public answer now leaves out the source rows of companies the
+  site no longer shows (`socrates_publishing.without_dead_company_rows`;
+  the stored turn is unchanged). Tests: `core/tests_link_check.py`.
+- **The guides' second read.** Twelve statements in the three guides of
+  that day were read in their primary sources by one research agent a
+  guide (reports kept as `guide_check_{life,jorc,us}_2026_12_09.md` in
+  `c:/tmp/decisions/seo_plan_2026_12_09/part4/`) and nine sentences were
+  corrected; each file's opening comment says which. Not settled: which
+  exchanges are on OTC Markets' list of qualified foreign exchanges (its
+  page is drawn by script; the US guide says what the record shows), and
+  whether Quebec's two-day right reaches a LIFE purchase. A statement of
+  frequency in a guide ("often", "usually", "many") wants a count from the
+  record or a source's own words: "often a 60-day warrant" was 13 of 92.
+- **Project names and titles** (`projectDisplayName`, `nameHasPlace` and
+  `projectTitle` in `lib/metaDescription.ts`): a name that says Project,
+  Property, Mine or Deposit before a closing bracket or part-way through
+  is left alone ("Savant Gold Project Ontario Project" was a title); words
+  inside a bracket say nothing about the name; a title does not repeat a
+  place the name states; "BC" is tried where no form with "British
+  Columbia" fits (searchers type it; no short form for other provinces).
+  29 names stored in capitals and four with a scraped heading's trailing
+  word were renamed on production, the old name kept in `Project.aliases`
+  where words came off. Replay a change to the rule over every project
+  first (`titles_replay.mjs` beside the reports above: 47 of 1,326 titles
+  changed, none past 70).
+- **The same day's smaller rules.** A profile description keeps the US
+  symbol with a shorter tail ("News, financings & NI 43-101 reports.")
+  before it gives the symbol up (eight profiles had lost it by one to six
+  characters). The US tier: when a symbol's newest statement is the plain
+  "OTC", the tier is the newest named one among its last six statements
+  (`us_listing._tier`; 8 of 407 moved). Socrates' dossier carries
+  `identity.us_listing`; the company snapshot export ends with US Symbol
+  and US Market. The monthly financing reports are listed read-only in the
+  Django admin, and the hub offers the snippet for
+  `/embed/financings/latest`.
+- A script that edits source with regular expressions in it is written
+  with the Write tool and run by path: a heredoc turned four `\b` into
+  backspace bytes in `lib/metaDescription.ts` that day (the control-byte
+  hook caught it).
 
 ---
 
@@ -5221,6 +5310,7 @@ Googlebot from the sitemap, which then held it for months. Check with
 | `tasks_indexnow.indexnow_sitemap_changes_task`          | Hourly at :35 (`default` queue)         |
 | `tasks_us_listing.refresh_us_symbols_task`              | Sunday 5:55 AM ET (`default` queue)     |
 | `tasks_financing_month.monthly_financing_report_task`   | 6:20 AM ET, days 1-7 (`default` queue)  |
+| `tasks_link_check.check_page_links_task`                | Sunday 6:05 AM ET (`default` queue)     |
 
 ### Celery Workers — three queues, one worker each
 
