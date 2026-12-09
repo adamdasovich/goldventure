@@ -1,10 +1,12 @@
 /**
  * Titles of the commodity pages (/companies/commodity/<slug>).
  *
- * Four pages take the words of the search with the volume (SEO plan,
+ * Six pages take the words of the search with the volume (SEO plan,
  * 2026-12-09; Keyword Planner, Nov 2025 - Oct 2026, Canada / US / Australia
  * a month): "canadian gold stocks" 5,580, "copper mining stocks" 2,880,
- * "critical minerals stocks" 1,120, "uranium mining stocks" 610. Each title
+ * "critical minerals stocks" 1,120, "uranium mining stocks" 610, and since
+ * the plan's leftovers "rare earth stocks" 7,580 (the largest single search
+ * in the plan, mostly US) and "junior silver mining stocks" 190. Each title
  * is "{lead}: {N} {tail}", its h1 (the facet's, lib/commodityFacets.ts)
  * "{lead}: {tail}", and the facet's opening sentence uses the same words. The other facets
  * keep "{Label} Mining Companies — {N} Junior {Label} Stocks".
@@ -30,6 +32,11 @@ export const SEARCH_TITLES: Record<string, SearchTitle> = {
   },
   copper: { lead: "Copper Mining Stocks", tail: "Junior Copper Companies" },
   uranium: { lead: "Uranium Mining Stocks", tail: "Junior Uranium Companies" },
+  silver: { lead: "Silver Mining Stocks", tail: "Junior Silver Companies" },
+  "rare-earths": {
+    lead: "Rare Earth Stocks",
+    tail: "Junior Rare Earth Companies",
+  },
   "critical-minerals": {
     lead: "Critical Minerals Stocks",
     tail: "Junior Critical Minerals Companies",

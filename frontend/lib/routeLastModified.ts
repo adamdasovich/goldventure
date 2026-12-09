@@ -61,9 +61,14 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/guides": "2026-12-09",
   "/guides/junior-gold-mining-companies-guide": "2026-11-03",
   "/guides/critical-minerals-guide": "2026-01-24",
-  "/guides/how-to-read-ni-43-101-report": "2026-05-28",
+  // The two below: their worked examples were corrected on 2026-09-06
+  // (54ba6860: the AuEq example; the grade bands and the true-width sum).
+  // Read against each guide's prose on 2026-12-09: the other guides' edits
+  // since their dates were links, Socrates blocks, count floors and
+  // metadata, which this file's rule does not count.
+  "/guides/how-to-read-ni-43-101-report": "2026-09-06",
   "/guides/inferred-vs-indicated-vs-measured-resources": "2026-05-28",
-  "/guides/how-to-interpret-mining-drill-results": "2026-05-28",
+  "/guides/how-to-interpret-mining-drill-results": "2026-09-06",
   "/guides/gold-grade-explained": "2026-12-08",
   "/guides/how-junior-mining-companies-raise-money": "2026-09-10",
   "/guides/private-placements-and-warrants": "2026-09-10",

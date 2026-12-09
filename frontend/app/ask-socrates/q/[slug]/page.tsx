@@ -10,6 +10,7 @@ import { AskQuestionLink } from "@/components/socrates/AskSocratesLink";
 import AnswerShareRow from "@/components/socrates/AnswerShareRow";
 import {
   CITES_NOT_RECOMMENDS,
+  PUBLISHED_ANSWER_LABEL,
   THESIS_REASONS_HIDDEN,
   THESIS_TURN_LABEL,
   receiptLine,
@@ -236,6 +237,12 @@ export default async function PublicAnswerPage({
                 Figures are as of the day of the answer.
               </p>
             )}
+            <p
+              data-testid="answer-ai-label"
+              className="mt-2 text-xs text-slate-400"
+            >
+              {PUBLISHED_ANSWER_LABEL}
+            </p>
           </div>
         </header>
 

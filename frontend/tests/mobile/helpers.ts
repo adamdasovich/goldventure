@@ -71,6 +71,9 @@ export const PUBLIC_ROUTES = [
   // 2026-12-05: The Release and the Record's index (each card's page, once
   // the editor publishes one).
   "/release-record",
+  // 2026-12-09: the terms of use, in force that day and never measured at
+  // 320 / 375 / 390 or held sideways.
+  "/terms",
 ];
 
 /**

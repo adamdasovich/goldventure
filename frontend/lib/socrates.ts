@@ -262,6 +262,12 @@ export const MEMBER_CARD_BODY =
 
 export const CITES_NOT_RECOMMENDS = "Socrates cites. He does not recommend.";
 
+/** The line at the head of a published answer (/ask-socrates/q/<slug>): who
+ *  wrote it, from what, who chose it, and what it is not (SEO plan of
+ *  2026-12-09, trust elements: AI labelling on published answers). */
+export const PUBLISHED_ANSWER_LABEL =
+  "Written by Ask Socrates, this site's AI research assistant, from the sources listed with each answer. Chosen for publication by the editor. Not investment advice.";
+
 export const MASCOT_TOOLTIP = "Ask Socrates. (Right-click at your own risk.)";
 
 /** An example chip: its label, the question it sends and, for the full

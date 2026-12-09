@@ -52,9 +52,9 @@ export const FACETS: Record<string, FacetConfig> = {
     slug: "silver",
     label: "Silver",
     query: ["silver", "ag"],
-    h1: "Silver Mining Companies & Junior Silver Stocks",
+    h1: "Silver Mining Stocks: Junior Silver Companies",
     intro: [
-      "Junior silver companies explore for and develop primary silver deposits, as well as silver-rich polymetallic systems where silver is credited alongside lead, zinc, or gold. Silver's dual role as a monetary and industrial metal makes the juniors especially sensitive to both precious-metals sentiment and solar/electronics demand.",
+      "Silver mining stocks at the junior end, the junior silver companies, explore for and develop primary silver deposits, as well as silver-rich polymetallic systems where silver is credited alongside lead, zinc, or gold. Silver's dual role as a monetary and industrial metal makes the juniors especially sensitive to both precious-metals sentiment and solar/electronics demand.",
       "Every company below has a silver-focused project on file. Compare grades (usually reported in g/t Ag), resource categories, and jurisdictions across the group, and drill into each profile for financings and the latest exploration news.",
     ],
   },
@@ -122,9 +122,9 @@ export const FACETS: Record<string, FacetConfig> = {
       "ree",
       "treo",
     ],
-    h1: "Rare Earth Mining Companies & Junior REE Stocks",
+    h1: "Rare Earth Stocks: Junior Rare Earth Companies",
     intro: [
-      "Rare earth element (REE) juniors are strategically important because a handful of magnet metals — neodymium, praseodymium, dysprosium, terbium — are essential to EV motors, wind turbines, and defense systems, yet processing is heavily concentrated in China. Western supply-chain independence is the core investment thesis.",
+      "Rare earth stocks at the junior end, the junior rare earth companies, explore for rare earth element (REE) deposits, and they are strategically important because a handful of magnet metals — neodymium, praseodymium, dysprosium, terbium — are essential to EV motors, wind turbines, and defense systems, yet processing is heavily concentrated in China. Western supply-chain independence is the core investment thesis.",
       "Each company below holds a rare-earth-focused project. Grades are usually quoted as total rare earth oxide (% TREO), but the value sits in the magnet-metal split — check each profile. Compare deposit type and jurisdiction here, then dive into the details.",
     ],
   },

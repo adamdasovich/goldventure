@@ -776,11 +776,14 @@ class EmailService:
             # reason as the greeting; its links carry their own campaign,
             # which add_utm leaves alone.
             from core.socrates_emails import welcome_box_html
+            # Counts in the copy are floors from one place (core/count_floors.py).
+            from core.count_floors import FLOORS
             html_content = add_utm(
                 render_to_string(
                     template_name,
                     {'first_name': first_name, 'welcome_heading': welcome_heading,
-                     'socrates_box_html': welcome_box_html(user)},
+                     'socrates_box_html': welcome_box_html(user),
+                     'floors': FLOORS},
                 ),
                 'welcome',
             )

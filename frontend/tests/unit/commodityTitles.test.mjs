@@ -114,12 +114,27 @@ test("every title fits within 70 characters at four-digit counts", () => {
 
 test("other facets keep the label's formula", () => {
   assert.equal(
+    facetTitle("lithium", "Lithium", list({ tsxv: 40 })),
+    "Lithium Mining Companies — 40 Junior Lithium Stocks",
+  );
+  assert.equal(
+    descriptionLead("lithium", "Lithium", list({ tsxv: 40 })),
+    "Browse 40 lithium mining companies and exploration stocks.",
+  );
+});
+
+test("rare earths and silver take their searches' words", () => {
+  assert.equal(
+    facetTitle("rare-earths", "Rare Earths", list({ tsxv: 30 })),
+    "Rare Earth Stocks: 30 Junior Rare Earth Companies",
+  );
+  assert.equal(
     facetTitle("silver", "Silver", list({ tsxv: 40 })),
-    "Silver Mining Companies — 40 Junior Silver Stocks",
+    "Silver Mining Stocks: 40 Junior Silver Companies",
   );
   assert.equal(
     descriptionLead("silver", "Silver", list({ tsxv: 40 })),
-    "Browse 40 silver mining companies and exploration stocks.",
+    "Browse 40 silver mining stocks: the junior silver companies on file.",
   );
 });
 

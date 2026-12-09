@@ -55,6 +55,8 @@ const ROUTES = [
   // Phrase of the Week (2026-12-05): the earlier weeks' rows and the
   // figure links.
   "/phrase-of-the-week",
+  // The terms of use (2026-12-09): a contents list of links to its sections.
+  "/terms",
   // A published answer's page and its share row (2026-12-02): resolved at
   // run time, its slug changes as answers are published (helpers.ts).
   NEWEST_ANSWER,
