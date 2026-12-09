@@ -11,6 +11,7 @@ import AssayBar from "@/components/news/AssayBar";
 import type { AssayBand } from "@/lib/adjectiveAssay";
 import { jsonLd } from "@/lib/jsonLd";
 import { fitDescription } from "@/lib/metaDescription";
+import { newsArchiveTitle } from "@/lib/newsArchiveTitle";
 
 /**
  * /companies/{id}-{slug}/news — every press release the site holds for one
@@ -171,14 +172,12 @@ function typeSentence(counts: Record<string, number>): string {
   return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
 
-function newsTitle(company: CompanyRecord): string {
-  const name = String(company.name || "").trim();
-  const ticker = tickerLine(company);
-  const withTicker = ticker ? `${name} (${ticker})` : name;
-  const full = `${withTicker} News Releases & Press Releases`;
-  if (full.length <= 70) return full;
-  const short = `${withTicker} News Releases`;
-  return short.length <= 70 ? short : `${name} News Releases`;
+/** The archive's title, by the arm of the title test the company is in
+ *  (lib/newsArchiveTitle.ts, since 2026-12-09): even ids open with
+ *  "{Name} News & Press Releases" and the newest release's month, odd ids
+ *  keep "{Name} ({listing}) News Releases & Press Releases". */
+function newsTitle(company: CompanyRecord, archive: Archive | null): string {
+  return newsArchiveTitle(company, tickerLine(company), archive?.newest);
 }
 
 function newsDescription(
@@ -256,7 +255,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
 
   const canonicalUrl = `${BASE}${companyHref(company)}/news`;
-  const title = newsTitle(company);
+  const title = newsTitle(company, archive);
   const description = newsDescription(company, archive);
   // No noindex here, whatever the count. An archive under the bar
   // (MIN_INDEXABLE_NEWS, lib/companyNewsIndexing.ts) is noindexed by an
