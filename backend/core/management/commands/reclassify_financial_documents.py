@@ -143,8 +143,11 @@ def rebuild_sections(r):
 
 
 def keeps_classification(r) -> bool:
-    """The link is not this row's source: fixed by hand, or read from its cover."""
-    return is_hand_fixed(r.classification_reasons) or is_cover_read(r.classification_reasons)
+    """The link is not this row's source: fixed by hand, read from its cover,
+    or re-kinded from its text at finalize (financial_content_decisions)."""
+    from core.financial_content_decisions import is_content_kinded
+    return (is_hand_fixed(r.classification_reasons) or is_cover_read(r.classification_reasons)
+            or is_content_kinded(r.classification_reasons))
 
 
 class Command(BaseCommand):

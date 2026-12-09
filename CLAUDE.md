@@ -954,6 +954,23 @@ comments). Thresholds are `settings.JEV`.
   0.1 from 23 to 7, none fell below it. A company without a former name
   sends its name as before. Still the name alone: the wire watch, the
   report pick and the tech-doc audit.
+- **Financial finalize tie-breaker** (`core/financial_content_decisions.py`,
+  `tasks_financials._content_kind_tiebreak`, the same evening): asked only
+  when `audit_document` reads the other family than the row claims (an
+  MD&A catalogued as statements, or the reverse). Jev reads the first two
+  chunks: the other family at 0.90 (`FIN_REKIND_MIN`) re-kinds the row
+  (annual/interim kept; classification_reasons `kind read from the text`,
+  which `reclassify_financial_documents` keeps like a hand fix; the
+  company's duplicate_period flags recomputed), a news release or deck at
+  0.95 (`FIN_NOT_A_FILING_MIN`) holds it, else the flag as before.
+  Calibrated on production (`fin_audit_replay.py`, `fin_audit_split.py` in
+  `c:/tmp/decisions/jev_audit_2026_12_08/`): of 23 family mismatches Jev read
+  the other family on 22 (20 at 0.9) and Adyton's filing announcement as a
+  release; on 300 agreed filings, the catalogued family on 293 and a release
+  or deck on none. Every such link names one kind and its file the other
+  (Domestic Metals' "MD&A ... Download FS" over MDA-Q1-2026.pdf), and the
+  file was right each time. Not a rescue for held rows: the three held rows
+  Jev read as filings were glyph-coded digits and it read the filename.
 - `manage.py test` blanks `TYPESAFE_API_KEY` (settings): a test that wants
   Jev sets the key with `override_settings` and mocks `core.jev.ask`.
 - Tests: `core/tests_release_signals.py`, `core/tests_service_roles_jev.py`,

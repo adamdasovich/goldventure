@@ -1021,6 +1021,54 @@ def _learn_period_from_text(fd, chunks) -> bool:
     return quarter_refused
 
 
+def _content_kind_tiebreak(fd, chunks, ranges, reason, mismatch, dry_run):
+    """The audit read the other family than the row claims (an MD&A
+    catalogued as statements, or the reverse): Jev breaks the tie
+    (core/financial_content_decisions.py). Returns (ok, reason, mismatch,
+    ranges, rekinded). A re-kind is kept only when the audit then passes
+    without a mismatch; any failure leaves the audit's own answer."""
+    from . import financial_content_decisions as fcd
+    from .financial_sections import audit_document, classify_chunks
+    from .jev import company_label
+
+    try:
+        decision = fcd.decide(fd.doc_kind, fcd.assess(
+            company_label(fd.company), fd.source_url, chunks[0][2], chunks[1][2] if len(chunks) > 1 else ''))
+        if decision.action == 'hold':
+            logger.warning(f"[FIN-FINALIZE] Document {fd.document_id}: {decision.reason}; held")
+            return False, decision.reason, '', ranges, False
+        if decision.action == 'rekind':
+            new_ranges = classify_chunks(chunks, decision.kind)
+            ok, new_reason, new_mismatch = audit_document(decision.kind, [c[2] for c in chunks], new_ranges)
+            if ok and not new_mismatch:
+                logger.info(f"[FIN-FINALIZE] Document {fd.document_id}: {fd.doc_kind} -> {decision.kind} "
+                            f"({decision.reason})")
+                fd.doc_kind = decision.kind
+                fd.classification_reasons = list(fd.classification_reasons or []) + [decision.reason]
+                if not dry_run:
+                    fd.save(update_fields=['doc_kind', 'classification_reasons', 'updated_at'])
+                return True, new_reason, '', new_ranges, True
+    except Exception:  # noqa: BLE001 - the audit's own answer stands
+        logger.exception(f"[FIN-FINALIZE] Document {fd.document_id}: content-kind tie-break failed")
+    return True, reason, mismatch, ranges, False
+
+
+def _refresh_duplicate_flags(company_id: int) -> None:
+    """duplicate_period for one company's rows, recomputed after a row
+    changed kind (the hunt recomputes it on its next visit otherwise)."""
+    from .financial_quirks import duplicate_period_flags, merge_flags
+    from .models import FinancialDocument
+
+    rows = list(FinancialDocument.objects.filter(company_id=company_id))
+    dup = duplicate_period_flags(rows)
+    for r in rows:
+        flags = merge_flags([f for f in (r.review_flags or []) if f != 'duplicate_period'], dup.get(r.id, []))
+        if flags != list(r.review_flags or []):
+            r.review_flags = flags
+            r.needs_review = _needs_review(flags, r.reviewed_flags)
+            r.save(update_fields=['review_flags', 'needs_review', 'updated_at'])
+
+
 def finalize_one(fd, collection, cfg, dry_run=False, audit=True) -> str:
     """
     Classify, audit, title and index one document. Returns an outcome tag.
@@ -1045,6 +1093,10 @@ def finalize_one(fd, collection, cfg, dry_run=False, audit=True) -> str:
     ok, reason, mismatch = audit_document(fd.doc_kind, [c[2] for c in chunks], ranges)
     if not audit:
         ok, mismatch = True, ''
+    rekinded = False
+    if ok and mismatch:
+        ok, reason, mismatch, ranges, rekinded = _content_kind_tiebreak(fd, chunks, ranges, reason, mismatch,
+                                                                        dry_run)
     quarter_refused = False
     if ok and not dry_run:
         quarter_refused = _learn_period_from_text(fd, chunks)
@@ -1092,6 +1144,8 @@ def finalize_one(fd, collection, cfg, dry_run=False, audit=True) -> str:
                            f"chunks={len(chunks)} url={fd.source_url!r}")
         fd.save(update_fields=['sections_indexed', 'chunks_count', 'review_flags', 'needs_review',
                                'updated_at'])
+    if rekinded:
+        _refresh_duplicate_flags(fd.company_id)
 
     # The row becomes 'processed' only once ChromaDB holds the section
     # metadata. Until then it stays where the task's selection finds it, so
