@@ -24,7 +24,7 @@ category came back empty, and the build died on an unrelated consistency guard.
 
 import logging
 
-from rest_framework.throttling import AnonRateThrottle
+from rest_framework.throttling import AnonRateThrottle, SimpleRateThrottle
 
 logger = logging.getLogger(__name__)
 
@@ -57,3 +57,19 @@ class InternalAwareAnonRateThrottle(AnonRateThrottle):
         if is_internal_request(request):
             return True
         return super().allow_request(request, view)
+
+
+class TypingLookupThrottle(SimpleRateThrottle):
+    """Look-ups a page makes while a reader types in the question box
+    (socrates/related/, 2026-12-08): public, asked at every pause, so a
+    minute's burst per account, or per address for a visitor, is the limit.
+    A refusal costs the reader nothing: the page swallows it and shows no
+    line. Our own server is not counted."""
+    scope = 'socrates_typing'
+
+    def get_cache_key(self, request, view):
+        if is_internal_request(request):
+            return None
+        user = getattr(request, 'user', None)
+        ident = user.pk if user is not None and user.is_authenticated else self.get_ident(request)
+        return self.cache_format % {'scope': self.scope, 'ident': ident}

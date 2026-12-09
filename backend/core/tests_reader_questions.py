@@ -9,8 +9,10 @@ from datetime import timedelta
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import SimpleTestCase, TestCase
+from django.core.cache import cache
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from core import company_requests as cr
 from core import reader_needs as rn
@@ -520,6 +522,43 @@ class QuestionFactsTests(SimpleTestCase):
         q = 'What were the most notable drill results announced by junior miners in the last 30 days?'
         self.assertGreaterEqual(rq.related_score(q, q, False), rq.RELATED_MIN_SCORE)
 
+
+
+@override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+                                       'LOCATION': 'related-tests'}})
+class RelatedEndpointTests(TestCase):
+    """socrates/related/ is public and asked at every pause in typing
+    (2026-12-08): a result is kept, and a burst is refused."""
+
+    INDEX = [{'slug': 'drill-results', 'heading': 'Which juniors reported the best drill results this month',
+              'asked_at': '2026-12-01T00:00:00+00:00', 'company_ids': []}]
+
+    def setUp(self):
+        cache.clear()
+
+    def test_a_result_is_kept_and_follows_the_index(self):
+        q = 'Which juniors reported the best drill results this month'
+        with mock.patch.object(rq, 'published_index', return_value=list(self.INDEX)),                 mock.patch.object(rq, 'related_answers', wraps=rq.related_answers) as worked:
+            first = rq.cached_related_answers(q)
+            again = rq.cached_related_answers(q)
+        self.assertEqual([r['slug'] for r in first], ['drill-results'])
+        self.assertEqual(again, first)
+        self.assertEqual(worked.call_count, 1)
+        # The answer taken down: the index changes and the kept result goes with it.
+        with mock.patch.object(rq, 'published_index', return_value=[]),                 mock.patch.object(rq, 'related_answers', wraps=rq.related_answers) as worked:
+            self.assertEqual(rq.cached_related_answers(q), [])
+        self.assertEqual(worked.call_count, 1)
+
+    def test_a_burst_is_refused_and_our_own_server_is_not_counted(self):
+        from core.throttling import TypingLookupThrottle
+        url = '/api/socrates/related/?q=' + 'which juniors drilled best'.replace(' ', '+')
+        client = APIClient()
+        with mock.patch.object(TypingLookupThrottle, 'THROTTLE_RATES', {'socrates_typing': '2/min'}),                 mock.patch.object(rq, 'published_index', return_value=[]):
+            for _ in range(4):
+                self.assertEqual(client.get(url).status_code, 200)  # loopback, no proxy header
+            visitor = {'HTTP_X_FORWARDED_FOR': '203.0.113.9', 'REMOTE_ADDR': '127.0.0.1'}
+            codes = [client.get(url, **visitor).status_code for _ in range(3)]
+        self.assertEqual(codes, [200, 200, 429])
 
 def case(i, user, served='no', origin='typed', reason='company_not_on_file', days_ago=1):
     return {'id': i, 'user_id': user, 'origin': origin, 'served': served, 'reason': reason,

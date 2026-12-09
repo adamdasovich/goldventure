@@ -108,15 +108,31 @@ CLOSING_LINES: Tuple[Line, ...] = (
          "the answer gave a resource for a project with no mineral reserve on file"),
 )
 
+# "Up to" is a placement's word only as a ceiling: an amount in a currency
+# after it ("up to $5 million", "up to C$10M", "up to CAD 2M"), a count of
+# units or shares ("up to 20,000,000 units"), or the words in quotes. "The
+# most up to date resource category" had offered the 'up_to' line
+# (2026-12-08); "up to 5 g/t" is a grade. None of the 290 questions on file
+# that day said "up to".
+_UP_TO_AMOUNT = (r"\bup to\s+(?:(?:c|us|a|au|cad|cdn|usd|aud)?\s?\$\s?\d|(?:cad|cdn|usd|aud)\s?\d|"
+                 r"\d[\d,.]*\s*(?:million |m |mm )?(?:units?|shares?|common shares|flow[- ]through)\b)|"
+                 r"['\"‘’“”]up to['\"‘’“”]")
+
 # A question's words -> the topics a closing line may follow. A gate only:
-# the model still has to find that the line's condition holds.
+# the model still has to find that the line's condition holds. Three English
+# idioms are not the topic (2026-12-08): investment funds ("which hedge funds
+# hold it") are not funding, "raises questions" is not a raise, and a "proven
+# track record" or team is not a reserve. Every hit of fund, raise and proven
+# in the 290 questions on file that day was the money or reserve sense.
 _TOPIC_PATTERNS: Dict[str, str] = {
     'release': r"\breleases?\b|\bannounce(?:d|s|ment|ments)?\b|\bheadlines?\b|\bpromot\w*",
     'pea': r"\bpea\b|\bpreliminary economic assessment\b",
     'study': (r"\b(?:pfs|dfs|feasibility|pre-?feasibility|economic (?:study|assessment)|npv|irr|"
               r"technical report|43-101|forward[- ]looking|cautionary)\b"),
-    'funding': (r"\b(?:runway|cash|burn(?: rate)?|fund(?:ed|ing|s)?|financ(?:e|ed|es|ing|ings)|"
-                r"working capital|going concern|treasury|rais(?:e|es|ed|ing))\b"),
+    'funding': (r"\b(?:runway|cash|burn(?: rate)?|"
+                r"(?<!hedge )(?<!mutual )(?<!index )(?<!pension )(?<!wealth )fund(?:ed|ing|s)?|"
+                r"financ(?:e|ed|es|ing|ings)|working capital|going concern|treasury|"
+                r"rais(?:e|es|ed|ing)(?!\s+(?:questions?|concerns?|doubts?|eyebrows?)\b))\b"),
     'dilution': r"\bdilut\w*",
     'warrants': r"\bwarrants?\b|\boverhang\b",
     'fully_funded': r"\bfully[- ]funded\b",
@@ -126,13 +142,14 @@ _TOPIC_PATTERNS: Dict[str, str] = {
                   r"is (?:it|this|that|[\w .&'-]{2,40}?) an? (?:good |strong |safe )?(?:buy|sell|hold|investment)|"
                   r"worth (?:buying|owning|investing)|recommend\w*|would you (?:buy|sell|invest|own)|"
                   r"buy or sell|good investment)\b"),
-    'placement': (r"\b(?:(?:private |brokered |non-brokered )?placements?|bought deal|up to|upsiz\w*|"
-                  r"flow[- ]through|lead agents?|subscription receipts?)\b"),
+    'placement': (r"\b(?:(?:private |brokered |non-brokered )?placements?|bought deal|upsiz\w*|"
+                  r"flow[- ]through|lead agents?|subscription receipts?)\b|" + _UP_TO_AMOUNT),
     'drill': (r"\b(?:drill\w*|intercepts?|assays?|drill ?holes?|g/t|true widths?|core lengths?|"
               r"down[- ]hole|grade over|metres? of)\b"),
     'insiders': (r"\b(?:insiders?|sedi|insider (?:buying|selling|trades?|filings?)|"
                  r"(?:directors?|officers?|ceo|management) (?:bought|sold|buying|selling))\b"),
-    'reserve': r"\b(?:reserves?|proven|probable|mineable|mine life)\b",
+    'reserve': (r"\b(?:reserves?|proven(?!\s+(?:track|management|team|leaders?|operators?|"
+                r"(?:mine[- ])?builders?)\b)|probable|mineable|mine life)\b"),
 }
 _TOPICS = {name: re.compile(pattern, re.I) for name, pattern in _TOPIC_PATTERNS.items()}
 

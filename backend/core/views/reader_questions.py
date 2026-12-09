@@ -25,7 +25,9 @@ For readers:
         find it. One note, asked for by the reader.
     GET  socrates/related/?q=&company_id=
         A published answer on the subject being typed: "He has answered
-        this". Costs no question; public, as the answers are.
+        this". Costs no question; public, as the answers are. Sixty a
+        minute per account or address (TypingLookupThrottle), each result
+        kept five minutes (cached_related_answers; 2026-12-08).
     GET  socrates/company-match/?q=&company_id=
         The companies on file a short text in the box names, each a link to
         its profile, or "No company by that name is covered on this site"
@@ -41,13 +43,15 @@ from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 
 from .. import company_requests, reader_needs, reader_questions
 from ..models import Company, CompanyRequest, ReaderNeed, SocratesDialogue
 from ..permissions import IsSuperUser
+from ..throttling import InternalAwareAnonRateThrottle, TypingLookupThrottle
 from .socrates import _as_bool
 
 logger = logging.getLogger(__name__)
@@ -244,12 +248,13 @@ def company_request_watch(request):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@throttle_classes([InternalAwareAnonRateThrottle, UserRateThrottle, TypingLookupThrottle])
 def socrates_related(request):
     q = (request.query_params.get('q') or '').strip()[:400]
     if len(q.split()) < 3:
         return Response({'results': []})
     try:
-        rows = reader_questions.related_answers(q, _int(request.query_params.get('company_id')))
+        rows = reader_questions.cached_related_answers(q, _int(request.query_params.get('company_id')))
     except Exception:  # noqa: BLE001
         logger.exception('[READER QUESTIONS] related answers failed')
         rows = []

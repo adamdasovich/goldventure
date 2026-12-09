@@ -171,6 +171,10 @@ REST_FRAMEWORK = {
         # a shared bucket let weak-password rejections block a new request.
         'password_reset': '5/hour',
         'password_reset_confirm': '20/hour',
+        # Look-ups made while a reader types (core.throttling.TypingLookupThrottle):
+        # the page waits for a half-second pause, so a minute of typing makes a
+        # few dozen at most.
+        'socrates_typing': '60/min',
     },
     # Count one proxy in front. Without this, DRF identifies an anonymous caller
     # by the WHOLE X-Forwarded-For header, and nginx appends to that header

@@ -637,6 +637,37 @@ def related_answers(question: str, company_id: Optional[int] = None, limit: int 
     return out[:limit]
 
 
+RELATED_RESULT_KEY = 'socrates:related:v1'
+RELATED_RESULT_TTL = 300
+
+
+def cached_related_answers(question: str, company_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    """`related_answers` for the page, each result kept five minutes
+    (2026-12-08: the endpoint is public and asked at every pause in typing).
+    The key carries a digest of the published index it was worked out from,
+    so a result never outlives the index: an answer taken down leaves the
+    results when it leaves the index."""
+    import hashlib
+    from django.core.cache import cache
+    published = published_index()
+    index_digest = hashlib.sha1(
+        '|'.join(sorted(p['slug'] for p in published)).encode('utf-8')).hexdigest()[:12]
+    digest = hashlib.sha1((question or '').encode('utf-8')).hexdigest()
+    key = f'{RELATED_RESULT_KEY}:{index_digest}:{int(company_id or 0)}:{digest}'
+    try:
+        hit = cache.get(key)
+    except Exception:  # noqa: BLE001
+        hit = None
+    if hit is not None:
+        return hit
+    rows = related_answers(question, company_id, published=published)
+    try:
+        cache.set(key, rows, RELATED_RESULT_TTL)
+    except Exception:  # noqa: BLE001
+        pass
+    return rows
+
+
 def published_index() -> List[Dict[str, Any]]:
     """Heading, slug, day asked and companies of every published answer,
     cached five minutes (a publish clears the public list, not this)."""

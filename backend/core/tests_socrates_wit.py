@@ -66,6 +66,23 @@ class LinesTests(SimpleTestCase):
         self.assertEqual([line.key for line in wit.lines_in(text)], ['up_to'])
         self.assertEqual(wit.strip_lines(text), "The round is open.")
 
+    def test_up_to_is_a_placement_only_before_an_amount(self):
+        self.assertEqual(wit.topics_of("What is the most up to date resource category for the project?"),
+                         {'resource'})
+        self.assertEqual(wit.topics_of("Did it intersect up to 5 g/t gold?"), {'drill'})
+        for question in ("Why was it up to $5 million?", "Why up to C$10M?", "Was it up to CAD 2M?",
+                         "Up to 20,000,000 units at $0.10?", "What does 'up to' mean here?"):
+            self.assertEqual(wit.topics_of(question), {'placement'}, question)
+
+    def test_three_idioms_are_not_their_topics(self):
+        self.assertEqual(wit.topics_of("Which hedge funds hold it?"), set())
+        self.assertEqual(wit.topics_of("That raises questions about the CEO."), set())
+        self.assertEqual(wit.topics_of("Does the CEO have a proven track record?"), set())
+        # The money and reserve senses stay.
+        self.assertEqual(wit.topics_of("How has it funded itself?"), {'funding'})
+        self.assertEqual(wit.topics_of("Is it raising money?"), {'funding'})
+        self.assertEqual(wit.topics_of("Which have a million proven ounces?"), {'reserve'})
+
     def test_a_question_off_every_topic_is_offered_nothing(self):
         self.assertEqual(wit.topics_of("Who is the CEO, and where is the head office?"), set())
         self.assertEqual(wit.eligible_lines("Who is the CEO?", about_company=False), ())
