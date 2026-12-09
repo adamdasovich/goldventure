@@ -8,6 +8,7 @@ Public (cached 10 minutes):
   GET /api/indexes/<code>/events/           reconstitutions, deletions, restatements
   GET /api/indexes/<code>/movers/           what moved it over a day or 7 days (?span=day|week)
   GET /api/indexes/<code>/moved/            the "What moved the JMI" card (core/index_card.py)
+  GET /api/indexes/<code>/csv/              every level on file as a CSV download (CC BY 4.0)
   GET /api/companies/<id>/benchmark/        the company's return against its index
   GET /api/indexes/methodology/             the rule thresholds, from index_calc's constants
   GET /api/indexes/year/<year>/             the year in review (core/index_year_review.py): the
@@ -23,6 +24,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.core.cache import cache
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -239,6 +241,52 @@ def index_moved(request, code):
         data = card_data(idx.code)
         cache.set(key, data, CACHE_TTL)
     return Response(data)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def index_levels_csv(request, code):
+    """
+    GET /api/indexes/<code>/csv/   (2026-12-09, SEO plan: Dataset markup)
+    Every level on file as a CSV download: date, level, status, and whether
+    the day is reconstructed or live. Its first lines, each starting with #
+    so an import can skip them, give the source, the base, the method and
+    the licence (CC BY 4.0: the levels, not the closing prices underneath).
+    """
+    import csv
+    from io import StringIO
+
+    idx = _index_or_404(code)
+    key = f'indexes:{cache_version()}:csv:{code}'
+    text = cache.get(key)
+    if text is None:
+        page = f'https://juniorminingintelligence.com/indexes/{idx.code}'
+        out = StringIO()
+        writer = csv.writer(out, lineterminator='\n')
+        writer.writerow([f'# {idx.name}: daily levels'])
+        writer.writerow([f'# Source: Junior Mining Intelligence, {page}'])
+        base = f'# Base {idx.base_value:,.0f} on {idx.base_date.isoformat()}; Canadian dollars'
+        if idx.live_from:
+            base += (f'; live from {idx.live_from.isoformat()}, earlier levels are reconstructed'
+                     ' from stored closes')
+        writer.writerow([base])
+        writer.writerow(['# Status: published; carried (under 90% of the weight had a fresh close);'
+                         ' held (the day is under review)'])
+        writer.writerow(['# Method: https://juniorminingintelligence.com/indexes/methodology'])
+        writer.writerow(['# Licence: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ (credit the'
+                         ' source with a link). It covers the index levels, not the closing prices underneath'])
+        writer.writerow(['date', 'level', 'status', 'basis'])
+        values = IndexValue.objects.filter(index=idx).order_by('date').values_list('date', 'level', 'status')
+        for day, level, state in values:
+            basis = 'reconstructed' if idx.live_from and day < idx.live_from else 'live'
+            writer.writerow([day.isoformat(), f'{level:.2f}', state, basis])
+        text = out.getvalue()
+        cache.set(key, text, CACHE_TTL)
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="{idx.code}-levels.csv"'
+    response.write('\ufeff')  # Excel reads UTF-8 only with the mark
+    response.write(text)
+    return response
 
 
 def _public_detail(e: IndexEvent) -> dict:

@@ -320,6 +320,8 @@ urlpatterns = [
     path('indexes/<slug:code>/composition/', views.index_composition, name='index_composition'),
     path('indexes/<slug:code>/movers/', views.index_movers, name='index_movers'),
     path('indexes/<slug:code>/moved/', views.index_moved, name='index_moved'),
+    # Every level as a CSV download, for the index page's Dataset markup (2026-12-09).
+    path('indexes/<slug:code>/csv/', views.index_levels_csv, name='index_levels_csv'),
     path('companies/<int:company_id>/benchmark/', views.company_benchmark, name='company_benchmark'),
     path('companies/<int:company_id>/dilution-receipt/', views.company_dilution_receipt,
          name='company_dilution_receipt'),
