@@ -1159,7 +1159,11 @@ annual meeting a year plus the odd special meeting. Same GPU / Chroma path.
   job kept; the audit reads the first 20,000 characters however many
   chunks they take, since 2026-12-02: Altius's circular opens with an
   image marker, a heading and its notice in short chunks and names itself
-  in the eighth), the meeting, record and circular dates and the meeting type
+  in the eighth; since 2026-12-09 an ASX company's "Notice of (Annual)
+  General Meeting" with its "Explanatory Statement" counts as naming
+  itself, Mithril's 2025 papers, circular 354, never saying "circular"; and
+  a meeting type the first six chunks do not give is read over the same
+  20,000 characters, `&amp;` read as "and"), the meeting, record and circular dates and the meeting type
   are read from the opening pages (the record date since 2026-12-02 from the
   first 60,000 characters, `read_record_date`: the sentence that names a
   record, the date before its '(the "Record Date")' definition or nearest

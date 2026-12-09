@@ -189,6 +189,15 @@ _NAMES_ITSELF = re.compile(
     r'circulaire(?:\s+d[\'’]information|\s+de\s+sollicitation)',
     re.IGNORECASE,
 )
+# An ASX company's circular is a notice of meeting with an explanatory
+# statement (or memorandum) and never says "circular": Mithril's 2025 AGM
+# papers (circular 354, 221,306 characters, posted on its Canadian site
+# under "Notice of Meeting & Information Circular") were held on 2026-12-09
+# and read by the owner as its circular. Both names are wanted: a Canadian
+# notice of meeting alone carries no explanatory statement.
+_ASX_NOTICE = re.compile(
+    r'notice\s+of\s+(?:(?:annual|extraordinary|special)\s+)?general\s+meeting', re.IGNORECASE)
+_EXPLANATORY = re.compile(r'explanatory\s+(?:statement|memorandum)', re.IGNORECASE)
 _PROXY_BUSINESS = re.compile(
     r'solicitation\s+of\s+proxies|proxies\s+(?:are|is)\s+being\s+solicited|form\s+of\s+proxy|'
     r'proxyholder|record\s+date|meeting\s+of\s+(?:the\s+)?(?:share|unit)holders|'
@@ -210,7 +219,7 @@ def audit_circular(texts: Sequence[str]) -> Tuple[bool, str]:
     if total < MIN_TEXT_CHARS:
         return False, f'has {total} characters of text (image-only, or not a circular)'
     opening = _opening_text(texts)
-    if not _NAMES_ITSELF.search(opening):
+    if not (_NAMES_ITSELF.search(opening) or (_ASX_NOTICE.search(opening) and _EXPLANATORY.search(opening))):
         return False, 'does not call itself an information circular in its opening pages'
     if not _PROXY_BUSINESS.search(opening):
         return False, 'names a circular but no meeting or proxy solicitation in its opening pages'
@@ -235,7 +244,9 @@ _CIRCULAR_DATED = re.compile(
     re.IGNORECASE,
 )
 _KIND_ANNUAL_SPECIAL = re.compile(
-    r'annual\s+(?:general\s+)?(?:and|&)\s+special\s+(?:general\s+)?meeting|annual\s+general\s+and\s+special|'
+    # '&amp;': Docling writes the ampersand as its entity (Magma Silver's
+    # "Annual General &amp; Special Meeting", circular 352, 2026-12-09).
+    r'annual\s+(?:general\s+)?(?:and|&amp;|&)\s+special\s+(?:general\s+)?meeting|annual\s+general\s+and\s+special|'
     r'assembl[ée]e\s+(?:g[ée]n[ée]rale\s+)?annuelle\s+et\s+extraordinaire',
     re.IGNORECASE,
 )
@@ -339,19 +350,28 @@ def read_record_date(texts: Sequence[str], meeting_date=None):
     return None
 
 
+def _meeting_kind(text: str) -> str:
+    if _KIND_ANNUAL_SPECIAL.search(text):
+        return 'annual_special'
+    if _KIND_ANNUAL.search(text):
+        return 'annual'
+    if _KIND_SPECIAL.search(text):
+        return 'special'
+    return 'unknown'
+
+
 def read_meeting_facts(texts: Sequence[str]) -> Dict:
     """
     {'meeting_date', 'record_date', 'circular_date', 'kind'} from the opening
     pages; any of them None / 'unknown' when the text does not say.
     """
     opening = ' '.join(' '.join((t or '').split()) for t in texts[:OPENING_CHUNKS])[:OPENING_CHARS]
-    kind = 'unknown'
-    if _KIND_ANNUAL_SPECIAL.search(opening):
-        kind = 'annual_special'
-    elif _KIND_ANNUAL.search(opening):
-        kind = 'annual'
-    elif _KIND_SPECIAL.search(opening):
-        kind = 'special'
+    kind = _meeting_kind(opening)
+    if kind == 'unknown':
+        # The first six chunks can be the cover's images and glyph runs
+        # (Mithril's circular 354, 2026-12-09: its notice heading is past
+        # them); then the kind is read over the audit's opening.
+        kind = _meeting_kind(' '.join(_opening_text(texts).split()))
     meeting_date = _date_after(_HELD, opening, _HELD_WINDOW, skip=_PERIOD_ENDED)
     if meeting_date is None:
         # The notice can sit past the sixth chunk, as the record date's does:

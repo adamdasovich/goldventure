@@ -385,6 +385,29 @@ class SectionTests(SimpleTestCase):
         self.assertFalse(ok)
         self.assertIn('does not call itself', reason)
 
+    def test_an_asx_notice_with_its_explanatory_statement_is_a_circular(self):
+        # Mithril's 2025 AGM papers (circular 354, 2026-12-09): never "circular", read by the owner as one.
+        # The cover is images and glyph runs; the notice heading comes after them.
+        asx = ('## MITHRIL SILVER AND GOLD LIMITED ## NOTICE OF ANNUAL GENERAL MEETING Notice is given that the '
+               'Annual General Meeting (AGM or Meeting) of shareholders of Mithril Silver and Gold Limited will be '
+               'held on 5 November 2025 at 9.00am (AEDT). The Explanatory Statement to this Notice of Meeting '
+               'provides additional information on matters to be considered at the Meeting. The Explanatory '
+               'Statement and the Proxy Form are part of this Notice of Meeting. ' + FILLER)
+        texts = ['MITHRIL\n<!-- image -->', '## ��� ���', 'glyphs', 'glyphs', 'glyphs',
+                 'glyphs', asx]
+        self.assertEqual(audit_circular(texts), (True, ''))
+        self.assertEqual(read_meeting_facts(texts)['kind'], 'annual')
+        # A Canadian notice of meeting alone (no explanatory statement) is still not one.
+        alone = ('NOTICE OF ANNUAL GENERAL MEETING OF SHAREHOLDERS. Notice is hereby given that the annual general '
+                 'meeting will be held on June 18, 2026. ' + FILLER)
+        self.assertFalse(audit_circular([alone])[0])
+
+    def test_an_escaped_ampersand_is_annual_and_special(self):
+        # Magma Silver's circular 352: Docling wrote "Annual General &amp; Special Meeting".
+        text = ('## NOTICE OF ANNUAL GENERAL &amp; SPECIAL MEETING OF SHAREHOLDERS NOTICE IS HEREBY GIVEN that the '
+                'Annual General &amp; Special Meeting (the "Meeting") will be held on Thursday, June 25, 2026. ')
+        self.assertEqual(read_meeting_facts([text + FILLER])['kind'], 'annual_special')
+
 
 class RecordDateTests(SimpleTestCase):
     """The record date as the first 49 processed circulars state it (2026-12-02: 9 read, 46 after)."""
