@@ -75,6 +75,13 @@ test("the homepage footer links /terms exactly once it is in force", () => {
   assert.equal(home.includes('href="/terms"'), TERMS_IN_FORCE);
 });
 
+test("the line under every page links the terms and the privacy policy", () => {
+  const line = read("../../components/SiteDisclaimer.tsx");
+  assert.ok(line.includes('href="/privacy"'));
+  assert.ok(line.includes('href="/terms"'));
+  assert.match(line, /\{TERMS_IN_FORCE && \(\s*<Link href="\/terms"/);
+});
+
 test("no page links /terms while it is a draft", () => {
   if (TERMS_IN_FORCE) return;
   const linking = [
