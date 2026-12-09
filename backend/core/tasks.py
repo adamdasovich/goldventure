@@ -2406,9 +2406,13 @@ def requeue_transient_document_failures(now):
         )
         job.started_at = None
         job.completed_at = None
+        # Queued again now (the batch day's 15 quiet minutes count from it).
+        # The retry still rides with the next batch day: the orchestrator's
+        # 48-hour rule reads never-retried jobs only (retry_count 0).
+        job.queued_at = now
         job.save(update_fields=[
             'status', 'retry_count', 'error_message', 'progress_message',
-            'started_at', 'completed_at',
+            'started_at', 'completed_at', 'queued_at',
         ])
         requeued += 1
         logger.info(

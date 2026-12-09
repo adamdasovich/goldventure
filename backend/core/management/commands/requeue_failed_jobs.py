@@ -32,6 +32,7 @@ import re
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.utils import timezone
 
 from core.models import DocumentProcessingJob
 
@@ -81,15 +82,27 @@ class Command(BaseCommand):
             return
 
         with transaction.atomic():
+            # queued_at: the GPU orchestrator's 48-hour rule reads it. Left at
+            # retry_count 0 and their first created_at, these jobs read as
+            # overdue and started a droplet on any day (2026-12-09).
             DocumentProcessingJob.objects.filter(id__in=[j.id for j in targets]).update(
                 status='pending',
                 error_message='',
                 progress_message='Requeued after upstream fixes',
                 started_at=None,
                 completed_at=None,
+                queued_at=timezone.now(),
             )
 
-        self.stdout.write(self.style.SUCCESS(
-            f"\n{len(targets)} job(s) requeued. The orchestrator polls every 60s "
-            f"and will create a GPU droplet at $1.57/h."
-        ))
+        pending = DocumentProcessingJob.objects.filter(status='pending').count()
+        self.stdout.write(self.style.SUCCESS(f"\n{len(targets)} job(s) requeued; {pending} pending in all."))
+        # The batch rules are gpu_orchestrator.py's defaults, which
+        # gpu_orchestrator.env may change (GPU_BATCH_*).
+        self.stdout.write(
+            "The GPU orchestrator runs them with its next batch: Mon/Wed/Fri from 05:00 Toronto once no "
+            "job has been queued for 15 minutes, or on any day once 10 jobs are pending (its defaults; "
+            "see gpu_orchestrator.env). A droplet bills about US$1.57 an hour.")
+        if pending >= 10:
+            self.stdout.write(self.style.WARNING(
+                "10 or more jobs are pending: a droplet is likely to start at the orchestrator's next "
+                "poll (every 60 s), whatever the day."))

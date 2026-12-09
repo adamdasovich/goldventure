@@ -714,14 +714,21 @@ page's spec (Hercules' `qmodStoryID` page, id swapped). Tests:
   live in `/var/run/gpu_orchestrator_state.json`, so the restart every
   deploy performs does not reset them (editing that file while the
   service runs does nothing: it is rewritten from memory).
-- A job put back to pending keeps its first `created_at`, and the 48-hour
-  rule reads never-retried pending jobs by `created_at`: a revived job with
-  `retry_count` 0 reads as months overdue and starts a droplet on any day
-  (2026-12-08, four requeued documents on a Tuesday night, caught within a
-  minute). `requeue_circular` and `requeue_financial_document` count a
-  revive as a retry since 3dc0fc33; a one-off script that sets a job
-  pending must do the same. The flag page's resubmit resets `retry_count`
-  to 0 on purpose (a reviewer's pick).
+- A job put back to pending keeps its first `created_at`. Read by that, a
+  revived job with `retry_count` 0 was months overdue under the 48-hour
+  rule and started a droplet on any day (2026-12-08, four requeued
+  documents on a Tuesday night, caught within a minute). Since 2026-12-09
+  (migration 0179) the batch rules read `DocumentProcessingJob.queued_at`
+  (set on creation by its default, and by every revive to pending), else
+  `created_at` for rows from before it: the 48-hour rule (never-retried jobs
+  only, so a transient retry still rides with the next batch day) and the
+  batch day's 15 quiet minutes. `requeue_circular`,
+  `requeue_financial_document`, the flag page's resubmit (which resets
+  `retry_count` to 0 on purpose, a reviewer's pick), the transient retry and
+  `requeue_failed_jobs` set it; a one-off script that sets a job pending
+  must too. The 3dc0fc33 stopgap (a revive counted as a retry, spending the
+  automatic retry budget) is gone. The orchestrator's release of jobs after
+  a worker crash keeps their `queued_at`: they resume on the droplet running.
 - A text layer of glyph codes (a PDF font with no Unicode map: Docling
   returns runs of digits) is read again with full-page OCR
   (`gpu_worker.reads_as_glyph_codes`, 47e99fd7): under 10% letters among
@@ -730,7 +737,13 @@ page's spec (Hercules' `qmodStoryID` page, id swapped). Tests:
   day, the next 26%. Four (Pirate Gold FD12391 / FD12377, Altius FD1580,
   Northern Dynasty IC265) were requeued for the 12-09 batch; DFR Gold's two
   Labola reports (D1504, D1505, ~770 chunks each) were not. RapidOCR on this
-  PC's CPU took 258 s for 12 pages.
+  PC's CPU took 258 s for 12 pages. The four were processed on 12-09's
+  04:05 droplet at 85% to 91% letters. Since 2026-12-09 (1f7e4fb2) a
+  document over `GLYPH_OCR_MAX_PAGES` (40) is not read again: the layer is
+  kept and the job's completion message says "full-page OCR left for a
+  supervised run (N pages)" (the worker's log goes with the droplet); and
+  the OCR text is compared with no 2,000-character floor, so a short one
+  that reads as words wins.
 - Let GPU orchestrator handle all `DocumentProcessingJob` records
 - A new technical report (`ni43101` / `pea` / `technical_report`) with the
   chunk count and opening chunk (whitespace aside) of a document the company

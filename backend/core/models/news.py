@@ -928,6 +928,14 @@ class DocumentProcessingJob(models.Model):
 
     # Timing
     created_at = models.DateTimeField(auto_now_add=True)
+    # When the job last went into the queue: its creation, or the last time
+    # it was put back to pending (a requeue, the flag page's resubmit, a
+    # transient retry, requeue_failed_jobs). The GPU orchestrator's batch
+    # rules read it, falling back to created_at for rows from before the
+    # field (2026-12-09): a revived job keeps its first created_at, and read
+    # by that a months-old job looked overdue and started a droplet on a day
+    # with no batch. Whoever sets a job pending sets this too.
+    queued_at = models.DateTimeField(null=True, blank=True, default=timezone.now)
     started_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
     processing_time_seconds = models.IntegerField(null=True, blank=True)

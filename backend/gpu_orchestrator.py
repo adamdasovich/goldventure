@@ -1201,25 +1201,33 @@ class GPUOrchestrator:
     _deferred_pending = None
 
     def _batch_reason(self, pending: int):
-        """Why the queue should run now, or None to keep waiting."""
+        """Why the queue should run now, or None to keep waiting.
+
+        A job's time in the queue is its queued_at (set on creation and on
+        every revive to pending), else its created_at for rows from before
+        the field (2026-12-09): a revived job keeps its first created_at, and
+        read by that a requeued job of months ago was overdue at once."""
         from zoneinfo import ZoneInfo
+        from django.db.models.functions import Coalesce
         from django.utils import timezone as dj_tz
         now = dj_tz.now()
         today = datetime.now(ZoneInfo('America/Toronto'))
         pending_jobs = DocumentProcessingJob.objects.filter(
             status='pending', document_type__in=self.HEAVY_JOB_TYPES,
-        )
+        ).annotate(in_queue_since=Coalesce('queued_at', 'created_at'))
         if today.weekday() in self.GPU_BATCH_DAYS and today.hour >= self.GPU_BATCH_START_HOUR:
-            newest = pending_jobs.order_by('-created_at').values_list('created_at', flat=True).first()
+            newest = pending_jobs.order_by('-in_queue_since').values_list('in_queue_since', flat=True).first()
             quiet_for = (now - newest).total_seconds() / 60 if newest else None
             if quiet_for is None or quiet_for >= self.GPU_BATCH_SETTLE_MINUTES:
                 return f"batch day ({today:%A}), {pending} pending"
             return None  # jobs are still arriving; one droplet for all of them
         if pending >= self.GPU_BATCH_MIN_PENDING:
             return f"{pending} pending >= {self.GPU_BATCH_MIN_PENDING}"
+        # Never-retried jobs only: a transient retry rides with the next
+        # batch day rather than starting a droplet of its own.
         oldest = (
             pending_jobs.filter(retry_count=0)
-            .order_by('created_at').values_list('created_at', flat=True).first()
+            .order_by('in_queue_since').values_list('in_queue_since', flat=True).first()
         )
         if oldest is not None:
             waited = (now - oldest).total_seconds() / 3600

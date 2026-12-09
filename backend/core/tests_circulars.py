@@ -759,35 +759,73 @@ class FinalizeTests(TestCase):
 
 
 class RequeueRetryTests(TestCase):
-    """A requeued job keeps its first created_at; counted as a retry, the GPU
-    orchestrator's 48-hour rule does not read it as overdue and start a
-    droplet on a day with no batch (2026-12-08)."""
+    """A requeued job keeps its first created_at; its queued_at is set to the
+    moment it went back to pending, which the GPU orchestrator's 48-hour rule
+    reads, so it is not overdue at once and does not start a droplet on a day
+    with no batch. The automatic retry budget is left alone (2026-12-09; the
+    revive had counted as a retry since 2026-12-08)."""
 
-    def test_a_revived_circular_job_counts_as_a_retry(self):
-        from core.models import DocumentProcessingJob, InformationCircular
+    def old_job(self, **fields):
+        from core.models import DocumentProcessingJob
+        job = DocumentProcessingJob.objects.create(**fields)
+        long_ago = timezone.now() - timedelta(days=90)
+        DocumentProcessingJob.objects.filter(pk=job.pk).update(created_at=long_ago, queued_at=long_ago)
+        return job
+
+    def test_a_revived_circular_job_is_queued_now(self):
+        from core.models import InformationCircular
         from core.tasks_circulars import requeue_circular
 
         company = _company()
-        job = DocumentProcessingJob.objects.create(url='https://circgold.com/c.pdf', document_type='info_circular',
-                                                   status='completed')
+        job = self.old_job(url='https://circgold.com/c.pdf', document_type='info_circular', status='completed')
         circ = InformationCircular.objects.create(
             company=company, processing_job=job, source_url=job.url, canonical_url=job.url, status='rejected',
             classification_score=80, meeting_year=2026)
         with patch('core.tasks_circulars._chroma_collection', return_value=None):
             out = requeue_circular(circ)
         job.refresh_from_db()
-        self.assertEqual((out['job_status'], job.status, job.retry_count), ('pending', 'pending', 1))
+        self.assertEqual((out['job_status'], job.status, job.retry_count), ('pending', 'pending', 0))
+        self.assertLess(timezone.now() - job.queued_at, timedelta(minutes=1))
+        self.assertGreater(timezone.now() - job.created_at, timedelta(days=89))
 
-    def test_a_revived_financial_job_counts_as_a_retry(self):
-        from core.models import DocumentProcessingJob, FinancialDocument
+    def test_a_revived_financial_job_is_queued_now(self):
+        from core.models import FinancialDocument
         from core.tasks_financials import requeue_financial_document
 
         company = _company()
         url = 'https://circgold.com/fs-q1.pdf'
-        job = DocumentProcessingJob.objects.create(url=url, document_type='financial_statement', status='failed')
+        job = self.old_job(url=url, document_type='financial_statement', status='failed', retry_count=1)
         fd = FinancialDocument.objects.create(company=company, source_url=url, canonical_url=url,
                                               doc_kind='interim_fs', status='failed', classification_score=85,
                                               processing_job=job)
         requeue_financial_document(fd)
         job.refresh_from_db()
         self.assertEqual((job.status, job.retry_count), ('pending', 1))
+        self.assertLess(timezone.now() - job.queued_at, timedelta(minutes=1))
+
+    def test_a_transient_retry_is_queued_now_and_counted(self):
+        from core.models import DocumentProcessingJob
+        from core.tasks import requeue_transient_document_failures
+
+        job = self.old_job(url='https://circgold.com/slow.pdf', document_type='ni43101', status='failed',
+                           error_message='Download failed: Read timed out')
+        DocumentProcessingJob.objects.filter(pk=job.pk).update(completed_at=timezone.now() - timedelta(days=1))
+        self.assertEqual(requeue_transient_document_failures(timezone.now()), 1)
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.retry_count), ('pending', 1))
+        self.assertLess(timezone.now() - job.queued_at, timedelta(minutes=1))
+
+    def test_requeue_failed_jobs_queues_now(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        job = self.old_job(url='https://circgold.com/fixed.pdf', document_type='ni43101', status='failed',
+                           error_message='URL blocked: host not in allowlist')
+        out = StringIO()
+        call_command('requeue_failed_jobs', stdout=out)
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.retry_count), ('pending', 0))
+        self.assertLess(timezone.now() - job.queued_at, timedelta(minutes=1))
+        self.assertIn('next batch', out.getvalue())
+        self.assertNotIn('will create a GPU droplet', out.getvalue())

@@ -55,6 +55,22 @@ class ReportFlagPageTests(TestCase):
             job = DocumentProcessingJob.objects.get(id=r.data['processing_job_id'])
             self.assertEqual((job.document_type, job.status), (job_type, 'pending'), title)
 
+    def test_a_resubmitted_failed_job_is_queued_now(self):
+        # The revive resets retry_count to 0 on purpose and keeps the job's
+        # first created_at; queued_at is what the GPU orchestrator's 48-hour
+        # rule reads, so a months-old job is not overdue at once (2026-12-09).
+        url = 'https://acme.com/reports/old.pdf'
+        job = DocumentProcessingJob.objects.create(url=url, status='failed', retry_count=2,
+                                                   error_message='Download failed: 503')
+        long_ago = timezone.now() - timedelta(days=120)
+        DocumentProcessingJob.objects.filter(pk=job.pk).update(created_at=long_ago, queued_at=long_ago)
+        r = self.use(self.flag('Acme Silver Files NI 43-101 Technical Report'), url)
+        self.assertEqual(r.status_code, 201, r.content)
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.retry_count), ('pending', 0))
+        self.assertLess(timezone.now() - job.queued_at, timedelta(minutes=1))
+        self.assertEqual(job.created_at, long_ago)
+
     def test_a_type_that_is_sent_still_wins_and_a_wrong_one_is_refused(self):
         flag = self.flag('Acme Silver Announces Positive Preliminary Economic Assessment for Tonopah')
         r = self.use(flag, 'https://acme.com/reports/a.pdf', report_type='bogus')

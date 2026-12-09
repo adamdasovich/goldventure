@@ -13,6 +13,7 @@ Mirrors the financing-flag flow in news_flags.py but parallel:
 import logging
 
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -386,9 +387,13 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
                     )
                     job.started_at = None
                     job.completed_at = None
+                    # Queued now, for the GPU orchestrator's 48-hour rule:
+                    # with retry_count 0 and its first created_at, a revived
+                    # job read as months overdue (2026-12-09).
+                    job.queued_at = timezone.now()
                     job.save(update_fields=[
                         'status', 'document_type', 'error_message', 'retry_count',
-                        'progress_message', 'started_at', 'completed_at',
+                        'progress_message', 'started_at', 'completed_at', 'queued_at',
                     ])
 
                 _supersede_held_pick(flag, 'superseded by manual submit', report_url)
