@@ -714,6 +714,23 @@ page's spec (Hercules' `qmodStoryID` page, id swapped). Tests:
   live in `/var/run/gpu_orchestrator_state.json`, so the restart every
   deploy performs does not reset them (editing that file while the
   service runs does nothing: it is rewritten from memory).
+- A job put back to pending keeps its first `created_at`, and the 48-hour
+  rule reads never-retried pending jobs by `created_at`: a revived job with
+  `retry_count` 0 reads as months overdue and starts a droplet on any day
+  (2026-12-08, four requeued documents on a Tuesday night, caught within a
+  minute). `requeue_circular` and `requeue_financial_document` count a
+  revive as a retry since 3dc0fc33; a one-off script that sets a job
+  pending must do the same. The flag page's resubmit resets `retry_count`
+  to 0 on purpose (a reviewer's pick).
+- A text layer of glyph codes (a PDF font with no Unicode map: Docling
+  returns runs of digits) is read again with full-page OCR
+  (`gpu_worker.reads_as_glyph_codes`, 47e99fd7): under 10% letters among
+  2,000+ non-space characters, then `force_full_page_ocr`, kept when it
+  reads better; log tag `[GLYPH]`. Six documents of 6,156 had under 5% that
+  day, the next 26%. Four (Pirate Gold FD12391 / FD12377, Altius FD1580,
+  Northern Dynasty IC265) were requeued for the 12-09 batch; DFR Gold's two
+  Labola reports (D1504, D1505, ~770 chunks each) were not. RapidOCR on this
+  PC's CPU took 258 s for 12 pages.
 - Let GPU orchestrator handle all `DocumentProcessingJob` records
 - A new technical report (`ni43101` / `pea` / `technical_report`) with the
   chunk count and opening chunk (whitespace aside) of a document the company
@@ -1097,7 +1114,12 @@ annual meeting a year plus the odd special meeting. Same GPU / Chroma path.
   the last 3 days that names a special meeting, an arrangement or a circular
   (`MEETING_TRIGGER`) makes the company due that night, then 14 and 28 days
   after the release. A special meeting's circular never counts as the annual
-  cycle's.
+  cycle's. `AGM_RESULTS` reads annual meetings only (widened 2026-12-08,
+  13ad4085: a year before AGM, "Annual and General", "Shareholders Approve
+  all Resolutions at Annual Meeting", directors elected at the AGM; 39
+  gained over 27,165 headlines, none lost): "Results of Shareholder Meeting"
+  and transaction votes stay out, since a special meeting's date would
+  become the annual meeting day.
 - **Tasks** `core/tasks_circulars.py`: the hunt at 04:10 ET (`scrape`, 20
   companies, resource guard) catalogues every night and creates GPU jobs
   only on `CIRCULAR_QUEUE_WEEKDAYS` (keep equal to the orchestrator's
@@ -3200,7 +3222,12 @@ that day (below).
   answers are published. Its link is a 44px target on a phone since
   2026-12-08, grown downward only (padding taken back by a negative
   margin, over the plain-text quota line), so the line keeps its height and
-  never lies over the question box.
+  never lies over the question box. The endpoint is public and asked at
+  every pause in typing: since 2026-12-08 (23c1b476) sixty a minute per
+  account or address (`core.throttling.TypingLookupThrottle`, scope
+  `socrates_typing`; our own server not counted, the page swallows a 429)
+  and each result kept five minutes (`cached_related_answers`, keyed with a
+  digest of the published index, so a result never outlives a takedown).
 - **"Not on file" gives the question back** (2026-12-08, the owner's
   decision): an answer whose only finding is a company not on file
   (`company_requests.only_not_on_file`: a look-up missed, and no tool call
@@ -4123,7 +4150,11 @@ item. Shipped that day: rollouts 1 to 5.
     The two Bold lines (warrant schedule, fully funded) only when neither
     the question, the scope nor the conversation's earlier questions name a
     company (the doc's tone key). A line already used in the conversation is
-    not offered again.
+    not offered again. "Up to" is a placement's word only before an amount
+    in a currency, a count of units or shares, or in quotes ("the most up
+    to date resource category" offered the 'up_to' line); investment funds,
+    "raises questions" and a "proven track record" are not funding or a
+    reserve (23c1b476; no stored question or preset changed topic).
   - A line in an earlier answer is taken out of the history the model is
     sent (`strip_history`, in place, in `begin()`), so a turn with no offer
     has no line to copy; the reader's saved dialogue keeps what was shown.
@@ -5029,6 +5060,16 @@ journalctl -u celery-scrape -n 50 --no-pager     # output goes to journald
 > ran nowhere from 2026-12-06 to 12-07. `core/tests_beat_registered.py` fails
 > for any beat entry or routed task no worker knows.
 >
+> **NOTE:** A task module takes `log_task_failure` from `core.task_failures`
+> (2026-12-08), never from `core.tasks`, when another task module imports it
+> at module level: `core.tasks` imports every `tasks_*.py` at its end, and
+> `tasks_financials` -> `core.tasks` -> `tasks_circulars` -> `tasks_financials`
+> made any process that imported `tasks_financials` first fail on a circular
+> import (`apply_financial_decisions`, `reclassify_financial_documents`, from
+> 2026-11-29). Workers start from `core.tasks` and were unaffected.
+> `core/tests_task_import_order.py` imports each entry point in a fresh
+> process.
+>
 > **CRITICAL:** Each worker needs a DISTINCT `-n` node name. Two sharing one
 > produces `DuplicateNodenameWarning` and silently breaks `celery inspect`
 > (that bug cost a day on 2026-08-14).
@@ -5135,6 +5176,16 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
 ## Key Lessons (Patterns to Remember)
 
 ### Scraping Patterns
+
+- The nightly discovery merges two crawls of a company site
+  (`crawl_company_website`): the main crawl's copy of an address both found
+  wins, except that a report the technical page names (43-101, PEA,
+  feasibility, resource estimate in its link or file name) over a main-crawl
+  'other' or 'financial_statement' takes the technical type (0317c78f). The
+  technical page's generic 'technical_report' fallback is not trusted: on
+  the 20 companies of the 12-08 run it typed statements ("FS",
+  "Financials", "États financiers"), job ads, releases and decks as reports
+  (141 of 147 set-aside copies; `c:/tmp/decisions/jev_audit_2026_12_08/tech_merge_trial.py`)
 
 - Many sites organize news by year (`/news/YYYY/`). Always add year-based URL patterns including current and previous 2 years
 - Multilingual sites combine prefixes: `/en/investors/news/YYYY/`
