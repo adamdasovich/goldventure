@@ -4777,6 +4777,93 @@ item. Shipped that day: rollouts 1 to 5.
 
 ---
 
+## US trading symbol and US dollars (2026-12-09)
+
+SEO plan of 2026-12-09 (claude.ai/artifact/NCXUiWZmWDv7NxwsqyGchJ): the US saw
+the site at a better position than Canada and clicked a quarter as often.
+
+- `core/us_listing.py` reads a company's US symbol (OTCQX, OTCQB, OTC Pink,
+  plain OTC, NYSE American, NYSE, NASDAQ) from its own stored releases,
+  nothing fetched. A listing is a token (label, colon, symbol, or the
+  reverse: "HVG:TSX.V"); tokens with only separators between them are one
+  line of listings; a US symbol counts only from a line that holds the
+  company's home ticker, so a partner's or a director's past employer's
+  listings are never taken. Two releases of the last 24 months must state
+  it, the newest inside the last year of the company's listing lines; the
+  tier is the newest release's. A five-letter OTC symbol ending in "D" (the
+  twenty days after a consolidation) is never taken. Trial and apply that
+  day: 332 of 407 listed companies; the 34 with a second symbol read were
+  renames, tier moves and "D" symbols.
+- `Company.us_symbol` / `us_market` / `us_symbol_source` ('release' or
+  'admin') / `us_symbol_seen_on` / `us_symbol_checked_at` (migration 0181).
+  A symbol typed in the Django admin is the editor's and the weekly read
+  leaves it; emptying it hands the company back. `manage.py
+  refresh_us_symbols [--company ID] [--apply] [--no-revalidate]` (a dry run
+  by default); weekly Sundays 5:55 AM ET (`tasks_us_listing`, `default`, log
+  tag `[US SYMBOLS]`).
+- Frontend: `usListingLine` / `usTickerSymbol` in `lib/companySeo.ts`
+  (which must import nothing: its unit tests load it from a data URL) and
+  `lib/usDollars.ts`. The profile's header chip, summary sentence, "US
+  trading symbol" fact, meta description ("(TSXV: AUMB; OTCQX: AUMBF)"; the
+  projects go to ". Projects: A, B." before the symbol is given up) and
+  `Corporation.tickerSymbol` as a pair; the title keeps the home ticker.
+  US dollars: `usdCapOf(cap, company)` multiplies the listing-currency cap
+  the page prints by the rate the company's own stored figures give
+  (`market_cap_usd` over close x shares: 0.7015 on every Canadian listing
+  that day), so the two figures move together; nothing for a US listing.
+  The commodity tables carry the US symbol and a market cap column.
+- Not read by the rule (set by hand or wait): a symbol written in a long
+  form of its own (Globex), named only in a headline (Axo), or stated in one
+  release.
+- Tests: `core/tests_us_listing.py`, `tests/unit/usListing.test.mjs`.
+
+---
+
+## Monthly financing report (2026-12-09)
+
+`/reports/financings/<YYYY-MM>`: a dated, citable count of what junior
+miners raised in a month (the SEO plan's first linkable report). November
+2026 was stored that day as the first; December's is due on 2027-01-04.
+
+- `core/financing_month.py` (the module docstring is the spec): "raised" is
+  closed in the month; equity (`Financing.EQUITY_TYPES`) is the headline and
+  loans, royalty and stream sales and warrant exercises stand apart, never
+  added; a round on file twice counts once; by metal (the index's rule; a
+  company with none reads "Not classified" and is listed in the checks),
+  exchange, kind and size; flow-through rounds with their classes' dollars;
+  LIFE rounds; the "up to" outcome against the amount first announced
+  (Phrase of the Week's functions); rounds announced; the ten largest;
+  twelve months of totals. The title, the summary sentences, the CSV rows
+  and the trade-press note are made there, so the page, the picture and the
+  note agree.
+- `MonthlyFinancingReport` (migration 0182): the snapshot (`data`) and what
+  to read before quoting it (`checks`). Frozen when stored: a round recorded
+  late does not move it; `--force` counts again and stamps `revised_at`.
+- API (`core/views/reports.py`, routed before the weekly
+  `<str:week_ending>` pattern): `reports/financings/monthly/`,
+  `monthly/<YYYY-MM | latest>/`, `monthly/<...>/csv/` (the CSV opens with
+  its source and CC BY 4.0).
+- `tasks_financing_month.monthly_financing_report_task`: 6:20 AM ET on days
+  1 to 7, acting only on the month's first trading day (`month_due`); it
+  stores the month before and mails ADMIN_EMAIL the figures, the checks and
+  the press note as a draft. **Nothing sends the note outside: that is the
+  owner's.** Log tag `[FINANCING MONTH]`.
+- `manage.py financing_month_report [--month YYYY-MM] [--apply] [--force]
+  [--unpublish] [--json]` (a dry run by default; run `--apply` as the
+  service user).
+- Frontend: the weekly roundup's dynamic segment serves a month as well as
+  a week (`MONTH_RE` in `lib/financingMonth.ts`; Next allows one dynamic
+  segment a level); `components/reports/MonthlyFinancingReport.tsx` (a
+  server component: Article, Dataset with the CSV as its distribution, and
+  BreadcrumbList markup; a 380-unit chart below 640px and a 760-unit one
+  above); `/embed/financings/<YYYY-MM | latest>` (1200x630); the hub's
+  monthly block; the sitemap. `EmbedSnippet` takes `tone="light"` on light
+  pages.
+- Tests: `core/tests_financing_month.py`, `tests/unit/financingMonth.test.mjs`;
+  the November page is in the mobile suite's routes.
+
+---
+
 ## Insider Activity (SEDI via TMX Money)
 
 Prospector feature (free in beta): insider buys/sells per company on the
@@ -5062,6 +5149,8 @@ Googlebot from the sitemap, which then held it for months. Check with
 | `tasks_assay.score_releases_task` (Adjective Assay)     | :20 and :50 (`default` queue)           |
 | `tasks_phrase.draft_phrase_of_the_week_task`            | Friday 6:00 AM ET (`default` queue)     |
 | `tasks_indexnow.indexnow_sitemap_changes_task`          | Hourly at :35 (`default` queue)         |
+| `tasks_us_listing.refresh_us_symbols_task`              | Sunday 5:55 AM ET (`default` queue)     |
+| `tasks_financing_month.monthly_financing_report_task`   | 6:20 AM ET, days 1-7 (`default` queue)  |
 
 ### Celery Workers — three queues, one worker each
 
