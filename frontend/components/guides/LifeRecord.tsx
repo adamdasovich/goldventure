@@ -122,9 +122,11 @@ export default async function LifeRecord() {
         the 12 months to {longDate(s.as_of)},{" "}
         {s.life_rounds.toLocaleString("en-US")} of the{" "}
         {s.equity_rounds.toLocaleString("en-US")} equity rounds closed on file
-        were sold in whole or in part under the exemption
+        are marked as sold in whole or in part under the exemption
         {s.life_share_pct !== null ? ` (${wholePct(s.life_share_pct)})` : ""}.
-        Together they raised {cadMillions(s.life_dollars)}
+        The mark is set when a round is recorded and some rounds are still
+        without it, so the count is a floor. Together the marked rounds raised{" "}
+        {cadMillions(s.life_dollars)}
         {s.median_amount !== null && s.largest_amount !== null
           ? `; the median round was ${cadAmount(s.median_amount)} and the largest ${cadAmount(s.largest_amount)}`
           : ""}
