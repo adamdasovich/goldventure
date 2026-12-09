@@ -73,6 +73,7 @@ const ROUTES = [
   "/guides/life-offerings-explained",
   "/guides/how-canadian-mining-stocks-trade-in-the-us",
   "/methods",
+  "/companies/commodity/gold/tsxv",
   // A published answer's page and its share row (2026-12-02): resolved at
   // run time, its slug changes as answers are published (helpers.ts).
   NEWEST_ANSWER,

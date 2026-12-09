@@ -94,6 +94,9 @@ export const PUBLIC_ROUTES = [
   "/guides/jorc-vs-ni-43-101",
   "/guides/how-canadian-mining-stocks-trade-in-the-us",
   "/methods",
+  // 2026-12-09: a commodity x exchange page (its market-value list, the
+  // exchange's figures and the company table).
+  "/companies/commodity/gold/tsxv",
 ];
 
 /**

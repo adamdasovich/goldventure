@@ -63,9 +63,11 @@ const CONTAINED = new Set(["gold", "silver", "copper"]);
 async function fetchSummary(
   query: string[],
   metal: string,
+  exchange?: string,
 ): Promise<CommoditySummary | null> {
   const params = new URLSearchParams({ commodity: query.join(",") });
   if (CONTAINED.has(metal)) params.set("metal", metal);
+  if (exchange) params.set("exchange", exchange);
   try {
     const r = await fetch(`${API_BASE_URL}/commodity-stats/?${params}`, {
       next: { revalidate: 3600 },
@@ -124,34 +126,45 @@ function exchangeLine(by: Record<string, number>): string {
  * resources (gold, silver, copper), the newest releases and rounds.
  * Rendered on the server; nothing when the API does not answer (SEO plan
  * of 2026-12-09, commodity pages).
+ *
+ * With `exchange` (a commodity x exchange page) the figures are those of
+ * the list's companies listed there, and the line that splits the list by
+ * exchange is left out.
  */
 export default async function CommodityFigures({
   query,
   slug,
   label,
+  exchange,
 }: {
   query: string[];
   slug: string;
   label: string;
+  exchange?: string;
 }) {
-  const s = await fetchSummary(query, slug);
+  const s = await fetchSummary(query, slug, exchange);
   if (!s || s.companies === 0) return null;
   const metal = label.toLowerCase();
+  const group = exchange
+    ? `${exchangeLabel(exchange)} ${metal} companies`
+    : `${metal} list`;
   return (
     <section
       id="in-figures"
       className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-10"
     >
       <h2 className="text-2xl font-bold text-gold-400 mb-4">
-        The {metal} list in figures
+        The {group} in figures
       </h2>
       <ul className="list-disc pl-6 space-y-2 text-slate-300 max-w-3xl">
+        {!exchange && (
+          <li>
+            {s.companies} companies: {exchangeLine(s.by_exchange)}.
+          </li>
+        )}
         <li>
-          {s.companies} companies: {exchangeLine(s.by_exchange)}.
-        </li>
-        <li>
-          {s.with_resources} of them have a resource estimate on file for a{" "}
-          {metal} project.
+          {s.with_resources} of {exchange ? `the ${s.companies}` : "them"} have
+          a resource estimate on file for a {metal} project.
         </li>
         <li>
           In the 90 days to {fmtDate(s.as_of)} they closed {s.equity_rounds}{" "}

@@ -9,7 +9,8 @@ import {
   fetchReleaseFeed,
   filterByFacet,
 } from "@/lib/newsFeed";
-import { indexableFacets } from "@/lib/commodityFacets";
+import { indexableExchangePages, indexableFacets } from "@/lib/commodityFacets";
+import type { ExchangePage } from "@/lib/commodityExchange";
 import { indexableGlossaryCategories } from "@/lib/glossaryCategories";
 import { termPageAnchors } from "@/lib/glossaryTermExtras";
 import { lastModifiedFor, safeLastModified } from "@/lib/routeLastModified";
@@ -67,6 +68,7 @@ export const revalidate = 3600;
  *  resubmitted when a later render's facet fetch fails (see below). Module
  *  scope, so it lives as long as the server process. */
 let lastGoodCommodityFacets: FacetConfig[] | null = null;
+let lastGoodExchangePages: ExchangePage[] | null = null;
 
 /** The company list row, as far as the sitemap reads it. */
 interface SitemapCompany {
@@ -746,6 +748,29 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     }),
   );
 
+  // Commodity x exchange pages (2026-12-09, a test of three): only the
+  // pairs that list ten companies today, the bar the page applies before it
+  // renders. The last good set on an API failure, as for the facets.
+  let exchangePages: ExchangePage[] = lastGoodExchangePages ?? [];
+  try {
+    exchangePages = await indexableExchangePages();
+    lastGoodExchangePages = exchangePages;
+  } catch (err) {
+    console.error(
+      `sitemap: commodity exchange pages unavailable, ${
+        lastGoodExchangePages ? "keeping the last good set" : "omitting them"
+      }:`,
+      err,
+    );
+  }
+  const exchangePageRoutes: MetadataRoute.Sitemap = exchangePages.map(
+    (page) => ({
+      url: `${baseUrl}/companies/commodity/${page.commodity}/${page.exchange}`,
+      changeFrequency: "weekly" as const,
+      priority: 0.6,
+    }),
+  );
+
   // Glossary category pages — definitional long-tail ("mining geology terms",
   // "junior mining finance terms").
   //
@@ -932,6 +957,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...phraseRoutes,
     ...recordRoutes,
     ...commodityFacetRoutes,
+    ...exchangePageRoutes,
     ...glossaryCategoryRoutes,
     ...glossaryTermRoutes,
     ...financingRoundupRoutes,

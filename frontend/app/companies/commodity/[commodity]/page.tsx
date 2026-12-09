@@ -1,6 +1,3 @@
-import { exchangeLabel, usListingLine } from "@/lib/companySeo";
-import { compactMoney, storedCap, usdCapOf } from "@/lib/usDollars";
-import { listingPrefix } from "@/lib/companyFormat";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -22,6 +19,13 @@ import {
 import SiteHeader from "@/components/SiteHeader";
 import IndexContextCard from "@/components/indexes/IndexContextCard";
 import CommodityFigures from "@/components/commodity/CommodityFigures";
+import FacetCompanyTable from "@/components/commodity/FacetCompanyTable";
+import {
+  EXCHANGE_INFO,
+  MIN_EXCHANGE_COMPANIES,
+  exchangePagesFor,
+  onExchange,
+} from "@/lib/commodityExchange";
 import { jsonLd } from "@/lib/jsonLd";
 import { fitDescription } from "@/lib/metaDescription";
 import { countLine, descriptionLead, facetTitle } from "@/lib/commodityTitles";
@@ -63,17 +67,6 @@ const FACET_INDEXES: Record<string, string[]> = {
 };
 
 export const revalidate = 3600;
-
-/** "C$125.6M": the stored close times the share count, in the listing's
- *  currency; "" without both. */
-function capText(c: {
-  exchange?: string | null;
-  current_price?: string | number | null;
-  shares_outstanding?: string | number | null;
-}): string {
-  const cap = storedCap(c);
-  return cap ? `${listingPrefix(c.exchange)}${compactMoney(cap)}` : "";
-}
 
 export function generateStaticParams() {
   return [...Object.keys(FACETS), CRITICAL.slug].map((commodity) => ({
@@ -139,6 +132,15 @@ export default async function CommodityFacetPage({ params }: Props) {
 
   // Other facets to cross-link (internal linking spreads authority).
   const otherFacets = ALL_FACETS.filter((f) => f.slug !== facet.slug);
+
+  // The list by one exchange, where that page exists (the commodity x
+  // exchange test, lib/commodityExchange.ts): ten companies or more.
+  const exchangeLinks = exchangePagesFor(facet.slug)
+    .map((p) => ({
+      exchange: p.exchange,
+      count: onExchange(companies, p.exchange).length,
+    }))
+    .filter((p) => p.count >= MIN_EXCHANGE_COMPANIES);
 
   const collectionJsonLd = {
     "@context": "https://schema.org",
@@ -290,88 +292,26 @@ export default async function CommodityFacetPage({ params }: Props) {
               <h2 className="text-2xl font-bold text-gold-400 mb-4">
                 Every {facet.label.toLowerCase()} company on file
               </h2>
-              <table className="w-full text-left text-sm">
-                <thead className="text-slate-400 border-b border-slate-700">
-                  <tr>
-                    <th scope="col" className="py-2 pr-4 font-medium">
-                      Company
-                    </th>
-                    <th scope="col" className="py-2 pr-4 font-medium">
-                      Listing
-                    </th>
-                    <th
-                      scope="col"
-                      className="hidden sm:table-cell py-2 pr-4 font-medium"
-                    >
-                      Market cap
-                    </th>
-                    <th
-                      scope="col"
-                      className="hidden sm:table-cell py-2 font-medium"
-                    >
-                      Headquarters
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {companies.map((c) => (
-                    <tr
-                      key={c.id}
-                      className="border-b border-slate-800 align-top"
-                    >
-                      <td className="py-3 pr-4">
-                        <Link
-                          href={companyHref(c)}
-                          className="font-semibold text-slate-100 hover:text-gold-300"
-                        >
-                          {c.name}
-                        </Link>
-                        {c.brief_description && (
-                          <p className="text-slate-400 mt-1 line-clamp-2">
-                            {c.brief_description}
-                          </p>
-                        )}
-                      </td>
-                      <td className="py-3 pr-4 whitespace-nowrap text-gold-400">
-                        {c.ticker_symbol
-                          ? c.exchange
-                            ? `${exchangeLabel(c.exchange)}: ${c.ticker_symbol}`
-                            : c.ticker_symbol
-                          : ""}
-                        {/* The US symbol under the home listing, and on a
-                            phone the market cap, whose column is hidden
-                            there (SEO plan, 2026-12-09). */}
-                        {c.ticker_symbol && usListingLine(c) && (
-                          <span className="block text-slate-400">
-                            {usListingLine(c)}
-                          </span>
-                        )}
-                        {capText(c) && (
-                          <span className="block sm:hidden text-slate-400">
-                            {capText(c)}
-                            {usdCapOf(storedCap(c), c) && (
-                              <span className="block">
-                                {usdCapOf(storedCap(c), c)}
-                              </span>
-                            )}
-                          </span>
-                        )}
-                      </td>
-                      <td className="hidden sm:table-cell py-3 pr-4 whitespace-nowrap text-slate-300">
-                        {capText(c)}
-                        {usdCapOf(storedCap(c), c) && (
-                          <span className="block text-slate-500">
-                            {usdCapOf(storedCap(c), c)}
-                          </span>
-                        )}
-                      </td>
-                      <td className="hidden sm:table-cell py-3 text-slate-500">
-                        {c.headquarters_country || ""}
-                      </td>
-                    </tr>
+              {exchangeLinks.length > 0 && (
+                <p className="text-slate-300 mb-4 max-w-3xl leading-relaxed">
+                  The same list by exchange:{" "}
+                  {exchangeLinks.map((p, i) => (
+                    <span key={p.exchange}>
+                      {i > 0 ? " and " : ""}
+                      <Link
+                        href={`/companies/commodity/${facet.slug}/${p.exchange}`}
+                        className="text-gold-400 hover:underline"
+                      >
+                        {facet.label.toLowerCase()} companies on the{" "}
+                        {EXCHANGE_INFO[p.exchange].name}
+                      </Link>{" "}
+                      ({p.count})
+                    </span>
                   ))}
-                </tbody>
-              </table>
+                  .
+                </p>
+              )}
+              <FacetCompanyTable companies={companies} />
             </>
           )}
         </div>

@@ -9,6 +9,12 @@
  */
 
 import { fetchOr404 } from "@/lib/apiFetch";
+import {
+  EXCHANGE_PAGES,
+  MIN_EXCHANGE_COMPANIES,
+  onExchange,
+  type ExchangePage,
+} from "@/lib/commodityExchange";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -256,4 +262,24 @@ export async function indexableFacets(): Promise<FacetConfig[]> {
     })),
   );
   return counted.filter((c) => c.count >= MIN_INDEXABLE).map((c) => c.facet);
+}
+
+/**
+ * The commodity x exchange pages that exist today: the pairs of the test
+ * (lib/commodityExchange.ts) that list ten companies or more, the bar the
+ * page itself applies before it renders. For the sitemap, read live like
+ * indexableFacets, and it throws with it when a facet's fetch fails.
+ */
+export async function indexableExchangePages(): Promise<ExchangePage[]> {
+  const counted = await Promise.all(
+    EXCHANGE_PAGES.map(async (page) => {
+      const facet = getFacet(page.commodity);
+      if (!facet) return { page, count: 0 };
+      const companies = await fetchFacetCompanies(facet.query, true);
+      return { page, count: onExchange(companies, page.exchange).length };
+    }),
+  );
+  return counted
+    .filter((c) => c.count >= MIN_EXCHANGE_COMPANIES)
+    .map((c) => c.page);
 }
