@@ -22,7 +22,17 @@ import { FLOORS } from "@/lib/countFloors";
  * ordinary shares; SEC Rule 12g3-2(b), Form 40-F, Regulation S, Rule 506(b)
  * and Rule 144; the IRS instructions for Form 8621; the CRA's guide T4058
  * and the Canada-US tax treaty. OTC Markets revises its entry tests often:
- * read both rule books again before moving this guide's date.
+ * read both rule books again before moving this guide's date. A second read
+ * the same day (Rule 12g3-2(b) and its 2008 release, Forms 40-F, 6-K and
+ * 20-F, Rules 902 and 903, FINRA's notices on the "D") corrected three
+ * sentences: the "D" follows a consolidation, not a name change, and the
+ * symbol then goes back; the newswire legend is practice, not rule text;
+ * Form 20-F is for a registrant that misses any Form 40-F test. OTC
+ * Markets' list of qualified foreign exchanges could not be opened (its
+ * page is drawn by script), so the page no longer says which exchanges are
+ * on it: it says what the record shows, companies of all three Canadian
+ * exchanges on OTCQX and OTCQB. Read the list in a browser at the next
+ * check.
  *
  * No FAQPage markup (the plan: add no more); the questions are on the page.
  * The record section reads the companies table (UsListingRecord): six hours.
@@ -135,7 +145,7 @@ const QUESTIONS: { q: string; a: string }[] = [
   },
   {
     q: "What is the difference between OTCQX and OTCQB?",
-    a: "Both are markets run by OTC Markets Group for companies that keep their disclosure current, and both require a Canadian company to stay listed on a qualified exchange at home. OTCQX is the higher tier, with financial tests: under the rules dated September 2026, a bid of at least US$0.25 and a market value of at least US$25 million to join. OTCQB is the venture tier: a bid of at least US$0.05 to join, audited annual statements and a yearly certification.",
+    a: "Both are markets run by OTC Markets Group for companies that keep their disclosure current, and both require a Canadian company to stay listed on an exchange on OTC Markets' list of qualified foreign exchanges. OTCQX is the higher tier, with financial tests: under the rules dated September 2026, a bid of at least US$0.25 and a market value of at least US$25 million to join. OTCQB is the venture tier: a bid of at least US$0.05 to join, audited annual statements and a yearly certification.",
   },
   {
     q: "Do Canadian junior miners file with the SEC?",
@@ -147,7 +157,7 @@ const QUESTIONS: { q: string; a: string }[] = [
   },
   {
     q: "Can a US investor take part in a Canadian private placement?",
-    a: "Only under a US exemption. Canadian placements are sold outside the United States under Regulation S, which is why releases are marked not for distribution to US newswire services. A company may also sell to US buyers privately, usually to accredited investors under Rule 506(b) of Regulation D. Those buyers receive restricted securities: under Rule 144 the holding period is one year for a company that does not report to the SEC and six months for one that does.",
+    a: "Only under a US exemption. Canadian placements are sold outside the United States under Regulation S, which allows no selling efforts directed at the US; that is why, by practice, releases are marked not for distribution to US newswire services. A company may also sell to US buyers privately, usually to accredited investors under Rule 506(b) of Regulation D. Those buyers receive restricted securities: under Rule 144 the holding period is one year for a company that does not report to the SEC and six months for one that does.",
   },
   {
     q: "What is a PFIC, and does it apply to junior miners?",
@@ -418,12 +428,12 @@ export default function CanadianStocksInTheUsGuide() {
                 in a news release when their shares become DTC eligible.
               </p>
               <p className="text-slate-300 mb-4 leading-relaxed">
-                Two housekeeping points. After a share consolidation or a name
-                change, the US symbol can end in D for about twenty trading days
-                before the new symbol settles. And a company&apos;s US symbol
-                changes when its name does, usually some days after the Canadian
-                ticker. Company profiles on this site show the home ticker and
-                the US symbol side by side, as the company states them.
+                Two housekeeping points. After a share consolidation the US
+                symbol usually ends in D for 20 business days and then goes back
+                to what it was. A name change alone brings no D, though the
+                company often takes a new US symbol with the new name. Company
+                profiles on this site show the home ticker and the US symbol
+                side by side, as the company states them.
               </p>
             </section>
 
@@ -454,8 +464,10 @@ export default function CanadianStocksInTheUsGuide() {
                     <tr>
                       <td className={TDH}>OTCQX (Best Market)</td>
                       <td className={TD}>
-                        Stay listed on a qualified exchange at home (the TSX,
-                        TSX Venture and CSE qualify) and keep its disclosure
+                        Stay listed on an exchange on OTC Markets&apos; list of
+                        qualified foreign exchanges (companies listed on the
+                        TSX, the TSX Venture Exchange and the CSE are on this
+                        tier in the record below) and keep its disclosure
                         current in English. To join: a bid of at least US$0.25
                         and a market value of at least US$25 million over the 30
                         days before, a public float worth US$5 million, 100
@@ -517,13 +529,14 @@ export default function CanadianStocksInTheUsGuide() {
                 whose shares come to be held in the US would normally have to
                 register with the Securities and Exchange Commission.{" "}
                 <strong className="text-gold-400">Rule 12g3-2(b)</strong>{" "}
-                exempts it, automatically, if three things are true: it is not
-                otherwise required to file reports with the SEC, it keeps a
-                listing on an exchange outside the US that is its primary
-                trading market, and it publishes in English, on its website or
-                through its home regulator&apos;s system, the disclosure it
-                makes at home. The OTCQX, OTCQB and OTCID tiers are built on
-                that exemption.
+                exempts a foreign private issuer, with no application to make,
+                if three things are true: it is not otherwise required to file
+                reports with the SEC, it keeps a listing on an exchange outside
+                the US that is its primary trading market (where at least 55% of
+                the trading in the shares takes place), and it publishes in
+                English, on its website or through its home regulator&apos;s
+                system, the disclosure it makes at home. The OTCQX, OTCQB and
+                OTCID tiers are built on that exemption.
               </p>
               <p className="text-slate-300 mb-4 leading-relaxed">
                 A company that lists on NYSE American, the NYSE or Nasdaq does
@@ -532,9 +545,9 @@ export default function CanadianStocksInTheUsGuide() {
                 12 months of Canadian reporting and a public float of US$75
                 million or more can file its Canadian annual documents with the
                 SEC under cover of{" "}
-                <strong className="text-gold-400">Form 40-F</strong>. Smaller
-                registrants file Form 20-F. Both furnish their news releases and
-                interim statements on Form 6-K.
+                <strong className="text-gold-400">Form 40-F</strong>. A Canadian
+                registrant that does not meet those tests files Form 20-F. Both
+                furnish their news releases and interim statements on Form 6-K.
               </p>
               <h3 className="text-xl font-bold text-slate-200 mb-2">
                 Which mining rules apply
@@ -670,9 +683,12 @@ export default function CanadianStocksInTheUsGuide() {
                 </Link>
                 . The line at the top of a financing release, &quot;Not for
                 distribution to United States newswire services or for
-                dissemination in the United States&quot;, is there because the
-                offering is being made outside the US under Regulation S, which
-                forbids selling efforts directed at the US.
+                dissemination in the United States&quot;, is market practice
+                rather than a required form of words. An offering sold outside
+                the US under Regulation S keeps that footing only if no
+                &quot;directed selling efforts&quot; are made in the United
+                States, and keeping the release off US newswires is how
+                companies stay clear of that.
               </p>
               <p className="text-slate-300 mb-4 leading-relaxed">
                 A US resident can still take part where the company chooses to

@@ -20,7 +20,13 @@ import { FLOORS } from "@/lib/countFloors";
  * Note 31, NI 43-101 (consolidation in force since 2023-06-09) and its
  * companion policy, the CSA's proposal of 2025-06-12 and JORC's review
  * update of 2026-08-20. Neither replacement was in force that day: read
- * both again before moving this guide's date.
+ * both again before moving this guide's date. A second read the same day
+ * (Table 1's sections and clause 5, clause 11, Form 43-101F1 items 10 and
+ * 14, CSA Staff Notice 43-307) corrected four sentences: who explains an
+ * omitted line, the fifth section, where drill spacing sits, and whose list
+ * the Recognised Professional Organisations are on. "Usually a PEA" rests
+ * on that staff notice and on the record here (the earliest study on file
+ * was a PEA for 32 of 49 projects that day).
  *
  * No technical-review line: the geologist has not read this guide. No
  * FAQPage markup (the plan: add no more); the questions are on the page.
@@ -145,7 +151,7 @@ const QUESTIONS: { q: string; a: string }[] = [
   },
   {
     q: "What is JORC Table 1?",
-    a: "A checklist printed as an appendix to the announcement. Section 1 covers sampling techniques and data, section 2 the reporting of exploration results, section 3 the estimation of Mineral Resources and section 4 the estimation of Ore Reserves. The company answers every relevant line or says why a line does not apply: the Code calls this reporting on an 'if not, why not' basis.",
+    a: "A checklist printed as an appendix to the announcement. Section 1 covers sampling techniques and data, section 2 the reporting of exploration results, section 3 the estimation of Mineral Resources and section 4 the estimation of Ore Reserves; a fifth covers diamonds and other gemstones. Every relevant line is answered, or the Competent Person explains why it was left out: the Code calls this reporting on an 'if not, why not' basis.",
   },
   {
     q: "Is a Proved reserve the same as a Proven reserve?",
@@ -496,11 +502,11 @@ export default function JorcVsNi43101Guide() {
                 Member or Fellow of the Australasian Institute of Mining and
                 Metallurgy (AusIMM), of the Australian Institute of
                 Geoscientists (AIG), or of a Recognised Professional
-                Organisation on a list the ASX publishes, with at least five
-                years of experience relevant to the style of mineralisation and
-                to the activity they are reporting on. A geologist with twenty
-                years in coal is not a Competent Person for a narrow-vein gold
-                resource.
+                Organisation on the list kept on the JORC and ASX websites, with
+                at least five years of experience relevant to the style of
+                mineralisation or type of deposit and to the activity they are
+                reporting on. A geologist with twenty years in coal is not a
+                Competent Person for a narrow-vein gold resource.
               </p>
               <p className="text-slate-300 mb-4 leading-relaxed">
                 Under NI 43-101 it is the{" "}
@@ -561,8 +567,9 @@ export default function JorcVsNi43101Guide() {
                 behind it. Table 1 is a checklist. Section 1 covers sampling
                 techniques and data, section 2 the reporting of exploration
                 results, section 3 the estimation and reporting of Mineral
-                Resources and section 4 Ore Reserves. Each line is answered, or
-                the company says why it does not apply. The Code calls this the
+                Resources and section 4 Ore Reserves; a fifth covers diamonds
+                and other gemstones. Each line is answered, or the Competent
+                Person explains why it was left out. The Code calls this the
                 &quot;if not, why not&quot; basis.
               </p>
               <p className="text-slate-300 mb-4 leading-relaxed">
@@ -581,9 +588,11 @@ export default function JorcVsNi43101Guide() {
                 same day, where a Canadian release can run for weeks ahead of
                 its report. The technical report goes much deeper: geology,
                 metallurgy, infrastructure and, at study stage, the full
-                economic model. A reader who wants the cut-off grade, the
-                estimation method and the drill spacing will find them in
-                section 3 of Table 1 or in item 14 of a Canadian report.
+                economic model. A reader who wants the cut-off grade and the
+                estimation method will find them in section 3 of Table 1 or in
+                item 14 of a Canadian report. The drill spacing is in section 1
+                of Table 1, under &quot;Data spacing and distribution&quot;, and
+                in a Canadian report with the drilling, in item 10.
               </p>
             </section>
 
@@ -678,7 +687,9 @@ export default function JorcVsNi43101Guide() {
                 resources are too speculative geologically to be treated as
                 reserves, and that there is no certainty the assessment will be
                 realised. The first economic study of a Canadian-listed project
-                is usually a PEA, and many include Inferred tonnes.
+                is usually a PEA: the securities regulators&apos; staff call it
+                &quot;generally the first signal to the public that a mineral
+                project has potential viability&quot;.
               </p>
               <p className="text-slate-300 mb-4 leading-relaxed">
                 Australia is stricter. A JORC scoping study must state how much

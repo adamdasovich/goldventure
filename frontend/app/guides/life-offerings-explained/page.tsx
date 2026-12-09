@@ -22,7 +22,15 @@ import { FLOORS } from "@/lib/countFloors";
  * OSC Rule 45-513 (in force 2026-10-16), the CSA's proposed amendments and
  * revised staff FAQ of 2026-07-23, TSX-V Policy 1.1 and CSE Policy 6.
  * The higher limits rest on the blanket order, not yet on the instrument:
- * read the CSA's page again before moving this guide's date.
+ * read the CSA's page again before moving this guide's date. A second read
+ * the same day (the form's own items and instructions, s. 5A.2(h) and
+ * (k)-(l), the blanket order's paragraphs (b) and (c), Staff Notice 45-330
+ * Q14) corrected the dilution sentence (prior LIFE offerings count, and
+ * from where), the form's item on earlier funds, and "in some provinces"
+ * to the form's "other persons"; it added the cooling-off sentence, which
+ * says only what Part 5A and the form do (whether Quebec's two-day right
+ * reaches a LIFE purchase was not settled). "Some" units wait 60 days: 13
+ * of the 92 LIFE unit rounds on file that day.
  *
  * No FAQPage markup (the plan: add no more); the questions are on the page.
  * The record section reads the financing table (LifeRecord): six hours.
@@ -545,11 +553,13 @@ export default function LifeOfferingsGuide() {
                 </li>
                 <li>
                   <strong className="text-gold-400">Dilution.</strong> The
-                  offering may not increase the company&apos;s outstanding
-                  listed equity securities by more than 50%, measured at the
-                  announcing news release. Shares that warrants would create
-                  count only if the warrants can be exercised within 60 days of
-                  closing, which is why a LIFE unit often carries a warrant that
+                  offering, together with any other LIFE offering the company
+                  closed in the previous 12 months, may not increase its
+                  outstanding listed equity securities by more than 50%, counted
+                  at the news release that announces the offering, or the first
+                  of those earlier ones. Shares that warrants would create count
+                  only if the warrants can be exercised within 60 days of
+                  closing, which is why some LIFE units carry a warrant that
                   cannot be exercised for its first 60 days.
                 </li>
               </ul>
@@ -647,27 +657,31 @@ export default function LifeOfferingsGuide() {
                 be found. The second is the offering document, in{" "}
                 <strong className="text-gold-400">Form 45-106F19</strong>,
                 signed by the chief executive and the chief financial officer,
-                filed on SEDAR+ and posted on the company&apos;s own website.
-                The company cannot solicit buyers until the release is out and
-                the document is filed, and the round must close within 45 days
-                of the release, in one closing or in tranches.
+                filed on SEDAR+ and posted on the company&apos;s website if it
+                has one. The company cannot solicit buyers until the release is
+                out and the document is filed, and the round must close within
+                45 days of the release, in one closing or in tranches.
               </p>
               <p className="text-slate-300 mb-4 leading-relaxed">
-                The form is short and written as questions. It says what the
-                business is and what has changed recently, what the company
-                expects to achieve with the money, how much it will have on hand
-                after closing and how it will spend it, how it spent the money
-                it raised in the past 12 months, and what fees and commissions
-                it is paying. No securities regulator reviews it before the
-                offering proceeds.
+                The form is short (the regulators expect about five pages) and
+                written as questions. It says what the business is and what has
+                changed recently, what the company expects to achieve with the
+                money, how much it will have on hand after closing and how it
+                will spend it, how it used the money it raised in the past 12
+                months against what it had said it would do, and what fees and
+                commissions it is paying. No securities regulator reviews it
+                before the offering proceeds, and its cover says so.
               </p>
               <p className="text-slate-300 mb-4 leading-relaxed">
                 What the buyer gets in exchange is a statutory right. If the
                 offering document contains a misrepresentation, the buyer can
                 cancel the purchase or claim damages from the company, without
                 having to show that they relied on the statement; in some
-                provinces the right extends to the officers who signed and to
-                the directors. An accredited investor in an ordinary private
+                provinces there is also a right to damages from other persons.
+                The exemption gives no cooling-off period of its own: the form
+                sets out these rights and refers the buyer to their
+                province&apos;s securities legislation for the particulars and
+                the time limits. An accredited investor in an ordinary private
                 placement receives no offering document and, in most cases, has
                 no equivalent statutory right.
               </p>
@@ -711,8 +725,9 @@ export default function LifeOfferingsGuide() {
                 </li>
                 <li>
                   <strong className="text-gold-400">The warrant.</strong> Half
-                  or whole, the strike, the term, and the 60-day wait before it
-                  can be exercised. Our{" "}
+                  or whole, the strike, the term, and whether there is a 60-day
+                  wait before it can be exercised (some releases have one, most
+                  on file here do not). Our{" "}
                   <Link
                     href="/guides/private-placements-and-warrants"
                     className="text-gold-400 hover:underline"
