@@ -705,6 +705,9 @@ CELERY_TASK_ROUTES = {
     # The weekly project location check (core/project_locations.py): every
     # company's releases read once, about five minutes, no model call.
     'core.tasks_project_locations.verify_project_locations_task': {'queue': 'default'},
+    # The weekly read of each company's US trading symbol from its stored
+    # releases (core/us_listing.py): regular expressions only, about a minute.
+    'core.tasks_us_listing.refresh_us_symbols_task':            {'queue': 'default'},
     # Weekly list of wire releases not on file (core/wire_watch.py): one TMX
     # request per company, 1.2 s apart, about 8 minutes.
     'core.tasks_wire_watch.wire_watch_weekly_task':             {'queue': 'scrape'},
@@ -1267,6 +1270,13 @@ CELERY_BEAT_SCHEDULE = {
     'project-locations-weekly': {
         'task': 'core.tasks_project_locations.verify_project_locations_task',
         'schedule': crontab(day_of_week=0, hour=5, minute=40),
+    },
+    # US trading symbols (core/us_listing.py): the OTC or US exchange symbol
+    # each company's own releases state beside its home ticker, shown on
+    # profiles for US readers. Sundays 5:55 AM ET.
+    'us-symbols-weekly': {
+        'task': 'core.tasks_us_listing.refresh_us_symbols_task',
+        'schedule': crontab(day_of_week=0, hour=5, minute=55),
     },
 
     'indexnow-sitemap-sweep': {

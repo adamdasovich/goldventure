@@ -2,7 +2,8 @@ import { Fragment } from "react";
 import Link from "next/link";
 import { companyHref } from "@/lib/companyUrl";
 import { hasTermPage } from "@/lib/glossaryTermExtras";
-import { exchangeLabel, tickerLine } from "@/lib/companySeo";
+import { exchangeLabel, tickerLine, usListingLine } from "@/lib/companySeo";
+import { usdCapOf } from "@/lib/usDollars";
 import { STAGE_LABELS } from "@/lib/projectStages";
 import { listingPrefix, titleCase } from "@/lib/companyFormat";
 import { isHttpUrl } from "@/lib/newsReleases";
@@ -102,6 +103,8 @@ type Company = {
   market_cap_usd?: string | number | null;
   /** Last stored close in the listing currency. */
   current_price?: string | number | null;
+  us_symbol?: string | null;
+  us_market?: string | null;
   website?: string | null;
   financings?: Financing[];
   news_count?: number | null;
@@ -324,10 +327,13 @@ function buildSummary(
   news: NewsItem[],
 ): string[] {
   const out: string[] = [];
-  const listed =
+  // "TSXV: AUMB; OTCQX: AUMBF": the US symbol beside the home listing.
+  const home =
     company.ticker_symbol && company.exchange
       ? `${exchangeLabel(company.exchange)}: ${company.ticker_symbol}`
       : null;
+  const usLine = home ? usListingLine(company) : "";
+  const listed = home && usLine ? `${home}; ${usLine}` : home;
 
   // De-snaked here because these go straight into prose ("a multi_metal-
   // focused company" read as a bug on the live page).
@@ -475,6 +481,8 @@ export default function CompanyProfileContent({
         ? `${exchangeLabel(company.exchange)}: ${company.ticker_symbol}`
         : company.ticker_symbol,
     ]);
+  if (company.ticker_symbol && usListingLine(company))
+    facts.push(["US trading symbol", usListingLine(company)]);
   // Price × shares in the listing currency, like the header strip. The
   // stored market_cap_usd is a USD conversion; everything else here is C$.
   const shares = num(company.shares_outstanding);
@@ -483,7 +491,10 @@ export default function CompanyProfileContent({
     shares && shares > 0 && px && px > 0
       ? fmtMoney(px * shares, listingPrefix(company.exchange))
       : null;
-  if (mc) facts.push(["Market capitalisation", mc]);
+  // US dollars beside it, at the rate the stored figures were written at.
+  const mcUsd = mc && shares && px ? usdCapOf(px * shares, company) : "";
+  if (mc)
+    facts.push(["Market capitalisation", mcUsd ? `${mc} (${mcUsd})` : mc]);
   if (shares && shares > 0)
     facts.push([
       "Shares outstanding",
@@ -899,8 +910,8 @@ export default function CompanyProfileContent({
               >
                 {toolTitle("warrant-radar")}
               </Link>
-              {toolLiteralNote("warrant-radar")} tracks the resulting
-              overhang, and{" "}
+              {toolLiteralNote("warrant-radar")} tracks the resulting overhang,
+              and{" "}
               <Link
                 href={`/investor-tools/dilution-tracker?company_id=${company.id}`}
                 className="text-gold-400 hover:underline"

@@ -311,6 +311,18 @@ class Company(models.Model):
     shares_outstanding_source = models.CharField(max_length=20, blank=True, default='')
     shares_outstanding_as_of = models.DateField(null=True, blank=True)
     current_price = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
+    # The US trading symbol beside the home listing (core/us_listing.py,
+    # 2026-12-09): read weekly from the company's own releases, where the
+    # listings stand together ("(TSXV: AUMB) (OTCQX: AUMBF)"). `us_market`
+    # is a key of us_listing.US_MARKETS (otcqx, otcqb, pink, otc,
+    # nyse_american, nyse, nasdaq). `us_symbol_source` is 'release' or
+    # 'admin'; an editor's symbol is never changed by the weekly read.
+    # `us_symbol_seen_on` is the newest release that states it.
+    us_symbol = models.CharField(max_length=10, blank=True, default='')
+    us_market = models.CharField(max_length=20, blank=True, default='')
+    us_symbol_source = models.CharField(max_length=20, blank=True, default='')
+    us_symbol_seen_on = models.DateField(null=True, blank=True)
+    us_symbol_checked_at = models.DateTimeField(null=True, blank=True)
 
     # Meta
     description = models.TextField(blank=True)

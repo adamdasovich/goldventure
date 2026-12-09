@@ -31,7 +31,25 @@ export type SeoCompany = {
   exchange?: string | null;
   description?: string | null;
   projects?: SeoProject[] | null;
+  /** The US trading symbol and its market (backend core/us_listing.py:
+   *  read weekly from the company's own releases). */
+  us_symbol?: string | null;
+  us_market?: string | null;
 };
+
+export type UsListed = Pick<SeoCompany, "us_symbol" | "us_market">;
+
+// us_market keys as a page prints them.
+const US_MARKET_LABELS: Record<string, string> = {
+  otcqx: "OTCQX",
+  otcqb: "OTCQB",
+  pink: "OTC Pink",
+  otc: "OTC",
+  nyse_american: "NYSE American",
+  nyse: "NYSE",
+  nasdaq: "NASDAQ",
+};
+const US_SYMBOL_SHAPE = /^[A-Z]{1,5}$/;
 
 const EXCHANGE_LABELS: Record<string, string> = {
   tsxv: "TSXV",
@@ -118,6 +136,27 @@ export function tickerLine(company: SeoCompany): string {
   return exchange ? `${exchange}: ${ticker}` : ticker;
 }
 
+/** "OTCQX: AUMBF" for readers in the United States (SEO plan, 2026-12-09:
+ *  the US saw profiles at a better position than Canada and clicked a
+ *  quarter as often; they named the home-exchange ticker only). The symbol
+ *  alone when the market is not one we label; "" with none on file. */
+export function usListingLine(company: UsListed): string {
+  const symbol = (company.us_symbol || "").trim().toUpperCase();
+  if (!US_SYMBOL_SHAPE.test(symbol)) return "";
+  const market =
+    US_MARKET_LABELS[(company.us_market || "").trim().toLowerCase()] || "";
+  return market ? `${market}: ${symbol}` : symbol;
+}
+
+/** The same as Corporation.tickerSymbol writes the home listing:
+ *  "OTCQX:AUMBF", "NYSEAmerican:SVM". */
+export function usTickerSymbol(company: UsListed): string {
+  const line = usListingLine(company);
+  if (!line.includes(": ")) return line;
+  const [market, symbol] = line.split(": ");
+  return `${market.replace(/\s+/g, "")}:${symbol}`;
+}
+
 function orderedProjects(company: SeoCompany): SeoProject[] {
   const projects = Array.isArray(company.projects) ? company.projects : [];
   return [...projects].sort(
@@ -194,20 +233,29 @@ export function companyDescription(company: SeoCompany): string {
   const commodity = primaryCommodity(company);
   // Short lead and tail on purpose: the project names are what make the
   // snippet unique, and they only fit if the boilerplate around them is lean.
-  const lead = `${name}${ticker ? ` (${ticker})` : ""} is a ${
-    isPrivate(company) ? "privately held " : ""
-  }${commodity ? `${commodity} mining` : "mineral exploration"} company`;
+  const what = ` is a ${isPrivate(company) ? "privately held " : ""}${
+    commodity ? `${commodity} mining` : "mineral exploration"
+  } company`;
+  const plainLead = `${name}${ticker ? ` (${ticker})` : ""}${what}`;
+  // The US symbol beside the home listing, "(TSXV: AUMB; OTCQX: AUMBF)":
+  // what a US searcher recognises in the snippet. It is kept ahead of a
+  // third project name, and given up before the last one is.
+  const us = ticker ? usListingLine(company) : "";
+  const usLead = us ? `${name} (${ticker}; ${us})${what}` : "";
   const tail = " News releases, financings & NI 43-101 reports.";
 
   // Project names give each snippet something no other profile has. Drop
   // them one at a time until the whole thing fits a normal SERP snippet.
-  for (let count = 3; count >= 1; count--) {
-    const names = projectNames(company, count);
-    if (names.length === 0) break;
-    const projects = ` with projects including ${names.join(", ")}.`;
-    const candidate = `${lead}${projects}${tail}`;
-    if (candidate.length <= MAX_DESCRIPTION) return candidate;
+  for (const lead of usLead ? [usLead, plainLead] : [plainLead]) {
+    for (let count = 3; count >= 1; count--) {
+      const names = projectNames(company, count);
+      if (names.length === 0) break;
+      const projects = ` with projects including ${names.join(", ")}.`;
+      const candidate = `${lead}${projects}${tail}`;
+      if (candidate.length <= MAX_DESCRIPTION) return candidate;
+    }
   }
+  const lead = plainLead;
 
   // No project names: the lead and the short tail came to about 108
   // characters (Bing reports descriptions under ~120 as short, 2026-12-08,
@@ -219,9 +267,11 @@ export function companyDescription(company: SeoCompany): string {
   const longTail = canadian
     ? " News releases, financings, insider filings and NI 43-101 technical reports on file."
     : " News releases, financings and NI 43-101 technical reports on file.";
-  for (const t of [longTail, tail]) {
-    const plain = `${lead}.${t}`;
-    if (plain.length <= MAX_DESCRIPTION) return plain;
+  for (const start of usLead ? [usLead, lead] : [lead]) {
+    for (const t of [longTail, tail]) {
+      const plain = `${start}.${t}`;
+      if (plain.length <= MAX_DESCRIPTION) return plain;
+    }
   }
   return truncateAtWord(`${lead}.${tail}`, MAX_DESCRIPTION);
 }

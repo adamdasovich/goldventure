@@ -1,6 +1,7 @@
 "use client";
 
-import { exchangeLabel } from "@/lib/companySeo";
+import { exchangeLabel, usListingLine } from "@/lib/companySeo";
+import { usdCapOf } from "@/lib/usDollars";
 import { companyHref } from "@/lib/companyUrl";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -167,6 +168,15 @@ function fmtCompact(v?: string | number | null): string | null {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(0)}K`;
   return Math.round(n).toLocaleString("en-US");
+}
+
+/** Price × shares, or null: the figure marketCap prints. */
+function capOf(
+  price?: string | number | null,
+  shares?: number | null,
+): number | null {
+  const p = typeof price === "string" ? parseFloat(price) : price;
+  return !p || Number.isNaN(p) || !shares || shares <= 0 ? null : p * shares;
 }
 
 /** Market cap as "C$16.4M": price × shares in the listing currency. */
@@ -1435,6 +1445,17 @@ export default function CompanyDetailClient({
                         {company.ticker_symbol}
                       </span>
                     )}
+                    {/* The US trading symbol, when the company's releases
+                        state one (SEO plan, 2026-12-09). */}
+                    {company.ticker_symbol && usListingLine(company) && (
+                      <span
+                        data-testid="us-listing"
+                        title="US trading symbol, as the company's releases state it"
+                        className="shrink-0 px-2 py-0.5 rounded bg-slate-800/80 border border-slate-700 text-sm font-mono text-slate-300"
+                      >
+                        {usListingLine(company)}
+                      </span>
+                    )}
                   </div>
                   {/* Editable Description */}
                   {isEditingDescription ? (
@@ -1729,6 +1750,15 @@ export default function CompanyDetailClient({
                     company.shares_outstanding,
                     company.exchange,
                   )}
+                  sub={
+                    usdCapOf(
+                      capOf(
+                        stockQuote?.price ?? company.current_price,
+                        company.shares_outstanding,
+                      ),
+                      company,
+                    ) || undefined
+                  }
                 />
                 <HeaderStat
                   label="Shares out"

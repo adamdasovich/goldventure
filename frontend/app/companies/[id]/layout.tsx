@@ -6,6 +6,7 @@ import {
   companyTitle,
   displayTicker,
   exchangeLabel,
+  usTickerSymbol,
 } from "@/lib/companySeo";
 
 import { jsonLd } from "@/lib/jsonLd";
@@ -136,15 +137,17 @@ export default async function CompanyLayout({ children, params }: Props) {
   // declared three organisations, two of them at a non-canonical address.
   const exchange = exchangeLabel(company.exchange);
   const ticker = displayTicker(company);
+  // The US symbol beside the home one, when the company's releases state
+  // it (SEO plan, 2026-12-09); the home listing stays first.
+  const home = ticker ? (exchange ? `${exchange}:${ticker}` : ticker) : "";
+  const us = home ? usTickerSymbol(company) : "";
   const corporationJsonLd = {
     "@context": "https://schema.org",
     "@type": "Corporation",
     "@id": `${canonicalUrl}#corporation`,
     name: company.name,
     url: canonicalUrl,
-    ...(ticker && {
-      tickerSymbol: exchange ? `${exchange}:${ticker}` : ticker,
-    }),
+    ...(home && { tickerSymbol: us ? [home, us] : home }),
     ...(company.description && {
       description: String(company.description).slice(0, 300),
     }),

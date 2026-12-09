@@ -5045,3 +5045,5 @@ from . import tasks_resources  # noqa: E402,F401
 from . import tasks_indexnow  # noqa: E402,F401
 # The projects' stored provinces checked, Sundays (core/tasks_project_locations.py).
 from . import tasks_project_locations  # noqa: E402,F401
+# Each company's US trading symbol read from its releases, Sundays (core/tasks_us_listing.py).
+from . import tasks_us_listing  # noqa: E402,F401

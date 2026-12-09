@@ -26,6 +26,11 @@ export interface Company {
   shares_outstanding?: number | null;
   /** Last stored close in the listing currency (daily price fetch). */
   current_price?: string | number | null;
+  /** The US trading symbol and its market key (otcqx, otcqb, pink, otc,
+   *  nyse_american, nyse, nasdaq), read from the company's own releases
+   *  (backend core/us_listing.py); "" when none is stated. */
+  us_symbol?: string | null;
+  us_market?: string | null;
   /** 90-day open-market insider summary (list endpoint only); null when quiet. */
   insider_activity?: import("@/lib/insiders").InsiderActivitySummary | null;
   /** Detail endpoint only: whether the Management tab has anyone to show. */

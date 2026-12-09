@@ -184,6 +184,12 @@ export type FacetCompany = {
   brief_description?: string | null;
   headquarters_country?: string | null;
   project_count?: number | null;
+  // For the table's market cap and US symbol (2026-12-09).
+  current_price?: string | number | null;
+  shares_outstanding?: number | null;
+  market_cap_usd?: string | number | null;
+  us_symbol?: string | null;
+  us_market?: string | null;
 };
 
 /**

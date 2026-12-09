@@ -50,7 +50,8 @@ class CompanyAdmin(admin.ModelAdmin):
     list_display = ['name', 'ticker_symbol', 'exchange', 'status', 'is_active']
     list_filter = ['status', 'exchange', 'is_active', 'use_egress_proxy', 'files_exchange_forms']
     search_fields = ['name', 'former_names', 'ticker_symbol']
-    readonly_fields = ['shares_outstanding_source', 'shares_outstanding_as_of']
+    readonly_fields = ['shares_outstanding_source', 'shares_outstanding_as_of',
+                       'us_symbol_source', 'us_symbol_seen_on', 'us_symbol_checked_at']
 
     def has_delete_permission(self, request, obj=None):
         # Soft delete (Company.soft_delete) is the path. A hard delete
@@ -68,6 +69,14 @@ class CompanyAdmin(admin.ModelAdmin):
             from .trading_calendar import today_et
             obj.shares_outstanding_source = 'admin'
             obj.shares_outstanding_as_of = today_et()
+        # A US symbol or market typed here is the editor's: the weekly read
+        # of the releases (core/us_listing.py) leaves it alone. Emptying
+        # both hands the company back to the weekly read.
+        if 'us_symbol' in form.changed_data or 'us_market' in form.changed_data:
+            obj.us_symbol = (obj.us_symbol or '').strip().upper()
+            obj.us_symbol_source = 'admin' if obj.us_symbol else ''
+            if not obj.us_symbol:
+                obj.us_market = ''
         super().save_model(request, obj, form, change)
 
 

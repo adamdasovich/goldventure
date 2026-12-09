@@ -1,4 +1,6 @@
-import { exchangeLabel } from "@/lib/companySeo";
+import { exchangeLabel, usListingLine } from "@/lib/companySeo";
+import { compactMoney, storedCap, usdCapOf } from "@/lib/usDollars";
+import { listingPrefix } from "@/lib/companyFormat";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -61,6 +63,17 @@ const FACET_INDEXES: Record<string, string[]> = {
 };
 
 export const revalidate = 3600;
+
+/** "C$125.6M": the stored close times the share count, in the listing's
+ *  currency; "" without both. */
+function capText(c: {
+  exchange?: string | null;
+  current_price?: string | number | null;
+  shares_outstanding?: string | number | null;
+}): string {
+  const cap = storedCap(c);
+  return cap ? `${listingPrefix(c.exchange)}${compactMoney(cap)}` : "";
+}
 
 export function generateStaticParams() {
   return [...Object.keys(FACETS), CRITICAL.slug].map((commodity) => ({
@@ -288,6 +301,12 @@ export default async function CommodityFacetPage({ params }: Props) {
                     </th>
                     <th
                       scope="col"
+                      className="hidden sm:table-cell py-2 pr-4 font-medium"
+                    >
+                      Market cap
+                    </th>
+                    <th
+                      scope="col"
                       className="hidden sm:table-cell py-2 font-medium"
                     >
                       Headquarters
@@ -319,6 +338,27 @@ export default async function CommodityFacetPage({ params }: Props) {
                             ? `${exchangeLabel(c.exchange)}: ${c.ticker_symbol}`
                             : c.ticker_symbol
                           : ""}
+                        {/* The US symbol under the home listing, and on a
+                            phone the market cap, whose column is hidden
+                            there (SEO plan, 2026-12-09). */}
+                        {c.ticker_symbol && usListingLine(c) && (
+                          <span className="block text-slate-400">
+                            {usListingLine(c)}
+                          </span>
+                        )}
+                        {capText(c) && (
+                          <span className="block sm:hidden text-slate-400">
+                            {capText(c)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="hidden sm:table-cell py-3 pr-4 whitespace-nowrap text-slate-300">
+                        {capText(c)}
+                        {usdCapOf(storedCap(c), c) && (
+                          <span className="block text-slate-500">
+                            {usdCapOf(storedCap(c), c)}
+                          </span>
+                        )}
                       </td>
                       <td className="hidden sm:table-cell py-3 text-slate-500">
                         {c.headquarters_country || ""}

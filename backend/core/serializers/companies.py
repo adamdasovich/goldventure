@@ -58,6 +58,7 @@ class CompanySerializer(serializers.ModelSerializer):
             'ceo_name', 'cfo_name', 'ir_contact_name', 'ir_contact_email', 'ir_contact_phone',
             'market_cap_usd', 'shares_outstanding', 'shares_outstanding_source',
             'shares_outstanding_as_of', 'current_price', 'index_commodity',
+            'us_symbol', 'us_market',
             'description', 'logo_url', 'is_active',
             'tagline', 'logo_file', 'data_completeness_score',
             'general_email', 'media_email', 'general_phone',
@@ -70,7 +71,9 @@ class CompanySerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'slug', 'former_names', 'created_at', 'updated_at', 'data_completeness_score',
                             # Provenance is written by the refresh and the admin, never by a client.
-                            'shares_outstanding_source', 'shares_outstanding_as_of']
+                            'shares_outstanding_source', 'shares_outstanding_as_of',
+                            # Read from the company's releases (core/us_listing.py).
+                            'us_symbol', 'us_market']
         extra_kwargs = {
             # Optional for user submissions, but with an explicit default:
             # the model field has none, so an omitted status stored '' — an
@@ -580,6 +583,7 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
             'ceo_name', 'cfo_name', 'ir_contact_name', 'ir_contact_email', 'ir_contact_phone',
             'market_cap_usd', 'shares_outstanding', 'shares_outstanding_source',
             'shares_outstanding_as_of', 'current_price', 'index_commodity',
+            'us_symbol', 'us_market',
             'description', 'logo_url', 'is_active',
             'tagline', 'logo_file', 'data_completeness_score',
             'general_email', 'media_email', 'general_phone',
@@ -597,7 +601,9 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'slug', 'former_names', 'created_at', 'updated_at', 'data_completeness_score',
                             # Provenance is written by the refresh and the admin, never by a client.
-                            'shares_outstanding_source', 'shares_outstanding_as_of']
+                            'shares_outstanding_source', 'shares_outstanding_as_of',
+                            # Read from the company's releases (core/us_listing.py).
+                            'us_symbol', 'us_market']
         extra_kwargs = {'contact_email': {'write_only': True}}
 
     def get_has_management(self, obj):
