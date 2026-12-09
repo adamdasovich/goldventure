@@ -6,22 +6,29 @@ import {
   DATA_EXPORTS_GUIDE_URL,
 } from "@/lib/dataExportsGuide";
 
+// Titled for what the guides explain, not for investing (SEO plan,
+// 2026-12-09): as "Mining Investment Guides" the hub sat at 33.5 to 44 for
+// "how to invest in junior mining stocks" and "junior mining stocks", the
+// searches the how-to-invest guide and /companies are written for.
+const HUB_TITLE =
+  "Junior Mining Guides: NI 43-101, Drill Results, Resources & Financing";
+const HUB_DESCRIPTION =
+  "Plain-English guides to junior mining disclosure: NI 43-101 reports, resource categories, drill results, gold grade, flow-through shares and placements.";
+
 export const metadata: Metadata = {
   // The root template appends the brand; spelling it here printed it twice.
-  title: "Mining Investment Guides",
-  description:
-    "Guides to investing in junior mining companies: gold mining stocks, critical minerals, NI 43-101 reports, and how to analyse an exploration company.",
+  title: HUB_TITLE,
+  description: HUB_DESCRIPTION,
   keywords: [
-    "mining investment guides",
-    "junior mining education",
-    "gold mining stocks guide",
-    "critical minerals guide",
-    "mining investment strategies",
+    "junior mining guides",
+    "ni 43-101 guide",
+    "mining drill results",
+    "mineral resource categories",
+    "junior mining financing",
   ],
   openGraph: {
-    title: "Mining Investment Guides | Junior Mining Intelligence",
-    description:
-      "Free educational guides for mining investors covering gold, silver, lithium, copper, and critical minerals.",
+    title: `${HUB_TITLE} | Junior Mining Intelligence`,
+    description: HUB_DESCRIPTION,
     type: "website",
     url: "https://juniorminingintelligence.com/guides",
   },
@@ -203,10 +210,11 @@ export default function GuidesPage() {
             ← Back to Home
           </Link>
           <h1 className="text-3xl sm:text-4xl font-bold text-white">
-            Mining Investment Guides
+            Junior Mining Guides
           </h1>
           <p className="text-slate-300 mt-2 text-lg">
-            Free educational resources for mining investors
+            How to read what juniors disclose: technical reports, resources,
+            drill results and financings
           </p>
         </div>
       </header>

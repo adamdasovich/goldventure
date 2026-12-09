@@ -1,4 +1,5 @@
 import type { ComponentProps } from "react";
+import { FLOORS } from "@/lib/countFloors";
 import HomeClient from "./HomeClient";
 import { isCard, type CoreShackCard } from "@/lib/coreShack";
 import { todayToronto } from "@/lib/format";
@@ -6,6 +7,14 @@ import { fetchPlatformStats } from "@/lib/platformStats";
 import { fetchSignupOffer } from "@/lib/signupOffer";
 import type { HeroData } from "@/components/HeroCards";
 import { jsonLd } from "@/lib/jsonLd";
+import {
+  ALL_FACETS,
+  MIN_INDEXABLE,
+  fetchFacetCompanies,
+} from "@/lib/commodityFacets";
+import HomeBrowseLinks, {
+  type BrowseFacet,
+} from "@/components/home/HomeBrowseLinks";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -37,7 +46,7 @@ const faqPageJsonLd = {
       name: "How do I track junior mining stocks?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "Junior Mining Intelligence provides a comprehensive platform to track 400+ junior mining companies exploring gold, silver, lithium, copper, rare earths, and critical minerals. Features include lightning-fast exploration data, NI 43-101 technical reports, mineral resource estimates, project financings, and AI-powered analysis. Our database includes companies listed on TSXV, TSX, and other major exchanges.",
+        text: `Junior Mining Intelligence provides a comprehensive platform to track ${FLOORS.companies} junior mining companies exploring gold, silver, lithium, copper, rare earths, and critical minerals. Features include lightning-fast exploration data, NI 43-101 technical reports, mineral resource estimates, project financings, and AI-powered analysis. Our database includes companies listed on TSXV, TSX, and other major exchanges.`,
       },
     },
     {
@@ -89,6 +98,24 @@ async function fetchHeroData(): Promise<HeroData | undefined> {
   }
 }
 
+/* Each commodity page with its count, for the link block (SEO plan,
+   2026-12-09). The same fetches the commodity pages make (an hour's cache,
+   shared). A facet too thin to be indexed is not linked; one whose fetch
+   failed is linked without a count rather than failing the homepage. */
+async function fetchBrowseFacets(): Promise<BrowseFacet[]> {
+  const rows = await Promise.all(
+    ALL_FACETS.map(async (f) => {
+      try {
+        const count = (await fetchFacetCompanies(f.query)).length;
+        return { slug: f.slug, label: f.label, count };
+      } catch {
+        return { slug: f.slug, label: f.label, count: null };
+      }
+    }),
+  );
+  return rows.filter((r) => r.count === null || r.count >= MIN_INDEXABLE);
+}
+
 export default async function Home() {
   let initialArticles: NonNullable<
     ComponentProps<typeof HomeClient>["initialArticles"]
@@ -101,10 +128,11 @@ export default async function Home() {
   // Independent of each other: fetched together, one round-trip not two.
   // The offer too: the hero's question box states how many questions a new
   // account gets, and that number is the server's to say.
-  const [coreShack, hero, offer] = await Promise.all([
+  const [coreShack, hero, offer, browseFacets] = await Promise.all([
     fetchCoreShack(),
     fetchHeroData(),
     fetchSignupOffer(),
+    fetchBrowseFacets(),
   ]);
 
   try {
@@ -137,6 +165,12 @@ export default async function Home() {
         stats={stats}
         today={todayToronto()}
         signupChatLimit={offer.signup_chat_limit}
+        browse={
+          <HomeBrowseLinks
+            facets={browseFacets}
+            companies={stats.companies}
+          />
+        }
       />
     </>
   );

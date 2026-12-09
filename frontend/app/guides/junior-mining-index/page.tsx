@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { routeModifiedIso } from "@/lib/routeLastModified";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -78,7 +79,7 @@ const articleSchema = {
     },
   },
   datePublished: "2026-10-17",
-  dateModified: "2026-10-17",
+  dateModified: routeModifiedIso("/guides/junior-mining-index"),
   mainEntityOfPage: { "@type": "WebPage", "@id": CANONICAL },
   about: [
     { "@type": "Thing", name: "Junior Mining Index" },

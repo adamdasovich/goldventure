@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ComponentProps } from "react";
+import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 import Link from "next/link";
 import AskEditorWidget from "@/components/AskEditorWidget";
 import SocratesMascot from "@/components/socrates/SocratesMascot";
@@ -47,6 +47,9 @@ interface HomeClientProps {
   /** Socrates questions a day a new account gets, from the offer payload
    *  (server-fetched): the line under the hero's question box. */
   signupChatLimit?: number;
+  /** The server-rendered link block (components/home/HomeBrowseLinks),
+   *  drawn after the news. */
+  browse?: ReactNode;
 }
 
 /* The hero's example questions: answerable from data the library always
@@ -143,6 +146,7 @@ export default function HomeClient({
   hero,
   today,
   signupChatLimit = 3,
+  browse,
 }: HomeClientProps) {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
@@ -223,8 +227,8 @@ export default function HomeClient({
           <div className="flex flex-wrap items-center justify-between gap-x-4 md:mt-1">
             <p className="hidden text-sm text-slate-400 md:block">
               <span className="font-semibold text-gold-400">JMI</span> is the
-              Junior Mining Index: the price of Canada&apos;s
-              listed juniors, 1,000 on March 2, 2026.
+              Junior Mining Index: the price of Canada&apos;s listed juniors,
+              1,000 on March 2, 2026.
             </p>
             <Link
               href="/guides/junior-mining-index"
@@ -466,6 +470,14 @@ export default function HomeClient({
           </p>
         </div>
       </section>
+
+      {/* ════════ Browse: companies by metal, news, guides ════════ */}
+      {browse && (
+        <>
+          <div className="section-divider"></div>
+          {browse}
+        </>
+      )}
 
       {/* Section Divider */}
       <div className="section-divider"></div>

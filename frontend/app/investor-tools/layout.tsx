@@ -1,4 +1,5 @@
 import { Metadata } from "next";
+import { FLOORS } from "@/lib/countFloors";
 
 import TierGateBanner from "@/components/TierGateBanner";
 
@@ -7,7 +8,7 @@ export const metadata: Metadata = {
     absolute: "Junior Mining Investor Tools: Screeners, Analyzers & Trackers",
   },
   description:
-    "Analytics for junior mining investors: rank by grade, compare peers on EV/oz and P/NAV, track financing flows and scan drill results across 400+ companies.",
+    `Analytics for junior mining investors: rank by grade, compare peers on EV/oz and P/NAV, track financing flows and scan drill results across ${FLOORS.companies} companies.`,
   keywords: [
     "junior mining screener",
     "mining stock screener",
@@ -26,7 +27,7 @@ export const metadata: Metadata = {
     title:
       "Investor Tools - Junior Mining Screeners & Analytics | Junior Mining Intelligence",
     description:
-      "Purpose-built analytics for junior mining investors. Screen, compare, and analyze 500+ companies with data-driven tools.",
+      `Purpose-built analytics for junior mining investors. Screen, compare, and analyze ${FLOORS.companies} companies with data-driven tools.`,
     type: "website",
     url: "https://juniorminingintelligence.com/investor-tools",
     images: [
@@ -42,7 +43,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "Junior Mining Investor Tools - Screeners & Analytics",
     description:
-      "Screen companies by grade, compare peers, track financing flows, and analyze NI 43-101 reports across 500+ junior mining companies.",
+      `Screen companies by grade, compare peers, track financing flows, and analyze NI 43-101 reports across ${FLOORS.companies} junior mining companies.`,
     images: ["/og-image.png"],
   },
   alternates: {

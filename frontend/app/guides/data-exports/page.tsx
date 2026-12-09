@@ -1,4 +1,8 @@
 import type { Metadata } from "next";
+import {
+  routeModifiedIso,
+  routeModifiedLong,
+} from "@/lib/routeLastModified";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { RelatedResources } from "@/components/guides/RelatedResources";
@@ -148,7 +152,7 @@ export default async function DataExportsGuide() {
       },
     },
     datePublished: "2026-11-04",
-    dateModified: "2026-11-04",
+    dateModified: routeModifiedIso("/guides/data-exports"),
     mainEntityOfPage: { "@type": "WebPage", "@id": CANONICAL },
   };
 
@@ -229,7 +233,7 @@ export default async function DataExportsGuide() {
               the file.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: November 4, 2026</span>
+              <span>Updated: {routeModifiedLong("/guides/data-exports")}</span>
               <span>6 min read</span>
             </div>
           </div>

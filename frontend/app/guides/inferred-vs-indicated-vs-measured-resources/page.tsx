@@ -1,4 +1,9 @@
 import type { Metadata } from "next";
+import {
+  routeModifiedIso,
+  routeModifiedLong,
+} from "@/lib/routeLastModified";
+import TechnicalReviewLine from "@/components/guides/TechnicalReviewLine";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -77,7 +82,7 @@ const articleSchema = {
     },
   },
   datePublished: "2026-05-28",
-  dateModified: "2026-05-28",
+  dateModified: routeModifiedIso("/guides/inferred-vs-indicated-vs-measured-resources"),
   mainEntityOfPage: { "@type": "WebPage", "@id": CANONICAL },
   about: [
     { "@type": "DefinedTerm", name: "Inferred Mineral Resource" },
@@ -211,8 +216,9 @@ export default function InferredIndicatedMeasuredGuide() {
               to read a category-mixed resource table.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: May 28, 2026</span>
+              <span>Updated: {routeModifiedLong("/guides/inferred-vs-indicated-vs-measured-resources")}</span>
               <span>9 min read</span>
+              <TechnicalReviewLine path="/guides/inferred-vs-indicated-vs-measured-resources" />
               <span>2,300 words</span>
             </div>
             <GuideAskRow

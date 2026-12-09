@@ -1,4 +1,9 @@
 import type { Metadata } from "next";
+import { FLOORS } from "@/lib/countFloors";
+import {
+  routeModifiedIso,
+  routeModifiedLong,
+} from "@/lib/routeLastModified";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -83,7 +88,7 @@ const articleSchema = {
     },
   },
   datePublished: "2026-05-28",
-  dateModified: "2026-05-28",
+  dateModified: routeModifiedIso("/guides/how-junior-mining-companies-raise-money"),
   mainEntityOfPage: { "@type": "WebPage", "@id": CANONICAL },
   about: [
     { "@type": "Thing", name: "Mining Finance" },
@@ -283,7 +288,7 @@ export default function FinancingPillarGuide() {
               royalties — with the dilution math worked out.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: May 28, 2026</span>
+              <span>Updated: {routeModifiedLong("/guides/how-junior-mining-companies-raise-money")}</span>
               <span>22 min read</span>
               <span>5,600 words</span>
             </div>
@@ -1357,7 +1362,7 @@ export default function FinancingPillarGuide() {
                   </h3>
                   <p className="text-sm text-slate-300 mb-0">
                     Browse private placements, bought deals, and flow-through
-                    raises across 400+ junior miners. Filter by structure, size,
+                    raises across {FLOORS.companies} junior miners. Filter by structure, size,
                     discount, warrant coverage.
                   </p>
                 </Link>
@@ -1431,6 +1436,18 @@ export default function FinancingPillarGuide() {
                 Related guides
               </h2>
               <ul className="space-y-3">
+                {/* The guide written for "how to invest in junior mining
+                    stocks", linked by those words: this page and /guides
+                    were shown for that search, the guide itself was not
+                    (SEO plan, 2026-12-09). */}
+                <li>
+                  <Link
+                    href="/guides/how-to-invest-in-junior-mining-stocks"
+                    className="text-gold-400 hover:underline"
+                  >
+                    How to Invest in Junior Mining Stocks →
+                  </Link>
+                </li>
                 <li>
                   <Link
                     href="/guides/private-placements-and-warrants"

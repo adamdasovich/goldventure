@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { FLOORS } from "@/lib/countFloors";
 import { Archivo, Inter, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import ClientLayout from "./ClientLayout";
@@ -31,13 +32,22 @@ const geistMono = Geist_Mono({
 // three hand-copied versions had drifted apart by 2026-10-05. Since
 // 2026-11-27 it names the research assistant (item 15 of the engagement
 // plan): nothing in a search result said one existed.
+// The homepage's title and every page without one of its own (SEO plan,
+// 2026-12-09). It was "Junior Mining Stocks & News: Gold, Silver &
+// Critical Minerals", and the homepage then outranked /companies for
+// "junior mining stocks" (11.1 against 35.9) and /news for "junior mining
+// news": it keeps "junior mining" and the brand and leaves "stocks" and
+// "news" to those pages. Judge the three together 28 days after it ships.
+const SITE_TITLE =
+  "Junior Mining Intelligence: Research on TSX-V, TSX & CSE Miners";
+
 const SITE_DESCRIPTION =
-  "400+ junior mining stocks in one database, and a research assistant that answers from it with sources: insider trades, financings, NI 43-101 reports and news.";
+  `${FLOORS.companies} junior mining stocks in one database, and a research assistant that answers from it with sources: insider trades, financings, NI 43-101 reports and news.`;
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://juniorminingintelligence.com"),
   title: {
-    default: "Junior Mining Stocks & News: Gold, Silver & Critical Minerals",
+    default: SITE_TITLE,
     template: "%s | Junior Mining Intelligence",
   },
   description: SITE_DESCRIPTION,
@@ -54,7 +64,7 @@ export const metadata: Metadata = {
     locale: "en_US",
     url: "https://juniorminingintelligence.com",
     siteName: "Junior Mining Intelligence",
-    title: "Junior Mining Stocks & News: Gold, Silver & Critical Minerals",
+    title: SITE_TITLE,
     description: SITE_DESCRIPTION,
     images: [
       {
@@ -67,7 +77,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Junior Mining Stocks & News: Gold, Silver & Critical Minerals",
+    title: SITE_TITLE,
     description: SITE_DESCRIPTION,
     images: ["/og-image.png"],
     site: "@JuniorMini82636",
@@ -257,7 +267,7 @@ const organizationJsonLd = {
           "@type": "Service",
           name: "Junior Mining Company Analysis",
           description:
-            "Comprehensive analysis of 400+ junior mining companies including gold, silver, lithium, copper, and critical minerals exploration",
+            `Comprehensive analysis of ${FLOORS.companies} junior mining companies including gold, silver, lithium, copper, and critical minerals exploration`,
         },
       },
       {

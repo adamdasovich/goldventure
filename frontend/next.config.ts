@@ -105,6 +105,13 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // /terms is a draft until it has been read (lib/terms.ts): noindex
+        // by header, not a meta tag, and out of the sitemap. Delete this
+        // entry when TERMS_IN_FORCE goes true.
+        source: "/terms",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, follow" }],
+      },
+      {
         // Cache static assets (images, fonts, etc.) for 1 year
         source: "/static/:path*",
         headers: [

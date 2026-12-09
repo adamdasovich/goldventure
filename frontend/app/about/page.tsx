@@ -1,15 +1,18 @@
 import { Metadata } from "next";
+import { FLOORS } from "@/lib/countFloors";
 import Link from "next/link";
 import { fetchPlatformStats } from "@/lib/platformStats";
 import SiteHeader from "@/components/SiteHeader";
 import { jsonLd } from "@/lib/jsonLd";
 import { AVAILABLE_COUNT } from "@/app/investor-tools/tools";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
+import { SITE_DISCLAIMER } from "@/lib/siteDisclaimer";
 
 export const metadata: Metadata = {
   // The root template appends the brand; spelling it here printed it twice.
   title: "About Us",
   description:
-    "Junior Mining Intelligence: 400+ junior mining companies, 25,000+ news releases, 5,000+ reports and filings, AI research, investor tools and live financings.",
+    `Junior Mining Intelligence: ${FLOORS.companies} junior mining companies, ${FLOORS.news_releases} news releases, ${FLOORS.documents} reports and filings, AI research, investor tools and live financings.`,
   keywords: [
     "about junior mining intelligence",
     "mining data platform",
@@ -22,7 +25,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "About Us - Junior Mining Intelligence Platform",
     description:
-      "AI-powered platform providing 400+ junior mining companies, 25,000+ news releases and 5,000+ reports and filings, with AI research, purpose-built investor tools and live financing rounds.",
+      `AI-powered platform providing ${FLOORS.companies} junior mining companies, ${FLOORS.news_releases} news releases and ${FLOORS.documents} reports and filings, with AI research, purpose-built investor tools and live financing rounds.`,
     url: "https://juniorminingintelligence.com/about",
     type: "website",
     images: [
@@ -38,7 +41,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "About Us - Junior Mining Intelligence Platform",
     description:
-      "A research platform covering 400+ junior mining companies, with AI analysis, purpose-built investor tools and live financing rounds.",
+      `A research platform covering ${FLOORS.companies} junior mining companies, with AI analysis, purpose-built investor tools and live financing rounds.`,
     images: ["/og-image.png"],
   },
   alternates: {
@@ -54,7 +57,7 @@ const aboutPageSchema = {
   url: "https://juniorminingintelligence.com/about",
   name: "About Junior Mining Intelligence",
   description:
-    "Learn about Junior Mining Intelligence, a research platform covering 400+ junior mining companies with AI analysis, purpose-built investor tools and live financing rounds.",
+    `Learn about Junior Mining Intelligence, a research platform covering ${FLOORS.companies} junior mining companies with AI analysis, purpose-built investor tools and live financing rounds.`,
   mainEntity: {
     "@type": "Organization",
     "@id": "https://juniorminingintelligence.com/#organization",
@@ -210,6 +213,166 @@ export default async function AboutPage() {
           </div>
         </section>
 
+        {/* Who publishes it, how it is paid for, and the rules it keeps
+            (SEO plan, 2026-12-09: the page named no one and disclosed no
+            sources). The byline stays "The Editor" and no person is named:
+            the owner's decisions of that day. */}
+        <section className="py-16 px-4">
+          <div className="max-w-4xl mx-auto space-y-10 text-slate-300 leading-relaxed">
+            <div>
+              <h2 className="text-2xl md:text-3xl font-bold text-white mb-4">
+                Who publishes it
+              </h2>
+              <p>
+                Junior Mining Intelligence is an independent publication based
+                in Cobourg, Ontario, Canada. Its reports and columns are signed
+                &ldquo;The Editor&rdquo;. Write to{" "}
+                <a
+                  href="mailto:info@juniorminingintelligence.com"
+                  className="text-amber-400 hover:text-amber-300"
+                >
+                  info@juniorminingintelligence.com
+                </a>
+                .
+              </p>
+            </div>
+
+            <div>
+              <h2 className="text-2xl md:text-3xl font-bold text-white mb-4">
+                How the site is paid for
+              </h2>
+              <ul className="space-y-3 list-disc pl-5">
+                <li>
+                  <strong className="text-white">Subscriptions.</strong> The
+                  Prospector plan opens the full data and the tools
+                  {BETA_FREE_ACCESS
+                    ? "; during the open beta every account has it free."
+                    : "."}
+                </li>
+                <li>
+                  <strong className="text-white">
+                    One paid placement, The Core Shack.
+                  </strong>{" "}
+                  One company a week pays to be featured on the homepage. The
+                  card is labelled &ldquo;Paid placement&rdquo; wherever it
+                  appears, and its figures (price, market cap, financings,
+                  insider filings, releases) are the platform&apos;s own, which
+                  the company cannot remove.{" "}
+                  <Link
+                    href="/core-shack"
+                    className="text-amber-400 hover:text-amber-300"
+                  >
+                    How it works
+                  </Link>
+                  .
+                </li>
+                <li>
+                  <strong className="text-white">Advertising.</strong> The
+                  rates are in the{" "}
+                  <Link
+                    href="/advertise"
+                    className="text-amber-400 hover:text-amber-300"
+                  >
+                    media kit
+                  </Link>
+                  .
+                </li>
+                <li>
+                  <strong className="text-white">The store</strong> sells
+                  mineral specimens and field gear.
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <h2 className="text-2xl md:text-3xl font-bold text-white mb-4">
+                The same rules for companies that pay
+              </h2>
+              <p>
+                A company that buys a placement or a plan is read by the same
+                rules as every other. The Unimpressed mark on financing terms,
+                the JMI index rules and the checks on releases and filings do
+                not look at who pays.
+              </p>
+            </div>
+
+            <div>
+              <h2 className="text-2xl md:text-3xl font-bold text-white mb-4">
+                Technical review
+              </h2>
+              <p>
+                A professional geologist (P.Geo.) reviews the technical
+                guides. Each reviewed guide shows the date of its review.
+              </p>
+            </div>
+
+            <div>
+              <h2 className="text-2xl md:text-3xl font-bold text-white mb-4">
+                Where the data comes from
+              </h2>
+              <ul className="space-y-3 list-disc pl-5">
+                <li>
+                  <strong className="text-white">News releases</strong> are
+                  read from each company&apos;s own website or its
+                  announcements feed, with a weekly check of the newswires for
+                  releases a site does not carry.
+                </li>
+                <li>
+                  <strong className="text-white">
+                    Technical reports and financial filings
+                  </strong>{" "}
+                  are the companies&apos; own documents, most of them
+                  downloaded from their websites. SEDAR+ is not crawled.
+                </li>
+                <li>
+                  <strong className="text-white">Financings</strong> are found
+                  in the releases and recorded after a review.
+                </li>
+                <li>
+                  <strong className="text-white">Insider trades</strong> are
+                  SEDI filings.
+                </li>
+                <li>
+                  <strong className="text-white">The JMI indexes</strong>{" "}
+                  follow the published{" "}
+                  <Link
+                    href="/indexes/methodology"
+                    className="text-amber-400 hover:text-amber-300"
+                  >
+                    methodology
+                  </Link>
+                  .
+                </li>
+                <li>
+                  <strong className="text-white">Ask Socrates</strong> answers
+                  with its sources listed; the answers published on the site
+                  are chosen one by one by the editor.
+                </li>
+              </ul>
+              <p className="mt-4">{SITE_DISCLAIMER}</p>
+            </div>
+
+            <div>
+              <h2 className="text-2xl md:text-3xl font-bold text-white mb-4">
+                Corrections
+              </h2>
+              <p>
+                A wrong figure is corrected once the source has been checked.
+                The published columns (Phrase of the Week, the Release and the
+                Record) print each correction under the piece with its date.
+                To report an error, write to{" "}
+                <a
+                  href="mailto:info@juniorminingintelligence.com"
+                  className="text-amber-400 hover:text-amber-300"
+                >
+                  info@juniorminingintelligence.com
+                </a>{" "}
+                with the page and the source.
+              </p>
+            </div>
+          </div>
+        </section>
+
         {/* Coverage Section */}
         <section className="py-16 px-4">
           <div className="max-w-7xl mx-auto">
@@ -348,7 +511,8 @@ export default async function AboutPage() {
                   Mining Glossary
                 </h3>
                 <p className="text-sm text-slate-400">
-                  Comprehensive glossary of 60+ mining industry terms
+                  {stats.glossary_terms.toLocaleString()} mining terms, each
+                  explained on its own page
                 </p>
               </div>
             </div>
@@ -414,8 +578,11 @@ export default async function AboutPage() {
                   <p className="text-slate-300 mb-4">
                     National Instrument 43-101 is the Canadian standard for
                     disclosure of scientific and technical information about
-                    mineral projects. All resource estimates and technical
-                    reports in our database adhere to these rigorous standards.
+                    mineral projects. The technical reports and resource
+                    estimates on file are the companies&apos; own, prepared
+                    under it by their Qualified Persons. We extract the figures
+                    and link each report; we do not audit or certify them, and
+                    an extraction can contain errors.
                   </p>
                   <p className="text-slate-400 text-sm">
                     NI 43-101 requires that all public disclosures of mineral
@@ -436,7 +603,7 @@ export default async function AboutPage() {
               Start Exploring Junior Mining Companies
             </h2>
             <p className="text-xl text-slate-300 mb-8">
-              400+ junior miners across gold, silver, lithium, copper and
+              {FLOORS.companies} junior miners across gold, silver, lithium, copper and
               critical minerals — with the tools to research them and the
               financings to act on
             </p>

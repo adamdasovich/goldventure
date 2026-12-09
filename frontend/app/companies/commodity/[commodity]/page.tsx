@@ -21,6 +21,11 @@ import SiteHeader from "@/components/SiteHeader";
 import IndexContextCard from "@/components/indexes/IndexContextCard";
 import { jsonLd } from "@/lib/jsonLd";
 import { fitDescription } from "@/lib/metaDescription";
+import {
+  countLine,
+  descriptionLead,
+  facetTitle,
+} from "@/lib/commodityTitles";
 
 const BASE = "https://juniorminingintelligence.com";
 
@@ -76,17 +81,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const canonical = `${BASE}/companies/commodity/${facet.slug}`;
   const companies = await loadFacetCompanies(facet);
   const count = companies.length;
-  // The metal's name once when the title would pass 70 characters
-  // ("Critical Minerals" ran to 72, 2026-12-08).
-  const fullTitle = `${facet.label} Mining Companies — ${count > 0 ? `${count} Junior ` : "Junior "}${facet.label} Stocks`;
-  const title =
-    fullTitle.length <= 70
-      ? fullTitle
-      : `${facet.label} Mining Companies — ${count > 0 ? `${count} ` : ""}Junior Stocks`;
+  // Four facets are titled for the search with the volume
+  // (lib/commodityTitles.ts); the rest keep the label's formula.
+  const title = facetTitle(facet.slug, facet.label, companies);
   // Within 160 characters (lib/metaDescription.ts): the sector clause goes
   // where the label is long ("critical minerals" ran to 179).
   const description = fitDescription(
-    `Browse ${count > 0 ? count : "junior"} ${facet.label.toLowerCase()} mining companies and exploration stocks.`,
+    descriptionLead(facet.slug, facet.label, companies),
     [
       [
         `Projects, resource estimates, drill results, financings, and news across the junior ${facet.label.toLowerCase()} sector.`,
@@ -124,6 +125,7 @@ export default async function CommodityFacetPage({ params }: Props) {
 
   const companies = await loadFacetCompanies(facet);
   const canonical = `${BASE}/companies/commodity/${facet.slug}`;
+  const h1 = facet.h1;
 
   // Other facets to cross-link (internal linking spreads authority).
   const otherFacets = ALL_FACETS.filter((f) => f.slug !== facet.slug);
@@ -131,7 +133,7 @@ export default async function CommodityFacetPage({ params }: Props) {
   const collectionJsonLd = {
     "@context": "https://schema.org",
     "@type": "CollectionPage",
-    name: facet.h1,
+    name: h1,
     url: canonical,
     description: facet.intro[0],
     isPartOf: { "@type": "WebSite", "@id": `${BASE}/#website` },
@@ -197,7 +199,7 @@ export default async function CommodityFacetPage({ params }: Props) {
             </nav>
 
             <h1 className="font-display text-2xl sm:text-3xl md:text-4xl font-semibold text-gold-400 mb-6 tracking-tight italic">
-              {facet.h1}
+              {h1}
             </h1>
             {facet.intro.map((p, i) => (
               <p
@@ -236,9 +238,7 @@ export default async function CommodityFacetPage({ params }: Props) {
               </p>
             )}
             <p className="text-slate-400 mt-2">
-              {companies.length} {facet.label.toLowerCase()}
-              {companies.length === 1 ? " company" : " companies"} in our
-              database.
+              {countLine(facet.slug, facet.label, companies)}
             </p>
             <IndexContextCard
               codes={FACET_INDEXES[facet.slug] ?? ["jmi"]}

@@ -1,4 +1,9 @@
 import type { Metadata } from "next";
+import {
+  routeModifiedIso,
+  routeModifiedLong,
+} from "@/lib/routeLastModified";
+import TechnicalReviewLine from "@/components/guides/TechnicalReviewLine";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -87,7 +92,7 @@ const articleSchema = {
     },
   },
   datePublished: "2026-05-28",
-  dateModified: "2026-12-08",
+  dateModified: routeModifiedIso("/guides/gold-grade-explained"),
   mainEntityOfPage: { "@type": "WebPage", "@id": CANONICAL },
   about: [
     { "@type": "Thing", name: "Gold Mining" },
@@ -226,8 +231,9 @@ export default function GoldGradeExplainedGuide() {
               less than a 1 g/t deposit.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: December 8, 2026</span>
+              <span>Updated: {routeModifiedLong("/guides/gold-grade-explained")}</span>
               <span>9 min read</span>
+              <TechnicalReviewLine path="/guides/gold-grade-explained" />
               <span>2,200 words</span>
             </div>
             <GuideAskRow guide="gold-grade-explained" topic="gold grades" />

@@ -1,4 +1,10 @@
 import type { Metadata } from "next";
+import { FLOORS } from "@/lib/countFloors";
+import {
+  routeModifiedIso,
+  routeModifiedLong,
+} from "@/lib/routeLastModified";
+import TechnicalReviewLine from "@/components/guides/TechnicalReviewLine";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -81,7 +87,7 @@ const articleSchema = {
     },
   },
   datePublished: "2026-05-28",
-  dateModified: "2026-05-28",
+  dateModified: routeModifiedIso("/guides/how-to-interpret-mining-drill-results"),
   mainEntityOfPage: { "@type": "WebPage", "@id": CANONICAL },
   about: [
     { "@type": "Thing", name: "Mining Drill Results" },
@@ -277,8 +283,9 @@ export default function DrillResultsGuide() {
               winners.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: May 28, 2026</span>
+              <span>Updated: {routeModifiedLong("/guides/how-to-interpret-mining-drill-results")}</span>
               <span>18 min read</span>
+              <TechnicalReviewLine path="/guides/how-to-interpret-mining-drill-results" />
               <span>4,800 words</span>
             </div>
             <GuideAskRow
@@ -1414,7 +1421,7 @@ export default function DrillResultsGuide() {
                 Tools to speed this up
               </h2>
               <p className="text-slate-300 mb-4 leading-relaxed">
-                Tracking drill results manually across the 400+ companies in the
+                Tracking drill results manually across the {FLOORS.companies} companies in the
                 junior mining universe is impractical. The tools below automate
                 the work:
               </p>
@@ -1440,7 +1447,7 @@ export default function DrillResultsGuide() {
                     {toolNameBothWays("grade-ranker")} →
                   </h3>
                   <p className="text-sm text-slate-300 mb-0">
-                    Compare resource grades across 400+ companies. Filter for
+                    Compare resource grades across {FLOORS.companies} companies. Filter for
                     deposits in your preferred grade tier — sub-economic
                     surprises don&apos;t make the list.
                   </p>
@@ -1465,7 +1472,7 @@ export default function DrillResultsGuide() {
                     Company Database →
                   </h3>
                   <p className="text-sm text-slate-300 mb-0">
-                    Browse 400+ junior miners. Each company page lists recent
+                    Browse {FLOORS.companies} junior miners. Each company page lists recent
                     news releases including drill announcements.
                   </p>
                 </Link>

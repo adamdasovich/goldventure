@@ -1,4 +1,8 @@
 import type { Metadata } from "next";
+import {
+  routeModifiedIso,
+  routeModifiedLong,
+} from "@/lib/routeLastModified";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -78,7 +82,7 @@ const articleSchema = {
     },
   },
   datePublished: "2026-09-10",
-  dateModified: "2026-09-10",
+  dateModified: routeModifiedIso("/guides/tsxv-mining-stocks"),
   mainEntityOfPage: { "@type": "WebPage", "@id": CANONICAL },
   about: [
     { "@type": "Thing", name: "TSX Venture Exchange" },
@@ -214,7 +218,7 @@ export default function TsxvMiningStocksGuide() {
               before buying a TSX Venture mining stock.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: September 10, 2026</span>
+              <span>Updated: {routeModifiedLong("/guides/tsxv-mining-stocks")}</span>
               <span>17 min read</span>
               <span>4,400 words</span>
             </div>

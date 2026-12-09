@@ -240,12 +240,12 @@ export default function DrillScannerPage() {
               releases do not always make the distinction obvious.
             </p>
             <p className="text-slate-400">
-              Our{" "}
+              The guide{" "}
               <Link
                 href="/guides/how-to-interpret-mining-drill-results"
                 className="text-gold-400 hover:underline"
               >
-                guide on how to read mining drill results
+                how to read drill results
               </Link>{" "}
               works through grade tiers by metal, true versus down-hole width,
               and ten presentation tricks worth recognising. For the grade

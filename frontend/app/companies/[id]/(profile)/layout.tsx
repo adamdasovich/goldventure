@@ -108,23 +108,26 @@ export default async function CompanyProfileLayout({
     ],
   };
 
-  const newsArticleJsonLd = newsReleases.slice(0, 10).map((nr) => ({
-    "@context": "https://schema.org",
-    "@type": "NewsArticle",
-    headline: nr.title,
-    datePublished: nr.release_date,
-    dateModified: nr.updated_at || nr.release_date,
-    url: nr.url || canonicalUrl,
-    publisher: {
-      "@type": "Organization",
-      name: company.name,
-      ...(company.website && { url: company.website }),
-    },
-    author: { "@type": "Organization", name: company.name },
-    ...(nr.summary && { description: nr.summary.slice(0, 280) }),
-    // No mainEntityOfPage: ten releases cannot each be the main entity of
-    // the profile, whose main entity is the Corporation block.
-  }));
+  // One ItemList of the newest releases (SEO plan, 2026-12-09). Until then
+  // the profile carried ten NewsArticle blocks, each describing a page on
+  // another site (the company's own release) as if published here. A
+  // release with no address of its own is left out of the list.
+  const listed = newsReleases.filter((nr) => nr.url).slice(0, 10);
+  const releasesJsonLd = listed.length
+    ? {
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        name: `${company.name} news releases`,
+        numberOfItems: listed.length,
+        itemListOrder: "https://schema.org/ItemListOrderDescending",
+        itemListElement: listed.map((nr, i) => ({
+          "@type": "ListItem",
+          position: i + 1,
+          name: nr.title,
+          url: nr.url,
+        })),
+      }
+    : null;
 
   return (
     <>
@@ -132,13 +135,12 @@ export default async function CompanyProfileLayout({
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
-      {newsArticleJsonLd.map((article, i) => (
+      {releasesJsonLd && (
         <script
-          key={i}
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: jsonLd(article) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(releasesJsonLd) }}
         />
-      ))}
+      )}
       {children}
     </>
   );

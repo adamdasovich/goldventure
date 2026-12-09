@@ -29,7 +29,8 @@ export type FacetConfig = {
    * ("REE" vs "Rare Earths") still have to be listed explicitly.
    */
   query: string[];
-  /** H1 */
+  /** H1. A facet in SEARCH_TITLES (lib/commodityTitles.ts) has
+   *  "{lead}: {tail}", and its intro opens with the same words. */
   h1: string;
   /** Unique intro prose — the SEO payload. Two short paragraphs. */
   intro: string[];
@@ -41,9 +42,9 @@ export const FACETS: Record<string, FacetConfig> = {
     slug: "gold",
     label: "Gold",
     query: ["gold", "au"],
-    h1: "Gold Mining Companies & Junior Gold Stocks",
+    h1: "Canadian Gold Stocks: Junior Gold Mining Companies",
     intro: [
-      "Junior gold companies are the exploration and development-stage miners searching for the next economic gold deposit — typically listed on the TSX Venture Exchange (TSXV), TSX, or comparable junior boards, with market caps well under $500M. They carry more risk than producers but offer the leverage that draws investors to the sector.",
+      "Canadian gold stocks at the junior end are the exploration and development-stage gold mining companies searching for the next economic gold deposit — listed on the TSX Venture Exchange (TSXV), the TSX or the CSE, with market caps well under C$500M. They carry more risk than producers but offer the leverage that draws investors to the sector.",
       "The companies below all have at least one gold-focused project in our database. Each profile tracks projects, resource estimates, drill results, financings, and press releases. Use it to compare grade, jurisdiction, and stage across the junior gold space.",
     ],
   },
@@ -61,9 +62,9 @@ export const FACETS: Record<string, FacetConfig> = {
     slug: "copper",
     label: "Copper",
     query: ["copper", "cu"],
-    h1: "Copper Mining Companies & Junior Copper Stocks",
+    h1: "Copper Mining Stocks: Junior Copper Companies",
     intro: [
-      "Copper juniors sit at the center of the electrification thesis — every EV, grid upgrade, and data center needs it, and the discovery pipeline for large new deposits is thin. These companies range from grassroots porphyry explorers to advanced developers advancing feasibility-stage projects.",
+      "Copper mining stocks at the junior end, the junior copper companies, sit at the center of the electrification thesis — every EV, grid upgrade, and data center needs it, and the discovery pipeline for large new deposits is thin. These companies range from grassroots porphyry explorers to advanced developers advancing feasibility-stage projects.",
       "The companies listed here each hold a copper-focused project. Copper grades are quoted as a percentage (e.g. 0.5% Cu) rather than g/t; compare grade, tonnage, and jurisdiction below, then open a profile for resource estimates, financings, and news.",
     ],
   },
@@ -101,9 +102,9 @@ export const FACETS: Record<string, FacetConfig> = {
     slug: "uranium",
     label: "Uranium",
     query: ["uranium", "u3o8"],
-    h1: "Uranium Mining Companies & Junior Uranium Stocks",
+    h1: "Uranium Mining Stocks: Junior Uranium Companies",
     intro: [
-      "Uranium juniors have re-rated as nuclear power returns to the clean-energy conversation and the spot price recovers from a decade-long bear market. The Athabasca Basin in Canada hosts the world's highest-grade deposits and dominates junior exploration interest.",
+      "Uranium mining stocks at the junior end, the junior uranium companies, have re-rated as nuclear power returns to the clean-energy conversation and the spot price recovers from a decade-long bear market. The Athabasca Basin in Canada hosts the world's highest-grade deposits and dominates junior exploration interest.",
       "The companies below each hold a uranium-focused project. Grades are reported as % U₃O₈ and can vary by orders of magnitude between basin styles. Compare grade, stage, and jurisdiction here, then open a profile for resources, financings, and news.",
     ],
   },
@@ -159,9 +160,9 @@ export const CRITICAL: FacetConfig = {
     "vanadium",
     "tin",
   ],
-  h1: "Critical Minerals Mining Companies & Junior Stocks",
+  h1: "Critical Minerals Stocks: Junior Critical Minerals Companies",
   intro: [
-    "Critical minerals are the metals governments have flagged as essential to energy and defense supply chains yet vulnerable to supply disruption — lithium, copper, nickel, cobalt, graphite, rare earths, uranium, and more. Junior explorers are where most new Western supply will have to come from.",
+    "Critical minerals stocks at the junior end, the junior critical minerals companies, explore for the metals governments have flagged as essential to energy and defense supply chains yet vulnerable to supply disruption — lithium, copper, nickel, cobalt, graphite, rare earths, uranium, and more. Junior explorers are where most new Western supply will have to come from.",
     "The companies below each hold at least one critical-minerals project. For a primer on the sector and its demand drivers, see our critical minerals guide. Compare commodity, stage, and jurisdiction across the group, then open any profile for the full detail.",
   ],
 };

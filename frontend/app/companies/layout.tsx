@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
+import { FLOORS } from "@/lib/countFloors";
 
 export const metadata: Metadata = {
   title: {
     absolute: "Junior Mining Companies & Stocks on the TSX, TSXV and CSE",
   },
   description:
-    "Browse 400+ junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals on TSXV and TSX, with resources and projects.",
+    `Browse ${FLOORS.companies} junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals on TSXV and TSX, with resources and projects.`,
   keywords: [
     "junior mining companies",
     "gold mining companies",
@@ -27,7 +28,7 @@ export const metadata: Metadata = {
     title:
       "Junior Mining Companies: Gold, Silver & Critical Minerals | Junior Mining Intelligence",
     description:
-      "Comprehensive database of 400+ junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals with detailed resource estimates.",
+      `Comprehensive database of ${FLOORS.companies} junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals with detailed resource estimates.`,
     url: "https://juniorminingintelligence.com/companies",
     type: "website",
     images: [
@@ -43,7 +44,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "Junior Mining Companies: Gold, Silver & Critical Minerals",
     description:
-      "Browse 400+ junior mining companies with AI-powered analysis. Track gold, silver, lithium, copper, rare earths & critical minerals.",
+      `Browse ${FLOORS.companies} junior mining companies with AI-powered analysis. Track gold, silver, lithium, copper, rare earths & critical minerals.`,
     images: ["/og-image.png"],
   },
   alternates: {

@@ -1,4 +1,8 @@
 import type { Metadata } from "next";
+import {
+  routeModifiedIso,
+  routeModifiedLong,
+} from "@/lib/routeLastModified";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -60,7 +64,7 @@ const articleSchema = {
     name: "Junior Mining Intelligence",
   },
   datePublished: "2026-01-16",
-  dateModified: "2026-01-16",
+  dateModified: routeModifiedIso("/guides/critical-minerals-guide"),
 };
 
 const faqSchema = {
@@ -985,7 +989,7 @@ export default function CriticalMineralsGuide() {
                 with qualified financial advisors before making investment
                 decisions.
               </p>
-              <p>Last updated: January 2026</p>
+              <p>Last updated: {routeModifiedLong("/guides/critical-minerals-guide")}</p>
             </section>
 
             <AskSocratesBlock

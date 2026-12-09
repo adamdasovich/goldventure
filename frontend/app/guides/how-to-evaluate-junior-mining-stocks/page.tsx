@@ -1,4 +1,9 @@
 import type { Metadata } from "next";
+import { FLOORS } from "@/lib/countFloors";
+import {
+  routeModifiedIso,
+  routeModifiedLong,
+} from "@/lib/routeLastModified";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -79,7 +84,7 @@ const articleSchema = {
     },
   },
   datePublished: "2026-09-10",
-  dateModified: "2026-09-10",
+  dateModified: routeModifiedIso("/guides/how-to-evaluate-junior-mining-stocks"),
   mainEntityOfPage: { "@type": "WebPage", "@id": CANONICAL },
   about: [
     { "@type": "Thing", name: "Junior Mining Stocks" },
@@ -217,7 +222,7 @@ export default function HowToEvaluateJuniorMiningStocksGuide() {
               promotion.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: September 10, 2026</span>
+              <span>Updated: {routeModifiedLong("/guides/how-to-evaluate-junior-mining-stocks")}</span>
               <span>16 min read</span>
               <span>3,800 words</span>
             </div>
@@ -1271,6 +1276,18 @@ export default function HowToEvaluateJuniorMiningStocksGuide() {
             <section className="mb-16">
               <h2 className="text-3xl font-bold text-gold-400 mb-4">Related</h2>
               <ul className="space-y-3">
+                {/* The guide written for "how to invest in junior mining
+                    stocks", linked by those words: this page and /guides
+                    were shown for that search, the guide itself was not
+                    (SEO plan, 2026-12-09). */}
+                <li>
+                  <Link
+                    href="/guides/how-to-invest-in-junior-mining-stocks"
+                    className="text-gold-400 hover:underline"
+                  >
+                    How to Invest in Junior Mining Stocks →
+                  </Link>
+                </li>
                 <li>
                   <Link
                     href="/guides/how-to-interpret-mining-drill-results"
@@ -1339,7 +1356,7 @@ export default function HowToEvaluateJuniorMiningStocksGuide() {
             <RelatedResources
               slugs={["due-diligence", "dilution-tracker", "peer-comparison"]}
               extra={[OPEN_FINANCINGS, COMPANY_DATABASE]}
-              intro="Points two, three, nine and ten of this checklist are mechanical once the data is in one place. These run them across the 400+ companies in our database:"
+              intro={`Points two, three, nine and ten of this checklist are mechanical once the data is in one place. These run them across the ${FLOORS.companies} companies in our database:`}
             />
           </article>
         </div>

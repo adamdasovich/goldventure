@@ -1,4 +1,8 @@
 import type { Metadata } from "next";
+import {
+  routeModifiedIso,
+  routeModifiedLong,
+} from "@/lib/routeLastModified";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -79,7 +83,7 @@ const articleSchema = {
     },
   },
   datePublished: "2026-09-10",
-  dateModified: "2026-09-10",
+  dateModified: routeModifiedIso("/guides/junior-mining-newsletters"),
   mainEntityOfPage: { "@type": "WebPage", "@id": CANONICAL },
   about: [
     { "@type": "Thing", name: "Junior Mining Investing" },
@@ -224,7 +228,7 @@ export default function JuniorMiningNewslettersGuide() {
               junior mining news routine that costs nothing.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: September 10, 2026</span>
+              <span>Updated: {routeModifiedLong("/guides/junior-mining-newsletters")}</span>
               <span>14 min read</span>
               <span>3,500 words</span>
             </div>

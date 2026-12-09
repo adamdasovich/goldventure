@@ -24,6 +24,7 @@ interface UpcomingEvent {
 interface ActiveFinancing {
   id: number;
   company_id: number;
+  company_slug?: string | null;
   company_name: string;
   company_ticker: string;
   financing_type: string;
@@ -322,8 +323,15 @@ export function HeroCards({ onLoginClick, initialData }: HeroCardsProps) {
                 <ul className="divide-y divide-slate-800">
                   {data.active_financings.map((financing) => (
                     <li key={financing.id}>
+                      {/* The company's profile, not /companies/<id>/financing:
+                          that page is noindex and addressed by bare id, and
+                          these five rows were the homepage's links to it
+                          (SEO plan, 2026-12-09). The profile has the round. */}
                       <Link
-                        href={`/companies/${financing.company_id}/financing`}
+                        href={companyHref({
+                          id: financing.company_id,
+                          slug: financing.company_slug,
+                        })}
                         onClick={(e) => handleCardClick(e, true)}
                         className="group flex items-baseline gap-3 py-4"
                       >

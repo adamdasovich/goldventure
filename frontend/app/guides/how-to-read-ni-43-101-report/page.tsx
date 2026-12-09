@@ -1,4 +1,10 @@
 import type { Metadata } from "next";
+import { FLOORS } from "@/lib/countFloors";
+import {
+  routeModifiedIso,
+  routeModifiedLong,
+} from "@/lib/routeLastModified";
+import TechnicalReviewLine from "@/components/guides/TechnicalReviewLine";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -79,7 +85,7 @@ const articleSchema = {
     },
   },
   datePublished: "2026-05-28",
-  dateModified: "2026-05-28",
+  dateModified: routeModifiedIso("/guides/how-to-read-ni-43-101-report"),
   mainEntityOfPage: { "@type": "WebPage", "@id": CANONICAL },
   about: [
     { "@type": "DefinedTerm", name: "NI 43-101" },
@@ -153,7 +159,7 @@ const faqSchema = {
       name: "Where can I find a company's NI 43-101 reports?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "All NI 43-101 reports for Canadian-listed companies must be filed on SEDAR+ (sedarplus.ca), the Canadian regulator's filing system. Search for the company, then look under 'Reports — Technical' or 'Mineral Project Disclosure.' Many companies also link to their reports directly from their investor-relations pages. Junior Mining Intelligence aggregates NI 43-101 reports for the 400+ companies in its database — they appear on each company's detail page under Documents.",
+        text: `All NI 43-101 reports for Canadian-listed companies must be filed on SEDAR+ (sedarplus.ca), the Canadian regulator's filing system. Search for the company, then look under 'Reports — Technical' or 'Mineral Project Disclosure.' Many companies also link to their reports directly from their investor-relations pages. Junior Mining Intelligence aggregates NI 43-101 reports for the ${FLOORS.companies} companies in its database — they appear on each company's detail page under Documents.`,
       },
     },
     {
@@ -284,8 +290,9 @@ export default function HowToReadNI43101Guide() {
               extracting the five things that actually matter to investors.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: May 28, 2026</span>
+              <span>Updated: {routeModifiedLong("/guides/how-to-read-ni-43-101-report")}</span>
               <span>20 min read</span>
+              <TechnicalReviewLine path="/guides/how-to-read-ni-43-101-report" />
               <span>5,200 words</span>
             </div>
             <GuideAskRow
@@ -1628,7 +1635,7 @@ export default function HowToReadNI43101Guide() {
                     Company Database →
                   </h3>
                   <p className="text-sm text-slate-300 mb-0">
-                    Browse 400+ junior miners. Each company page links to its
+                    Browse {FLOORS.companies} junior miners. Each company page links to its
                     most recent NI 43-101 reports, resource estimates, and news
                     releases.
                   </p>

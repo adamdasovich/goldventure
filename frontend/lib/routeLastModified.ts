@@ -25,7 +25,8 @@
  * back to its own heuristics rather than being told something false.
  */
 export const ROUTE_LAST_MODIFIED: Record<string, string> = {
-  "/": "2026-11-03",
+  // The link block of companies by metal, news and guides (2026-12-09).
+  "/": "2026-12-09",
   "/companies": "2026-08-09",
   "/glossary": "2026-08-04",
   "/metals": "2026-11-03",
@@ -44,7 +45,8 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/store/resource-library": "2025-12-17",
   "/closed-financings": "2026-11-03",
   "/open-financings": "2026-11-03",
-  "/about": "2026-11-03",
+  // Rewritten: publisher, funding, independence, sources (2026-12-09).
+  "/about": "2026-12-09",
   "/privacy": "2026-12-08",
   "/platform": "2026-11-03",
   "/daily-briefing": "2026-11-03",
@@ -53,7 +55,8 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/ask-socrates": "2026-12-08",
 
   // Guides
-  "/guides": "2026-11-03",
+  // Retitled for what the guides explain (2026-12-09).
+  "/guides": "2026-12-09",
   "/guides/junior-gold-mining-companies-guide": "2026-11-03",
   "/guides/critical-minerals-guide": "2026-01-24",
   "/guides/how-to-read-ni-43-101-report": "2026-05-28",
@@ -98,6 +101,41 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/investor-tools/catalyst-calendar": "2026-08-19",
   "/investor-tools/property-valuation": "2026-08-19",
 };
+
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/**
+ * The ISO date of a route in the map, for a page that prints its own date
+ * (a guide's Article dateModified and its "Updated" line). Throws for a
+ * route not in the map, so such a page cannot build without one. Until
+ * 2026-12-09 the guides typed their dates by hand and 4 of 16 disagreed
+ * with this map (SEO plan): the critical-minerals guide said 2026-01-16 in
+ * its markup and 2026-01-24 in the sitemap.
+ */
+export function routeModifiedIso(path: string): string {
+  const iso = ROUTE_LAST_MODIFIED[path];
+  if (!iso) throw new Error(`${path} has no date in ROUTE_LAST_MODIFIED`);
+  return iso;
+}
+
+/** The same date as "May 28, 2026", the guides' own style. */
+export function routeModifiedLong(path: string): string {
+  const [y, m, d] = routeModifiedIso(path).split("-").map(Number);
+  return `${MONTHS[m - 1]} ${d}, ${y}`;
+}
 
 /**
  * lastModified for a static route, or undefined when we do not know.

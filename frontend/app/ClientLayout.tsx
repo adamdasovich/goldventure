@@ -11,6 +11,7 @@ import BetaBanner from "@/components/BetaBanner";
 import PendingActions from "@/components/PendingActions";
 import FirstQuestionOffer from "@/components/socrates/FirstQuestionOffer";
 import WatchlistNudge from "@/components/socrates/WatchlistNudge";
+import SiteDisclaimer from "@/components/SiteDisclaimer";
 
 export default function ClientLayout({
   children,
@@ -25,6 +26,7 @@ export default function ClientLayout({
             <AssistantProvider>
               <BetaBanner />
               {children}
+              <SiteDisclaimer />
               <CartSidebar />
               <IdleWarningModal />
               <PendingActions />

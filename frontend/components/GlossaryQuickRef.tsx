@@ -8,6 +8,7 @@
  */
 
 import Link from 'next/link';
+import { FLOORS } from "@/lib/countFloors";
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
 import GlossaryLink from './GlossaryLink';
 
@@ -124,7 +125,7 @@ export default function GlossaryQuickRef({
             <Link href="/glossary" className="text-gold-400 hover:text-gold-300">
               Browse our complete glossary
             </Link>
-            {' '}of 60+ industry terms, or learn about{' '}
+            {' '}of {FLOORS.glossary_terms} industry terms, or learn about{' '}
             <a href="/financial-hub" className="text-gold-400 hover:text-gold-300">
               mining investment fundamentals
             </a>.

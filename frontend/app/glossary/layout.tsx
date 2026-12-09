@@ -1,4 +1,5 @@
 import { Metadata } from "next";
+import { FLOORS } from "@/lib/countFloors";
 import Link from "next/link";
 import {
   GLOSSARY_CATEGORIES,
@@ -15,12 +16,12 @@ export const metadata: Metadata = {
     absolute: "Junior Mining Glossary: Mining & Exploration Terms Explained",
   },
   description:
-    "Glossary of 100+ mining terms: gold, silver, lithium, rare earths, battery and critical minerals, NI 43-101, TSXV definitions, resource classes and investing.",
+    `Glossary of ${FLOORS.glossary_terms} mining terms: gold, silver, lithium, rare earths, battery and critical minerals, NI 43-101, TSXV definitions, resource classes and investing.`,
   openGraph: {
     title:
       "Junior Mining Glossary - Gold, Silver, Lithium, REE & Critical Minerals",
     description:
-      "100+ mining terms covering gold, silver, lithium, rare earths, battery metals, critical minerals, NI 43-101 standards, and investment concepts.",
+      `${FLOORS.glossary_terms} mining terms covering gold, silver, lithium, rare earths, battery metals, critical minerals, NI 43-101 standards, and investment concepts.`,
     type: "website",
     url: "https://juniorminingintelligence.com/glossary",
   },
