@@ -216,7 +216,12 @@ def build(year: int, month: int, today: Optional[date] = None) -> Tuple[dict, di
         rows = [{'key': k, 'label': label_of(k), **_totals(v)} for k, v in groups.items()]
         return sorted(rows, key=lambda r: (-r['amount'], -r['rounds'], r['label']))
 
-    by_metal = grouped(lambda f: metal_of.get(f.company_id, NOT_ASSIGNED), _metal_label)
+    def metal_label(code: str) -> str:
+        # A company with no metal on file yet (no flagship, no project
+        # metals): said as that, and listed in the checks to be settled.
+        return _metal_label(code) if code else 'Not classified'
+
+    by_metal = grouped(lambda f: metal_of.get(f.company_id, NOT_ASSIGNED), metal_label)
     by_exchange = grouped(lambda f: f.company.exchange or '',
                           lambda k: EXCHANGE_LABELS.get(k, k.upper() or 'Not listed'))
     by_type = grouped(lambda f: f.financing_type, lambda k: type_label.get(k, k))
@@ -239,7 +244,7 @@ def build(year: int, month: int, today: Optional[date] = None) -> Tuple[dict, di
     def row(f) -> dict:
         return {
             'financing_id': f.id, 'company': _company(f),
-            'metal': _metal_label(metal_of.get(f.company_id, NOT_ASSIGNED)),
+            'metal': metal_label(metal_of.get(f.company_id, NOT_ASSIGNED)),
             'type': f.financing_type, 'type_label': type_label.get(f.financing_type, f.financing_type),
             'amount': _money(f.amount_raised_usd),
             'announced_date': f.announced_date.isoformat(),

@@ -115,6 +115,16 @@ class BuildTests(TestCase):
         self.assertEqual({b['key']: b['rounds'] for b in fig['size_bands']},
                          {'under_1m': 0, '1m_5m': 1, '5m_25m': 0, 'over_25m': 1})
 
+    def test_a_company_with_no_metal_on_file_is_said_so_and_listed(self):
+        from core.models import Company
+        bare = Company.objects.create(name='Nometal Corp', status='public', is_active=True,
+                                      ticker_symbol='NOM', exchange='tsxv')
+        _mk(bare, 'private_placement', 'closed', 80_000_000, date(2026, 11, 3), date(2026, 11, 10))
+        fig, checks = self.build()
+        self.assertEqual(fig['by_metal'][0]['label'], 'Not classified')
+        self.assertEqual(fig['largest'][0]['metal'], 'Not classified')
+        self.assertEqual(checks['metal_not_assigned'], ['Nometal Corp'])
+
     def test_flow_through_dollars_are_the_flow_through_classes(self):
         fig, _ = self.build()
         self.assertEqual(fig['flow_through'], {'rounds': 1, 'amount': 1_200_000.0, 'share_of_rounds': 0.5})
