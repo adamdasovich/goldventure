@@ -19,13 +19,10 @@ import {
 } from "@/lib/commodityCompare";
 import SiteHeader from "@/components/SiteHeader";
 import IndexContextCard from "@/components/indexes/IndexContextCard";
+import CommodityFigures from "@/components/commodity/CommodityFigures";
 import { jsonLd } from "@/lib/jsonLd";
 import { fitDescription } from "@/lib/metaDescription";
-import {
-  countLine,
-  descriptionLead,
-  facetTitle,
-} from "@/lib/commodityTitles";
+import { countLine, descriptionLead, facetTitle } from "@/lib/commodityTitles";
 
 const BASE = "https://juniorminingintelligence.com";
 
@@ -258,7 +255,14 @@ export default async function CommodityFacetPage({ params }: Props) {
           </div>
         </div>
 
-        {/* Company list */}
+        <CommodityFigures
+          query={facet.query}
+          slug={facet.slug}
+          label={facet.label}
+        />
+
+        {/* Company list: table rows, not a card and an h2 per company (the
+            copper page had 110 h2 headings; SEO plan, 2026-12-09). */}
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
           {companies.length === 0 ? (
             <div className="text-slate-400">
@@ -269,38 +273,61 @@ export default async function CommodityFacetPage({ params }: Props) {
               </Link>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {companies.map((c) => (
-                <Link
-                  key={c.id}
-                  href={companyHref(c)}
-                  className="block glass-card rounded-lg border border-slate-700 hover:border-gold-500/50 p-5 transition-colors"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <h2 className="text-lg font-semibold text-slate-100">
-                      {c.name}
-                    </h2>
-                    {c.ticker_symbol && (
-                      <span className="text-xs px-2 py-1 rounded bg-slate-700/50 text-gold-400 whitespace-nowrap">
-                        {c.exchange
-                          ? `${exchangeLabel(c.exchange)}: ${c.ticker_symbol}`
-                          : c.ticker_symbol}
-                      </span>
-                    )}
-                  </div>
-                  {c.brief_description && (
-                    <p className="text-sm text-slate-400 mt-2 line-clamp-3">
-                      {c.brief_description}
-                    </p>
-                  )}
-                  {c.headquarters_country && (
-                    <p className="text-xs text-slate-500 mt-3">
-                      {c.headquarters_country}
-                    </p>
-                  )}
-                </Link>
-              ))}
-            </div>
+            <>
+              <h2 className="text-2xl font-bold text-gold-400 mb-4">
+                Every {facet.label.toLowerCase()} company on file
+              </h2>
+              <table className="w-full text-left text-sm">
+                <thead className="text-slate-400 border-b border-slate-700">
+                  <tr>
+                    <th scope="col" className="py-2 pr-4 font-medium">
+                      Company
+                    </th>
+                    <th scope="col" className="py-2 pr-4 font-medium">
+                      Listing
+                    </th>
+                    <th
+                      scope="col"
+                      className="hidden sm:table-cell py-2 font-medium"
+                    >
+                      Headquarters
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {companies.map((c) => (
+                    <tr
+                      key={c.id}
+                      className="border-b border-slate-800 align-top"
+                    >
+                      <td className="py-3 pr-4">
+                        <Link
+                          href={companyHref(c)}
+                          className="font-semibold text-slate-100 hover:text-gold-300"
+                        >
+                          {c.name}
+                        </Link>
+                        {c.brief_description && (
+                          <p className="text-slate-400 mt-1 line-clamp-2">
+                            {c.brief_description}
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap text-gold-400">
+                        {c.ticker_symbol
+                          ? c.exchange
+                            ? `${exchangeLabel(c.exchange)}: ${c.ticker_symbol}`
+                            : c.ticker_symbol
+                          : ""}
+                      </td>
+                      <td className="hidden sm:table-cell py-3 text-slate-500">
+                        {c.headquarters_country || ""}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
           )}
         </div>
 

@@ -45,3 +45,28 @@ def technical_reports_summary(request):
         data = summary(today)
         cache.set(key, data, CACHE_SECONDS)
     return Response(data)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def commodity_summary(request):
+    """GET /api/commodity-stats/?commodity=gold,au&metal=gold: a commodity
+    page's figures (core/commodity_stats.py). `commodity` is the facet's
+    list as the companies endpoint takes it; `metal` (gold, silver, copper)
+    adds the largest resources. Cached an hour per list and Toronto day."""
+    from core.commodity_stats import METALS_WITH_CONTAINED, summary
+
+    raw = request.query_params.get('commodity', '')
+    values = sorted({v.strip().lower() for v in raw.split(',') if v.strip()})
+    if not values or len(values) > 20 or any(len(v) > 30 for v in values):
+        return Response({'error': 'commodity: one to twenty values'}, status=400)
+    metal = request.query_params.get('metal', '').strip().lower()
+    if metal and metal not in METALS_WITH_CONTAINED:
+        metal = ''
+    today = today_et()
+    key = f"commodity_stats:v1:{','.join(values)}:{metal}:{today.isoformat()}"
+    data = cache.get(key)
+    if data is None:
+        data = summary(values, metal, today)
+        cache.set(key, data, 3600)
+    return Response(data)
