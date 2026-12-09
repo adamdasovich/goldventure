@@ -316,6 +316,11 @@ def render_report(stats: Dict[str, Any]) -> str:
                       f"{len(gaps['no_source_flag'])} without a source flag"]
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from core.life_flags import mail_lines as life_mark_lines
+        lines += life_mark_lines()
+    except Exception:  # noqa: BLE001
+        logger.exception('[SOCRATES QUALITY] LIFE marks line failed')
     lines += render_terms_mark_lines(stats.get('days') or 7)
     lines += render_reader_lines(stats.get('days') or 7)
     return '\n'.join(lines)

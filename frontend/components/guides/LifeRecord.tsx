@@ -124,9 +124,7 @@ export default async function LifeRecord() {
         {s.equity_rounds.toLocaleString("en-US")} equity rounds closed on file
         are marked as sold in whole or in part under the exemption
         {s.life_share_pct !== null ? ` (${wholePct(s.life_share_pct)})` : ""}.
-        The mark is set when a round is recorded and some rounds are still
-        without it, so the count is a floor. Together the marked rounds raised{" "}
-        {cadMillions(s.life_dollars)}
+        Together the marked rounds raised {cadMillions(s.life_dollars)}
         {s.median_amount !== null && s.largest_amount !== null
           ? `; the median round was ${cadAmount(s.median_amount)} and the largest ${cadAmount(s.largest_amount)}`
           : ""}

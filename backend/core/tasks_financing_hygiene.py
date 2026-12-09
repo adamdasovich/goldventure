@@ -20,6 +20,11 @@ settle to the review queue:
                                         or no source flag are counted and
                                         listed in the log and the weekly
                                         quality report
+  5. LIFE marks to read (2026-12-09)    equity rounds whose release names the
+                                        Listed Issuer Financing Exemption and
+                                        that are not marked is_life are counted
+                                        (core/life_flags.py); nothing is marked
+                                        here, a person reads them
 
 Runs at 11:30 PM ET on the default queue, after the day's scrape, flags
 and extractions have settled.
@@ -103,6 +108,13 @@ def financing_hygiene_task(closing_limit: int = 25) -> Dict:
     out['reopened_flags'] = reopened
     gaps = rounds_with_gaps()
     out['rounds_with_gaps'] = {k: len(v) for k, v in gaps.items()}
-    logger.info('[FIN HYGIENE] reopened %d record-less confirmed flags; rounds with gaps: %s',
-                len(reopened), out['rounds_with_gaps'])
+    try:
+        from core.life_flags import waiting_count
+        out['life_marks_to_read'] = waiting_count()
+    except Exception:  # noqa: BLE001 - a count for the report, never a reason to fail the run
+        logger.exception('[FIN HYGIENE] LIFE marks count failed')
+        out['life_marks_to_read'] = None
+    logger.info('[FIN HYGIENE] reopened %d record-less confirmed flags; rounds with gaps: %s; '
+                'LIFE marks to read: %s',
+                len(reopened), out['rounds_with_gaps'], out['life_marks_to_read'])
     return out
