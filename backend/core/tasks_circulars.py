@@ -999,8 +999,13 @@ def requeue_circular(circ, user=None) -> Dict:
             job.progress_message = 'Requeued from the circular pipeline'
             job.document = None
             job.started_at = job.completed_at = None
+            # A revived job keeps its first created_at; counted as a retry,
+            # the GPU orchestrator's 48-hour rule (which reads never-retried
+            # jobs by created_at) does not take it for one that has waited
+            # months and start a droplet on a day with no batch (2026-12-08).
+            job.retry_count += 1
             job.save(update_fields=['status', 'document_type', 'error_message', 'progress_message',
-                                    'document', 'started_at', 'completed_at'])
+                                    'document', 'started_at', 'completed_at', 'retry_count'])
     circ.processing_job = job
     circ.status = 'queued'
     circ.queued_at = timezone.now()

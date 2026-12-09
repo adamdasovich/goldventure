@@ -1291,8 +1291,11 @@ def requeue_financial_document(fd, user=None) -> Dict:
             job.progress_message = 'Requeued from the financial pipeline admin'
             job.document = None
             job.started_at = job.completed_at = None
+            # Counted as a retry: see requeue_circular (the orchestrator's
+            # 48-hour rule reads never-retried jobs by created_at).
+            job.retry_count += 1
             job.save(update_fields=['status', 'error_message', 'progress_message',
-                                    'document', 'started_at', 'completed_at'])
+                                    'document', 'started_at', 'completed_at', 'retry_count'])
     elif job.status == 'completed' and job.document_id:
         fd.document_id = job.document_id
     fd.processing_job = job

@@ -706,3 +706,38 @@ class FinalizeTests(TestCase):
         second.refresh_from_db()
         self.assertEqual(second.status, 'archived')
         self.assertEqual(second.error_message, f'{SAME_DOCUMENT_PREFIX}{first.id} at another address')
+
+
+class RequeueRetryTests(TestCase):
+    """A requeued job keeps its first created_at; counted as a retry, the GPU
+    orchestrator's 48-hour rule does not read it as overdue and start a
+    droplet on a day with no batch (2026-12-08)."""
+
+    def test_a_revived_circular_job_counts_as_a_retry(self):
+        from core.models import DocumentProcessingJob, InformationCircular
+        from core.tasks_circulars import requeue_circular
+
+        company = _company()
+        job = DocumentProcessingJob.objects.create(url='https://circgold.com/c.pdf', document_type='info_circular',
+                                                   status='completed')
+        circ = InformationCircular.objects.create(
+            company=company, processing_job=job, source_url=job.url, canonical_url=job.url, status='rejected',
+            classification_score=80, meeting_year=2026)
+        with patch('core.tasks_circulars._chroma_collection', return_value=None):
+            out = requeue_circular(circ)
+        job.refresh_from_db()
+        self.assertEqual((out['job_status'], job.status, job.retry_count), ('pending', 'pending', 1))
+
+    def test_a_revived_financial_job_counts_as_a_retry(self):
+        from core.models import DocumentProcessingJob, FinancialDocument
+        from core.tasks_financials import requeue_financial_document
+
+        company = _company()
+        url = 'https://circgold.com/fs-q1.pdf'
+        job = DocumentProcessingJob.objects.create(url=url, document_type='financial_statement', status='failed')
+        fd = FinancialDocument.objects.create(company=company, source_url=url, canonical_url=url,
+                                              doc_kind='interim_fs', status='failed', classification_score=85,
+                                              processing_job=job)
+        requeue_financial_document(fd)
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.retry_count), ('pending', 1))
