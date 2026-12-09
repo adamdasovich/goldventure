@@ -128,7 +128,8 @@ from .financings import (  # noqa: F401
     FinancingViewSet,
 )
 from .financing_stats import (  # noqa: F401
-    commodity_summary, flow_through_summary, technical_reports_summary,
+    asx_listing_companies, commodity_summary, flow_through_summary, life_summary,
+    technical_reports_summary, us_listing_summary,
 )
 from .events import (  # noqa: F401
     SpeakerEventViewSet,

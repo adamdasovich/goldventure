@@ -32,6 +32,53 @@ def flow_through_summary(request):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+def life_summary(request):
+    """GET /api/financing-stats/life/: LIFE rounds of the 12 months to
+    today, as core/life_stats.summary() reads them. Cached per Toronto day."""
+    from core.life_stats import summary
+
+    today = today_et()
+    key = f'financing_stats:life:v1:{today.isoformat()}'
+    data = cache.get(key)
+    if data is None:
+        data = summary(today)
+        cache.set(key, data, CACHE_SECONDS)
+    return Response(data)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def us_listing_summary(request):
+    """GET /api/listing-stats/us/: Canadian-listed companies on file by the
+    US market they name (core/listing_stats.us_summary). Cached per Toronto
+    day: the symbols are read weekly."""
+    from core.listing_stats import us_summary
+
+    key = f'listing_stats:us:v1:{today_et().isoformat()}'
+    data = cache.get(key)
+    if data is None:
+        data = us_summary()
+        cache.set(key, data, CACHE_SECONDS)
+    return Response(data)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def asx_listing_companies(request):
+    """GET /api/listing-stats/asx/: the ASX-listed companies on file
+    (core/listing_stats.asx_companies). Cached per Toronto day."""
+    from core.listing_stats import asx_companies
+
+    key = f'listing_stats:asx:v1:{today_et().isoformat()}'
+    data = cache.get(key)
+    if data is None:
+        data = asx_companies()
+        cache.set(key, data, CACHE_SECONDS)
+    return Response(data)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
 def technical_reports_summary(request):
     """GET /api/report-stats/technical-reports/: NI 43-101 reports and PEAs
     on file, as core/technical_report_stats.summary() reads them. Cached per

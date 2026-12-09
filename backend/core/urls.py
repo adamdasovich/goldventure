@@ -299,6 +299,11 @@ urlpatterns = [
     # Figures for the flow-through guide (2026-12-09). Not under financings/:
     # the router's detail route would take it as a pk.
     path('financing-stats/flow-through/', views.flow_through_summary, name='flow_through_summary'),
+    # Figures for the LIFE guide, the US-reader guide and the JORC guide
+    # (2026-12-09): LIFE rounds on file, US symbols by market, ASX listings.
+    path('financing-stats/life/', views.life_summary, name='life_summary'),
+    path('listing-stats/us/', views.us_listing_summary, name='us_listing_summary'),
+    path('listing-stats/asx/', views.asx_listing_companies, name='asx_listing_companies'),
     path('report-stats/technical-reports/', views.technical_reports_summary, name='technical_reports_summary'),
     path('commodity-stats/', views.commodity_summary, name='commodity_summary'),
     path('account/service-listings/', views.account_service_listings, name='account_service_listings'),
