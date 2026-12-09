@@ -5,7 +5,7 @@ are asked when they are saved; this is for the rows saved before 2026-12-08.
 
     manage.py jev_service_roles                    # dry run: counts
     manage.py jev_service_roles --apply            # pending 0.6 rows: ask, keep p,
-                                                   # confirm >= 0.9, reject < 0.1
+                                                   # confirm >= 0.92, reject < 0.1
     manage.py jev_service_roles --confirmed --apply
                                                    # confirmed rows: ask and keep p
                                                    # only; those under 0.1 are listed

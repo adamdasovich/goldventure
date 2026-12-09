@@ -321,7 +321,10 @@ def trusted_provider_ids() -> set:
 # the reviewed rows' labels are noisy (bulk confirmations include such
 # biographies), and the two rejected rows Jev scored >= 0.9 were a bare
 # firm-name line and "Labwork will be performed by SGS". Of the 200
-# confirmed at 0.8, ten scored under 0.3, nearly all biographies.
+# confirmed at 0.8, ten scored under 0.3, nearly all biographies. The queue
+# was settled that evening at 0.90 and read in full: the confirmations at
+# 0.90-0.91 included SGS named for a QA/QC recommendation (an author, not
+# the lab), so confirming starts at 0.92 and those six went back.
 
 ROLE_TEXT = {
     'assay_lab': 'prepared or analysed samples, as the assay or analytical laboratory,',
@@ -375,7 +378,7 @@ def jev_role_status(p: float, confidence: float, trusted: bool) -> str:
     from django.conf import settings
     from .models.services import ServiceMention
     conf = getattr(settings, 'JEV', {})
-    yes, no = float(conf.get('SERVICE_ROLE_CONFIRM', 0.9)), float(conf.get('SERVICE_ROLE_REJECT', 0.1))
+    yes, no = float(conf.get('SERVICE_ROLE_CONFIRM', 0.92)), float(conf.get('SERVICE_ROLE_REJECT', 0.1))
     if confidence < ServiceMention.CONFIRM_THRESHOLD:
         if p >= yes:
             return 'confirmed'
@@ -396,7 +399,7 @@ def save_found(found: Sequence[Found], *, company_id: int, mentioned_on, project
 
     With the release's `text`, a new mention is also put to Jev once
     (jev_role_status, 2026-12-08): a neighbour-sentence mention (0.6) Jev is
-    sure of is saved confirmed, one it is sure is not that work rejected,
+    sure of (0.92) is saved confirmed, one it is sure is not that work rejected,
     and a trusted firm's mention Jev is sure is not that work (an
     executive's biography naming a past employer) waits for review instead
     of being confirmed. Jev's probability is kept on the row."""

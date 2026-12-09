@@ -14,7 +14,7 @@ from core.models import Company, NewsRelease
 from core.models.services import ServiceMention, ServiceProvider
 from core.service_mentions import Found, jev_role_status, mention_window, save_found
 
-JEV = {'ENABLED': True, 'SERVICE_ROLE_CONFIRM': 0.9, 'SERVICE_ROLE_REJECT': 0.1}
+JEV = {'ENABLED': True, 'SERVICE_ROLE_CONFIRM': 0.92, 'SERVICE_ROLE_REJECT': 0.1}
 TEXT = ('Drill core was logged and split on site. Half-core samples were shipped to the laboratory. '
         'AGAT Laboratories prepared and analysed the samples in Val d\'Or, Quebec.')
 

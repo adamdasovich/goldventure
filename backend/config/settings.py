@@ -330,7 +330,7 @@ JEV = {
     # one found in a neighbouring sentence (0.6) is confirmed at or above the
     # first and rejected below the second; a trusted firm's mention below the
     # second waits for review instead of being confirmed.
-    'SERVICE_ROLE_CONFIRM': float(os.getenv('JEV_SERVICE_ROLE_CONFIRM', '0.90')),
+    'SERVICE_ROLE_CONFIRM': float(os.getenv('JEV_SERVICE_ROLE_CONFIRM', '0.92')),
     'SERVICE_ROLE_REJECT': float(os.getenv('JEV_SERVICE_ROLE_REJECT', '0.10')),
     # A release text that does not read like a release is not kept when Jev
     # reads it as a deck, a listing, an empty template, an article or an

@@ -920,10 +920,12 @@ comments). Thresholds are `settings.JEV`.
   asks only the eight questions (about US$0.0001 a release).
 - **Service mentions** (`service_mentions.jev_role_probability`,
   `ServiceMention.jev_role_p`, migration 0177): a new mention is asked once
-  at save; a neighbour-sentence (0.6) mention is confirmed at >= 0.9 and
+  at save; a neighbour-sentence (0.6) mention is confirmed at >= 0.92 and
   rejected under 0.1, and a trusted firm's mention under 0.1 waits for a
   person (executives' biographies naming a past employer). Existing rows:
-  `manage.py jev_service_roles [--confirmed] [--apply]`.
+  `manage.py jev_service_roles [--confirmed] [--apply]` (run that evening:
+  of the 173 pending, 55 confirmed, 33 rejected, 85 left; backup
+  `jev_service_roles-20261208-195921.json`).
 - **Socrates answers** (`socrates_quality.jev_answer_labels`,
   `SocratesTurn.jev_labels`, migration 0178): after each save
   `label_socrates_turn_task` (default queue, on commit) stores outcome
