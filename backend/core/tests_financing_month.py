@@ -244,3 +244,65 @@ class DueTests(SimpleTestCase):
         # A month that opens on a weekday.
         self.assertEqual(fm.month_due(date(2026, 12, 1)), (2026, 11))
         self.assertIsNone(fm.month_due(date(2026, 12, 2)))
+
+
+class TaskTests(BuildTests):
+    """The beat's wrapper (core/tasks_financing_month.py): the month before
+    is stored once, on the month's first trading day, and ADMIN_EMAIL is
+    told once."""
+
+    def run_task(self, today, **kw):
+        from unittest.mock import patch
+        from core import tasks_financing_month as tasks
+        from core.email_service import EmailService
+        with patch('core.trading_calendar.today_et', return_value=today), \
+                patch('core.frontend_cache.revalidate') as revalidate, \
+                patch.object(EmailService, 'send_admin_notice', return_value=True) as notice:
+            out = tasks.monthly_financing_report_task(**kw)
+        return out, revalidate, notice
+
+    def test_nothing_on_a_day_that_is_not_the_first_trading_day(self):
+        from core.models import MonthlyFinancingReport
+        out, revalidate, notice = self.run_task(date(2026, 12, 2))
+        self.assertEqual(out, {'due': None})
+        self.assertEqual(MonthlyFinancingReport.objects.count(), 0)
+        revalidate.assert_not_called()
+        notice.assert_not_called()
+
+    def test_the_due_day_stores_the_month_and_mails_once(self):
+        from core.models import MonthlyFinancingReport
+        out, revalidate, notice = self.run_task(date(2026, 12, 1))
+        self.assertEqual(out, {'due': '2026-11', 'created': True})
+        report = MonthlyFinancingReport.objects.get()
+        self.assertEqual((report.month, report.data['equity']['rounds']), (date(2026, 11, 1), 2))
+        revalidate.assert_called_once_with(['/reports/financings', '/reports/financings/2026-11'])
+        subject, text = notice.call_args.args
+        self.assertEqual(subject, 'Monthly financing report: November 2026')
+        self.assertIn('https://juniorminingintelligence.com/reports/financings/2026-11', text)
+        self.assertIn('In November 2026, 2 junior mining companies on file closed 2 equity rounds', text)
+        self.assertIn('rounds on file twice, counted once: 1', text)
+        self.assertIn('manage.py financing_month_report --month 2026-11 --apply --force', text)
+        self.assertIn('The note for the trade press, as a draft (yours to send):', text)
+        # A second run the same day (a redelivered task) stores and mails nothing more.
+        out, revalidate, notice = self.run_task(date(2026, 12, 1))
+        self.assertEqual(out, {'due': '2026-11', 'created': False})
+        self.assertEqual(MonthlyFinancingReport.objects.count(), 1)
+        revalidate.assert_not_called()
+        notice.assert_not_called()
+
+    def test_send_false_stores_without_mail(self):
+        out, _revalidate, notice = self.run_task(date(2026, 12, 1), send=False)
+        self.assertTrue(out['created'])
+        notice.assert_not_called()
+
+    def test_a_failing_notice_or_revalidation_does_not_lose_the_report(self):
+        from unittest.mock import patch
+        from core import tasks_financing_month as tasks
+        from core.email_service import EmailService
+        from core.models import MonthlyFinancingReport
+        with patch('core.trading_calendar.today_et', return_value=date(2026, 12, 1)), \
+                patch('core.frontend_cache.revalidate', side_effect=RuntimeError('down')), \
+                patch.object(EmailService, 'send_admin_notice', side_effect=RuntimeError('smtp')):
+            out = tasks.monthly_financing_report_task()
+        self.assertEqual(out, {'due': '2026-11', 'created': True})
+        self.assertEqual(MonthlyFinancingReport.objects.count(), 1)

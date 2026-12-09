@@ -41,6 +41,7 @@ const {
   barModel,
   roundCeiling,
   monthSnippet,
+  latestMonthSnippet,
   citeLine,
 } = await import(
   `data:text/javascript;base64,${Buffer.from(out).toString("base64")}`
@@ -131,4 +132,19 @@ test("the cite line names the page and the licence", () => {
     citeLine({ label: "November 2026", month: "2026-11" }),
     'Junior Mining Intelligence, "Junior Mining Financings, November 2026", https://juniorminingintelligence.com/reports/financings/2026-11 (CC BY 4.0).',
   );
+});
+
+test("the newest-month snippet shows the picture that keeps itself current", () => {
+  const html = latestMonthSnippet();
+  assert.ok(
+    html.startsWith(
+      '<a href="https://juniorminingintelligence.com/reports/financings?utm_source=embed&utm_medium=referral&utm_campaign=financing_month"',
+    ),
+  );
+  assert.ok(
+    html.includes(
+      'src="https://juniorminingintelligence.com/embed/financings/latest"',
+    ),
+  );
+  assert.ok(html.includes('width="600" height="315"'));
 });

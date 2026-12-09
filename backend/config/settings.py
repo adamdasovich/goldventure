@@ -1282,8 +1282,8 @@ CELERY_BEAT_SCHEDULE = {
     # profiles for US readers. Sundays 5:55 AM ET.
     # The monthly financing report (core/financing_month.py): the month
     # before is counted and frozen on the month's first trading day (the task
-    # returns at once on any other day), 6:20 AM ET, and the report
-    # recipients get the figures and the press note as a draft.
+    # returns at once on any other day), 6:20 AM ET, and ADMIN_EMAIL gets
+    # the figures and the press note as a draft.
     'monthly-financing-report': {
         'task': 'core.tasks_financing_month.monthly_financing_report_task',
         'schedule': crontab(hour=6, minute=20, day_of_month='1-7'),

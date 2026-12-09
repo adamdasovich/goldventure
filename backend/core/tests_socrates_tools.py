@@ -242,6 +242,13 @@ class MarketCapCurrencyTests(TestCase):
     def tool(self, name, **params):
         return SocratesToolsServer().execute_tool(name, params)
 
+    def test_the_dossier_names_the_us_symbol_when_one_is_on_file(self):
+        byn = self.by_ticker["BYN"]
+        self.assertNotIn("us_listing", self.tool("company_dossier", company="BYN")["identity"])
+        Company.objects.filter(id=byn.id).update(us_symbol="BYAGF", us_market="otcqb")
+        self.assertEqual(self.tool("company_dossier", company="BYN")["identity"]["us_listing"],
+                         {"symbol": "BYAGF", "market": "OTCQB"})
+
     def test_the_rate_is_read_back_from_the_stamps(self):
         from core.money import usd_per_cad
         self.assertAlmostEqual(usd_per_cad(), 0.70, places=6)

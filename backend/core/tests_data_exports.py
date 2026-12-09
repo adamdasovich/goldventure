@@ -726,6 +726,14 @@ class BuilderRuleTests(TestCase):
         row = csv_rows(self.client.get('/api/exports/management/csv/'))[0]
         self.assertEqual(row['Last Verified'], '2026-11-04')
 
+    def test_snapshot_names_the_us_symbol_in_its_last_columns(self):
+        from core.data_exports import catalog
+        self.assertEqual(catalog.COMPANY_HEADER[-2:], ['US Symbol', 'US Market'])
+        self.assertEqual((self.snapshot()['US Symbol'], self.snapshot()['US Market']), ('', ''))
+        Company.objects.filter(id=self.company.id).update(us_symbol='EXMPF', us_market='otcqb')
+        row = self.snapshot()
+        self.assertEqual((row['US Symbol'], row['US Market']), ('EXMPF', 'OTCQB'))
+
     def test_snapshot_screen_still_applies(self):
         Company.objects.create(name='Example Tin', slug='example-tin', ticker_symbol='EXT', exchange='tsxv',
                                status='public', approval_status='approved', is_active=True,

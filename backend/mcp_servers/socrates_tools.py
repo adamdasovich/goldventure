@@ -351,6 +351,15 @@ class SocratesToolsServer(BaseMCPServer):
             'description': (c.description or c.brief_description or '')[:700],
             'index_commodity': c.index_commodity or None,
         }
+        # The symbol the company's own releases state for the United States
+        # (core/us_listing.py), beside the home listing in `ticker` /
+        # `exchange`: a US reader knows the company as "AUMBF".
+        if c.us_symbol:
+            from core.us_listing import label as us_market_label
+            out['identity']['us_listing'] = {
+                'symbol': c.us_symbol,
+                'market': us_market_label(c.us_market) or None,
+            }
 
         # Market: the stored daily prices (no live quotes).
         prices = list(MarketData.objects.filter(company=c).order_by('-date')[:1])

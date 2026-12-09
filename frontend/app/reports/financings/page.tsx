@@ -2,7 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { jsonLd } from "@/lib/jsonLd";
-import { fetchMonthList, shortCad } from "@/lib/financingMonth";
+import EmbedSnippet from "@/components/indexes/EmbedSnippet";
+import {
+  fetchMonthList,
+  latestMonthSnippet,
+  monthImageUrl,
+  shortCad,
+} from "@/lib/financingMonth";
 
 const CANONICAL = "https://juniorminingintelligence.com/reports/financings";
 const API_BASE_URL =
@@ -152,6 +158,17 @@ export default async function FinancingRoundupArchivePage() {
                   </li>
                 ))}
               </ul>
+              <EmbedSnippet
+                kind="financings"
+                tone="light"
+                target="latest"
+                label="Embed the newest month's chart"
+                note="A picture of the newest month's figures and the twelve-month chart, 1200 by 630, served from this site. It changes by itself when a new month is published. The link around it is the attribution."
+                image={monthImageUrl("latest")}
+                width={1200}
+                height={630}
+                snippet={latestMonthSnippet()}
+              />
             </section>
           )}
 

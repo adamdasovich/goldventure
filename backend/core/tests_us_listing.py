@@ -110,6 +110,33 @@ class DecideTests(SimpleTestCase):
         ), "OUR")
         self.assertEqual((v.symbol, v.market, v.releases), ("OURFF", "otcqb", 2))
 
+    def test_a_plain_otc_does_not_undo_a_named_tier(self):
+        # Rua Gold's form: the tier in most releases, the plain label in some.
+        v = ul.decide(self.rows(
+            "X (TSXV: OUR) (OTC: OURFF)",
+            "X (TSXV: OUR) (OTCQB: OURFF)",
+            "X (TSXV: OUR) (OTCQB: OURFF)",
+        ), "OUR")
+        self.assertEqual((v.symbol, v.market, v.releases, v.seen_on), ("OURFF", "otcqb", 3, self.D))
+        # The newest named tier, not the best one: a move down is still read.
+        v = ul.decide(self.rows(
+            "X (TSXV: OUR) (OTC: OURFF)",
+            "X (TSXV: OUR) (OTC Pink: OURFF)",
+            "X (TSXV: OUR) (OTCQX: OURFF)",
+        ), "OUR")
+        self.assertEqual(v.market, "pink")
+        # A named tier in the newest release is taken as it is.
+        v = ul.decide(self.rows(
+            "X (TSXV: OUR) (OTC Pink: OURFF)",
+            "X (TSXV: OUR) (OTCQB: OURFF)",
+        ), "OUR")
+        self.assertEqual(v.market, "pink")
+        # Plain throughout, or a tier named only long ago: plain.
+        v = ul.decide(self.rows("X (TSXV: OUR) (OTC: OURFF)", "X (TSXV: OUR) (OTC: OURFF)"), "OUR")
+        self.assertEqual(v.market, "otc")
+        old = ["X (TSXV: OUR) (OTC: OURFF)"] * ul.TIER_STATEMENTS + ["X (TSXV: OUR) (OTCQB: OURFF)"]
+        self.assertEqual(ul.decide(self.rows(*old), "OUR").market, "otc")
+
     def test_a_consolidations_temporary_symbol_is_never_taken(self):
         lines = ["X (TSXV: APGO) (OTCQB: APGOD)", "X (TSXV: APGO) (OTCQB: APGOD)",
                  "X (TSXV: APGO) (OTCQB: APGOF)", "X (TSXV: APGO) (OTCQB: APGOF)"]
@@ -198,3 +225,48 @@ class RefreshTests(TestCase):
         report = ul.refresh(apply=True, today=self.today)
         self.assertEqual(report["found"], 0)
         self.assertEqual(self.reload().us_symbol, "")
+
+
+class TaskTests(SimpleTestCase):
+    """The weekly wrapper (core/tasks_us_listing.py): it applies the read,
+    returns counts, and drops the cached pages of the companies it moved for
+    and of no other."""
+
+    REPORT = {
+        'read': 400, 'found': 330, 'kept_admin': 2,
+        'set': [(7, 'New Co', '', '', 'NEWCF', 'otcqb', 3)],
+        'changed': [(9, 'Tier Co', 'TIERF', 'otc', 'TIERF', 'otcqb', 12)],
+        'cleared': [(11, 'Gone Co', 'GONEF', 'GONEF last stated 2025-01-01, listing lines run to 2026-12-01')],
+        'one_release': [(13, 'One Co', 'ONECF stated in one release only')],
+        'conflicts': [],
+    }
+
+    def run_task(self, report):
+        from unittest.mock import patch
+        from core import tasks_us_listing as tasks
+        with patch('core.us_listing.refresh', return_value=report) as refresh, \
+                patch('core.frontend_cache.revalidate_companies', return_value={}) as revalidate, \
+                patch('core.frontend_cache.summary', return_value='ok'):
+            out = tasks.refresh_us_symbols_task()
+        return out, refresh, revalidate
+
+    def test_it_applies_and_revalidates_only_what_moved(self):
+        out, refresh, revalidate = self.run_task(self.REPORT)
+        refresh.assert_called_once_with(apply=True)
+        revalidate.assert_called_once_with([7, 9, 11])
+        self.assertEqual(out, {'read': 400, 'found': 330, 'kept_admin': 2, 'set': 1, 'changed': 1,
+                               'cleared': 1, 'one_release': 1, 'conflicts': 0})
+
+    def test_a_quiet_week_revalidates_nothing(self):
+        quiet = {**self.REPORT, 'set': [], 'changed': [], 'cleared': []}
+        out, _refresh, revalidate = self.run_task(quiet)
+        revalidate.assert_not_called()
+        self.assertEqual((out['set'], out['changed'], out['cleared']), (0, 0, 0))
+
+    def test_a_failed_revalidation_does_not_fail_the_task(self):
+        from unittest.mock import patch
+        from core import tasks_us_listing as tasks
+        with patch('core.us_listing.refresh', return_value=self.REPORT), \
+                patch('core.frontend_cache.revalidate_companies', side_effect=RuntimeError('down')):
+            out = tasks.refresh_us_symbols_task()
+        self.assertEqual(out['changed'], 1)

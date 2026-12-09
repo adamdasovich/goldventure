@@ -755,6 +755,12 @@ export default function MonthlyFinancingReport({
               <h2 className="mb-3 text-xl font-bold text-slate-900">
                 The month week by week
               </h2>
+              <p className="mb-2 text-sm text-slate-600">
+                Each weekly roundup counts the rounds announced in its week;
+                this report counts the rounds closed in the month. A round
+                announced in one month often closes in the next, so the weeks do
+                not add up to the month.
+              </p>
               <ul className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
                 {report.weeks.map((w) => (
                   <li key={w}>

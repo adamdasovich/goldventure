@@ -1,9 +1,9 @@
 """The monthly financing report's freeze (core/financing_month.py,
 2026-12-09): on the month's first trading day the month before is counted
-and stored, the page goes live at /reports/financings/<YYYY-MM>, and the
-report recipients get the figures, the checks to read and the trade-press
-note as a draft (the note is the owner's to send: nothing here sends it
-outside)."""
+and stored, the page goes live at /reports/financings/<YYYY-MM>, and
+ADMIN_EMAIL gets the figures, the checks to read and the trade-press note
+as a draft (EmailService.send_admin_notice; the note is the owner's to
+send: nothing here sends it outside)."""
 
 import json
 import logging

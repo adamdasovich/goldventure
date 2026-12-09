@@ -1949,3 +1949,43 @@ class GrowthSnapshotAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+from .models.reports import MonthlyFinancingReport  # noqa: E402
+
+
+@admin.register(MonthlyFinancingReport)
+class MonthlyFinancingReportAdmin(admin.ModelAdmin):
+    """The monthly financing reports on file (core/financing_month.py): which
+    months are stored, when each was counted and whether it was counted
+    again. Read-only: a report is rebuilt by `manage.py
+    financing_month_report --month YYYY-MM --apply --force`, never edited."""
+    list_display = ('month_label', 'equity_rounds', 'equity_amount', 'life_rounds', 'generated_at', 'revised_at')
+    ordering = ('-month',)
+    readonly_fields = ('month', 'data', 'checks', 'generated_at', 'revised_at')
+
+    @admin.display(description='Month', ordering='month')
+    def month_label(self, obj):
+        return (obj.data or {}).get('label') or obj.month.strftime('%B %Y')
+
+    @admin.display(description='Equity rounds')
+    def equity_rounds(self, obj):
+        return ((obj.data or {}).get('equity') or {}).get('rounds')
+
+    @admin.display(description='Equity raised (C$)')
+    def equity_amount(self, obj):
+        amount = ((obj.data or {}).get('equity') or {}).get('amount')
+        return f'{amount:,.0f}' if amount is not None else ''
+
+    @admin.display(description='LIFE rounds')
+    def life_rounds(self, obj):
+        return ((obj.data or {}).get('life') or {}).get('rounds')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

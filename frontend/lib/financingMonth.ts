@@ -322,6 +322,21 @@ export function monthSnippet(month: string, label: string): string {
   );
 }
 
+/** The HTML for the picture that always shows the newest month on file
+ *  (`/embed/financings/latest`), for a page that wants the chart to keep
+ *  itself current. It links the list of reports, since the month it shows
+ *  changes. */
+export function latestMonthSnippet(): string {
+  const href = `${SITE}/reports/financings?utm_source=embed&utm_medium=referral&utm_campaign=financing_month`;
+  return (
+    `<a href="${href}" target="_blank" rel="noopener">` +
+    `<img src="${monthImageUrl("latest")}" ` +
+    `alt="${attr("Junior mining financings, the latest month: equity rounds closed, by month")}" ` +
+    `width="600" height="315" style="max-width:100%;height:auto;border:0" loading="lazy">` +
+    `</a>`
+  );
+}
+
 /** The line a writer copies to cite the report. */
 export function citeLine(report: Pick<MonthReport, "label" | "month">): string {
   return `Junior Mining Intelligence, "Junior Mining Financings, ${report.label}", ${SITE}/reports/financings/${report.month} (CC BY 4.0).`;

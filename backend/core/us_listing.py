@@ -52,6 +52,13 @@ LOOKBACK_DAYS = 730
 FRESH_DAYS = 365
 MIN_RELEASES = 2
 MAX_RELEASES = 60
+# A plain "OTC" names no tier. When the newest statement of a symbol is the
+# plain label, the tier is the newest named one (OTCQX, OTCQB, OTC Pink)
+# among the symbol's last TIER_STATEMENTS statements: Rua Gold writes
+# "OTCQB: NZAUF" in most releases and "OTC: NZAUF" in some, and read as
+# plain OTC whenever the newest was one of those (17 companies carried the
+# plain label on 2026-12-09).
+TIER_STATEMENTS = 6
 
 # Labels, longest first within a family so "NYSE American" is not read as
 # "NYSE". Each maps to a market key; keys outside US_MARKETS are the other
@@ -297,10 +304,24 @@ def decide(rows: Iterable[tuple], ticker: str) -> Verdict:
         verdict.reason = f'{symbol} last stated {newest}, listing lines run to {newest_line}'
         return verdict
     verdict.symbol = symbol
-    verdict.market = entry['markets'][max(entry['markets'])]
+    verdict.market = _tier(entry['markets'])
     verdict.seen_on = newest
     verdict.releases = len(entry['days'])
     return verdict
+
+
+def _tier(markets: dict) -> str:
+    """The symbol's market from {day: market}: the newest statement's,
+    unless that is the plain "OTC" and one of the last TIER_STATEMENTS
+    statements names a tier, when it is the newest tier named."""
+    days = sorted(markets, reverse=True)
+    newest = markets[days[0]]
+    if newest != 'otc':
+        return newest
+    for day in days[1:TIER_STATEMENTS]:
+        if markets[day] in OTC_MARKETS and markets[day] != 'otc':
+            return markets[day]
+    return newest
 
 
 def label(market: str) -> str:

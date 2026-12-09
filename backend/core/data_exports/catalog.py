@@ -139,6 +139,8 @@ def _date_window(qs, field_name, values):
 
 # --- E1 company snapshot --------------------------------------------------------
 
+from core.us_listing import US_MARKETS  # noqa: E402
+
 COMPANY_HEADER = [
     'Company', 'Ticker', 'Exchange', 'Primary Commodity', 'Flagship Project', 'Flagship Stage',
     'Flagship Country', 'Active Projects', 'HQ Country', 'CEO', 'Last Close', 'Close Date', 'Currency',
@@ -148,6 +150,9 @@ COMPANY_HEADER = [
     f'Raised 12M {ROUND_CURRENCY}', 'Last Financing Announced', f'Last Financing Amount {ROUND_CURRENCY}',
     'Insider Net 90D (CAD)', 'Insider Buys 90D', 'Insider Sells 90D', 'JMI Indexes', 'Releases 90D',
     'Last Release', 'Website', 'Profile URL',
+    # Added 2026-12-09, last so that no earlier column moved: the symbol the
+    # company's own releases state for the United States (core/us_listing.py).
+    'US Symbol', 'US Market',
 ]
 
 
@@ -278,6 +283,7 @@ def build_companies(values, user):
                 ins.get('net_value'), ins.get('buy_count', 0), ins.get('sell_count', 0),
                 ' '.join(sorted(indexes.get(c.id, []))), rel.get('n90', 0), rel.get('last'),
                 c.website, _profile(c.id),
+                c.us_symbol, US_MARKETS.get(c.us_market, '') if c.us_symbol else '',
             ]
 
     return COMPANY_HEADER, rows()
