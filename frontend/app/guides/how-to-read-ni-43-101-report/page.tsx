@@ -1701,6 +1701,14 @@ export default function HowToReadNI43101Guide() {
               <ul className="space-y-3">
                 <li>
                   <Link
+                    href="/guides/jorc-vs-ni-43-101"
+                    className="text-gold-400 hover:underline"
+                  >
+                    JORC vs NI 43-101: the two reporting codes compared →
+                  </Link>
+                </li>
+                <li>
+                  <Link
                     href="/guides/junior-gold-mining-companies-guide"
                     className="text-gold-400 hover:underline"
                   >
@@ -1720,7 +1728,7 @@ export default function HowToReadNI43101Guide() {
                     href="/glossary"
                     className="text-gold-400 hover:underline"
                   >
-                    Mining Glossary — 60 essential terms →
+                    Mining Glossary: {FLOORS.glossary_terms} terms →
                   </Link>
                 </li>
               </ul>

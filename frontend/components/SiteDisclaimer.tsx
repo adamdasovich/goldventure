@@ -31,6 +31,11 @@ export default function SiteDisclaimer() {
         <Link href="/privacy" className={LEGAL_LINK}>
           Privacy
         </Link>
+        {/* Where "check the source" leads (2026-12-09): one block per
+            dataset. */}
+        <Link href="/methods" className={LEGAL_LINK}>
+          Data sources
+        </Link>
       </nav>
     </div>
   );

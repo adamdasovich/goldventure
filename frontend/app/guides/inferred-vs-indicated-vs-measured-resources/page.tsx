@@ -1,3 +1,4 @@
+import { FLOORS } from "@/lib/countFloors";
 import type { Metadata } from "next";
 import {
   routeModifiedIso,
@@ -824,7 +825,7 @@ Measured Resource ──── (economic study) ────► Proven Reserve`}
                     href="/glossary"
                     className="text-gold-400 hover:underline"
                   >
-                    Mining Glossary — 60 essential terms →
+                    Mining Glossary: {FLOORS.glossary_terms} terms →
                   </Link>
                 </li>
               </ul>

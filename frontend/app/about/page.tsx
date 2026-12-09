@@ -11,8 +11,7 @@ import { SITE_DISCLAIMER } from "@/lib/siteDisclaimer";
 export const metadata: Metadata = {
   // The root template appends the brand; spelling it here printed it twice.
   title: "About Us",
-  description:
-    `Junior Mining Intelligence: ${FLOORS.companies} junior mining companies, ${FLOORS.news_releases} news releases, ${FLOORS.documents} reports and filings, AI research, investor tools and live financings.`,
+  description: `Junior Mining Intelligence: ${FLOORS.companies} junior mining companies, ${FLOORS.news_releases} news releases, ${FLOORS.documents} reports and filings, AI research, investor tools and live financings.`,
   keywords: [
     "about junior mining intelligence",
     "mining data platform",
@@ -24,8 +23,7 @@ export const metadata: Metadata = {
   ],
   openGraph: {
     title: "About Us - Junior Mining Intelligence Platform",
-    description:
-      `AI-powered platform providing ${FLOORS.companies} junior mining companies, ${FLOORS.news_releases} news releases and ${FLOORS.documents} reports and filings, with AI research, purpose-built investor tools and live financing rounds.`,
+    description: `AI-powered platform providing ${FLOORS.companies} junior mining companies, ${FLOORS.news_releases} news releases and ${FLOORS.documents} reports and filings, with AI research, purpose-built investor tools and live financing rounds.`,
     url: "https://juniorminingintelligence.com/about",
     type: "website",
     images: [
@@ -40,8 +38,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "About Us - Junior Mining Intelligence Platform",
-    description:
-      `A research platform covering ${FLOORS.companies} junior mining companies, with AI analysis, purpose-built investor tools and live financing rounds.`,
+    description: `A research platform covering ${FLOORS.companies} junior mining companies, with AI analysis, purpose-built investor tools and live financing rounds.`,
     images: ["/og-image.png"],
   },
   alternates: {
@@ -56,8 +53,7 @@ const aboutPageSchema = {
   "@id": "https://juniorminingintelligence.com/about",
   url: "https://juniorminingintelligence.com/about",
   name: "About Junior Mining Intelligence",
-  description:
-    `Learn about Junior Mining Intelligence, a research platform covering ${FLOORS.companies} junior mining companies with AI analysis, purpose-built investor tools and live financing rounds.`,
+  description: `Learn about Junior Mining Intelligence, a research platform covering ${FLOORS.companies} junior mining companies with AI analysis, purpose-built investor tools and live financing rounds.`,
   mainEntity: {
     "@type": "Organization",
     "@id": "https://juniorminingintelligence.com/#organization",
@@ -267,8 +263,8 @@ export default async function AboutPage() {
                   .
                 </li>
                 <li>
-                  <strong className="text-white">Advertising.</strong> The
-                  rates are in the{" "}
+                  <strong className="text-white">Advertising.</strong> The rates
+                  are in the{" "}
                   <Link
                     href="/advertise"
                     className="text-amber-400 hover:text-amber-300"
@@ -301,8 +297,8 @@ export default async function AboutPage() {
                 Technical review
               </h2>
               <p>
-                A professional geologist (P.Geo.) reviews the technical
-                guides. Each reviewed guide shows the date of its review.
+                A professional geologist (P.Geo.) reviews the technical guides.
+                Each reviewed guide shows the date of its review.
               </p>
             </div>
 
@@ -312,17 +308,17 @@ export default async function AboutPage() {
               </h2>
               <ul className="space-y-3 list-disc pl-5">
                 <li>
-                  <strong className="text-white">News releases</strong> are
-                  read from each company&apos;s own website or its
-                  announcements feed, with a weekly check of the newswires for
-                  releases a site does not carry.
+                  <strong className="text-white">News releases</strong> are read
+                  from each company&apos;s own website or its announcements
+                  feed, with a weekly check of the newswires for releases a site
+                  does not carry.
                 </li>
                 <li>
                   <strong className="text-white">
                     Technical reports and financial filings
                   </strong>{" "}
-                  are the companies&apos; own documents, most of them
-                  downloaded from their websites. SEDAR+ is not crawled.
+                  are the companies&apos; own documents, most of them downloaded
+                  from their websites. SEDAR+ is not crawled.
                 </li>
                 <li>
                   <strong className="text-white">Financings</strong> are found
@@ -333,8 +329,8 @@ export default async function AboutPage() {
                   SEDI filings.
                 </li>
                 <li>
-                  <strong className="text-white">The JMI indexes</strong>{" "}
-                  follow the published{" "}
+                  <strong className="text-white">The JMI indexes</strong> follow
+                  the published{" "}
                   <Link
                     href="/indexes/methodology"
                     className="text-amber-400 hover:text-amber-300"
@@ -345,10 +341,21 @@ export default async function AboutPage() {
                 </li>
                 <li>
                   <strong className="text-white">Ask Socrates</strong> answers
-                  with its sources listed; the answers published on the site
-                  are chosen one by one by the editor.
+                  with its sources listed; the answers published on the site are
+                  chosen one by one by the editor.
                 </li>
               </ul>
+              <p className="mt-4">
+                How each of these is read, how often, what a person checks and
+                what is known to be missing is set out in{" "}
+                <Link
+                  href="/methods"
+                  className="text-amber-400 hover:text-amber-300"
+                >
+                  Data sources and methods
+                </Link>
+                .
+              </p>
               <p className="mt-4">{SITE_DISCLAIMER}</p>
             </div>
 
@@ -359,8 +366,8 @@ export default async function AboutPage() {
               <p>
                 A wrong figure is corrected once the source has been checked.
                 The published columns (Phrase of the Week, the Release and the
-                Record) print each correction under the piece with its date.
-                To report an error, write to{" "}
+                Record) print each correction under the piece with its date. To
+                report an error, write to{" "}
                 <a
                   href="mailto:info@juniorminingintelligence.com"
                   className="text-amber-400 hover:text-amber-300"
@@ -603,9 +610,9 @@ export default async function AboutPage() {
               Start Exploring Junior Mining Companies
             </h2>
             <p className="text-xl text-slate-300 mb-8">
-              {FLOORS.companies} junior miners across gold, silver, lithium, copper and
-              critical minerals — with the tools to research them and the
-              financings to act on
+              {FLOORS.companies} junior miners across gold, silver, lithium,
+              copper and critical minerals — with the tools to research them and
+              the financings to act on
             </p>
             <div className="flex flex-col sm:flex-row gap-4 justify-center">
               <Link

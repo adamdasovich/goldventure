@@ -127,6 +127,10 @@ export const GLOSSARY_CATEGORIES: GlossaryCategory[] = [
         text: "Private placements and warrants",
       },
       {
+        href: "/guides/life-offerings-explained",
+        text: "LIFE offerings explained",
+      },
+      {
         href: "/investor-tools/warrant-radar",
         text: toolNameBothWays("warrant-radar"),
       },
@@ -175,6 +179,10 @@ export const GLOSSARY_CATEGORIES: GlossaryCategory[] = [
       {
         href: "/guides/how-to-read-ni-43-101-report",
         text: "NI 43-101 explained: how to read a technical report",
+      },
+      {
+        href: "/guides/jorc-vs-ni-43-101",
+        text: "JORC vs NI 43-101",
       },
       {
         href: "/guides/critical-minerals-guide",

@@ -50,6 +50,9 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/privacy": "2026-12-08",
   // In force since 2026-12-09 (lib/terms.ts); move with TERMS_UPDATED.
   "/terms": "2026-12-09",
+  // Data sources and methods, one block per dataset (2026-12-09). Move it
+  // when a pipeline's description on the page changes.
+  "/methods": "2026-12-09",
   "/platform": "2026-11-03",
   "/daily-briefing": "2026-11-03",
   "/advertise": "2026-11-10",
@@ -84,6 +87,12 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/guides/junior-uranium-stocks": "2026-09-10",
   "/guides/junior-mining-newsletters": "2026-09-10",
   "/guides/junior-mining-index": "2026-10-17",
+  // Three new guides (SEO plan, 2026-12-09): the LIFE exemption, JORC
+  // beside NI 43-101 (the Australian entry), and how TSX-V and CSE shares
+  // trade in the United States.
+  "/guides/life-offerings-explained": "2026-12-09",
+  "/guides/jorc-vs-ni-43-101": "2026-12-09",
+  "/guides/how-canadian-mining-stocks-trade-in-the-us": "2026-12-09",
 
   // Reports
   "/reports/weekly": "2026-11-03",

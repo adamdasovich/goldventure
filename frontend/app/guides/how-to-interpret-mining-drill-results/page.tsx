@@ -1534,7 +1534,7 @@ export default function DrillResultsGuide() {
                     href="/glossary"
                     className="text-gold-400 hover:underline"
                   >
-                    Mining Glossary — 60 essential terms →
+                    Mining Glossary: {FLOORS.glossary_terms} terms →
                   </Link>
                 </li>
               </ul>

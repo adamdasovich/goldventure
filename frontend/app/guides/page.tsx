@@ -96,6 +96,26 @@ const guides = [
     featured: true,
   },
   {
+    title: "How Canadian Mining Stocks Trade in the US",
+    slug: "how-canadian-mining-stocks-trade-in-the-us",
+    description:
+      "For readers in the United States: the five-letter OTC symbol, what OTCQX, OTCQB and OTCID mean, why most juniors file nothing with the SEC, where their Canadian filings are, and the tax forms a US holder meets.",
+    readTime: "11 min read",
+    category: "Investing",
+    featured: true,
+    isNew: true,
+  },
+  {
+    title: "LIFE Offerings Explained",
+    slug: "life-offerings-explained",
+    description:
+      "The Listed Issuer Financing Exemption: who can buy, why the shares carry no four-month hold, the C$25 million and C$50 million limits, the offering document, and the LIFE rounds on file.",
+    readTime: "12 min read",
+    category: "Financing",
+    featured: true,
+    isNew: true,
+  },
+  {
     title: "Flow-Through Shares Explained",
     slug: "flow-through-shares-explained",
     description:
@@ -130,6 +150,16 @@ const guides = [
     readTime: "20 min read",
     category: "Technical Analysis",
     featured: true,
+  },
+  {
+    title: "JORC vs NI 43-101",
+    slug: "jorc-vs-ni-43-101",
+    description:
+      "Australia's JORC Code beside Canada's NI 43-101: Competent Person and Qualified Person, Table 1 and the technical report, site visits, exploration targets, and scoping studies against PEAs.",
+    readTime: "12 min read",
+    category: "Technical Analysis",
+    featured: true,
+    isNew: true,
   },
   {
     title: "Inferred vs Indicated vs Measured Resources",

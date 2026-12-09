@@ -788,7 +788,15 @@ export default function TsxvMiningStocksGuide() {
                 paying a foreign-market commission and settling in Canadian
                 dollars. Larger brokerages offer this by phone or through an
                 international trading permission; some discount brokers do not.
-                Three practical points before you place an order:
+                Our guide to{" "}
+                <Link
+                  href="/guides/how-canadian-mining-stocks-trade-in-the-us"
+                  className="text-gold-400 hover:underline"
+                >
+                  how Canadian mining stocks trade in the US
+                </Link>{" "}
+                covers the OTC tiers, what the SEC sees and the tax forms. Three
+                practical points before you place an order:
               </p>
               <ul className="list-disc pl-6 space-y-2 text-slate-300 mb-4">
                 <li>

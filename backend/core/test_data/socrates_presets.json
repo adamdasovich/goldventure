@@ -582,6 +582,36 @@
       "source": "app/guides/gold-grade-explained/page.tsx"
     },
     {
+      "id": "guide.how-canadian-mining-stocks-trade-in-the-us.1",
+      "surface": "guide",
+      "place": "/guides/how-canadian-mining-stocks-trade-in-the-us, a chip",
+      "kind": "fixed",
+      "scope": null,
+      "label": "How thinly does a junior trade?",
+      "question": "How much of 55 North Mining trades each day, and how long would a C$25,000 position take to sell?",
+      "source": "app/guides/how-canadian-mining-stocks-trade-in-the-us/page.tsx"
+    },
+    {
+      "id": "guide.how-canadian-mining-stocks-trade-in-the-us.2",
+      "surface": "guide",
+      "place": "/guides/how-canadian-mining-stocks-trade-in-the-us, a chip",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Who is raising right now?",
+      "question": "Which junior miners have a financing open right now, and at what price?",
+      "source": "app/guides/how-canadian-mining-stocks-trade-in-the-us/page.tsx"
+    },
+    {
+      "id": "guide.how-canadian-mining-stocks-trade-in-the-us.3",
+      "surface": "guide",
+      "place": "/guides/how-canadian-mining-stocks-trade-in-the-us, a chip",
+      "kind": "fixed",
+      "scope": null,
+      "label": "How the sector is doing",
+      "question": "How has the Junior Mining Index done this month, and which members moved most?",
+      "source": "app/guides/how-canadian-mining-stocks-trade-in-the-us/page.tsx"
+    },
+    {
       "id": "guide.how-junior-mining-companies-raise-money.1",
       "surface": "guide",
       "place": "/guides/how-junior-mining-companies-raise-money, a chip",
@@ -762,6 +792,36 @@
       "source": "app/guides/inferred-vs-indicated-vs-measured-resources/page.tsx"
     },
     {
+      "id": "guide.jorc-vs-ni-43-101.1",
+      "surface": "guide",
+      "place": "/guides/jorc-vs-ni-43-101, a chip",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Resource updates this month",
+      "question": "Which juniors published an updated resource estimate in the last 30 days?",
+      "source": "app/guides/jorc-vs-ni-43-101/page.tsx"
+    },
+    {
+      "id": "guide.jorc-vs-ni-43-101.2",
+      "surface": "guide",
+      "place": "/guides/jorc-vs-ni-43-101, a chip",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Snowline's resource by category",
+      "question": "How does Snowline Gold's Valley resource split between measured, indicated and inferred?",
+      "source": "app/guides/jorc-vs-ni-43-101/page.tsx"
+    },
+    {
+      "id": "guide.jorc-vs-ni-43-101.3",
+      "surface": "guide",
+      "place": "/guides/jorc-vs-ni-43-101, a chip",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Who announced a study this month?",
+      "question": "Which juniors announced a PEA, pre-feasibility or feasibility study in the last 30 days?",
+      "source": "app/guides/jorc-vs-ni-43-101/page.tsx"
+    },
+    {
       "id": "guide.junior-gold-mining-companies-guide.1",
       "surface": "guide",
       "place": "/guides/junior-gold-mining-companies-guide, a chip",
@@ -880,6 +940,36 @@
       "label": "Uranium news this fortnight",
       "question": "What have uranium juniors announced in the last two weeks?",
       "source": "app/guides/junior-uranium-stocks/page.tsx"
+    },
+    {
+      "id": "guide.life-offerings-explained.1",
+      "surface": "guide",
+      "place": "/guides/life-offerings-explained, a chip",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Who is raising right now?",
+      "question": "Which junior miners have a financing open right now, and at what price?",
+      "source": "app/guides/life-offerings-explained/page.tsx"
+    },
+    {
+      "id": "guide.life-offerings-explained.2",
+      "surface": "guide",
+      "place": "/guides/life-offerings-explained, a chip",
+      "kind": "fixed",
+      "scope": null,
+      "label": "Open placements with a full warrant",
+      "question": "Which open private placements right now come with a full warrant, and at what exercise price?",
+      "source": "app/guides/life-offerings-explained/page.tsx"
+    },
+    {
+      "id": "guide.life-offerings-explained.3",
+      "surface": "guide",
+      "place": "/guides/life-offerings-explained, a chip",
+      "kind": "fixed",
+      "scope": null,
+      "label": "1911 Gold's last financing",
+      "question": "What did 1911 Gold's last financing look like: price, warrants and size?",
+      "source": "app/guides/life-offerings-explained/page.tsx"
     },
     {
       "id": "guide.private-placements-and-warrants.1",

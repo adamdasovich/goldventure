@@ -532,6 +532,14 @@ export default function PrivatePlacementsWarrantsGuide() {
               <ul className="space-y-3">
                 <li>
                   <Link
+                    href="/guides/life-offerings-explained"
+                    className="text-gold-400 hover:underline"
+                  >
+                    LIFE Offerings Explained: placements with no hold period →
+                  </Link>
+                </li>
+                <li>
+                  <Link
                     href="/guides/how-junior-mining-companies-raise-money"
                     className="text-gold-400 hover:underline"
                   >

@@ -1190,9 +1190,15 @@ export default function FlowThroughSharesExplainedGuide() {
                 $200,000 (or $300,000 with a spouse) in each of the last two
                 years with a reasonable expectation of the same this year. Other
                 exemptions exist, including a minimum-investment exemption, the
-                offering memorandum exemption, and the listed issuer financing
-                exemption introduced in 2022 that lets eligible listed companies
-                sell freely tradeable shares to retail investors under a short
+                offering memorandum exemption, and the{" "}
+                <Link
+                  href="/guides/life-offerings-explained"
+                  className="text-gold-400 hover:underline"
+                >
+                  listed issuer financing exemption
+                </Link>{" "}
+                introduced in 2022 that lets eligible listed companies sell
+                freely tradeable shares to retail investors under a short
                 disclosure document. Whether a given flow-through tranche is
                 available under one of those routes is up to the issuer and the
                 agent.

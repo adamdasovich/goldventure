@@ -538,6 +538,13 @@ export default function MonthlyFinancingReport({
                 className="text-amber-800 underline underline-offset-2"
               >
                 flow-through shares in Canada
+              </Link>
+              ,{" "}
+              <Link
+                href="/guides/life-offerings-explained"
+                className="text-amber-800 underline underline-offset-2"
+              >
+                LIFE offerings explained
               </Link>{" "}
               and{" "}
               <Link
@@ -655,7 +662,10 @@ export default function MonthlyFinancingReport({
             </p>
           </section>
 
-          <section className="mb-10 max-w-3xl rounded border border-slate-200 bg-white p-5">
+          <section
+            id="how-this-is-counted"
+            className="mb-10 max-w-3xl scroll-mt-24 rounded border border-slate-200 bg-white p-5"
+          >
             <h2 className="mb-3 text-xl font-bold text-slate-900">
               How this is counted
             </h2>

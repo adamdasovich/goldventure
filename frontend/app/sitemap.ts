@@ -481,6 +481,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       "junior-uranium-stocks",
       "junior-mining-newsletters",
       "junior-mining-index",
+      // 2026-12-09 (SEO plan): import_guides reads these from the sitemap.
+      "life-offerings-explained",
+      "jorc-vs-ni-43-101",
+      "how-canadian-mining-stocks-trade-in-the-us",
     ].map((slug) => ({
       url: `${baseUrl}/guides/${slug}`,
       lastModified: lastModifiedFor(`/guides/${slug}`),
@@ -553,6 +557,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       lastModified: lastModifiedFor("/terms"),
       changeFrequency: "yearly",
       priority: 0.3,
+    },
+    {
+      // Data sources and methods (2026-12-09).
+      url: `${baseUrl}/methods`,
+      lastModified: lastModifiedFor("/methods"),
+      changeFrequency: "monthly",
+      priority: 0.5,
     },
     {
       url: `${baseUrl}/platform`,
