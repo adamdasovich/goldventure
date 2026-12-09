@@ -5862,6 +5862,11 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
     if is_non_release_path(news.get("url")):
         logger.debug("Rejected news item, interview/event page: %r", news.get("url"))
         return False
+    if asx_announcements.is_announcement_url(news.get("url")) and asx_announcements.is_form(news.get("title")):
+        # ASX's own forms are not releases, whichever strategy read the link
+        # (asx_announcements.is_announcement_url, 2026-12-09).
+        logger.debug("Rejected news item, an ASX form: %r", news.get("title"))
+        return False
     if is_gambling_spam(news.get("title"), news.get("url")):
         logger.warning("Rejected news item, gambling spam (compromised site?): %r", news.get("url"))
         return False

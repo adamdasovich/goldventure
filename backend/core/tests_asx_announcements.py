@@ -67,6 +67,16 @@ class AsxFormTests(SimpleTestCase):
                       "Reviewed Proforma Balance Sheet", "Notice of initial substantial holder - Farjoy", "Form 604"):
             self.assertTrue(asx.is_form(title), title)
 
+    def test_trading_notices(self):
+        # The owner's word, 2026-12-09: ASX's trading halts, suspensions and reinstatements.
+        for title in ("Request for Trading Halt", "Trading Halt", "Voluntary Suspension Request",
+                      "Voluntary Suspension from Quotation", "Suspension from Quotation by ASX",
+                      "Reinstatement to Quotation", "Reinstatement to Official Quotation",
+                      "SXG - Suspension from Quotation"):
+            self.assertTrue(asx.is_form(title), title)
+        for title in ("Mithril Closes Placement Following Trading Halt", "Halt of Drilling at Diaguili"):
+            self.assertFalse(asx.is_form(title), title)
+
     def test_not_forms(self):
         for title in ("Results of Meeting", "Maiden Drilling at Diaguili High Grade Copper Gold Project",
                       "Successful $5m Placement to Fund Drilling", "Completion of Placement",
@@ -87,6 +97,46 @@ class AsxFormTests(SimpleTestCase):
             {"date": "2026-11-17T03:05:32.000Z", "headline": "Maiden Drilling at Diaguili High Grade Copper Gold Project",
              "documentKey": "2924-03162871-6A1355493", "announcementType": "PROGRESS REPORT"}]}}
         self.assertEqual([r["is_form"] for r in asx.items(answer)], [True, False])
+
+
+class AnnouncementAddressTests(SimpleTestCase):
+    """A form at an ASX announcement's address is refused whichever strategy
+    read the link (2026-12-09: the link pass stored Mithril's "Proposed issue
+    of securities - MTH" and Waratah's "Change in substantial holding" from
+    the Investi widget's PDFs)."""
+
+    def test_announcement_addresses(self):
+        for url in ("https://api.investi.com.au/api/announcements/mth/9b06681d-5cb.pdf",
+                    "https://cdn-api.markitdigital.com/apiman-gateway/ASX/asx-research/1.0/file/2924-03168089?x=1",
+                    "https://SXG.irmau.com/pdf/abc/Platform/ListPage/Change-in-substantial-holding.pdf",
+                    "https://SXG.live.irmau.com/pdf/abc/x.pdf",
+                    "https://www.asx.com.au/asxpdf/20261208/pdf/06abc.pdf"):
+            self.assertTrue(asx.is_announcement_url(url), url)
+        for url in ("https://mithrilsilvergold.com/news/proposed-issue.pdf", "https://investi.com.au/about",
+                    "https://www.asx.com.au/markets/company/mth", ""):
+            self.assertFalse(asx.is_announcement_url(url), url)
+
+    def test_the_crawlers_gate(self):
+        from datetime import datetime
+
+        from mcp_servers import website_crawler as wc
+        items = {}
+        cutoff = datetime(2026, 1, 1)
+        base = "https://api.investi.com.au/api/announcements/wtm/"
+        self.assertFalse(wc._add_news_item(
+            items, {"title": "Change in substantial holding", "url": base + "da818cc1-f64.pdf",
+                    "date": "2026-12-08"}, cutoff, "LINK"))
+        self.assertFalse(wc._add_news_item(
+            items, {"title": "Proposed issue of securities - MTH", "url": base + "9b06681d-5cb.pdf",
+                    "date": "2026-12-09"}, cutoff, "LINK"))
+        self.assertTrue(wc._add_news_item(
+            items, {"title": "Mithril Closes Fully Subscribed Placement to Raise A$8.05M",
+                    "url": base + "b55a9681-e36.pdf", "date": "2026-12-09"}, cutoff, "LINK"))
+        # The same headline on the company's own page is not judged by the ASX rule.
+        self.assertTrue(wc._add_news_item(
+            items, {"title": "Proposed issue of securities to directors approved by shareholders",
+                    "url": "https://mithrilsilvergold.com/news/2026/directors-securities/",
+                    "date": "2026-12-09"}, cutoff, "LINK"))
 
 
 class QuoteMediaHaltNoticeTests(SimpleTestCase):

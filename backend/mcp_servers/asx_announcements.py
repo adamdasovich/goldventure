@@ -78,7 +78,14 @@ FORM_TITLE_RE = re.compile(
     r"[\s/,]+)*(?:meeting|agm|egm)\b)"
     r"|(?:sample\s+)?(?:proxy form|form of proxy|voting instruction form)"
     r"|(?:reviewed |unaudited )?pro[- ]?forma (?:consolidated )?(?:balance sheet|statement of financial position)"
-    r"|form 604\b|notice of (?:an? )?(?:initial|final) substantial holder)",
+    r"|form 604\b|notice of (?:an? )?(?:initial|final) substantial holder"
+    # Since 2026-12-09 (the owner's word) ASX's trading notices: a trading
+    # halt or voluntary suspension and its request, a suspension from and a
+    # reinstatement to quotation (7 were stored and shown at Mithril and
+    # AuMEGA). The QuoteMedia reader and the wire watch already drop the
+    # regulator's halt notices.
+    r"|(?:request\s+for\s+(?:a\s+)?)?(?:trading\s+halt|voluntary\s+suspension)\b"
+    r"|(?:suspension\s+from|reinstatement\s+to)\s+(?:official\s+)?quotation\b)",
     re.IGNORECASE)
 # The feed's type for the holder and director notices; every one is a form.
 FORM_TYPES = frozenset({"SECURITY HOLDER DETAILS"})
@@ -93,6 +100,24 @@ FORM_TYPES = frozenset({"SECURITY HOLDER DETAILS"})
 DECK_TITLE_RE = re.compile(r"\bpresentations?\b\s*(?:$|[-–—:,(|])", re.IGNORECASE)
 DECK_WORD_RE = re.compile(r"\bpresentations?\b", re.IGNORECASE)
 DECK_SHORT_TITLE_WORDS = 9
+
+
+# An ASX announcement's own address, wherever a page links it: the Investi
+# widget's PDFs, ASX's file endpoint, an IRM newsroom's PDFs, ASX's own
+# asxpdf archive. A form at one of these is a form whichever strategy reads
+# the link (2026-12-09: the link pass stored Mithril's "Proposed issue of
+# securities - MTH" and Waratah's "Change in substantial holding" from the
+# Investi PDFs its widget draws, which the Investi reader itself refuses).
+ANNOUNCEMENT_URL_RE = re.compile(
+    r"^https?://(?:api\.investi\.com\.au/api/announcements/"
+    r"|cdn-api\.markitdigital\.com/apiman-gateway/asx/asx-research/"
+    r"|[a-z0-9-]+(?:\.live)?\.irmau\.com/pdf/"
+    r"|(?:www\.|announcements\.)?asx\.com\.au/asxpdf/)",
+    re.IGNORECASE)
+
+
+def is_announcement_url(url) -> bool:
+    return bool(ANNOUNCEMENT_URL_RE.match(str(url or "").strip()))
 
 
 def is_form(title, kind: str = "") -> bool:
