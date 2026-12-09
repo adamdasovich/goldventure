@@ -17,6 +17,7 @@ import {
 } from "@/lib/socrates";
 import type { SocratesSource } from "@/types/api";
 import { jsonLd } from "@/lib/jsonLd";
+import { companyHref } from "@/lib/companyUrl";
 import { fmtDayToronto } from "@/lib/format";
 import { DESCRIPTION_MAX, TITLE_MAX, cutAtWord } from "@/lib/metaDescription";
 
@@ -157,43 +158,59 @@ export default async function PublicAnswerPage({
   const firstQ = d.turns.find((t) => t.role === "user");
   const firstA = d.turns.find((t) => t.role === "assistant");
   const askedAt = d.asked_at ?? firstQ?.created_at ?? null;
-  // A thesis with its reasons kept private is asked as its heading.
-  const question = firstQ?.reasons_hidden ? d.title : (firstQ?.content ?? "");
-  const qaJsonLd =
+  const pageUrl = `${BASE}/ask-socrates/q/${d.slug}`;
+  // Article, not QAPage (SEO plan, 2026-12-09; the plan's own confidence
+  // was medium). QAPage is for a page where readers post answers to a
+  // question; this answer is written by the site's assistant and chosen for
+  // publication by the editor, which is a site-written piece. In the 90
+  // days to 2026-12-06 the Q&A appearance earned 36 impressions and no
+  // click. The visible label (PUBLISHED_ANSWER_LABEL) says who wrote it.
+  const articleJsonLd =
     firstQ && firstA
       ? {
           "@context": "https://schema.org",
-          "@type": "QAPage",
-          mainEntity: {
-            "@type": "Question",
-            name: plain(question).slice(0, 200),
-            text: plain(question),
-            answerCount: 1,
-            dateCreated: firstQ.created_at,
-            acceptedAnswer: {
-              "@type": "Answer",
-              text: plain(firstA.content),
-              dateCreated: firstA.created_at,
-              url: `${BASE}/ask-socrates/q/${d.slug}`,
-              author: {
-                "@type": "Organization",
-                name: "Junior Mining Intelligence",
-              },
-            },
+          "@type": "Article",
+          headline: cutAtWord(plain(d.title), 110),
+          description: cutAtWord(plain(d.excerpt || firstA.content), 300),
+          articleBody: plain(firstA.content),
+          dateCreated: firstQ.created_at,
+          datePublished: d.published_at || firstA.created_at,
+          dateModified: d.published_at || firstA.created_at,
+          author: {
+            "@type": "Organization",
+            name: "Junior Mining Intelligence",
+            url: BASE,
           },
+          publisher: {
+            "@type": "Organization",
+            name: "Junior Mining Intelligence",
+            logo: { "@type": "ImageObject", url: `${BASE}/logo.png` },
+          },
+          image: `${BASE}/og/answer/${encodeURIComponent(d.slug)}`,
+          mainEntityOfPage: { "@type": "WebPage", "@id": pageUrl },
+          isAccessibleForFree: true,
+          ...(d.company
+            ? {
+                about: {
+                  "@type": "Corporation",
+                  name: d.company.name,
+                  url: `${BASE}${companyHref(d.company)}`,
+                },
+              }
+            : {}),
         }
       : null;
 
   return (
     <div className="min-h-screen">
       <SiteHeader />
-      {qaJsonLd && (
+      {articleJsonLd && (
         <script
           type="application/ld+json"
           /* The question is user-typed and the answer model-written: a
              literal "</script>" in either would end the block; jsonLd()
              escapes it. */
-          dangerouslySetInnerHTML={{ __html: jsonLd(qaJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(articleJsonLd) }}
         />
       )}
       <article className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:px-8">
