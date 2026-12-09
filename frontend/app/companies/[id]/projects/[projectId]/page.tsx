@@ -29,7 +29,7 @@ import {
 import { fmtDate, num } from "@/lib/format";
 import ServiceProvidersPanel from "@/components/services/ServiceProvidersPanel";
 import { toolLiteralNote, toolTitle } from "@/app/investor-tools/tools";
-import { projectTitle } from "@/lib/metaDescription";
+import { projectDisplayName, projectTitle } from "@/lib/metaDescription";
 
 /**
  * /companies/{id}-{slug}/projects/{projectId}: one mineral project, with
@@ -166,23 +166,13 @@ function resourceRows(rows: ResourceRow[]): ResourceRow[] {
   );
 }
 
-// A name that already says what the place is keeps its words (SEO plan of
-// 2026-12-09: no "{Metal} Project" after Mine, Project, Property, Deposit).
-const NAMED_TAIL =
-  /\b(projects?|propert(y|ies)|mines?|deposits?|claims?|area|complex|district|belt|camp|plant|mill|prospects?)$/i;
-
-/** "Plata Silver Project": the page's title and h1. The metal is left out
- *  when the name already holds it ("Eliza Silver" is "Eliza Silver
- *  Project"). */
+/** "Plata Silver Project": the page's title and h1 (the rule is
+ *  `projectDisplayName` in lib/metaDescription.ts, where its tests are). */
 function projectNamed(p: ProjectDetail): string {
-  const name = p.name.trim();
-  if (NAMED_TAIL.test(name)) return name;
-  const word = commodityWord(p.primary_commodity);
-  const metal =
-    word && !name.toLowerCase().includes(word.toLowerCase())
-      ? ` ${titleCase(word)}`
-      : "";
-  return `${name}${metal} Project`;
+  return projectDisplayName(
+    p.name,
+    titleCase(commodityWord(p.primary_commodity)),
+  );
 }
 
 /** The province a title may name: only one the location check verified

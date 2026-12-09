@@ -126,9 +126,11 @@ test("the projects go to their short form before the US symbol is given up", () 
   assert.ok(d.length <= 160, d);
 });
 
-test("the US symbol is given up before the last project name is", () => {
-  // A long market label: the short project form saves 13 characters and
-  // "; NYSE American: PGEZ" costs 21.
+test("a long market label keeps the symbol and the project with the shorter tail", () => {
+  // "; NYSE American: PGEZ" costs 21 characters. The short project form
+  // saves 13 and the shorter tail 9, so whenever the plain form holds one
+  // project name the form with the symbol holds it too (2026-12-09: eight
+  // profiles had lost the symbol by one to six characters).
   const company = {
     name: "Stillwater Critical Minerals",
     ticker_symbol: "PGE",
@@ -143,10 +145,30 @@ test("the US symbol is given up before the last project name is", () => {
       },
     ],
   };
-  const d = companyDescription(company);
-  assert.ok(d.length <= 160, d);
-  assert.match(d, /with projects including Stillwater West\./);
-  assert.doesNotMatch(d, /PGEZ/);
+  assert.equal(
+    companyDescription(company),
+    "Stillwater Critical Minerals (TSXV: PGE; NYSE American: PGEZ) is a nickel mining company. Projects: Stillwater West. News, financings & NI 43-101 reports.",
+  );
+  // Canada Nickel's form that day: one over with the usual tail.
+  const d = companyDescription({
+    name: "Canada Nickel",
+    ticker_symbol: "CNC",
+    exchange: "tsxv",
+    us_symbol: "CNIKF",
+    us_market: "otcqx",
+    projects: [
+      {
+        name: "Reid Nickel-Cobalt Sulphide Project",
+        primary_commodity: "nickel",
+        is_flagship: true,
+      },
+    ],
+  });
+  assert.equal(
+    d,
+    "Canada Nickel (TSXV: CNC; OTCQX: CNIKF) is a nickel mining company. Projects: Reid Nickel-Cobalt Sulphide Project. News, financings & NI 43-101 reports.",
+  );
+  assert.ok(d.length >= 120 && d.length <= 160, d);
 });
 
 test("no projects: the symbol rides in the lead when the whole fits", () => {

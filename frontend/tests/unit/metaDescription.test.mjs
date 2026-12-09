@@ -40,6 +40,8 @@ const {
   cutAtWord,
   withoutLegalForm,
   projectTitle,
+  projectDisplayName,
+  nameHasPlace,
   TITLE_MAX,
   DESCRIPTION_MIN,
   DESCRIPTION_MAX,
@@ -275,5 +277,135 @@ test("a verified province goes after the project's name, before the ticker is ke
       "",
     ),
     "Plata Silver Project – Honey Badger Silver (TSXV: TUF)",
+  );
+});
+
+// The page's name for a project (2026-12-09). Counted over the 1,326
+// projects that day: 8 names say what they are before a closing bracket and
+// 29 part-way through, and each was given "Project" a second time.
+test("a project is named once: the metal and 'Project' only where the name lacks them", () => {
+  const named = projectDisplayName;
+  assert.equal(named("Plata", "Silver"), "Plata Silver Project");
+  assert.equal(named("Eliza Silver", "Silver"), "Eliza Silver Project");
+  assert.equal(named("  Plata  ", ""), "Plata Project");
+  // already says what it is, at its end
+  assert.equal(named("Rowan Property", "Gold"), "Rowan Property");
+  assert.equal(named("True North Gold Mine", "Gold"), "True North Gold Mine");
+  assert.equal(named("Caber Complex", "Zinc"), "Caber Complex");
+  // at its end, before a bracket: the plan's four words
+  for (const name of [
+    "Yankee-Dundee Project (British Columbia)",
+    "Pickle Crow Gold Project (30% interest)",
+    "Greenstone Gold Mine (Hardrock)",
+    "Despinassy Gold Project (DAC Gold Deposit)",
+  ])
+    assert.equal(named(name, "Gold"), name);
+  // the wider list is for a last word only
+  assert.equal(
+    named("Caber Complex (Matagami Mining Camp)", "Zinc"),
+    "Caber Complex (Matagami Mining Camp) Zinc Project",
+  );
+  assert.equal(
+    named("Ying Mining District (Ying Property)", "Silver"),
+    "Ying Mining District (Ying Property) Silver Project",
+  );
+  // part-way through the name
+  for (const name of [
+    "Savant Gold Project Ontario",
+    "Gabbs Project, Nevada",
+    "Klow Property, British Columbia",
+    "Silver-1 Mine, Ecuador",
+    "Project Shaakichiuwaanaan",
+    "Holly Project- Guatemala",
+  ])
+    assert.equal(named(name, "Gold"), name);
+  // words inside a bracket say nothing about the name
+  assert.equal(
+    named("Surebet (within Golddigger property)", "Gold"),
+    "Surebet (within Golddigger property) Project",
+  );
+  assert.equal(
+    named("Hyndman (Tremblay Project)", "Gold"),
+    "Hyndman (Tremblay Project) Gold Project",
+  );
+  assert.equal(
+    named("Surebet (Main Zone)", "Gold"),
+    "Surebet (Main Zone) Gold Project",
+  );
+  // "Mine" as a place's own first word, or inside a longer phrase
+  assert.equal(named("Mine Road", "Gold"), "Mine Road Gold Project");
+  assert.equal(
+    named("Mine Centre, Ontario Canada", "Gold"),
+    "Mine Centre, Ontario Canada Gold Project",
+  );
+  assert.equal(
+    named("Old Mine Creek", "Copper"),
+    "Old Mine Creek Copper Project",
+  );
+});
+
+test("a place the name already states is not said twice", () => {
+  assert.equal(nameHasPlace("Gabbs Project, Nevada", "Nevada"), true);
+  assert.equal(
+    nameHasPlace("Reliance Gold Project, B.C.", "British Columbia"),
+    true,
+  );
+  assert.equal(nameHasPlace("Treaty Creek (BC)", "British Columbia"), true);
+  assert.equal(nameHasPlace("ABC Gold Project", "British Columbia"), false);
+  assert.equal(nameHasPlace("Plata Silver Project", "Yukon"), false);
+  assert.equal(nameHasPlace("Plata Silver Project", ""), false);
+  assert.equal(
+    projectTitle(
+      "Gabbs Project, Nevada",
+      "P2 Gold Inc.",
+      "TSXV: PGLD",
+      "Nevada",
+    ),
+    "Gabbs Project, Nevada – P2 Gold Inc. (TSXV: PGLD)",
+  );
+  assert.equal(
+    projectTitle(
+      "Reliance Gold Project, B.C.",
+      "Endurance Gold Corporation",
+      "TSXV: EDG",
+      "British Columbia",
+    ),
+    "Reliance Gold Project, B.C. – Endurance Gold Corporation (TSXV: EDG)",
+  );
+});
+
+test("British Columbia is 'BC' where the long form cannot fit", () => {
+  // Fits spelled out: spelled out.
+  assert.equal(
+    projectTitle(
+      "Iron Range Gold Project",
+      "Eagle Plains Resources Ltd.",
+      "TSXV: EPL",
+      "British Columbia",
+    ),
+    "Iron Range Gold Project, British Columbia – Eagle Plains Resources",
+  );
+  // No form with "British Columbia" fits (the shortest is 72): "BC", with
+  // the ticker back.
+  const t = projectTitle(
+    "Kitsault Valley Silver-Gold Project",
+    "Dolly Varden Silver Corporation",
+    "TSXV: DV",
+    "British Columbia",
+  );
+  assert.equal(
+    t,
+    "Kitsault Valley Silver-Gold Project, BC – Dolly Varden Silver",
+  );
+  assert.ok(t.length <= TITLE_MAX);
+  // A province with no short form is still given up when nothing fits.
+  assert.equal(
+    projectTitle(
+      "Sunrise Lake Silver Project",
+      "Honey Badger Silver",
+      "TSXV: TUF",
+      "Northwest Territories",
+    ),
+    "Sunrise Lake Silver Project – Honey Badger Silver (TSXV: TUF)",
   );
 });

@@ -81,6 +81,66 @@ export function cutAtWord(text: string, max: number): string {
   return `${cut.replace(/[\s,;:—–-]+$/, "")}…`;
 }
 
+// A name that already says what the place is keeps its words (SEO plan of
+// 2026-12-09: no "{Metal} Project" after Mine, Project, Property, Deposit).
+const NAMED_TAIL =
+  /\b(projects?|propert(y|ies)|mines?|deposits?|claims?|area|complex|district|belt|camp|plant|mill|prospects?)$/i;
+// The plan's four words, where the name says them before a closing bracket
+// or part-way through. The wider list above is for a name's last word only:
+// "Caber Complex (Matagami Mining Camp)" still gains "Zinc Project".
+const NAMED_BEFORE_BRACKET = /\b(projects?|propert(y|ies)|mines?|deposits?)$/i;
+const NAMED_WITHIN = /\b(projects?|propert(y|ies)|deposits?)\b/i;
+// "Mine" counts only after another word and where the name or a clause ends
+// ("Silver-1 Mine, Ecuador"): "Mine Centre" and "Mine Road" are places.
+const MINE_WITHIN = /\S\s+mines?(?=\s*[,–-]|$)/i;
+
+/** The project as its page names it, title and h1: "Plata" with silver is
+ *  "Plata Silver Project". `metal` is the metal's word as the page prints
+ *  it ("Silver", "Rare earths") or "". The metal is left out when the name
+ *  already holds it ("Eliza Silver" is "Eliza Silver Project"), and the
+ *  name is left alone when it already says what it is: at its end ("Rowan
+ *  Property"), at its end before a bracket ("Yankee-Dundee Project (British
+ *  Columbia)") or within it ("Gabbs Project, Nevada"). Words inside a
+ *  bracket say nothing about the name ("Surebet (within Golddigger
+ *  property)" is still "Surebet ... Project"). Counted over the 1,326
+ *  projects on 2026-12-09: 8 names of the second kind and 29 of the third
+ *  were given "Project" a second time ("Savant Gold Project Ontario
+ *  Project"). */
+export function projectDisplayName(rawName: string, metal: string): string {
+  const name = squash(rawName);
+  if (NAMED_TAIL.test(name)) return name;
+  const bare = squash(name.replace(/\s*\([^)]*\)/g, " "));
+  if (bare && bare !== name && NAMED_BEFORE_BRACKET.test(bare)) return name;
+  if (NAMED_WITHIN.test(bare) || MINE_WITHIN.test(bare)) return name;
+  const word = squash(metal);
+  const add =
+    word && !name.toLowerCase().includes(word.toLowerCase()) ? ` ${word}` : "";
+  return `${name}${add} Project`;
+}
+
+// A province's short form for a title that cannot hold the long one. Only
+// where searchers type it: in the Search Console pull of 2026-12-09 seven
+// searches ended in "bc" ("treaty creek bc", "cariboo mine bc") and one
+// spelled the province out; none typed "nwt", and Newfoundland's were
+// "newfoundland", which is not the province's name for a Labrador project.
+const SHORT_PLACE: Record<string, string> = { "british columbia": "BC" };
+
+/** True when the project's name already says where it is ("Gabbs Project,
+ *  Nevada"; "Reliance Gold Project, B.C." for British Columbia), so the
+ *  title does not say it twice. */
+export function nameHasPlace(named: string, place: string): boolean {
+  const name = squash(named).toLowerCase();
+  const where = squash(place).toLowerCase();
+  if (!where) return false;
+  if (name.includes(where)) return true;
+  const short = SHORT_PLACE[where];
+  if (!short) return false;
+  const dotted = short.split("").join("\\.?");
+  return new RegExp(`(^|[\\s,(])${dotted}\\.?($|[\\s,)])`, "i").test(
+    squash(named),
+  );
+}
+
 /** A project page's title within TITLE_MAX (2026-12-08). `named` is the
  *  project as the page names it ("Rowan Property Gold Project"), `ticker`
  *  the listing line or "", `place` the verified province or "". With a
@@ -91,7 +151,10 @@ export function cutAtWord(text: string, max: number): string {
  *  out ("Caber Complex (Matagami Mining Camp) Zinc Project"); then the name
  *  alone; last, the name without brackets cut at a word. Of 658 project
  *  pages read on 2026-12-08 two ran past 70 (93 and 76: the name alone had
- *  no limit) and six had dropped the company for a bracket. */
+ *  no limit) and six had dropped the company for a bracket. A place the
+ *  name already states is not added (`nameHasPlace`), and where no form
+ *  with the province fits, its short form is tried before the province is
+ *  given up ("BC": nine projects in British Columbia on 2026-12-09). */
 export function projectTitle(
   named: string,
   company: string,
@@ -104,27 +167,39 @@ export function projectTitle(
   const listed = ticker ? ` (${squash(ticker)})` : "";
   // The verified province after the name (SEO plan, 2026-12-09: searchers
   // type the place, "plata yukon"), kept before the ticker is.
-  const at = place ? `, ${squash(place)}` : "";
+  const where = place && !nameHasPlace(full, place) ? squash(place) : "";
+  const at = where ? `, ${where}` : "";
   const options: string[] = [];
-  if (at) {
-    options.push(`${full}${at} – ${firm}${listed}`, `${full}${at} – ${firm}`);
+  const withPlace = (mark: string) => {
+    options.push(
+      `${full}${mark} – ${firm}${listed}`,
+      `${full}${mark} – ${firm}`,
+    );
     if (bare && bare !== full)
-      options.push(`${bare}${at} – ${firm}${listed}`, `${bare}${at} – ${firm}`);
+      options.push(
+        `${bare}${mark} – ${firm}${listed}`,
+        `${bare}${mark} – ${firm}`,
+      );
     // The company without its legal form before the place is given up
     // (2026-12-09: of 691 verified projects 55 lost the province to the
     // 70 characters, 23 of them in British Columbia; 30 keep it this way).
     const short = withoutLegalForm(firm);
     if (short && short !== firm) {
       options.push(
-        `${full}${at} – ${short}${listed}`,
-        `${full}${at} – ${short}`,
+        `${full}${mark} – ${short}${listed}`,
+        `${full}${mark} – ${short}`,
       );
       if (bare && bare !== full)
         options.push(
-          `${bare}${at} – ${short}${listed}`,
-          `${bare}${at} – ${short}`,
+          `${bare}${mark} – ${short}${listed}`,
+          `${bare}${mark} – ${short}`,
         );
     }
+  };
+  if (at) {
+    withPlace(at);
+    const brief = SHORT_PLACE[where.toLowerCase()];
+    if (brief) withPlace(`, ${brief}`);
   }
   options.push(`${full} – ${firm}${listed}`, `${full} – ${firm}`);
   if (bare && bare !== full) {

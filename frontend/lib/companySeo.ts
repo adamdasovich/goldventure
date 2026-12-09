@@ -249,20 +249,26 @@ export function companyDescription(company: SeoCompany): string {
   // With a US symbol the lead is 14 characters or so longer, and one
   // project name then often no longer fits (1911 Gold's ran to 170): the
   // projects are given in the short form, ". Projects: A, B.", before the
-  // symbol is given up.
-  const forms: [string, (names: string[]) => string][] = [];
+  // symbol is given up, and then once more with a shorter tail: on
+  // 2026-12-09 eight profiles whose one project has a long name (Canada
+  // Nickel's "Reid Nickel-Cobalt Sulphide Project") still lost the symbol
+  // by one to six characters.
+  const shortTail = " News, financings & NI 43-101 reports.";
+  const forms: [string, (names: string[]) => string, string][] = [];
   const long = (names: string[]) =>
     ` with projects including ${names.join(", ")}.`;
+  const brief = (names: string[]) => `. Projects: ${names.join(", ")}.`;
   if (usLead) {
-    forms.push([usLead, long]);
-    forms.push([usLead, (names) => `. Projects: ${names.join(", ")}.`]);
+    forms.push([usLead, long, tail]);
+    forms.push([usLead, brief, tail]);
+    forms.push([usLead, brief, shortTail]);
   }
-  forms.push([plainLead, long]);
-  for (const [lead, phrase] of forms) {
+  forms.push([plainLead, long, tail]);
+  for (const [lead, phrase, end] of forms) {
     for (let count = 3; count >= 1; count--) {
       const names = projectNames(company, count);
       if (names.length === 0) break;
-      const candidate = `${lead}${phrase(names)}${tail}`;
+      const candidate = `${lead}${phrase(names)}${end}`;
       if (candidate.length <= MAX_DESCRIPTION) return candidate;
     }
   }
