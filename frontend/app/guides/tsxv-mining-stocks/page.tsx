@@ -1,8 +1,5 @@
 import type { Metadata } from "next";
-import {
-  routeModifiedIso,
-  routeModifiedLong,
-} from "@/lib/routeLastModified";
+import { routeModifiedIso, routeModifiedLong } from "@/lib/routeLastModified";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -14,6 +11,7 @@ import {
   COMPANY_DATABASE,
 } from "@/components/guides/RelatedResources";
 import { jsonLd } from "@/lib/jsonLd";
+import { FLOORS } from "@/lib/countFloors";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/tsxv-mining-stocks";
@@ -218,7 +216,9 @@ export default function TsxvMiningStocksGuide() {
               before buying a TSX Venture mining stock.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: {routeModifiedLong("/guides/tsxv-mining-stocks")}</span>
+              <span>
+                Updated: {routeModifiedLong("/guides/tsxv-mining-stocks")}
+              </span>
               <span>17 min read</span>
               <span>4,400 words</span>
             </div>
@@ -1158,7 +1158,7 @@ export default function TsxvMiningStocksGuide() {
                 "dilution-tracker",
               ]}
               extra={[COMPANY_DATABASE, OPEN_FINANCINGS]}
-              intro="The exchange mechanics above are only useful applied to real tickers. These work from the same 400+ company dataset, with listing venue and commodity on every profile:"
+              intro={`The exchange mechanics above are only useful applied to real tickers. These work from the same ${FLOORS.companies} company dataset, with listing venue and commodity on every profile:`}
             />
           </article>
         </div>

@@ -85,7 +85,8 @@ export function cutAtWord(text: string, max: number): string {
  *  project as the page names it ("Rowan Property Gold Project"), `ticker`
  *  the listing line or "", `place` the verified province or "". With a
  *  place, "<project>, <place> – <company> (<ticker>)" and the same without
- *  the ticker come first (2026-12-09). Then "<project> – <company> (<ticker>)", then
+ *  the ticker come first, then both with the company's legal form left out
+ *  (2026-12-09). Then "<project> – <company> (<ticker>)", then
  *  without the ticker; then both again with the name's bracketed part left
  *  out ("Caber Complex (Matagami Mining Camp) Zinc Project"); then the name
  *  alone; last, the name without brackets cut at a word. Of 658 project
@@ -109,6 +110,21 @@ export function projectTitle(
     options.push(`${full}${at} – ${firm}${listed}`, `${full}${at} – ${firm}`);
     if (bare && bare !== full)
       options.push(`${bare}${at} – ${firm}${listed}`, `${bare}${at} – ${firm}`);
+    // The company without its legal form before the place is given up
+    // (2026-12-09: of 691 verified projects 55 lost the province to the
+    // 70 characters, 23 of them in British Columbia; 30 keep it this way).
+    const short = withoutLegalForm(firm);
+    if (short && short !== firm) {
+      options.push(
+        `${full}${at} – ${short}${listed}`,
+        `${full}${at} – ${short}`,
+      );
+      if (bare && bare !== full)
+        options.push(
+          `${bare}${at} – ${short}${listed}`,
+          `${bare}${at} – ${short}`,
+        );
+    }
   }
   options.push(`${full} – ${firm}${listed}`, `${full} – ${firm}`);
   if (bare && bare !== full) {

@@ -1638,9 +1638,9 @@ export default function HowToReadNI43101Guide() {
                     {toolNameBothWays("grade-ranker")} →
                   </h3>
                   <p className="text-sm text-slate-300 mb-0">
-                    Compare resource grades across the 400+ company database.
-                    Sort by category-weighted grade to filter for serious
-                    deposits.
+                    Compare resource grades across the {FLOORS.companies}{" "}
+                    company database. Sort by category-weighted grade to filter
+                    for serious deposits.
                   </p>
                 </Link>
                 <Link

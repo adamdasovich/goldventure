@@ -57,6 +57,10 @@ const ROUTES = [
   "/phrase-of-the-week",
   // The terms of use (2026-12-09): a contents list of links to its sections.
   "/terms",
+  // 2026-12-09: a commodity page (the figures' three lists, one company a
+  // table row) and a project page (Read further, nearby projects).
+  "/companies/commodity/gold",
+  "/companies/176-honey-badger-silver/projects/515",
   // A published answer's page and its share row (2026-12-02): resolved at
   // run time, its slug changes as answers are published (helpers.ts).
   NEWEST_ANSWER,

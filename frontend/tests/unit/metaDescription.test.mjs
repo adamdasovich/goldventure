@@ -217,21 +217,63 @@ test("a project title keeps the company, then drops a bracket, then cuts", () =>
 test("a verified province goes after the project's name, before the ticker is kept", () => {
   // The SEO plan's examples (2026-12-09).
   assert.equal(
-    projectTitle("Plata Silver Project", "Honey Badger Silver", "TSXV: TUF", "Yukon"),
+    projectTitle(
+      "Plata Silver Project",
+      "Honey Badger Silver",
+      "TSXV: TUF",
+      "Yukon",
+    ),
     "Plata Silver Project, Yukon – Honey Badger Silver (TSXV: TUF)",
   );
   assert.equal(
-    projectTitle("True North Gold Mine", "1911 Gold Corporation", "TSXV: AUMB", "Manitoba"),
+    projectTitle(
+      "True North Gold Mine",
+      "1911 Gold Corporation",
+      "TSXV: AUMB",
+      "Manitoba",
+    ),
     "True North Gold Mine, Manitoba – 1911 Gold Corporation (TSXV: AUMB)",
   );
   // Too long with the ticker: the place stays, the ticker goes.
   assert.equal(
-    projectTitle("Nanisivik Mine Area", "Honey Badger Silver Corporation Inc.", "TSXV: TUF", "Nunavut"),
+    projectTitle(
+      "Nanisivik Mine Area",
+      "Honey Badger Silver Corporation Inc.",
+      "TSXV: TUF",
+      "Nunavut",
+    ),
     "Nanisivik Mine Area, Nunavut – Honey Badger Silver Corporation Inc.",
+  );
+  // Too long with the company's legal form: the form goes before the place
+  // does (Eagle Plains, 71 characters with "Ltd." and no ticker).
+  assert.equal(
+    projectTitle(
+      "Iron Range Gold Project",
+      "Eagle Plains Resources Ltd.",
+      "TSXV: EPL",
+      "British Columbia",
+    ),
+    "Iron Range Gold Project, British Columbia – Eagle Plains Resources",
+  );
+  // No legal form to drop and still too long: the place goes, the company
+  // and ticker stay (Sunrise Lake, 72 characters with the place).
+  assert.equal(
+    projectTitle(
+      "Sunrise Lake Silver Project",
+      "Honey Badger Silver",
+      "TSXV: TUF",
+      "Northwest Territories",
+    ),
+    "Sunrise Lake Silver Project – Honey Badger Silver (TSXV: TUF)",
   );
   // No place: as before.
   assert.equal(
-    projectTitle("Plata Silver Project", "Honey Badger Silver", "TSXV: TUF", ""),
+    projectTitle(
+      "Plata Silver Project",
+      "Honey Badger Silver",
+      "TSXV: TUF",
+      "",
+    ),
     "Plata Silver Project – Honey Badger Silver (TSXV: TUF)",
   );
 });

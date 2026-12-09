@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import { toolNameBothWays } from "@/app/investor-tools/tools";
+import { FLOORS } from "@/lib/countFloors";
 
 // Used only if /platform/tiers/ is unreachable. The backend is the authority
 // on price; these exist so the page still renders something sane offline.
@@ -509,7 +510,7 @@ export default function PricingPage() {
             <ul className="space-y-3 mb-8 flex-1">
               <li className="flex items-start gap-2 text-sm text-slate-300">
                 <span className="text-emerald-400 mt-0.5">&#10003;</span>
-                Browse 400+ company profiles
+                Browse {FLOORS.companies} company profiles
               </li>
               <li className="flex items-start gap-2 text-sm text-slate-300">
                 <span className="text-emerald-400 mt-0.5">&#10003;</span>5 AI

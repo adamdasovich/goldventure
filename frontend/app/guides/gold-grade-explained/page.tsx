@@ -1,8 +1,5 @@
 import type { Metadata } from "next";
-import {
-  routeModifiedIso,
-  routeModifiedLong,
-} from "@/lib/routeLastModified";
+import { routeModifiedIso, routeModifiedLong } from "@/lib/routeLastModified";
 import TechnicalReviewLine from "@/components/guides/TechnicalReviewLine";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
@@ -16,6 +13,7 @@ import {
 } from "@/components/guides/RelatedResources";
 import { jsonLd } from "@/lib/jsonLd";
 import { toolNameBothWays } from "@/app/investor-tools/tools";
+import { FLOORS } from "@/lib/countFloors";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/gold-grade-explained";
@@ -231,7 +229,9 @@ export default function GoldGradeExplainedGuide() {
               less than a 1 g/t deposit.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: {routeModifiedLong("/guides/gold-grade-explained")}</span>
+              <span>
+                Updated: {routeModifiedLong("/guides/gold-grade-explained")}
+              </span>
               <span>9 min read</span>
               <TechnicalReviewLine path="/guides/gold-grade-explained" />
               <span>2,200 words</span>
@@ -867,7 +867,7 @@ export default function GoldGradeExplainedGuide() {
             <RelatedResources
               slugs={["grade-ranker", "peer-comparison", "ni43-101-analyzer"]}
               extra={[OPEN_FINANCINGS, COMPANY_DATABASE]}
-              intro="Grade only means something next to its peers and its costs. These use the same 400+ company dataset this guide draws on:"
+              intro={`Grade only means something next to its peers and its costs. These use the same ${FLOORS.companies} company dataset this guide draws on:`}
             />
           </article>
         </div>

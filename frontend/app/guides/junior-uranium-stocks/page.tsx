@@ -1,8 +1,5 @@
 import type { Metadata } from "next";
-import {
-  routeModifiedIso,
-  routeModifiedLong,
-} from "@/lib/routeLastModified";
+import { routeModifiedIso, routeModifiedLong } from "@/lib/routeLastModified";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -14,6 +11,7 @@ import {
   COMPANY_DATABASE,
 } from "@/components/guides/RelatedResources";
 import { jsonLd } from "@/lib/jsonLd";
+import { FLOORS } from "@/lib/countFloors";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/junior-uranium-stocks";
@@ -224,7 +222,9 @@ export default function JuniorUraniumStocksGuide() {
               uranium explorer from a ticker with the word uranium in it.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: {routeModifiedLong("/guides/junior-uranium-stocks")}</span>
+              <span>
+                Updated: {routeModifiedLong("/guides/junior-uranium-stocks")}
+              </span>
               <span>14 min read</span>
               <span>3,500 words</span>
             </div>
@@ -1154,7 +1154,7 @@ export default function JuniorUraniumStocksGuide() {
                 "ni43-101-analyzer",
               ]}
               extra={[OPEN_FINANCINGS, COMPANY_DATABASE]}
-              intro="A uranium junior only means something beside its peers and its next catalyst. These run on the same 400+ company dataset this guide draws on:"
+              intro={`A uranium junior only means something beside its peers and its next catalyst. These run on the same ${FLOORS.companies} company dataset this guide draws on:`}
             />
           </article>
         </div>

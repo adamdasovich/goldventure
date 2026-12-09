@@ -1,8 +1,5 @@
 import type { Metadata } from "next";
-import {
-  routeModifiedIso,
-  routeModifiedLong,
-} from "@/lib/routeLastModified";
+import { routeModifiedIso, routeModifiedLong } from "@/lib/routeLastModified";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -13,6 +10,7 @@ import {
   WEEKLY_REPORT,
 } from "@/components/guides/RelatedResources";
 import { jsonLd } from "@/lib/jsonLd";
+import { FLOORS } from "@/lib/countFloors";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/junior-mining-newsletters";
@@ -228,7 +226,10 @@ export default function JuniorMiningNewslettersGuide() {
               junior mining news routine that costs nothing.
             </p>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
-              <span>Updated: {routeModifiedLong("/guides/junior-mining-newsletters")}</span>
+              <span>
+                Updated:{" "}
+                {routeModifiedLong("/guides/junior-mining-newsletters")}
+              </span>
               <span>14 min read</span>
               <span>3,500 words</span>
             </div>
@@ -973,7 +974,7 @@ export default function JuniorMiningNewslettersGuide() {
                 "dilution-tracker",
               ]}
               extra={[COMPANY_DATABASE, WEEKLY_REPORT]}
-              intro="The checking step from this guide, without the spreadsheet. These run on the same 400+ company dataset:"
+              intro={`The checking step from this guide, without the spreadsheet. These run on the same ${FLOORS.companies} company dataset:`}
             />
           </article>
         </div>

@@ -12,6 +12,7 @@ import {
 import { jsonLd } from "@/lib/jsonLd";
 import { toolNameBothWays } from "@/app/investor-tools/tools";
 import FlowThroughRecord from "@/components/guides/FlowThroughRecord";
+import { FLOORS } from "@/lib/countFloors";
 
 // The record section reads the financing table (FlowThroughRecord): six
 // hours, FLOW_THROUGH_REVALIDATE. Next wants a literal here.
@@ -1464,7 +1465,7 @@ export default function FlowThroughSharesExplainedGuide() {
             <RelatedResources
               slugs={["financing-flow", "dilution-tracker", "warrant-radar"]}
               extra={[OPEN_FINANCINGS, COMPANY_DATABASE]}
-              intro="The tax result is set on the day you subscribe; the stock result depends on the deal terms and the overhang that follows. These track both across the same 400+ company dataset:"
+              intro={`The tax result is set on the day you subscribe; the stock result depends on the deal terms and the overhang that follows. These track both across the same ${FLOORS.companies} company dataset:`}
             />
           </article>
         </div>

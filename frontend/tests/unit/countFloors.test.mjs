@@ -16,8 +16,11 @@ import ts from "typescript";
 
 const FRONTEND = fileURLToPath(new URL("../../", import.meta.url));
 const ALLOWED = new Set(["lib/countFloors.ts", "lib/platformStats.ts"]);
+// The singular counts too, as a noun's modifier ("400+ company dataset",
+// "400+ company profiles": seven of them passed the plural-only pattern
+// until 2026-12-09).
 const TYPED_FLOOR =
-  /\b\d[\d,]*\+\s+(?:[A-Za-z-]+\s+){0,3}(?:companies|miners|stocks|terms|reports|releases|filings|documents|definitions)\b/;
+  /\b\d[\d,]*\+\s+(?:(?:[A-Za-z-]+\s+){0,3}(?:companies|miners|stocks|terms|reports|releases|filings|documents|definitions)\b|(?:[A-Za-z-]+\s+){0,2}company\s+[a-z])/;
 
 function sourceFiles(dir, out = []) {
   for (const name of readdirSync(dir)) {
