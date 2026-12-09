@@ -48,6 +48,8 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   // Rewritten: publisher, funding, independence, sources (2026-12-09).
   "/about": "2026-12-09",
   "/privacy": "2026-12-08",
+  // In force since 2026-12-09 (lib/terms.ts); move with TERMS_UPDATED.
+  "/terms": "2026-12-09",
   "/platform": "2026-11-03",
   "/daily-briefing": "2026-11-03",
   "/advertise": "2026-11-10",

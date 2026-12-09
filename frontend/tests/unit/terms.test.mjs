@@ -70,6 +70,11 @@ test("the sitemap lists /terms only once it is in force", () => {
   assert.equal(/["'`][^"'`]*\/terms["'`]/.test(sitemap), TERMS_IN_FORCE);
 });
 
+test("the homepage footer links /terms exactly once it is in force", () => {
+  const home = read("../../app/HomeClient.tsx");
+  assert.equal(home.includes('href="/terms"'), TERMS_IN_FORCE);
+});
+
 test("no page links /terms while it is a draft", () => {
   if (TERMS_IN_FORCE) return;
   const linking = [

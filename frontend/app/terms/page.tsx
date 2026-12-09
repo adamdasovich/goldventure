@@ -7,13 +7,13 @@ import { TERMS_IN_FORCE, TERMS_UPDATED } from "@/lib/terms";
 const CANONICAL = "https://juniorminingintelligence.com/terms";
 
 /*
- * A draft (SEO plan, 2026-12-09) until the owner or a lawyer has read it:
- * lib/terms.ts holds the switch, next.config.ts sends the page noindex and
- * nothing links it. The site had no terms page, and the store and the
- * subscriptions need one. Written from what the site does; a fact only the
- * owner or a lawyer can supply is a bracketed note, shown in amber while
- * the page is a draft. The securities paragraph (registering interest in a
- * financing) is the lawyer's to word.
+ * In force since 2026-12-09 (SEO plan; the owner read the draft and had it
+ * published as it stood). lib/terms.ts holds the switch. The site had no
+ * terms page, and the store and the subscriptions need one. Written from
+ * what the site does; a fact only the owner or a lawyer can supply is an
+ * <Open> note, shown in amber only while the page is a draft and absent in
+ * force, so those points are unsaid until he supplies them. The securities
+ * paragraph (registering interest in a financing) is the lawyer's to word.
  */
 
 export const metadata: Metadata = {
@@ -21,6 +21,14 @@ export const metadata: Metadata = {
   description:
     "The terms for using Junior Mining Intelligence: information only, accounts, subscriptions and the store, Ask Socrates, the forums, and how the data may be reused.",
   alternates: { canonical: CANONICAL },
+  openGraph: {
+    title: "Terms of Use | Junior Mining Intelligence",
+    description:
+      "Information only, not investment advice: the terms for accounts, subscriptions, the store, Ask Socrates, the forums and reusing the data.",
+    type: "website",
+    url: CANONICAL,
+  },
+  robots: { index: true, follow: true },
 };
 
 function H2({ id, children }: { id: string; children: React.ReactNode }) {
