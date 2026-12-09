@@ -505,7 +505,7 @@ export default function JorcVsNi43101Guide() {
               <p className="text-slate-300 mb-4 leading-relaxed">
                 Under NI 43-101 it is the{" "}
                 <Link
-                  href="/glossary/qualified-person-qp"
+                  href="/glossary/qualified-person"
                   className="text-gold-400 hover:underline"
                 >
                   Qualified Person
@@ -618,7 +618,7 @@ export default function JorcVsNi43101Guide() {
                 publishing the gross value of the metal in the ground. Both
                 allow a{" "}
                 <Link
-                  href="/glossary/gold-equivalent-aueq"
+                  href="/glossary/copper-equivalent-cueq"
                   className="text-gold-400 hover:underline"
                 >
                   metal-equivalent grade
@@ -886,7 +886,7 @@ export default function JorcVsNi43101Guide() {
                 </li>
                 <li>
                   <Link
-                    href="/glossary/regulation-and-standards"
+                    href="/glossary/category/regulation-and-standards"
                     className="text-gold-400 hover:underline"
                   >
                     Glossary: Regulation and Standards →

@@ -836,7 +836,7 @@ export default function LifeOfferingsGuide() {
                 </li>
                 <li>
                   <Link
-                    href="/glossary/mining-finance"
+                    href="/glossary/category/mining-finance"
                     className="text-gold-400 hover:underline"
                   >
                     Glossary: Junior Mining Finance Terms →
