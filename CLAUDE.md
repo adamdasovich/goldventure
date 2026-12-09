@@ -4864,6 +4864,76 @@ miners raised in a month (the SEO plan's first linkable report). November
 
 ---
 
+## Guides, methods page, index data and two SEO tests (2026-12-09)
+
+The rest of the SEO plan's 30-90 day builds (items g to k and the
+published answers' markup; plan doc claude.ai/artifact/NCXUiWZmWDv7NxwsqyGchJ).
+
+- **Three guides**, each with Article markup, its questions on the page and
+  no FAQPage markup (the plan: add no more), and no technical-review line
+  until the geologist has read it. Every rule was read in its source that
+  day and each file's opening comment names the sources; all three say
+  "as in force in December 2026" (BACKLOG has a dated check, 2027-03-01).
+  - `/guides/life-offerings-explained`: the limits in force are the blanket
+    order's (C$25M or 20% of market value, to C$50M; OSC Rule 45-513 in
+    Ontario), not the instrument's own text. Its record section is
+    `components/guides/LifeRecord.tsx` from `financing-stats/life/`
+    (`core/life_stats.py`: `Financing.is_life` rounds closed in 12 months;
+    a round's amount is the whole round, a concurrent placement recorded
+    with it included; an open LIFE round older than 60 days is a closing
+    nobody recorded and is not listed).
+  - `/guides/jorc-vs-ni-43-101`: lists the companies whose home listing is
+    the ASX (`AsxCompaniesList`, `listing-stats/asx/`).
+  - `/guides/how-canadian-mining-stocks-trade-in-the-us`: facts only, nothing
+    on whether to buy. `UsListingRecord` from `listing-stats/us/`
+    (`core/listing_stats.py`): Canadian-listed companies by the US market
+    they name. The tiers are the companies' own words, so "OTC Pink" stands
+    though OTC Markets split that market into OTCID and Pink Limited on
+    2025-07-01.
+  - Their chips reuse wordings already checked on other guides (the same
+    words in two places are one preset): a new wording wants
+    `check_socrates_presets --new --ask`.
+- **`/methods`** (data sources and methods): one block per dataset with its
+  source, how and how often it is read, what a person checks and the known
+  limits. Insider trades are named as SEDI filings read through a
+  market-data feed, SEDAR+ only as not crawled, and no data vendor is named
+  (the owner's decisions of 2026-12-09). Linked from /about and from the
+  line under every page (`components/SiteDisclaimer.tsx`). When a
+  pipeline's source, schedule or review step changes, read its block again
+  and move `/methods` in `lib/routeLastModified.ts`.
+- **Index data**: `/indexes/<code>` carries Dataset markup (CC BY 4.0 on the
+  levels, not the closing prices) with `indexes/<code>/csv/` as its
+  distribution, and a "Use the data" section with a cite line. A CSV's note
+  lines are written as plain lines: through `csv.writer` a note with a
+  comma is quoted and no longer starts with `#` (fixed that day in this
+  download and the monthly report's).
+- **News archive title test** (`lib/newsArchiveTitle.ts`): companies with
+  an even id carry "{Name} News & Press Releases, {Month YYYY} ({listing})"
+  (the month the newest release's, never a future one), odd ids the old
+  "{Name} ({listing}) News Releases & Press Releases". Only the title
+  differs. Baseline and the judging rule are in the file's comment: 28 and
+  56 days, then one title for every archive.
+- **Commodity x exchange pages** (`lib/commodityExchange.ts`), a test of
+  three: gold on the TSX-V, gold on the TSX, copper on the TSX-V. A pair is
+  a page only while it is in `EXCHANGE_PAGES` and lists ten companies;
+  under that it is a 404 and out of the sitemap, never a noindex page
+  (`dynamicParams` is off on the route). Its figures are the group's own,
+  through `commodity-stats/?exchange=`. The company table is one component
+  for the commodity page and these (`components/commodity/FacetCompanyTable.tsx`).
+- **Published answers** carry Article markup, not QAPage (a site-written
+  answer chosen by the editor; the reader's question is not in the markup).
+- The company profile is in the mobile suite's touch-target routes: its
+  header links, Watch and two list links were 16 to 38px tall on phones.
+  The pattern for a text link outside a sentence is
+  `inline-flex min-h-11 items-center md:min-h-6 lg:min-h-0` (44px below
+  md, the 24px floor on the 820px tablet, unchanged from lg).
+- Tests: `core/tests_life_stats.py`, `core/tests_listing_stats.py`,
+  `core/tests_index_csv.py`, the exchange case in
+  `core/tests_commodity_stats.py`; `tests/unit/newsArchiveTitle.test.mjs`,
+  `tests/unit/commodityExchange.test.mjs`.
+
+---
+
 ## Insider Activity (SEDI via TMX Money)
 
 Prospector feature (free in beta): insider buys/sells per company on the
