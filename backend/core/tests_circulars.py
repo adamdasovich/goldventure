@@ -273,6 +273,36 @@ class NewsPatternTests(SimpleTestCase):
         for title in ('Announces Drill Results', 'Notice of Annual General Meeting'):
             self.assertFalse(is_agm_results(title), title)
 
+    def test_agm_results_widened_2026_12_08(self):
+        # Headlines on file the first pattern missed (meeting_regex_scan.py).
+        for title in ('Western Uranium & Vanadium Announces Results of 2026 AGM',
+                      'Snowline Gold Announces Results of 2026 AGSM',
+                      'First Mining Announces Voting Results from 2026 AGM',
+                      'Eloro Resources Announces Annual and General Meeting Voting Results',
+                      'Canadian North Resources Inc. Announces Results of 2026 Annual General and Special '
+                      'Shareholders Meeting',
+                      'Riverside Resources Appoints Marco Strub as New Director and Announces Results Annual '
+                      'General Shareholders Meeting',
+                      'Equinox Gold Announces Results from Annual Shareholder Meeting',
+                      'Big Ridge Gold Corp Announces Results of Voting at Annual Meeting of Shareholders',
+                      'Voting Results from Solitario Resources Corp Annual Meeting Held June 17, 2026',
+                      'Aurania Shareholders Approve all Resolutions at Annual Meeting',
+                      'Tartisan Nickel Corp. Passes All Matters at Annual General Meeting of Shareholders',
+                      'Triple One Elects 4 Directors at 2025 AGM',
+                      'Power Metallic Announces AGSM Meeting Results & Update On NYSE Process',
+                      'Sego Resources Reports on Annual General Meeting'):
+            self.assertTrue(is_agm_results(title), title)
+        # A special meeting's vote, or a meeting that may be one, must not
+        # teach the annual meeting day; nor a list that names both.
+        for title in ('Sirios Resources Inc. Announces Results of Shareholder Meeting',
+                      'Equinox Gold Shareholders Approve Business Combination with Orla Mining',
+                      'Carolina Rush Shareholders Approve OceanaGold Transaction; Upsizes Private Placement',
+                      'OceanaGold Provides Notice of First Quarter 2026 Results, Conference Call, and 2026 Annual '
+                      'Meeting of the Shareholders',
+                      'Reports Q3 Results and Annual General Meeting Date',
+                      'Northern Dynasty Reminds Shareholders of Upcoming Annual Meeting'):
+            self.assertFalse(is_agm_results(title), title)
+
     def test_triggers(self):
         for title in ('Announces Special Meeting of Shareholders to Approve Arrangement',
                       'Enters into Arrangement Agreement with Big Miner',

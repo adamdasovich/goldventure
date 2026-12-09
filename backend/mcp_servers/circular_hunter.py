@@ -203,13 +203,32 @@ def schedule_next_visit(today: date, expected: date, found: bool,
 # --------------------------------------------------------------------------
 
 # A release reporting the annual meeting's outcome is dated the day of the
-# meeting or the day after; its date teaches the meeting day.
+# meeting or the day after; its date teaches the meeting day. Only the
+# ANNUAL meeting: a special meeting's vote on a transaction would set the
+# annual meeting day to its date, so "Results of Shareholder Meeting" and
+# "Shareholders Approve ..." are left out. Widened 2026-12-08 (the Jev
+# audit's meeting item, meeting_regex_scan.py: ~35 of the annual results
+# headlines since 2024 were missed): a year before AGM / AGSM ("Results of
+# 2026 AGM"), "Annual and General" and a shareholders' word before "Meeting"
+# ("Results of 2026 Annual General and Special Shareholders Meeting"), no
+# "of" ("Results Annual General Shareholders Meeting"), "Results of Voting
+# at", "AGSM Meeting Results", the company's name between "Voting Results
+# from" and its annual meeting, all resolutions or matters approved or
+# passed at it, directors elected at it, and "Reports on" it.
+_YEAR_ = r'(?:(?:19|20)\d{2}\s+)?'
+_ANNUAL_MEETING = (r'annual(?:\s+general)?(?:\s+(?:and|&)\s+(?:special|general))?\s+(?:general\s+)?'
+                   r"(?:shareholders?['’]?\s+|stockholders?['’]?\s+)?meeting")
+_THE = r'(?:the\s+|its\s+)?'
 AGM_RESULTS = re.compile(
-    r'results?\s+(?:of|from)\s+(?:the\s+|its\s+)?(?:(?:19|20)\d{2}\s+)?annual(?:\s+general)?'
-    r'(?:\s+(?:and|&)\s+special)?\s+(?:general\s+)?meeting|'
-    r'annual(?:\s+general)?(?:\s+(?:and|&)\s+special)?\s+(?:general\s+)?meeting\s+(?:voting\s+)?results|'
-    r'(?<![a-z])(?:agm|agsm)\s+(?:voting\s+)?results|'
-    r'(?:voting\s+)?results\s+(?:of|from)\s+(?:the\s+|its\s+)?(?:agm|agsm)(?![a-z])',
+    r'results?\s+(?:(?:of|from)\s+)?(?:voting\s+at\s+)?' + _THE + _YEAR_ + _ANNUAL_MEETING + '|'
+    + _ANNUAL_MEETING + r'\s+(?:voting\s+)?results|'
+    r'(?<![a-z])(?:agm|agsm)\s+(?:meeting\s+)?(?:voting\s+)?results|'
+    r'(?:voting\s+)?results\s+(?:of|from)\s+' + _THE + _YEAR_ + r'(?:agm|agsm)(?![a-z])|'
+    r'voting\s+results\s+from\s+[^,;:]{2,60}?\s' + _ANNUAL_MEETING + '|'
+    r'(?:approves?|approved|pass(?:es|ed)?)\s+all\s+(?:matters|resolutions)\s+at\s+' + _THE + _YEAR_
+    + r'(?:' + _ANNUAL_MEETING + r'|agm|agsm)(?![a-z])|'
+    r'elects?\s+(?:\w+\s+)?directors\s+at\s+' + _THE + _YEAR_ + r'(?:' + _ANNUAL_MEETING + r'|agm|agsm)(?![a-z])|'
+    r'reports?\s+on\s+' + _THE + _YEAR_ + _ANNUAL_MEETING,
     re.IGNORECASE,
 )
 # A release that says a circular is coming or out: a special meeting, an
