@@ -1403,9 +1403,19 @@ touch /opt/goldventure/.ready
                      # are final. 'degraded running' (cloud-init >= 23.4)
                      # is a recoverable warning from an earlier stage with
                      # the script still going, so it is not matched.
+                     # The status is read BEFORE the file is tested
+                     # (2026-12-09): the script's last line writes .ready
+                     # and cloud-init reports done a moment later, so a
+                     # status of done read first means .ready, if the script
+                     # wrote it, is already there. Tested the other way
+                     # round, a poll that tested just before the touch and
+                     # read the status (a Python program, about a second to
+                     # start) just after done took a good boot for a failed
+                     # one: 2026-12-08 04:12, 'done' at 190 s, destroyed as
+                     # boot failure 1/3; the next boot completed in 206 s.
+                     's=$(cloud-init status 2>/dev/null | head -1); '
                      'test -f /opt/goldventure/.ready && echo READY || '
-                     '{ s=$(cloud-init status 2>/dev/null | head -1); '
-                     'case "$s" in *error*|*done*) echo "FAILED $s";; '
+                     '{ case "$s" in *error*|*done*) echo "FAILED $s";; '
                      '*) echo WAITING;; esac; }'],
                     capture_output=True,
                     text=True,

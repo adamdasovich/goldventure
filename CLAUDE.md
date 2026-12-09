@@ -704,7 +704,9 @@ page's spec (Hercules' `qmodStoryID` page, id swapped). Tests:
   orchestrator cycled 58 droplets at ~$0.28 each, about $17. Since then the
   cloud-init wait reads `cloud-init status` and gives up the moment it says
   error or done-without-ready (the error lines of cloud-init-output.log go
-  to the orchestrator log), and after `GPU_MAX_BOOT_FAILURES` (3)
+  to the orchestrator log; since 2026-12-09 the status is read before
+  `.ready` is tested, which closed a race that destroyed a good boot as
+  failure 1/3 on 12-08), and after `GPU_MAX_BOOT_FAILURES` (3)
   consecutive droplets that never reached a running worker no droplet is
   created for `GPU_BOOT_FAILURE_HOLD_HOURS` (12); ADMIN_EMAIL gets one
   notice. The hold lifts by itself when a fix arrives: a pull that changes
