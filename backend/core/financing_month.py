@@ -245,7 +245,12 @@ def build(year: int, month: int, today: Optional[date] = None) -> Tuple[dict, di
         return {
             'financing_id': f.id, 'company': _company(f),
             'metal': metal_label(metal_of.get(f.company_id, NOT_ASSIGNED)),
-            'type': f.financing_type, 'type_label': type_label.get(f.financing_type, f.financing_type),
+            'type': f.financing_type,
+            # What is not equity goes by the report's own words ("Loan
+            # facility"), as its sentences and its CSV say it.
+            'type_label': (type_label.get(f.financing_type, f.financing_type)
+                           if f.financing_type in Financing.EQUITY_TYPES
+                           else other_label(f.financing_type, 1).capitalize()),
             'amount': _money(f.amount_raised_usd),
             'announced_date': f.announced_date.isoformat(),
             'closing_date': f.closing_date.isoformat(),

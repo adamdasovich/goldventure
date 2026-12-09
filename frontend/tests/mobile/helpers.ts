@@ -84,6 +84,9 @@ export const PUBLIC_ROUTES = [
   // home listing and the US symbol side by side) and the stat strip with
   // the market cap in two currencies.
   "/companies/2-1911-gold-corporation",
+  // 2026-12-09: a monthly financing report (its chart, six tables, the
+  // method box, the CSV button and the embed box).
+  "/reports/financings/2026-11",
 ];
 
 /**

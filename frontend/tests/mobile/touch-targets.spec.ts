@@ -61,6 +61,9 @@ const ROUTES = [
   // table row) and a project page (Read further, nearby projects).
   "/companies/commodity/gold",
   "/companies/176-honey-badger-silver/projects/515",
+  // 2026-12-09: a monthly financing report: a release link per round, the
+  // CSV button, the embed box and the weeks of the month.
+  "/reports/financings/2026-11",
   // A published answer's page and its share row (2026-12-02): resolved at
   // run time, its slug changes as answers are published (helpers.ts).
   NEWEST_ANSWER,

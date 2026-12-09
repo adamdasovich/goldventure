@@ -16,6 +16,7 @@ import { lastModifiedFor, safeLastModified } from "@/lib/routeLastModified";
 import { TOOLS } from "./investor-tools/tools";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import { DIRECTORY_PUBLIC } from "@/lib/serviceDirectory";
+import { fetchMonthList } from "@/lib/financingMonth";
 import { insiderPageIndexable } from "@/lib/insiderIndexing";
 import {
   fetchProjectPages,
@@ -811,6 +812,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.6,
   }));
 
+  // The monthly financing reports (2026-12-09), dated by their freeze or
+  // their revision.
+  const financingMonths = await fetchMonthList(60);
   const financingRoundupRoutes: MetadataRoute.Sitemap = [
     {
       url: `${baseUrl}/reports/financings`,
@@ -818,6 +822,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "weekly",
       priority: 0.7,
     },
+    ...financingMonths.map((m) => ({
+      url: `${baseUrl}/reports/financings/${m.month}`,
+      lastModified:
+        safeLastModified(m.revised_at) ?? safeLastModified(m.generated_at),
+      changeFrequency: "yearly" as const,
+      priority: 0.7,
+    })),
     ...financingWeeks.map((w) => ({
       url: `${baseUrl}/reports/financings/${w.week_ending}`,
       lastModified:
@@ -834,7 +845,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       ? [
           {
             url: `${baseUrl}/phrase-of-the-week`,
-            lastModified: safeLastModified(phraseWeeks[0].published_at ?? undefined),
+            lastModified: safeLastModified(
+              phraseWeeks[0].published_at ?? undefined,
+            ),
             changeFrequency: "weekly" as const,
             priority: 0.6,
           },

@@ -100,6 +100,8 @@ class BuildTests(TestCase):
         self.assertEqual(fig['other']['amount'], 100_500_000.0)
         self.assertEqual([(t['key'], t['rounds']) for t in fig['other']['types']],
                          [('debt', 1), ('warrant_exercise', 1)])
+        self.assertEqual([r['type_label'] for r in fig['largest_other']], ['Loan facility', 'Warrant exercise'])
+        self.assertEqual({r['type_label'] for r in fig['largest']}, {'Private Placement', 'Bought Deal'})
         self.assertEqual(checks['counted_twice_removed'], 1)
         self.assertEqual(checks['not_closed_with_a_closing_date_in_month'], {'announced': 1})
         self.assertTrue(checks['bands_add_up'])

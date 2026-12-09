@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { jsonLd } from "@/lib/jsonLd";
+import { fetchMonthList, shortCad } from "@/lib/financingMonth";
 
 const CANONICAL = "https://juniorminingintelligence.com/reports/financings";
 const API_BASE_URL =
@@ -93,7 +94,7 @@ const collectionJsonLd = {
 };
 
 export default async function FinancingRoundupArchivePage() {
-  const weeks = await fetchWeeks();
+  const [weeks, months] = await Promise.all([fetchWeeks(), fetchMonthList()]);
 
   return (
     <>
@@ -122,6 +123,43 @@ export default async function FinancingRoundupArchivePage() {
               where capital is actually flowing in the sector.
             </p>
           </header>
+
+          {/* The monthly reports (2026-12-09): a month of closed rounds,
+              equity apart from loans, with a CSV and a chart to embed. */}
+          {months.length > 0 && (
+            <section className="mb-10">
+              <h2 className="mb-3 text-xl font-bold text-slate-900">
+                Monthly financing reports
+              </h2>
+              <ul className="space-y-3">
+                {months.map((m) => (
+                  <li
+                    key={m.month}
+                    className="rounded border border-slate-200 bg-white p-5"
+                  >
+                    <Link
+                      href={`/reports/financings/${m.month}`}
+                      className="inline-flex min-h-11 items-center text-lg font-semibold text-slate-900 hover:text-amber-800 hover:underline md:min-h-6"
+                    >
+                      Junior mining financings: {m.label}
+                    </Link>
+                    <p className="mt-1 text-sm text-slate-600">
+                      {m.equity_rounds} equity round
+                      {m.equity_rounds === 1 ? "" : "s"} closed ·{" "}
+                      {shortCad(m.equity_amount)} raised · by metal and
+                      exchange, flow-through and LIFE, with a CSV
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {months.length > 0 && weeks.length > 0 && (
+            <h2 className="mb-3 text-xl font-bold text-slate-900">
+              Week by week
+            </h2>
+          )}
 
           {weeks.length === 0 ? (
             <div className="rounded border border-slate-200 bg-slate-50 p-6 text-center text-slate-600">

@@ -8,6 +8,13 @@ import { companyHref } from "@/lib/companyUrl";
 import WeekContext from "./WeekContext";
 import { jsonLd } from "@/lib/jsonLd";
 import { fitDescription } from "@/lib/metaDescription";
+import MonthlyFinancingReport from "@/components/reports/MonthlyFinancingReport";
+import {
+  MONTH_RE,
+  fetchMonth,
+  fetchMonthList,
+  monthImageUrl,
+} from "@/lib/financingMonth";
 
 const BASE = "https://juniorminingintelligence.com";
 const API_BASE_URL =
@@ -91,15 +98,64 @@ function titleCase(s: string | null): string {
   return s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+// The segment is a week ("2026-12-04") or a month ("2026-11": the monthly
+// report, components/reports/MonthlyFinancingReport.tsx). Next allows one
+// dynamic segment a level, so both live here.
 export async function generateStaticParams() {
-  const weeks = await fetchWeekList();
-  return weeks.map((week_ending) => ({ week_ending }));
+  const [weeks, months] = await Promise.all([
+    fetchWeekList(),
+    fetchMonthList(),
+  ]);
+  return [
+    ...weeks.map((week_ending) => ({ week_ending })),
+    ...months.map((m) => ({ week_ending: m.month })),
+  ];
+}
+
+async function monthMetadata(month: string): Promise<Metadata> {
+  const report = await fetchMonth(month);
+  const canonical = `${BASE}/reports/financings/${month}`;
+  if (!report) {
+    return {
+      title: "Monthly Financing Report Not Found",
+      alternates: { canonical },
+      robots: { index: false, follow: true },
+    };
+  }
+  // The backend's own title (within 70 characters) and its first sentences.
+  const title = report.title;
+  const description = fitDescription(report.summary[0] || "", [
+    report.summary[1] || "",
+    "Equity apart from loans, by metal and exchange, with the method and a CSV.",
+    "By metal and exchange, with a CSV.",
+  ]);
+  const image = monthImageUrl(month);
+  return {
+    title: { absolute: title },
+    description,
+    alternates: { canonical },
+    openGraph: {
+      title,
+      description,
+      type: "article",
+      url: canonical,
+      siteName: "Junior Mining Intelligence",
+      images: [{ url: image, width: 1200, height: 630 }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [image],
+    },
+  };
 }
 
 type Props = { params: Promise<{ week_ending: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { week_ending } = await params;
+  if (MONTH_RE.test(week_ending)) return monthMetadata(week_ending);
   const week = await fetchWeek(week_ending);
   const canonical = `${BASE}/reports/financings/${week_ending}`;
 
@@ -150,6 +206,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function FinancingRoundupPage({ params }: Props) {
   const { week_ending } = await params;
+  if (MONTH_RE.test(week_ending)) {
+    const report = await fetchMonth(week_ending);
+    if (!report) notFound();
+    return <MonthlyFinancingReport report={report} />;
+  }
   const week = await fetchWeek(week_ending);
   if (!week) notFound();
 
