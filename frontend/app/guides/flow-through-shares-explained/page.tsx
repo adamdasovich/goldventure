@@ -182,7 +182,7 @@ const faqSchema = {
       name: "How much more do flow-through shares cost than regular shares?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "The premium is set by each deal, not by the tax code. In the rounds this site has on file that sold flow-through shares beside hard-dollar shares, or flow-through units beside hard-dollar units, over the 12 months to December 2026, the flow-through price was a median 20% above the hard-dollar price, and half of those rounds sat between about 12% and 39%. A few charged no premium at all. The guide's record section updates the figures from the financing table.",
+        text: "The premium is set by each deal, not by the tax code. In the rounds this site has on file that sold flow-through shares beside hard-dollar shares, or flow-through units beside hard-dollar units, over the 12 months to December 2026, the flow-through price was a median 20% above the hard-dollar price, and half of those rounds sat between about 12% and 40%. A few charged no premium at all. The guide's record section updates the figures from the financing table.",
       },
     },
   ],
