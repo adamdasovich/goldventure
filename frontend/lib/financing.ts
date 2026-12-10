@@ -303,11 +303,22 @@ export function trimZeros(value: string): string {
   return String(value).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1");
 }
 
+/**
+ * The whole securities an amount buys at a price, for the review form's
+ * count field. Worked in integers (cents over millionths of a dollar): in
+ * floating point 902,916 / 0.28 is 3,224,699.9999999995, and the floor of
+ * that put a count one short of its release on file (Newmont's 3,224,700
+ * units of Metallic Minerals, Kenorland's 7,746,096 shares and three more,
+ * found 2026-12-10). Exact for amounts under C$9 billion.
+ */
 export function calcSecurities(amount: string, price: string): string {
   const a = parseAmount(amount);
-  const p = parseFloat(price);
+  const p = parseFloat(String(price ?? "").replace(/,/g, ""));
   if (!a || !p || p <= 0) return "";
-  return Math.floor(a / p).toLocaleString();
+  const cents = Math.round(a * 100);
+  const millionths = Math.round(p * 1_000_000);
+  if (millionths <= 0) return "";
+  return Math.floor((cents * 10_000) / millionths).toLocaleString();
 }
 
 export function sumAmounts(terms: StructureTerms[]): number {
