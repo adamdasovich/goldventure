@@ -2241,7 +2241,12 @@ in `claude_integration/client_optimized.py` streams it.
   notes offering against an equity round: on 2026-12-06 it had linked 181
   found-late announcements of 2024-25 to rounds of 2025-26, the 2025 rounds
   not being on file yet. Replayed over the 1,922 links on file, both rules
-  refuse only wrong ones.
+  refuse only wrong ones. Since 2026-12-10 (a4aa7d5c) a flag read as a final
+  closing is not taken for a copy of a closed round of the same amount whose
+  prices are all other than the flag's (it is held, named): Athena closed a
+  C$2M unit round at C$0.20 and, 16 days later, a C$2M flow-through round at
+  C$0.26 that was still open on file. Dry-run the pass after recording
+  rounds by hand and read what it would link.
 - **Since 2026-11-03 (engagement overhaul):**
   - A signed-out visitor's question survives sign-up. `useSocrates` saves it
     (`lib/pendingAction.ts`, sessionStorage, 30 min) and fires
