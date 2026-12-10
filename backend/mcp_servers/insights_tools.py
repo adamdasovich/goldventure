@@ -1348,7 +1348,11 @@ class InsightsToolsServer(BaseMCPServer):
             # consolidation came after it (core/share_terms.py).
             issued = f.securities_issued
             current_terms = in_current_terms.get(f.id)
-            total_shares += current_terms or 0
+            # Subscription receipts still in escrow are not shares yet
+            # (Financing.receipts_in_escrow): listed, left out of the total.
+            in_escrow = bool(f.receipts_in_escrow)
+            if not in_escrow:
+                total_shares += current_terms or 0
             total_raised += float(f.amount_raised_usd or 0)
             # Every unit class with warrants still outstanding, as the Warrant
             # Radar counts them; the flat columns are the first class alone.
@@ -1366,6 +1370,7 @@ class InsightsToolsServer(BaseMCPServer):
                 "currency": "native (usually CAD)",
                 "shares_issued": issued,
                 "shares_in_current_terms": current_terms,
+                "receipts_in_escrow": in_escrow,
                 "price_per_share": _f(f.price_per_share),
                 "has_warrants": f.has_warrants,
                 "warrant_strike_price": _f(strike),
@@ -1401,6 +1406,10 @@ class InsightsToolsServer(BaseMCPServer):
                 "A round before a consolidation listed under 'consolidations' "
                 "is counted in today's shares ('shares_in_current_terms'); "
                 "'shares_issued' is the count of its day. "
+                "A round with 'receipts_in_escrow' sold subscription receipts "
+                "whose proceeds are held in escrow until a condition is met (an "
+                "acquisition closing): they are not shares yet, are refunded if "
+                "the condition fails, and are left out of the total. "
                 "Warrant share counts are not stored, so overhang is reported "
                 "as a count of tranches still within their expiry date."
             ),

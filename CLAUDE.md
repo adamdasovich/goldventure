@@ -5822,6 +5822,21 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
   the totals ("count not on file"; 13 rounds given their release's count on
   2026-12-05, `fix3_exercise_counts.py` in
   `c:/tmp/decisions/backlog_run_2026_12_05/`)
+- Subscription receipts whose proceeds sit in escrow until a condition is
+  met (an acquisition closing) are not shares: `Financing.receipts_in_escrow`
+  (migration 0183, 2026-12-10, the owner's choice "mark and leave out"; set
+  and cleared by hand in the Django admin, which filters on it). The
+  Dilution Receipt prints such a round with "receipts in escrow" and counts
+  none of it (a company with no other round has no receipt), and the
+  Dilution Tracker, Socrates' dilution history, the tracker's sector line,
+  the warrant counter-question and the Unimpressed mark's count trigger
+  leave its shares out. Its dollars stay in the money figures (the monthly
+  financing report, the tracker's total raised; not the receipt's gross,
+  which counts only the rounds it counts): the proceeds were raised, into
+  escrow. Luca #556 (C$211M for Cozamin; its receipt had read 76.4% of
+  today's count) and Premier American Uranium #575 (DISA, refunded if not
+  released by 2027-06-13) were set that day; clear the field when a release
+  says the receipts converted (a BACKLOG line holds the check)
 - Seven financing rows (ids 2 to 8: Aston Bay 3, 1911 Gold 4) were created
   on 2025-11-16 with no release behind them and were quoted by Socrates as
   those companies' history until 2026-11-27, when they were marked deleted

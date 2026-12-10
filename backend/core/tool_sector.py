@@ -69,7 +69,7 @@ def dilution_sector(today=None):
 
         since = today - timedelta(days=WINDOW_DAYS)
         rounds = (Financing.objects
-                  .filter(is_deleted=False, is_closed=True,
+                  .filter(is_deleted=False, is_closed=True, receipts_in_escrow=False,
                           closing_date__gt=since, closing_date__lte=today,
                           company__is_active=True, company__is_deleted=False)
                   .select_related('company').prefetch_related('structures'))

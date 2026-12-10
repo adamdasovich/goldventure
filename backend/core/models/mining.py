@@ -412,6 +412,18 @@ class Financing(models.Model):
         default=False,
         help_text='Sold under the Listed Issuer Financing Exemption (LIFE)',
     )
+    # Subscription receipts whose proceeds sit in escrow until a condition is
+    # met (an acquisition closing): not shares yet, and refunded if the
+    # condition fails. Set by hand (2026-12-10, the owner's choice: mark and
+    # leave out); the Dilution Receipt, the Dilution Tracker, Socrates'
+    # dilution history, the tracker's sector line, the counter-question and
+    # the Unimpressed mark's count trigger leave such a round's shares out.
+    # Clear it when a release says the receipts converted. db_default: a
+    # worker still on the old code can insert a round while the column exists.
+    receipts_in_escrow = models.BooleanField(
+        default=False, db_default=False,
+        help_text='Subscription receipts still in escrow: not yet shares. Clear it when they convert.',
+    )
 
     # Terms
     announced_date = models.DateField()

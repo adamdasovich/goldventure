@@ -34,6 +34,9 @@ interface FinancingRow {
   // The same count in today's shares, after any consolidation since.
   shares_in_current_terms?: number | null;
   cumulative_shares: number;
+  // Subscription receipts still in escrow: not shares yet, left out of the
+  // counts (Financing.receipts_in_escrow, 2026-12-10).
+  receipts_in_escrow?: boolean;
   price_per_share: number | null;
   has_warrants: boolean;
   warrant_strike_price: number | null;
@@ -50,6 +53,7 @@ interface DilutionSummary {
   issued_shares_pct_of_current: number | null;
   active_warrant_tranches: number;
   rounds_with_insider_participation?: number;
+  rounds_in_escrow?: number;
   // Consolidations the counts were converted across (2026-11-28).
   consolidations?: { ratio: string; last_old_share_day: string }[];
 }
@@ -337,6 +341,12 @@ export default function DilutionTrackerClient() {
                       column.
                     </p>
                   )}
+                  {(data.summary.rounds_in_escrow ?? 0) > 0 && (
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Subscription receipts still in escrow are not shares yet
+                      and are left out.
+                    </p>
+                  )}
                 </div>
                 <div className="glass-card rounded-xl p-5">
                   <p className="text-xs text-slate-400 uppercase tracking-wider mb-1">
@@ -480,6 +490,11 @@ export default function DilutionTrackerClient() {
                           </td>
                           <td className="py-2 pr-4 text-right text-slate-300">
                             {fmtShares(f.shares_issued)}
+                            {f.receipts_in_escrow && (
+                              <span className="block text-xs text-slate-500">
+                                receipts in escrow, not counted
+                              </span>
+                            )}
                           </td>
                           <td className="py-2 pr-4 text-right text-slate-400">
                             {f.price_per_share != null

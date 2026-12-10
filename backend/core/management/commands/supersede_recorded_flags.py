@@ -15,8 +15,14 @@ A flag qualifies when the company has a closed, non-deleted financing whose
 closing date falls within --window-days (default 240) after the flag's
 release date, and the flag's stage (as Claude read it) is announcement,
 upsize or tranche_closing, or it was not read and its title is not a
-closing. Flags read as a final closing are never touched: those are the
-ones the reviewer records from.
+closing.
+
+A flag read as a final closing is linked only as a copy of a closing
+already on file (`recorded_round`): same company, a closed round whose
+closing date is within 21 days of the release, the same amount within 2%,
+and, since 2026-12-10, not when the flag's prices are all other than the
+round's (then it is held, named). Any other final closing is left for the
+reviewer, who records the round from it.
 
 The first round to close after the release is only a candidate: see
 `rejection()`. A rejected flag is held back for the reviewer, never

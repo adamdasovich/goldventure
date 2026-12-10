@@ -123,7 +123,7 @@ class FinancingAmendmentInline(admin.TabularInline):
 class FinancingAdmin(admin.ModelAdmin):
     list_display = ['company', 'financing_type', 'amount_raised_usd', 'announced_date', 'status', 'is_life', 'is_closed']
     list_select_related = ['company']
-    list_filter = ['financing_type', 'status', 'is_life', 'is_closed', 'is_deleted']
+    list_filter = ['financing_type', 'status', 'is_life', 'receipts_in_escrow', 'is_closed', 'is_deleted']
     search_fields = ['company__name']
     inlines = [FinancingStructureInline, FinancingAmendmentInline]
     # The flat per-share columns mirror the primary structure; edit the inline.

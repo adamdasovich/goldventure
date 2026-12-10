@@ -420,7 +420,7 @@ def warrant_question(company, today: date) -> Optional[str]:
     if receipt_data(company, today=today).get('reason'):
         return None
     financings = [f for f in (Financing.objects.filter(company=company, is_deleted=False, status='closed',
-                                                       financing_type__in=SHARE_TYPES)
+                                                       financing_type__in=SHARE_TYPES, receipts_in_escrow=False)
                               .prefetch_related('structures', 'source_flag'))
                   if financing_day(f)]
     in_current_terms, _known = current_counts(company.id, financings)

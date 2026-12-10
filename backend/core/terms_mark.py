@@ -48,6 +48,8 @@ The triggers, each read from the round's terms on file:
    2026-12-03 against a TMX count of 2026-12-05). Not read where the Dilution
    Receipt is held (rounds exceeding today's count, or a consolidation a
    release names and no record holds), nor without the count's date.
+   Subscription receipts in escrow (`Financing.receipts_in_escrow`) are not
+   shares yet: such a round is neither read nor subtracted (2026-12-10).
 
 Not read, and said so in the method: the doc's fifth trigger, broker or
 finder warrants above 8% of the securities sold (no field holds them; the 38
@@ -127,7 +129,8 @@ METHOD = [
     "One closed round adding more than 30% to the share count before it. The count before is "
     "the exchange's latest count less the shares of this round and the rounds on file closed "
     "after it; shares issued any other way are not subtracted, so the percentage can only be "
-    "higher than stated. A round closed within 30 days of that count is not read.",
+    "higher than stated. A round closed within 30 days of that count is not read. Subscription "
+    "receipts still in escrow are not shares yet and are left out of this reading.",
     "The same triggers apply to every company, including companies that pay for a placement on "
     "this site.",
     "Not read: broker or finder warrants (the terms on file do not hold them) and the "
@@ -406,7 +409,8 @@ def compute(rounds: Optional[List] = None, today: Optional[date] = None) -> Dict
         # The count trigger's reading for the company's closed rounds.
         before_of: Dict[int, tuple] = {}
         shares_out = company.shares_outstanding
-        closed = [r for r in rs if r.status == 'closed' and financing_day(r)]
+        # Receipts in escrow are not shares yet: neither read nor subtracted.
+        closed = [r for r in rs if r.status == 'closed' and not r.receipts_in_escrow and financing_day(r)]
         if shares_out and closed:
             restated, _k = current_counts(cid, closed)
             as_of = company.shares_outstanding_as_of

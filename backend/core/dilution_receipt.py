@@ -31,6 +31,11 @@ Rules it keeps:
   warrants-per-unit on file and the radar's half-warrant assumption is used.
 - Amounts are the rounds' recorded amounts, which the owner's convention
   keeps in Canadian dollars.
+- Subscription receipts still in escrow (`Financing.receipts_in_escrow`, the
+  owner's choice of 2026-12-10) are not shares yet: such a round is printed
+  with "receipts in escrow" and left out of every total, and a company whose
+  only rounds are in escrow has no receipt (Luca's C$211M of receipts for its
+  Cozamin purchase read as 76.4% of today's count).
 - A round dated before a consolidation and sold in the new shares
   (subscription receipts: Strike Point's C$190M of 2026-09-09, a month
   before its 10:1) is not restated; it is starred and a note says so, since
@@ -59,6 +64,8 @@ TITLE = "DILUTION RECEIPT"
 COLUMNS = ['DATE', 'ROUND', 'SHARES', 'PRICE']
 NEW_SHARES_NOTE = "* Sold in post-consolidation shares before the consolidation took effect; not restated."
 AVERAGE_NOTE = "~ An average over the round's classes of security."
+ESCROW = 'receipts in escrow'
+ESCROW_NOTE = "Subscription receipts in escrow are not yet shares; they count once they convert."
 MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
                'October', 'November', 'December']
@@ -210,7 +217,9 @@ def receipt_data(company, today: Optional[date] = None) -> dict:
         restated = in_current_terms.get(f.id) or 0
         price, average = _price(f, original, restated)
         note = ''
-        if not _has_release(f):
+        if f.receipts_in_escrow:
+            note = ESCROW
+        elif not _has_release(f):
             note = 'no release on file'
         elif not restated:
             note = 'count not on file'
@@ -277,6 +286,8 @@ def receipt_data(company, today: Optional[date] = None) -> dict:
         notes.append(NEW_SHARES_NOTE)
     if any(r['price_average'] and r['price'] is not None for r in shown):
         notes.append(AVERAGE_NOTE)
+    if any(r['note'] == ESCROW for r in rounds):
+        notes.append(ESCROW_NOTE)
     if left_out:
         notes.append(f"{len(left_out)} round{'s' if len(left_out) != 1 else ''} printed and left out of the totals.")
     if open_rounds:

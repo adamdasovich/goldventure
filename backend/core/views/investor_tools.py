@@ -1604,8 +1604,12 @@ def dilution_tracker(request):
         # units-plus-flow-through round as its units only until 2026-11-27.
         shares = f.securities_issued or 0
         current_terms = in_current_terms.get(f.id) or 0
-        cumulative_shares += current_terms
-        total_shares += current_terms
+        # Subscription receipts still in escrow are not shares yet
+        # (Financing.receipts_in_escrow): listed, left out of the counts.
+        in_escrow = bool(f.receipts_in_escrow)
+        if not in_escrow:
+            cumulative_shares += current_terms
+            total_shares += current_terms
         total_raised += float(f.amount_raised_usd or 0)
         # Every unit class with warrants still outstanding, as the Warrant
         # Radar counts them (live_warrant_terms); the flat columns are the
@@ -1626,6 +1630,7 @@ def dilution_tracker(request):
             'shares_issued': shares or None,
             'shares_in_current_terms': current_terms or None,
             'cumulative_shares': cumulative_shares,
+            'receipts_in_escrow': in_escrow,
             'price_per_share': float(f.price_per_share) if f.price_per_share else None,
             'has_warrants': f.has_warrants,
             'warrant_strike_price': float(strike) if strike else None,
@@ -1653,6 +1658,7 @@ def dilution_tracker(request):
             'total_capital_raised_usd': round(total_raised, 0),
             'issued_shares_pct_of_current': issued_pct,
             'active_warrant_tranches': active_warrant_tranches,
+            'rounds_in_escrow': sum(1 for r in rows if r['receipts_in_escrow']),
             'rounds_with_insider_participation': sum(1 for r in rows if r['insider_participation']),
             # Consolidations the counts were converted across.
             'consolidations': describe(known),
