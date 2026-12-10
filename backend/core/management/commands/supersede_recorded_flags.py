@@ -186,19 +186,31 @@ def recorded_round(flag: NewsReleaseFlag, window: timedelta) -> tuple[Optional[F
 
     if stage == 'final_closing':
         # A closing already on file: same company, closing date within three
-        # weeks, same amount within 2%. Anything looser (a different amount
-        # nearby) is the reviewer's call; the close form shows it.
+        # weeks, same amount within 2%, and no price of the flag's against a
+        # round whose prices are all others. Anything looser (a different
+        # amount nearby) is the reviewer's call; the close form shows it.
+        # The price test since 2026-12-10: Athena closed a C$2M unit round at
+        # C$0.20 on 11-23 (#563) and a C$2M flow-through round at C$0.26 on
+        # 12-09 (#815, then open), and the second closing would have been
+        # linked to the first round as its copy.
         amount = _decimal(terms.get('total_amount'))
         if amount is None:
             return None, None
+        ours = flag_prices(terms)
+        held = None
         for cand in Financing.objects.filter(
             company_id=flag.news_release.company_id, is_closed=True, is_deleted=False,
             closing_date__gte=d0 - timedelta(days=21), closing_date__lte=d0 + timedelta(days=21),
-        ).order_by('closing_date', 'id'):
+        ).prefetch_related('structures').order_by('closing_date', 'id'):
             if cand.amount_raised_usd is not None and \
                     abs(cand.amount_raised_usd - amount) <= max(Decimal('1'), amount * Decimal('0.02')):
+                theirs = round_prices(cand)
+                if ours and theirs and not (ours & theirs):
+                    held = held or (f'#{cand.id} (closed {cand.closing_date}): same amount, price '
+                                    f'{"/".join(map(str, sorted(ours)))} vs {"/".join(map(str, sorted(theirs)))}')
+                    continue
                 return cand, None
-        return None, None
+        return None, held
 
     if stage is None and unread_reads_as_closing(flag):
         return None, None

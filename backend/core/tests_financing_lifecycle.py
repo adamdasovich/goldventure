@@ -4,7 +4,7 @@ Run on the server (the local venv is broken):
     cd /var/www/goldventure/backend && source venv/bin/activate
     python manage.py test core.tests_financing_lifecycle --keepdb
 """
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.test import TestCase
@@ -1045,6 +1045,40 @@ class SupersedeRecordedClosingTests(LifecycleBase):
         self.assertEqual(dup.status, 'reviewed_financing')
         self.assertEqual(dup.created_financing_id, recorded.id)
         self.assertEqual(near.status, 'pending')  # different amount: the reviewer decides
+
+    def test_final_closing_of_the_same_amount_at_another_price_is_held(self):
+        """Athena, 2026-12-10: a C$2M unit round at C$0.20 closed 11-23, and a
+        C$2M flow-through round at C$0.26 closed 12-09 while it was still open
+        on file. The second closing is not a copy of the first round."""
+        from io import StringIO
+        from unittest.mock import patch
+        from django.core.management import call_command
+        from core import tasks_financing
+        from core.management.commands.supersede_recorded_flags import recorded_round
+        units, _, _ = lifecycle.close(
+            None, self.company,
+            {'financing_type': 'private_placement', 'amount_raised_usd': '2000000',
+             'announced_date': date(2026, 2, 1), 'closing_date': date(2026, 3, 1)},
+            [S('wc_units', 2000000, '0.20', **UNITS)], self.user,
+        )
+        with patch.object(tasks_financing.extract_financing_terms_task, 'delay'):
+            ft = self.flag('Test Corp Closes $2 Million Flow-Through Placement', date(2026, 3, 17))
+            same = self.flag('Test Corp Announces Closing of Unit Placement', date(2026, 3, 3))
+        ft.extracted_terms = {'stage': 'final_closing', 'confidence': 0.9, 'source': 'fetched',
+                              'total_amount': '2000000.00', 'structures': [{'kind': 'ft_shares', 'price': '0.26'}]}
+        ft.save(update_fields=['extracted_terms'])
+        same.extracted_terms = {'stage': 'final_closing', 'confidence': 0.9, 'source': 'fetched',
+                                'total_amount': '2000000.00', 'structures': [{'kind': 'wc_units', 'price': '0.2'}]}
+        same.save(update_fields=['extracted_terms'])
+        found, why = recorded_round(ft, timedelta(days=240))
+        self.assertIsNone(found)
+        self.assertIn('price 0.26 vs 0.2', why)
+        out = StringIO()
+        call_command('supersede_recorded_flags', '--apply', stdout=out)
+        ft.refresh_from_db(); same.refresh_from_db()
+        self.assertEqual(ft.status, 'pending')
+        self.assertEqual(same.status, 'reviewed_financing')  # the same price: its copy, linked as before
+        self.assertEqual(same.created_financing_id, units.id)
 
 
 class HtmlToTextTests(TestCase):
