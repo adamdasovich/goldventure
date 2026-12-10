@@ -4782,8 +4782,9 @@ item. Shipped that day: rollouts 1 to 5.
 SEO plan of 2026-12-09 (claude.ai/artifact/NCXUiWZmWDv7NxwsqyGchJ): the US saw
 the site at a better position than Canada and clicked a quarter as often.
 
-- `core/us_listing.py` reads a company's US symbol (OTCQX, OTCQB, OTC Pink,
-  plain OTC, NYSE American, NYSE, NASDAQ) from its own stored releases,
+- `core/us_listing.py` reads a company's US symbol (OTCQX, OTCQB, OTCID
+  since 2026-12-10, OTC Pink, plain OTC, NYSE American, NYSE, NASDAQ) from
+  its own stored releases,
   nothing fetched. A listing is a token (label, colon, symbol, or the
   reverse: "HVG:TSX.V"); tokens with only separators between them are one
   line of listings; a US symbol counts only from a line that holds the
@@ -5104,6 +5105,103 @@ round and the project names left. BACKLOG has each call.
 - Tests: `core/tests_link_check.py`, `core/tests_us_listing.py`,
   `core/tests_financing_month.py`, `tests/unit/weeklyReportLinks.test.mjs`,
   `tests/unit/metaDescription.test.mjs`.
+
+---
+
+## OTCID, unit classes and their warrants (2026-12-10, parts 6 and 7)
+
+The part 5 review's leads. BACKLOG has each call (Done lines of 2026-12-10).
+
+- **OTCID** (25ddac4d): an `otcid` market in `US_MARKETS` (between OTCQB and
+  OTC Pink) and `OTC_MARKETS`, the label `OTCID(?: Basic(?: Market)?)?`
+  read before the plain OTC, and `otcid: "OTCID"` in `lib/companySeo.ts`;
+  `listing_stats`, the export, the dossier and the US guide follow
+  `US_MARKETS`. Releases write it `OTCID: SYMBL`; "Pink Limited" and
+  "OTCID Basic Market" stand only in OTC Markets' own boilerplate. Within
+  one release that names two tiers for the symbol, the label `US_MARKETS`
+  names first stands (Strike Point: OTCQB in the heading, OTCID in the
+  dateline, reads OTCQB; a test holds it). Not built: the reader questions'
+  bracket reader (`core/company_requests.py`) does not know "(OTCID: X)",
+  and the commodity x exchange pages count OTCID under "another US market".
+- **A unit class's warrant ratio is read from every release of its round**,
+  reached through the round's flags as well as its address: on 2026-12-10
+  33 classes had gone unread because the company's site had moved its
+  releases (1911 Gold #281 among them). 41 classes stored with a full
+  warrant where the release says one-half were corrected that day; the
+  reverse check (half on file, one in the release) found none of 415.
+- **A round created "from news flag" at its closing is often ONE class
+  where the closing release sold several** (T2 #108, SLAM #174, RPX #207
+  now five classes, Harfang #286, Yukon Metals #317, Capacitor #104):
+  reading a ratio means reading the release's class list. A share class
+  whose release sells it as units carries its warrants on no row (Nord
+  #222, Bold #383, Toogood #506, Metallic #292: kind changed, ratio,
+  strike and expiry set); a flow-through "unit" of one share and no warrant
+  (Torr #1665) is right as a share class.
+- **One expiry a class.** `FinancingStructure` is unique per (financing,
+  kind), so a class closed in tranches whose warrants run to different days
+  holds the expiry of the tranche that holds most of the class, the earlier
+  when the releases give no sizes, and the round's notes name the others
+  (2026-12-10 part 7: Altiplano #802, Metals Creek #922 and #1801, Bluejay
+  #1321, Cascadia #1333, Torr #1665, whose 4,010,000 units' warrants run to
+  2026-12-19 and 1,382,500 to 2027-02-05). Until then a class with tranche
+  expiries was left blank and so was on no Warrant Radar row. An open
+  round's expiry waits for its closing (Standard Uranium #330, Emerita
+  #928, Sranan #1740).
+- **A round recorded from its closing release took the closing day as its
+  announced date** and the closing amount as its first amount, even where
+  a flag of its announcement was linked: 63 closed rounds were moved on
+  2026-12-10 (part 7, `plan_p7_02.json`) to the announcement on file or
+  named in their releases (else the earliest release on file), with the
+  first amount where the announcement states one (47). Moving an announced
+  date changes what the Unimpressed mark reads (the close before the
+  announcement, the raises in 12 months): run `marks_diff7.py` or
+  `terms_mark.refresh(apply=False)` after such an edit (that day: three
+  marks' raise dates changed, none appeared or went). Two closings were
+  wrong too (WHY #63, Juggernaut #304's warrant exercise), and Midland
+  #457 held its second tranche alone. Since then
+  `financing_lifecycle.date_from_linked_announcement` does it at the
+  link: `_link_flag`, the review page's two link actions and
+  `supersede_recorded_flags --apply` (once per round, after all its links)
+  call it. A round still at its closing default (closed, announced date =
+  closing date) takes the date of its earliest linked flag 1 to 120 days
+  before the closing, read as an announcement, upsize or first tranche or
+  not read at all (never a `final_closing` flag or the round's own source
+  flag), and the first amount from that flag's `total_amount` only when it
+  was read as the announcement, in C$, and the round has no amendment and
+  its first amount still equals its amount (35 of 35 such totals matched a
+  reading of the 63). On one day an announcement comes before an upsize. A
+  date anyone set stays; a round dated by one link is not moved by a later,
+  earlier one. It never raises (a savepoint of its own). Replayed on
+  production with the 63 put back at their defaults (rolled back,
+  `announced_trial.py` in `c:/tmp/decisions/seo_plan_2026_12_09/part7/`):
+  dates as read by hand on 57 (the six others an upsize whose announcement
+  is not linked, or a closing flag left alone), first amounts on 47, none
+  wrong (the rest keep the closing amount, or take the headline's rounded
+  figure: Western C$8.0M for C$8,004,000). Tests:
+  `core/tests_financing_announced_from_flag.py`.
+- **A unit of several shares is stored per share.** `securities_issued`
+  counts a unit as one share, so SLAM #499's C$0.40 unit (four flow-through
+  shares, one share and 2.5 warrants) is 9,000,000 flow-through and
+  2,250,000 non-flow-through at C$0.08 with one-half warrant each (the
+  release does not price the two kinds apart): the round issued 11,250,000
+  shares, not the 2,250,000 on file, and the Unimpressed mark compares a
+  per-share price with the close.
+- **The review form's count** (`calcSecurities` in
+  `frontend/lib/financing.ts`, 1117d36d) floored amount / price in floating
+  point (902,916 / 0.28 is 3,224,699.9999999995), so counts were one short;
+  it is integer arithmetic now, with a unit test.
+- **The weekly report's `pdf_url` and `html_url`** are built from
+  `settings.SITE_URL` (`_public_url` in `core/views/reports.py`, e8e5203a),
+  not the asking host; the pages build the path as well (part 5). Not
+  surveyed: other addresses the API builds from the asking host (DRF file
+  and image fields, the company portal's upload answer).
+- The appliers are `apply_on_file_p6.py` / `apply_on_file_p7.py` in
+  `c:/tmp/decisions/seo_plan_2026_12_09/part6/` and `part7/` (an entry's
+  `now` and `expect` guards: the class as it stands on file, and words its
+  release must hold).
+- Tests: `core/tests_us_listing.py`, `core/tests_listing_stats.py`,
+  `core/tests_weekly_report_urls.py`, `tests/unit/securitiesCount.test.mjs`,
+  `tests/unit/usListing.test.mjs`.
 
 ---
 

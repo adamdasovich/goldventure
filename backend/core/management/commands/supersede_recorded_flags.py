@@ -32,6 +32,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
+from core.financing_lifecycle import date_from_linked_announcement
 from core.models import Financing, NewsReleaseFlag
 
 CLOSING_RE = re.compile(r'\b(clos(e|es|ed|ing)|complet(e|es|ed|ion)|final tranche)\b', re.I)
@@ -261,4 +262,9 @@ class Command(BaseCommand):
                     f'(closed {fin.closing_date}, ${fin.amount_raised_usd:,.2f})'
                 )
                 flag.save(update_fields=['status', 'reviewed_at', 'created_financing', 'review_notes'])
+            # Date each round once all its links are in, so the earliest dates it.
+            for fin in {fin.id: fin for _flag, fin in matches}.values():
+                dated = date_from_linked_announcement(fin)
+                if dated:
+                    self.stdout.write(f'  financing #{fin.id} announced {dated["announced_date"]}')
         self.stdout.write(self.style.SUCCESS(f'{len(matches)} flag(s) marked reviewed and linked'))

@@ -235,6 +235,8 @@ def _link_superseded(flag, financing, reviewer, notes=''):
         f'(announced {financing.announced_date})'
     )
     flag.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'created_financing', 'review_notes'])
+    from core.financing_lifecycle import date_from_linked_announcement
+    date_from_linked_announcement(financing)
 
 
 def _parse_flag_ids(request):
@@ -569,6 +571,9 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
                     )
 
             flag.save()
+            if flag.created_financing_id:
+                from core.financing_lifecycle import date_from_linked_announcement
+                date_from_linked_announcement(flag.created_financing)
 
             # An externally-created financing was linked through this path;
             # the homepage card may have missed it on the previous tick.

@@ -285,6 +285,89 @@ def _link_flag(flag: Optional[NewsReleaseFlag], financing: Financing, user, note
     if financing.source_news_flag_id is None:
         financing.source_news_flag = flag
         financing.save(update_fields=['source_news_flag'])
+    date_from_linked_announcement(financing)
+
+
+# The stages of a flag that can date a round's announcement: its own
+# announcement, an upsize or first tranche of it, or a flag nobody has read.
+# A 'final_closing' flag dated before the round's closing is the closing
+# release under another date (WHY #63's dateline against its posting day),
+# not an announcement.
+ANNOUNCING_STAGES = frozenset({'announcement', 'upsize', 'tranche_closing', None})
+# A linked flag further back than this is not taken as the announcement.
+ANNOUNCEMENT_LOOKBACK_DAYS = 120
+
+
+def date_from_linked_announcement(financing: Financing) -> Optional[dict]:
+    """A round recorded from its closing release (the historical path of
+    `close`) is dated by its closing: announced_date = closing_date and
+    original_amount = amount_raised_usd. When a flag of an earlier release
+    of the offering is linked to it, by `_link_flag`, the review page or the
+    nightly `supersede_recorded_flags`, move announced_date back to that
+    release, and the first amount to the announcement's total when the flag
+    was read as the announcement and the round has no amendment. 63 rounds
+    carried the closing day on 2026-12-10 (set by hand that day). Only a
+    round still at that default is touched: a date anyone set stays.
+    The round's own source flag (the release it was recorded from) never
+    dates it. Returns the changes made, or None. Never raises (it runs
+    inside a link; a database error rolls back its own savepoint only)."""
+    try:
+        with transaction.atomic():
+            return _date_from_linked_announcement(financing)
+    except Exception:  # noqa: BLE001 - a link must not fail on this
+        logger.exception('date_from_linked_announcement failed for financing %s',
+                         getattr(financing, 'id', None))
+        return None
+
+
+def _date_from_linked_announcement(financing: Optional[Financing]) -> Optional[dict]:
+    if financing is None or not financing.is_closed or not financing.closing_date:
+        return None
+    if financing.announced_date and financing.announced_date != financing.closing_date:
+        return None
+    candidates = []
+    for flag in (NewsReleaseFlag.objects.filter(created_financing=financing)
+                 .select_related('news_release').order_by('news_release__release_date', 'id')):
+        if flag.id == financing.source_news_flag_id:
+            continue
+        day = flag.news_release.release_date
+        if not day or day >= financing.closing_date:
+            continue
+        if (financing.closing_date - day).days > ANNOUNCEMENT_LOOKBACK_DAYS:
+            continue
+        terms = flag.extracted_terms or {}
+        if terms.get('stage') not in ANNOUNCING_STAGES:
+            continue
+        candidates.append((day, flag, terms))
+    if not candidates:
+        return None
+    # The earliest day; on that day the announcement before an upsize
+    # (Kirkland Lake announced and upsized on 2025-09-22).
+    day, flag, terms = min(candidates, key=lambda c: (c[0], c[2].get('stage') != 'announcement', c[1].id))
+    changes = {'announced_date': day}
+    fields = ['announced_date', 'notes', 'updated_at']
+    total = None
+    if (terms.get('stage') == 'announcement' and (terms.get('currency') or 'CAD') == 'CAD'
+            and financing.original_amount == financing.amount_raised_usd
+            and not financing.amendments.exists()):
+        try:
+            total = Decimal(str(terms.get('total_amount'))) if terms.get('total_amount') else None
+        except (InvalidOperation, ValueError):
+            total = None
+        if total is not None and total > 0:
+            changes['original_amount'] = total
+            fields.insert(1, 'original_amount')
+    financing.announced_date = day
+    if 'original_amount' in changes:
+        financing.original_amount = total
+    added = (f'Announced date set to {day.isoformat()} from flag {flag.id} (release of {day.isoformat()}), '
+             'linked to the round after it was recorded from its closing'
+             + (f'; first amount ${total:,.2f} from that announcement.' if 'original_amount' in changes else '.'))
+    financing.notes = ((financing.notes or '').rstrip() + ' ' + added).strip()
+    financing.save(update_fields=fields)
+    logger.info('Financing %s announced date %s from flag %s%s', financing.id, day, flag.id,
+                f', first amount {total}' if 'original_amount' in changes else '')
+    return changes
 
 
 def _bust_hero_cache():
