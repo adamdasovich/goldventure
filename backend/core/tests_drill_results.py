@@ -105,6 +105,50 @@ class LeadIntervalTests(SimpleTestCase):
                                      set(), ["Metals Creek"])
         self.assertEqual((best, why), (None, "headline_metal_unread"))
 
+    def test_a_headline_interval_without_its_metal_gives_way_to_the_metal_it_names(self):
+        # Globex's "Including 7.0 g/t over 24.8 m" names no metal; its headline says gold.
+        text = ("High-Grade Gold Near Surface Including 7.0 g/t over 24.8 m. DQ26-61 returned 7.0 g/t gold over "
+                "24.8 m. DQ26-57 returned 8.7 g/t gold over 8.40 m.")
+        best, why = dr.lead_interval(self.found(text), "High-Grade Gold Near Surface at Duquesne West Including 7.0 g/t "
+                                                       "over 24.8 m", set(), ["Globex Mining"])
+        self.assertEqual((dr.interval_text(best), why), ("7 g/t Au over 24.8 m", ""))
+
+    def test_a_later_metal_the_headline_names_only_when_no_grade_lacks_its_metal(self):
+        # A2 Gold's antimony is in a bracket the reader does not take; its gold is read.
+        text = ("TAR-008 intersected 1.28 g/t AuEq over 36.6 metres (0.26% antimony and 0.26 g/t gold), "
+                "including 20.96 g/t AuEq over 1.5 metres.")
+        best, _ = dr.lead_interval(self.found(text), "Two Holes Identify Shallow, High-Grade Antimony-Gold "
+                                                     "Mineralization", set(), ["A2 Gold"])
+        self.assertEqual(dr.interval_text(best), "1.28 g/t AuEq over 36.6 m")
+        # Benton's gold is written with no metal: its copper is not its result.
+        text = "Early assay results for gold returned 2.15 g/t over 7.70 m. A lower zone cut 0.89% Cu over 6.48 m."
+        self.assertEqual(dr.lead_interval(self.found(text), "Benton Makes New Gold Discovery of 2.15g/t Over 7.70 m "
+                                                            "and Cuts Copper-Rich Sulphides", set(), ["Benton"]),
+                         (None, "headline_metal_unread"))
+
+    def test_of_a_headline_run_the_metal_it_names_first(self):
+        title = ("Equity Intersects High-Grade Silver, Including 0.3 Metres of 0.1g/t Au, 1,462g/t Ag, 2.8% Pb and "
+                 "0.7% Zn")
+        best, _ = dr.lead_interval(self.found(title), title, set(), ["Equity Metals"])
+        self.assertEqual(dr.interval_text(best), "1,462 g/t Ag over 0.3 m")
+        title = "Pacifica Silver Intersects 5.04 m of 8.72 g/t Au and 49 g/t Ag in 500 m Step-Out"
+        best, _ = dr.lead_interval(self.found(title), title, set(), ["Pacifica Silver"])
+        self.assertEqual(dr.interval_text(best), "8.72 g/t Au over 5.04 m")
+        # Named in the run itself, or in a name the record lacks (Hercules
+        # Metals was Hercules Silver): the run's first grade.
+        title = "TARTISAN NICKEL CORP. INTERSECTS 3.0 METRES OF 2.17% Ni, 1.45% Cu AT THE KENBRIDGE"
+        best, _ = dr.lead_interval(self.found(title), title, set(), ["Tartisan Nickel"])
+        self.assertEqual(dr.interval_text(best), "2.17% Ni over 3 m")
+        title = "Hercules Silver Drills 161 Meters of 0.45% Cu, 148 ppm Mo, 4.4 g/t Ag"
+        best, _ = dr.lead_interval(self.found(title), title, set(), ["Hercules Metals"])
+        self.assertEqual(dr.interval_text(best), "0.45% Cu over 161 m")
+
+    def test_ni_beside_another_symbol_is_nickel(self):
+        self.assertEqual(dr.headline_metal("Stillwater Reports Near-Surface Ni-Cu-Co-PGE-Au Sulphide Mineralization",
+                                           ["Stillwater Critical Minerals"]), ("Ni", "NiEq"))
+        self.assertEqual(dr.headline_metals("Northern Bluff NI 43-101 Update on the Cu/Ni Zone", []),
+                         [("Cu", "CuEq"), ("Ni", "NiEq")])
+
     def test_an_interval_without_its_metal_is_no_row(self):
         best, why = dr.lead_interval(self.found("9 metres of 171 g/t from 20 m"), "Cantex Receives Results", set())
         self.assertEqual((best, why), (None, "no_metal"))
@@ -137,6 +181,37 @@ class OldWorkTests(SimpleTestCase):
                                  "12 m"))
         self.assertFalse(self.at("Historical drilling was shallow. Hole BX-26-01 returned 12 m of 5 g/t Au.",
                                  "12 m"))
+
+    def test_a_line_that_breaks_before_the_interval_is_its_sentence(self):
+        # Honey Badger's "historic drill intercepts such as" ended its line.
+        text = "Despite proven mineralization from historic drill intercepts such as \n77.7 g/t Ag over 6.99m (DDH 7)."
+        self.assertTrue(self.at(text, "77.7"))
+
+    def test_historical_once_is_historical_throughout_the_text(self):
+        # South Pacific's 152 m @ 1.17% Cu is "historical results" in its
+        # highlights and a plain "highlight intercept" further down.
+        text = ("High-grade historical results include 152 m @ 1.17% Cu and 0.93 g/t Au. The resource model "
+                "follows. Highlight intercepts include 152 m @ 1.17% Cu and 0.93 g/t Au (KTDD045), and hole "
+                "KT-26-01 returned 20 m @ 0.80% Cu.")
+        self.assertEqual([dr.interval_text(i) for i in dr.own_intervals(text)], ["0.8% Cu over 20 m"])
+
+    def test_the_headlines_interval_is_not_spread_over(self):
+        # A new hole described against historic drilling keeps the interval
+        # its headline states (Gold X2's 40.4m of 2.05 g/t Au).
+        text = ("Gold X2 Intersects 40.4m of 2.05 g/t Au at Span. Drilling east of the historical drilling found "
+                "an intercept of: 40.4m of 2.05 g/t Au from 343.6m.")
+        kept = dr.own_intervals(text, headline="Gold X2 Discovers Extension with Intersection of 40.4m of 2.05 g/t Au")
+        self.assertEqual([dr.interval_text(i) for i in kept], ["2.05 g/t Au over 40.4 m"])
+        self.assertEqual(dr.own_intervals(text), [])
+
+    def test_historically_of_a_place_is_not_old_work(self):
+        self.assertFalse(self.at("Third Zone – B2-Vein extension of Historically mined F Vein 233 gpt silver over "
+                                 "41.2 meters core length", "233"))
+        self.assertTrue(self.at("The vein historically returned 12 g/t Au over 2 m.", "12 g/t"))
+        self.assertTrue(self.at("high-grade mineralization has been encountered historically in drilling, with "
+                                "previous operators reporting 633.61 g/t Au over 4.08m", "633.61"))
+        self.assertFalse(self.at("NAK25-41, collared south of the historically defined South Zone, returned 644 "
+                                 "metres grading 0.50% CuEq", "644"))
 
     def test_a_text_that_contradicts_itself(self):
         found = rr.intercepts("122 g/t Ag over 9.0 m, including 553 g/t Ag over 1.0m. Later: including "
@@ -203,6 +278,23 @@ class SectionTests(TestCase):
         self.assertEqual((len(sec["rows"]), sec["total"]), (12, 14))
         self.assertIn("the newest 12 are listed here", sec["lead"])
         self.assertEqual(sec["rows"][0]["interval"], "1 g/t Au over 10 m")
+
+    def test_a_surface_sample_is_no_drill_row(self):
+        _release(self.c, "Bluff Intersects 2.0 g/t Au over 20.0 m",
+                 "Drill hole BX-7 returned 2.0 g/t Au over 20.0 m. A channel sample returned 30.0 g/t Au over 2.0 m.",
+                 TODAY - timedelta(days=4))
+        rows, _ = dr.rows_for(self.c, TODAY)
+        self.assertEqual([r["interval"] for r in rows], ["2 g/t Au over 20 m"])
+
+    def test_the_card_gives_the_rows_figure(self):
+        # Gladiator's card had shown 0.69 g/t Au beside its copper row.
+        title = "Bluff Intersects High-Grade Copper-Gold Including 24m @ 3.03% Cu + 1.08 g/t Au"
+        r = _release(self.c, title, "Drill hole BX-3 cut 24m @ 3.03% Cu + 1.08 g/t Au from 190m, within 72 m @ "
+                                    "1.14% Cu and 0.42 g/t Au.", TODAY - timedelta(days=2))
+        rows, _ = dr.rows_for(self.c, TODAY)
+        self.assertEqual(rows[0]["interval"], "1.14% Cu over 72 m")
+        facts = [f["text"] for f in rr.results_facts(r, "High-Grade Copper-Gold") if f["text"].startswith("Highest")]
+        self.assertEqual(facts[-1], "Highest grade times width among them: 1.14% Cu over 72 m (2 intervals of Cu).")
 
     def test_no_rows_no_section_words(self):
         sec = dr.section(self.c, TODAY)

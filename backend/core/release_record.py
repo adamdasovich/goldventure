@@ -283,12 +283,16 @@ _N = r'(\d{1,4}(?:[.,]\d{1,3})?)'
 _LEN = r'\s?(?:m|metres|meters)\b'
 # "Ag equivalent" is AgEq (Prismo's "4,311 g/t Ag equivalent over 1.35
 # meters" had been read as silver, 2026-12-10).
-_METAL_ALT = (r'(?:Au|Ag|Cu|Zn|Pb|Ni|Mo|Li2O|U3O8|eU3O8|Sb|WO3|Co|TREO)(?:\s?Eq(?:uivalent)?)?\b|'
-              r'gold(?:[- ]equivalent)?|silver(?:[- ]equivalent)?|copper(?:[- ]equivalent)?|'
-              r'zinc|lead|nickel|uranium|antimony|tungsten|lithium oxide')
+# Tin since 2026-12-10: Eloro's "33m grading 1.39% Sn" was not read, and its
+# tin quotes were set beside a lead interval. "Gold Eq" and "Ag.Eq" are the
+# equivalents too (American Eagle's "275 m of 0.9 g/t Gold Eq" had been read
+# as gold, Silver Storm's "516 g/t Ag.Eq" not at all).
+_METAL_ALT = (r'(?:Au|Ag|Cu|Zn|Pb|Ni|Mo|Sn|Li2O|U3O8|eU3O8|Sb|WO3|Co|TREO)(?:[\s.]?Eq(?:uivalent)?)?\b|'
+              r'(?:gold|silver|copper)(?:[- ]eq(?:uivalent)?\b\.?)?|'
+              r'zinc|lead|nickel|uranium|antimony|tungsten|tin\b|lithium oxide')
 _GRADE_UNIT = r'\s?(g/t|gpt|g/tonne|%|ppm)\s*(' + _METAL_ALT + r')?'
 _METAL_NAMES = {'gold': 'Au', 'silver': 'Ag', 'copper': 'Cu', 'zinc': 'Zn', 'lead': 'Pb', 'nickel': 'Ni',
-                'uranium': 'U3O8', 'antimony': 'Sb', 'tungsten': 'WO3', 'lithium oxide': 'Li2O',
+                'uranium': 'U3O8', 'antimony': 'Sb', 'tungsten': 'WO3', 'tin': 'Sn', 'lithium oxide': 'Li2O',
                 'gold-equivalent': 'AuEq', 'gold equivalent': 'AuEq', 'silver-equivalent': 'AgEq',
                 'silver equivalent': 'AgEq', 'copper-equivalent': 'CuEq', 'copper equivalent': 'CuEq'}
 
@@ -300,7 +304,10 @@ def _metal(raw: str) -> str:
     low = raw.lower()
     if low in _METAL_NAMES:
         return _METAL_NAMES[low]
-    m = re.match(r'(?i)(eU3O8|U3O8|Li2O|TREO|WO3|[A-Z][a-z]?)\s?(eq(?:uivalent)?)?$', raw)
+    word = re.match(r'(gold|silver|copper)[- ]eq(?:uivalent)?\.?$', low)
+    if word:
+        return _METAL_NAMES[word.group(1)] + 'Eq'
+    m = re.match(r'(?i)(eU3O8|U3O8|Li2O|TREO|WO3|[A-Z][a-z]?)[\s.]?(eq(?:uivalent)?)?$', raw)
     if not m:
         return raw
     sym = {'EU3O8': 'eU3O8', 'U3O8': 'U3O8', 'LI2O': 'Li2O', 'TREO': 'TREO', 'WO3': 'WO3'}.get(
@@ -318,12 +325,19 @@ _DEPTH_BEFORE = re.compile(r'(?:\bat|\bfrom|\bto|\bdepth of|\bbelow|\bdownhole)\
 # file"). Not where the run's first grade belongs to a width of its own
 # ("10 m of 2% Cu and 1 g/t Au over 5 m"): two intervals, as written.
 _ITEM = _N + r'\s?(g/t|gpt|g/tonne|%|ppm)\s*(' + _METAL_ALT + r')'
-_SEP = r'(?:\s*,\s*(?:and\s+)?|\s+(?:and|plus|&)\s+)'
+# "+" and "with" join a run too: Metals Creek's "14% Copper + 216 g/t Silver
+# over 0.55m", Silver One's "3,800 g/t silver with 0.97% copper over 0.35 m".
+_SEP = r'(?:\s*,\s*(?:and\s+)?|\s*\+\s*|\s+(?:and|plus|with|&)\s+)'
 _ITEM_RX = re.compile(_ITEM, re.I)
 _LIST_BEFORE = re.compile(r'(?<![\w.,])(?:' + _ITEM + _SEP + r')+$', re.I)
 _LIST_AFTER = re.compile(r'(?:' + _SEP + _ITEM + r')+', re.I)
 _WIDTH_OF_BEFORE = re.compile(_N + _LEN + r'\s+(?:of|grading|at|@|averaging)\s+$', re.I)
 _OVER_AFTER = re.compile(r'\)?\s+(?:\w+\s+){0,2}?(?:over|across)\s+' + _N + _LEN, re.I)
+# A grade after ">" or "<" is a threshold, and a length "of strike" no width:
+# Southern Cross's "seven >100 g/t Au intervals and 20 >15 g/t Au over 400 m
+# of strike" had been its drill row, "15 g/t Au over 400 m" (2026-12-10).
+_THRESHOLD_BEFORE = re.compile(r'[<>≤≥]\s*$')
+_STRIKE_AFTER = re.compile(r'\s+(?:of\s+)?(?:strike|along\s+strike)\b', re.I)
 
 
 def _num(s: str) -> Optional[float]:
@@ -338,15 +352,19 @@ def intercepts(text: str) -> List[dict]:
     """Length-and-grade pairs the release states ("14.0 m of 0.62 g/t Au",
     "0.62 g/t Au over 14 m"), as written, in the order the text states them;
     `start` is each grade's place in the text. A run of grades with their
-    metals shares its width (`_LIST_BEFORE`)."""
+    metals shares its width (`_LIST_BEFORE`); every grade of a run but its
+    first `follows` (a copper release writes "0.46% Cu, 0.53 g/t Au, 2.14 g/t
+    Ag", and counted alike the gold and silver of each run outnumbered its
+    copper: `stated_most`)."""
     text = text or ''
     out = []
 
-    def add(length_s, grade_s, unit, metal, start, end):
+    def add(length_s, grade_s, unit, metal, start, end, follows=False):
         length, grade = _num(length_s), _num(grade_s)
         if length and grade:
             out.append({'length': length, 'grade': grade, 'unit': unit.lower().replace('gpt', 'g/t'),
-                        'metal': _metal(metal or ''), 'text': norm(text[start:end]), 'start': start})
+                        'metal': _metal(metal or ''), 'text': norm(text[start:end]), 'start': start,
+                        'follows': follows})
 
     for m in _LEN_THEN_GRADE.finditer(text):
         if _DEPTH_BEFORE.search(text[max(0, m.start() - 14):m.start()]):
@@ -355,13 +373,16 @@ def intercepts(text: str) -> List[dict]:
         tail = _LIST_AFTER.match(text, m.end()) if m.group(4) else None
         if tail and not _OVER_AFTER.match(text, tail.end()):
             for it in _ITEM_RX.finditer(text, tail.start(), tail.end()):
-                add(m.group(1), it.group(1), it.group(2), it.group(3), it.start(), it.end())
+                add(m.group(1), it.group(1), it.group(2), it.group(3), it.start(), it.end(), follows=True)
     for m in _GRADE_THEN_LEN.finditer(text):
+        if _THRESHOLD_BEFORE.search(text[max(0, m.start() - 3):m.start()]) or _STRIKE_AFTER.match(text, m.end()):
+            continue
         head = _LIST_BEFORE.search(text, max(0, m.start() - 240), m.start()) if m.group(3) else None
-        if head and not _WIDTH_OF_BEFORE.search(text, max(0, head.start() - 40), head.start()):
-            for it in _ITEM_RX.finditer(text, head.start(), head.end()):
-                add(m.group(4), it.group(1), it.group(2), it.group(3), it.start(), m.end())
-        add(m.group(4), m.group(1), m.group(2), m.group(3), m.start(), m.end())
+        run = bool(head) and not _WIDTH_OF_BEFORE.search(text, max(0, head.start() - 40), head.start())
+        if run:
+            for k, it in enumerate(_ITEM_RX.finditer(text, head.start(), head.end())):
+                add(m.group(4), it.group(1), it.group(2), it.group(3), it.start(), m.end(), follows=k > 0)
+        add(m.group(4), m.group(1), m.group(2), m.group(3), m.start(), m.end(), follows=run)
     out.sort(key=lambda i: i['start'])
     # Implausible pairs are the pattern's misreadings: a hole length, a
     # percentage of something else.
@@ -370,25 +391,16 @@ def intercepts(text: str) -> List[dict]:
     return [i for i in out if 0 < i['length'] <= 1500 and (i['unit'] != '%' or (i['grade'] <= 60 and i['metal']))]
 
 
-def best_intercept(text: str, headline: str = '') -> Optional[dict]:
-    """The highest grade times width among the intercepts of one unit and
-    metal (gram-metres, or %-metres): the headline's when it states one
-    (Torr's headline is copper, its text states silver more often), else the
-    most-stated."""
-    found = intercepts(text)
-    if not found:
-        return None
-    lead = intercepts(headline)
-    counts: Dict[Tuple[str, str], int] = {}
-    for i in found:
-        counts[(i['unit'], i['metal'])] = counts.get((i['unit'], i['metal']), 0) + 1
-    if lead and (lead[0]['unit'], lead[0]['metal']) in counts:
-        unit, metal = lead[0]['unit'], lead[0]['metal']
-    else:
-        unit, metal = max(counts, key=counts.get)
-    same = [i for i in found if (i['unit'], i['metal']) == (unit, metal)]
-    best = max(same, key=lambda i: i['grade'] * i['length'])
-    return {**best, 'stated': len(found)}
+def stated_most(intervals: List[dict]) -> Dict[Tuple[str, str], Tuple[int, int]]:
+    """Per unit and metal, how often the text leads with it and how often it
+    states it at all: compared in that order, the gold and silver that follow
+    a copper grade in each run do not outnumber the copper (Panoro's
+    Cotabambas read as silver, 2026-12-10)."""
+    out: Dict[Tuple[str, str], Tuple[int, int]] = {}
+    for i in intervals:
+        lead, total = out.get((i['unit'], i['metal']), (0, 0))
+        out[(i['unit'], i['metal'])] = (lead + (0 if i.get('follows') else 1), total + 1)
+    return out
 
 
 def _g(x: float) -> str:
@@ -407,39 +419,39 @@ def _company_url(company_id: int) -> str:
     return f'/companies/{company_id}'
 
 
-_QUOTE_METALS = (('gold', ('Au', 'AuEq')), ('silver', ('Ag', 'AgEq')), ('copper', ('Cu', 'CuEq')),
-                 ('uranium', ('U3O8', 'eU3O8')), ('zinc', ('Zn',)), ('nickel', ('Ni',)), ('tungsten', ('WO3',)),
-                 ('antimony', ('Sb',)), ('lithium', ('Li2O',)))
-
-
-def _intercept_text(i: dict) -> str:
-    metal = f" {i['metal']}" if i['metal'] else ''
-    return f"{_g(i['grade'])} {i['unit']}{metal} over {_g(i['length'])} m"
-
-
 def results_facts(release, quote: str = '') -> List[dict]:
-    """The release's own intercepts: the highest grade it states and the
-    highest grade times width (both, or a long low-grade interval stands
+    """The release's own intervals (`drill_results.new_intervals`: none the
+    text calls historical or a surface sample, none it contradicts, none an
+    earlier release of the company stated), of the unit and metal
+    `drill_results.claim_group` chooses for the quote, the profile's "Drill
+    results on file" rule, so that card and row give one figure for a release
+    unless the quote is about another metal. The highest grade among them and
+    the highest grade times width (both, or a long low-grade interval stands
     alone beside "high-grade": Arizona Gold's 12.65 m at 5.22 g/t sat behind
-    101 m at 1.2 g/t), of the metal the quote names when it names one (Silver
-    One's "High Grade Silver Target" had been set beside a copper interval);
-    then the resource on file for the project the release is about."""
+    101 m at 1.2 g/t); then the resource on file for the project the release
+    is about.
+
+    Until 2026-12-10 the card took gold whenever the quote named it, wherever
+    (Gladiator's "High-Grade Copper-Gold" release was set beside 0.69 g/t Au),
+    counted the company's own name ("Kuya Silver"), and set an earlier
+    release's hole beside the claim (ATEX's 852 m of 0.82% CuEq in five
+    releases after the one that reported it). No card had been opened or
+    published then (no `ReleaseRecord` row)."""
+    from . import drill_results as dr
     out = []
-    found = intercepts(release.full_text)
-    wanted = next((syms for word, syms in _QUOTE_METALS if re.search(r'\b' + word, quote, re.I)), None)
-    if wanted:
-        found = [i for i in found if i['metal'] in wanted]
-    elif found:
-        best = best_intercept(release.full_text, release.title)
-        found = [i for i in found if (i['unit'], i['metal']) == (best['unit'], best['metal'])]
-    if found:
-        top = max(found, key=lambda i: (i['grade'], i['length']))
-        wide = max(found, key=lambda i: i['grade'] * i['length'])
-        out.append(_fact(f'Highest grade stated in the release: {_intercept_text(top)}.',
-                         "the release's own text", release.url or ''))
+    fresh = dr.new_intervals(release)
+    group = dr.claim_group(fresh, quote, release.title or '', dr.name_forms(release.company))
+    same = [i for i in fresh if (i['unit'], i['metal']) == group] if group else []
+    if same:
+        top = max(same, key=lambda i: (i['grade'], i['length']))
+        wide = max(same, key=lambda i: i['grade'] * i['length'])
+        n = len(same)
+        out.append(_fact('Highest grade stated, historical and previously released intervals left out: '
+                         f'{dr.interval_text(top)}.', "the release's own text", release.url or ''))
         if wide is not top:
-            out.append(_fact(f'Highest grade times width: {_intercept_text(wide)} '
-                             f'({len(found)} intercepts stated).', "the release's own text", release.url or ''))
+            out.append(_fact(f'Highest grade times width among them: {dr.interval_text(wide)} '
+                             f'({n} {"interval" if n == 1 else "intervals"} of {group[1]}).',
+                             "the release's own text", release.url or ''))
     out.extend(resource_facts(release, grade_only=True))
     return out
 

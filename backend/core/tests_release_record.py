@@ -31,10 +31,81 @@ class InterceptTests(SimpleTestCase):
         self.assertEqual(rr.intercepts("an intersection of 10.99 % over 14 m"), [])
         self.assertEqual(rr.intercepts("2.48% copper over 30.5 metres")[0]["metal"], "Cu")
 
-    def test_the_headline_metal_wins(self):
-        text = "Torr intersects 0.97% Cu over 5.8 metres. Silver: 0.69 g/t Ag over 33.7 m, 0.5 g/t Ag over 12 m."
-        best = rr.best_intercept(text, "Torr Intersects 0.97% Cu over 5.8 Metres")
-        self.assertEqual((best["metal"], best["grade"]), ("Cu", 0.97))
+    def test_a_run_counts_its_first_grade_as_the_one_it_leads_with(self):
+        found = rr.intercepts("52.8 m averaging 0.48% Cu, 0.05 g/t Au, 3.50 g/t Ag; 237.6 m averaging 0.25% Cu, "
+                              "1.65 g/t Ag; and 30 m of 3.5 g/t Ag")
+        self.assertEqual([i["follows"] for i in found], [False, True, True, False, True, False])
+        counts = rr.stated_most(found)
+        self.assertEqual(counts[("%", "Cu")], (2, 2))
+        self.assertEqual(counts[("g/t", "Ag")], (1, 3))
+        self.assertEqual(max(counts, key=counts.get), ("%", "Cu"))
+
+    def test_tin_is_read(self):
+        found = rr.intercepts("Eloro intersects 33m grading 1.39% Sn within 87m grading 0.74% tin")
+        self.assertEqual([(i["grade"], i["metal"]) for i in found], [(1.39, "Sn"), (0.74, "Sn")])
+
+    def iv(self, text):
+        return [(i["length"], i["grade"], i["unit"], i["metal"]) for i in rr.intercepts(text)]
+
+    def test_an_equivalent_after_a_word_or_a_dot(self):
+        # American Eagle's "Gold Eq" had been read as gold, Silver Storm's
+        # "Ag.Eq" not at all.
+        self.assertEqual(self.iv("American Eagle Intercepts 275 m of 0.9 g/t Gold Eq"), [(275.0, 0.9, "g/t", "AuEq")])
+        self.assertEqual(self.iv("Silver Storm Drills 516 g/t Ag.Eq Over 3 m"), [(3.0, 516.0, "g/t", "AgEq")])
+        self.assertEqual(self.iv("a Gold Equity holding; 5 m of 2 g/t gold"), [(5.0, 2.0, "g/t", "Au")])
+
+    def test_plus_and_with_join_a_run(self):
+        self.assertEqual(self.iv("Massive Chalcopyrite Assaying 14% Copper + 216 g/t Silver over 0.55m"),
+                         [(0.55, 14.0, "%", "Cu"), (0.55, 216.0, "g/t", "Ag")])
+        self.assertEqual(self.iv("The best intercept returned 3,800 g/t silver with 0.97% copper over 0.35 m"),
+                         [(0.35, 3800.0, "g/t", "Ag"), (0.35, 0.97, "%", "Cu")])
+        found = rr.intercepts("24m @ 3.03% Cu+ 1.08g/t Au from 190m")
+        self.assertEqual([(i["metal"], i["follows"]) for i in found], [("Cu", False), ("Au", True)])
+
+    def test_a_threshold_grade_and_a_strike_length_are_no_interval(self):
+        # Southern Cross's drill row had been "15 g/t Au over 400 m".
+        self.assertEqual(rr.intercepts("seven >100 g/t Au intervals and 20 >15 g/t Au over 400 m of strike"), [])
+        self.assertEqual(rr.intercepts("soil values averaging 0.5 g/t Au over 900 m along strike"), [])
+
+
+class ClaimTests(SimpleTestCase):
+    """The unit and metal the card sets beside a quote (`drill_results.claim_group`)."""
+
+    def group(self, text, quote, headline, names=()):
+        from core import drill_results as dr
+        return dr.claim_group(rr.intercepts(text), quote, headline, list(names))
+
+    def test_a_copper_gold_quote_is_copper(self):
+        # The card took gold whenever the quote named it (Abitibi, Gladiator).
+        text = "Hole 1 cut 38.95 m of 0.57% Cu and 0.57 g/t Au. Hole 2 cut 3.35 m of 4.68% Cu and 1.17 g/t Au."
+        self.assertEqual(self.group(text, "new high-grade copper-gold results from recent drilling",
+                                    "Abitibi Metals Reports Drilling at B26"), ("%", "Cu"))
+
+    def test_the_companys_own_name_names_no_metal(self):
+        text = "12 m of 1.5% Cu; 8 m of 2.1% Cu; 1 m of 0.2 g/t Au."
+        self.assertEqual(self.group(text, "Northern Gold Reports High-Grade Results", "Northern Gold Drills Bluff Hill",
+                                    ["Northern Gold"]), ("%", "Cu"))
+
+    def test_a_quote_naming_the_headline_intervals_metal_takes_that_interval(self):
+        # Panoro's quote names its "Cu/Au/Ag Project"; the headline and the
+        # drill row give the copper equivalent.
+        text = ("Panoro Minerals Intersects 221.5 m at 1.13% Cueq. 95.0 m grading 0.44% Cu, 0.45 g/t Au. "
+                "44 m averaging 0.38% Cu, 0.38 g/t Au.")
+        self.assertEqual(self.group(text, "the high-grade component of the Cotabambas Cu/Au/Ag Project",
+                                    "Panoro Minerals Intersects 221.5 m at 1.13% Cueq, Cotabambas Project",
+                                    ["Panoro Minerals"]), ("%", "CuEq"))
+
+    def test_a_quote_whose_intervals_name_no_metal_gives_way_to_the_headline(self):
+        text = ("Dynasty Gold Drills 163.5 m of 1.0 g/t Including 63 m of 2.1 g/t Gold. A broad zone of 163.5 "
+                "meters of 1.0 g/t, a sub-zone of 63 meters at 2.1 g/t and 22.5 meters of 4.5 g/t.")
+        self.assertEqual(self.group(text, "sub-zone of 63 meters at 2.1 g/t and high-grade intervals of 22.5 meters",
+                                    "Dynasty Gold Drills 163.5 m of 1.0 g/t Including 63 m of 2.1 g/t Gold",
+                                    ["Dynasty Gold"]), ("g/t", "Au"))
+
+    def test_a_metal_the_quote_names_and_the_text_does_not_give_is_no_figure(self):
+        text = "Hole 1 cut 234.0m of 0.57% CuEq within 582.44 m of 0.45% CuEq."
+        self.assertIsNone(self.group(text, "High grade gold was intercepted above the porphyry",
+                                     "Brixton Metals Drills 234.0m of 0.57% CuEq"))
 
 
 class QuoteTests(SimpleTestCase):
@@ -143,12 +214,43 @@ class CardTests(TestCase):
         self.assertEqual(card["footer"], rr.FOOTER)
         (pair,) = card["pairs"]
         facts = [f["text"] for f in pair["facts"]]
-        self.assertEqual(facts[0], "Highest grade stated in the release: 3.1 g/t Au over 1 m.")
-        self.assertEqual(facts[1], "Highest grade times width: 0.62 g/t Au over 14 m (2 intercepts stated).")
+        self.assertEqual(facts[0], "Highest grade stated, historical and previously released intervals left out: "
+                                   "3.1 g/t Au over 1 m.")
+        self.assertEqual(facts[1], "Highest grade times width among them: 0.62 g/t Au over 14 m (2 intervals of Au).")
         # The resource of the project the release names, not the other one.
         self.assertTrue(facts[2].startswith("Resource on file, Bluff Creek Project (Mar 2025): M&I 1.2 Mt at 0.71"))
         self.assertNotIn("Haile", " ".join(facts))
         self.assertNotIn("verdict", str(card).lower())
+
+    def facts(self, release, quote="high-grade gold"):
+        return [f["text"] for f in rr.results_facts(release, quote) if f["text"].startswith("Highest")]
+
+    def test_an_interval_an_earlier_release_stated_is_left_out(self):
+        # ATEX's 852 m of 0.82% CuEq stood beside five later releases' claims.
+        co = _company("Kestrel Ridge Mining")
+        _release(co, "Kestrel Ridge Drills 5.0 g/t Au over 10.0 m", "Hole 1 returned 10.0 m of 5.0 g/t Au.",
+                 day=date(2026, 11, 1))
+        later = _release(co, "Kestrel Ridge Extends the Zone", "Hole 1 returned 10.0 m of 5.0 g/t Au. "
+                                                               "Hole 2 returned 4.0 m of 2.0 g/t Au.")
+        self.assertEqual(self.facts(later), ["Highest grade stated, historical and previously released intervals "
+                                             "left out: 2 g/t Au over 4 m."])
+        only_old = _release(co, "Kestrel Ridge Plans Phase 2", "Hole 1 returned 10.0 m of 5.0 g/t Au.",
+                            day=date(2026, 12, 3))
+        self.assertEqual(self.facts(only_old), [])
+
+    def test_a_sampling_releases_own_samples_count(self):
+        # Renegade's channel samples are its release's results; beside a drill
+        # headline a sample is context.
+        co = _company("Kestrel Ridge Mining")
+        text = "Channel sampling returned 12.0 g/t Au over 3.0 m at the Main showing."
+        sampling = _release(co, "Kestrel Ridge Samples High-Grade Gold at Surface", text)
+        self.assertEqual(self.facts(sampling), ["Highest grade stated, historical and previously released intervals "
+                                                "left out: 12 g/t Au over 3 m."])
+        drilling = _release(co, "Kestrel Ridge Intersects 2.0 g/t Au over 20.0 m",
+                            "Hole 7 returned 2.0 g/t Au over 20.0 m. A channel sample returned 30.0 g/t Au over 2.0 m.",
+                            day=date(2026, 12, 3))
+        self.assertEqual(self.facts(drilling), ["Highest grade stated, historical and previously released intervals "
+                                                "left out: 2 g/t Au over 20 m."])
 
     def test_nothing_is_said_of_what_is_not_on_file(self):
         r = _release(_company("Kestrel Ridge Mining"), "Kestrel Ridge Drills World-Class Target",
