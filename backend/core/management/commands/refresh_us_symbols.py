@@ -1,6 +1,6 @@
 """
-Read each company's US trading symbol (OTCQX, OTCQB, OTC Pink, or a US
-exchange) from its own stored releases (core/us_listing.py) and set
+Read each company's US trading symbol (OTCQX, OTCQB, OTCID, OTC Pink, or a
+US exchange) from its own stored releases (core/us_listing.py) and set
 Company.us_symbol / us_market.
 
     manage.py refresh_us_symbols                 # dry run: what would be set, changed, cleared

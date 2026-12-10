@@ -39,10 +39,12 @@ export type SeoCompany = {
 
 export type UsListed = Pick<SeoCompany, "us_symbol" | "us_market">;
 
-// us_market keys as a page prints them.
+// us_market keys as a page prints them (the keys of US_MARKETS in
+// backend core/us_listing.py: a key added there is added here).
 const US_MARKET_LABELS: Record<string, string> = {
   otcqx: "OTCQX",
   otcqb: "OTCQB",
+  otcid: "OTCID",
   pink: "OTC Pink",
   otc: "OTC",
   nyse_american: "NYSE American",

@@ -52,6 +52,15 @@ test("the US line is a labelled market and a symbol", () => {
     usListingLine({ us_symbol: "PGZFF", us_market: "pink" }),
     "OTC Pink: PGZFF",
   );
+  // OTC Markets' tier of 2025-07-01, read since 2026-12-10.
+  assert.equal(
+    usListingLine({ us_symbol: "SLMLF", us_market: "otcid" }),
+    "OTCID: SLMLF",
+  );
+  assert.equal(
+    usTickerSymbol({ us_symbol: "SLMLF", us_market: "otcid" }),
+    "OTCID:SLMLF",
+  );
   // A market we do not label: the symbol alone. Nothing: nothing.
   assert.equal(
     usListingLine({ us_symbol: "ABCDF", us_market: "grey" }),

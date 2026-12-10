@@ -16,8 +16,8 @@ cluster holds their own ticker, not ours.
 
 A symbol is taken when two of the company's releases of the last 24 months
 state it and the newest of them is from the last 12 months of the
-company's own listing lines; the market tier (OTCQX / OTCQB / Pink) is the
-newest release's, since companies move between tiers. One release is not
+company's own listing lines; the market tier (OTCQX / OTCQB / OTCID / Pink)
+is the newest release's, since companies move between tiers. One release is not
 enough: a typo in one dateline would become the profile's symbol.
 
 Nothing here fetches anything: the texts are the stored release bodies.
@@ -33,16 +33,28 @@ from datetime import date, timedelta
 from typing import Iterable, List, Optional
 
 # Market key -> the label a page prints.
+#
+# 'otcid' since 2026-12-10. OTC Markets split its Pink market on 2025-07-01
+# into OTCID (the "Basic Market") and Pink Limited, and companies write the
+# new tier as they write the others: "(TSXV: APX, OTCID: SLMLF)". The reader
+# knew no such label and took it for an exchange it does not name, so such a
+# release stated no US listing at all: Apex Resources, which writes nothing
+# else, had no symbol on file, and Canstar read "OTC Pink" from the releases
+# before it changed its line. Eleven companies wrote it in 66 releases of
+# the year to that day. No release on file writes "Pink Limited" as a
+# listing's label (only OTC Markets' own boilerplate names it), so it has
+# none here.
 US_MARKETS = {
     'otcqx': 'OTCQX',
     'otcqb': 'OTCQB',
+    'otcid': 'OTCID',
     'pink': 'OTC Pink',
     'otc': 'OTC',
     'nyse_american': 'NYSE American',
     'nyse': 'NYSE',
     'nasdaq': 'NASDAQ',
 }
-OTC_MARKETS = frozenset({'otcqx', 'otcqb', 'pink', 'otc'})
+OTC_MARKETS = frozenset({'otcqx', 'otcqb', 'otcid', 'pink', 'otc'})
 
 # A home exchange on which the company already trades in the US: nothing
 # to add beside it.
@@ -53,8 +65,8 @@ FRESH_DAYS = 365
 MIN_RELEASES = 2
 MAX_RELEASES = 60
 # A plain "OTC" names no tier. When the newest statement of a symbol is the
-# plain label, the tier is the newest named one (OTCQX, OTCQB, OTC Pink)
-# among the symbol's last TIER_STATEMENTS statements: Rua Gold writes
+# plain label, the tier is the newest named one (OTCQX, OTCQB, OTCID, OTC
+# Pink) among the symbol's last TIER_STATEMENTS statements: Rua Gold writes
 # "OTCQB: NZAUF" in most releases and "OTC: NZAUF" in some, and read as
 # plain OTC whenever the newest was one of those (17 companies carried the
 # plain label on 2026-12-09).
@@ -82,6 +94,8 @@ TIER_STATEMENTS = 3
 _LABELS = [
     (r'OTCQX(?:\s+Best(?:\s+Market)?)?', 'otcqx'),
     (r'OTCQB(?:\s+Venture(?:\s+Market)?)?', 'otcqb'),
+    # Before the plain "OTC": the alternation is tried in this order.
+    (r'OTCID(?:\s+Basic(?:\s+Market)?)?', 'otcid'),
     (r'OTC[\s\-]*Pinks?(?:\s+(?:Sheets|Open\s+Market|Market))?', 'pink'),
     (r'OTCPK', 'pink'),
     (r'Pink\s+Sheets', 'pink'),

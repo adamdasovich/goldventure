@@ -314,7 +314,7 @@ class Company(models.Model):
     # The US trading symbol beside the home listing (core/us_listing.py,
     # 2026-12-09): read weekly from the company's own releases, where the
     # listings stand together ("(TSXV: AUMB) (OTCQX: AUMBF)"). `us_market`
-    # is a key of us_listing.US_MARKETS (otcqx, otcqb, pink, otc,
+    # is a key of us_listing.US_MARKETS (otcqx, otcqb, otcid, pink, otc,
     # nyse_american, nyse, nasdaq). `us_symbol_source` is 'release' or
     # 'admin'; an editor's symbol is never changed by the weekly read.
     # `us_symbol_seen_on` is the newest release that states it.

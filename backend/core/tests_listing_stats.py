@@ -42,6 +42,16 @@ class UsSummaryTests(TestCase):
         self.assertEqual(s["largest"][1]["us_market_label"], "OTCQX")
         self.assertEqual(s["largest"][1]["exchange"], "cse")
 
+    def test_otcid_has_its_own_row(self):
+        # 2026-12-10: the tier of 2025-07-01, between OTCQB and OTC Pink.
+        _company("Northern Bluff Resources", "NBX", us_symbol="NBXRF", us_market="otcqb", cap="5000000")
+        _company("Kestrel Ridge Mining", "KRM", us_symbol="KRMGF", us_market="otcid", cap="9000000")
+        _company("Harrow Lake Gold", "HLG", us_symbol="HLGGF", us_market="pink")
+        s = listing_stats.us_summary()
+        self.assertEqual([(m["market"], m["label"], m["companies"]) for m in s["by_market"]],
+                         [("otcqb", "OTCQB", 1), ("otcid", "OTCID", 1), ("pink", "OTC Pink", 1)])
+        self.assertEqual(s["largest"][0]["us_market_label"], "OTCID")
+
     def test_asx_companies_by_name(self):
         _company("Zeta Reef", "ZRF", "asx")
         _company("Alpha Lode", "ALD", "asx")

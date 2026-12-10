@@ -77,6 +77,27 @@ class ReadingTests(SimpleTestCase):
     def test_two_us_symbols_in_one_line_say_nothing(self):
         self.assertEqual(self.read("(TSXV: OUR) (OTCQB: OURFF) (OTCQX: OTHRF)", "OUR"), [])
 
+    def test_otcid_is_a_us_market(self):
+        # 2026-12-10. OTC Markets' tier of 2025-07-01, in the forms releases
+        # write it. Until then "OTCID" read as an exchange the list does not
+        # name and the line stated no US listing: Apex Resources had no
+        # symbol on file.
+        self.assertEqual(self.read("Apex Resources Inc. (TSXV: APX, OTCID: SLMLF) is pleased", "APX"),
+                         [R("otcid", "SLMLF")])
+        self.assertEqual(self.read("Canstar Resources Inc. (TSXV: ROX; OTCID: CSRNF) (“Canstar”)", "ROX"),
+                         [R("otcid", "CSRNF")])
+        self.assertEqual(self.read("Norsemont Mining Inc. (CSE:NOM)(OTCID:NRRSF)(FWB:LXZ1)", "NOM"),
+                         [R("otcid", "NRRSF")])
+        self.assertEqual(self.read("(TSX-V: LME | OTCID: LMEFF | FSE: 5YD)", "LME"), [R("otcid", "LMEFF")])
+        self.assertEqual(self.read("(TSXV: OUR) (OTCID Basic Market: OURFF)", "OUR"), [R("otcid", "OURFF")])
+        self.assertEqual(ul.label("otcid"), "OTCID")
+        self.assertIn("otcid", ul.OTC_MARKETS)
+        # OTC Markets' own boilerplate names the tier with no symbol: nothing.
+        text = "(TSXV: OUR) ... the OTCQX Best Market, OTCQB Venture Market, OTCID Basic Market and Pink Limited Market."
+        self.assertEqual(self.read(text, "OUR"), [])
+        # A symbol of the wrong shape is not taken under it either.
+        self.assertEqual(self.read("(TSXV: OUR) (OTCID: OU)", "OUR"), [])
+
 
 class DecideTests(SimpleTestCase):
     D = date(2026, 12, 1)
@@ -167,6 +188,26 @@ class DecideTests(SimpleTestCase):
         # Two releases of the newest day that disagree: the named tier is read.
         self.assertEqual(ul.decide([(day, plain), (day, qb), (day - timedelta(days=5), plain)], "OUR").market,
                          "otcqb")
+
+    def test_otcid_as_a_companys_tier(self):
+        otcid, qb, pink, plain = ("X (TSXV: OUR) (OTCID: OURFF)", "X (TSXV: OUR) (OTCQB: OURFF)",
+                                  "X (TSXV: OUR) (OTC Pink: OURFF)", "X (TSXV: OUR) (OTC: OURFF)")
+        # Apex: every release says OTCID.
+        v = ul.decide(self.rows(otcid, otcid, otcid), "OUR")
+        self.assertEqual((v.symbol, v.market, v.releases), ("OURFF", "otcid", 3))
+        # Canstar: OTC Pink before, OTCID in every release since.
+        self.assertEqual(ul.decide(self.rows(otcid, otcid, pink, pink), "OUR").market, "otcid")
+        # Oreterra: OTCID in most, OTCQB in the newest: the newest stands.
+        self.assertEqual(ul.decide(self.rows(qb, otcid, otcid, otcid), "OUR").market, "otcqb")
+        # A plain "OTC" after it does not undo it (the look-back of three).
+        self.assertEqual(ul.decide(self.rows(plain, otcid, otcid), "OUR").market, "otcid")
+        # Strike Point: a heading that still says OTCQB over a dateline that
+        # says OTCID. One release counts once, under the label US_MARKETS
+        # names first, so it reads OTCQB until the heading follows.
+        both = "TSX.V: OUR | OTCQB: OURFF ... Our Corp. (TSXV: OUR) (OTCID: OURFF) is pleased"
+        self.assertEqual(ul.decide(self.rows(both, both, both), "OUR").market, "otcqb")
+        self.assertLess(list(ul.US_MARKETS).index("otcqb"), list(ul.US_MARKETS).index("otcid"))
+        self.assertLess(list(ul.US_MARKETS).index("otcid"), list(ul.US_MARKETS).index("pink"))
 
     def test_a_consolidations_temporary_symbol_is_never_taken(self):
         lines = ["X (TSXV: APGO) (OTCQB: APGOD)", "X (TSXV: APGO) (OTCQB: APGOD)",
