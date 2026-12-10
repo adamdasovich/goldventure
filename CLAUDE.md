@@ -4668,9 +4668,21 @@ item. Shipped that day: rollouts 1 to 5.
     lines of the 241 quotes in 90 days. Replay: `r11_cuts_replay.py` in
     `c:/tmp/decisions/personality_layer_2026_12_04/`.
   - Facts (templates over rows, or figures read from the release's own
-    text): results, the highest grade the release states and the highest
-    grade times width (both: one alone misleads), of the metal the quote
-    names (`intercepts`: length-and-grade in either order, a bracketed
+    text): results, "Highest grade stated, historical and previously
+    released intervals left out" and "Highest grade times width among them"
+    (both: one alone misleads), from `drill_results.new_intervals` (an
+    earlier release's interval and old work left out; a sampling release's
+    own surface samples count) of the unit and metal `drill_results.claim_group`
+    gives: the quote's own interval with its metal; else the metal the quote
+    names, as the headline's interval of it when the headline states one
+    (Panoro's "Cu/Au/Ag Project" quote takes its headline's CuEq); else the
+    headline's, the drill row's rule. A metal the quote names that the text
+    gives no interval of is no figure. Until 611d04b9 (2026-12-10 evening,
+    before any card was opened or published) the card took gold whenever the
+    quote named it, counted the company's own name and set restated holes
+    beside claims; card and drill row now agree on 1,003 of the 1,018
+    releases with both (340 differed). The reader is `intercepts`
+    (length-and-grade in either order, a bracketed
     equivalent grade read, a length after "at / from / to" taken for a depth
     and skipped, a percentage only with its metal); then the resource on
     file for the project the release is about (its own project, else one its
@@ -5230,24 +5242,44 @@ docstring is the spec, with the replay's counts); API
   quoting old holes fall out), less surface work, surveys and texts that
   never name drilling. A release Jev has not read waits for the nightly
   catch-up.
-- Which interval: the headline's first interval's metal, else the metal the
-  headline names (by word or symbol, the company's own name taken out), else
-  the one stated most; an interval an earlier release stated, one its own
-  sentence calls historical, previously released or a surface sample, and
-  one the text also gives under another metal are left out. No metal named,
-  or a headline metal the text gives no interval of: no row. No hole id.
+- Which interval (`lead_group`): the headline's first interval that names its
+  metal (of a run, the metal the headline names before it, past the first
+  two words where a company's own or former name stands: Equity's "High-Grade
+  Silver, Including 0.3 Metres of 0.1g/t Au, 1,462g/t Ag" is silver,
+  "Hercules Silver Drills ... 0.45% Cu" copper); else the first metal the
+  headline names (by word or symbol, the company's own name taken out; "Ni"
+  beside another symbol is nickel), a later named metal only when the text
+  states no grade without its metal (A2's "Antimony-Gold" gives gold;
+  Benton's metal-less gold gives no row, not its copper); else the one stated
+  most, a run counted by the grade it leads with (`stated_most`). Left out:
+  an interval an earlier release stated; one a sentence calls historical,
+  previously released or a surface sample (a line break before the interval
+  keeps its lead-in); an interval one sentence calls historical work
+  (`OLD_HISTORIC`: "historic(al) ... drill", "historically" of old work only,
+  "previous operator") or a surface sample, wherever the text repeats it,
+  unless the headline states it; one the text also gives under another
+  metal. No metal named, or a headline metal the text gives no interval of:
+  no row. No hole id.
 - The interval reader is The Release and the Record's
-  (`release_record.intercepts`), changed the same day for both: a run of
-  grades with their metals shares its width ("1.36% Cu and 3.10 g/t Ag over
-  36.30m"), "Ag equivalent" is AgEq, intervals come in the order written with
-  their `start`. Published Release-and-Record cards are frozen; a card built
-  since may name a different interval.
+  (`release_record.intercepts`): a run of grades with their metals shares its
+  width ("1.36% Cu and 3.10 g/t Ag over 36.30m"; "+" and "with" join a run),
+  equivalents written "Ag equivalent", "Gold Eq" or "Ag.Eq" are equivalents,
+  tin is read, a grade after ">" or "<" and a length "of strike" are no
+  interval (Southern Cross's row had been "15 g/t Au over 400 m"), intervals
+  come in the order written with their `start`. Since 611d04b9 (2026-12-10
+  evening) the card chooses its figure by the same rule (`claim_group`,
+  below).
 - Replayed read-only over every active company that day
   (`c:/tmp/decisions/seo_plan_2026_12_09/drill10/`: `drill_replay10*.py`,
   `drill_trial10*.py`, run as the service user from `/tmp`, outputs not
   kept): 316 of 416 companies with a row, 232 with three or more, 3,039
   rows; samples of 30 read at each step. Deployed 1277e23e (API) and
   aa24ce7e (page); gunicorn only, no Celery task imports either module.
+  The evening's reader and choice changes (611d04b9, gunicorn reloaded, the
+  `drill_results:v1:*` keys cleared) were replayed in five passes with every
+  changed row and card read (`c:/tmp/decisions/seo_plan_2026_12_09/reader11/`:
+  `fix_replay3.py`, `compare_v2_v3.py`, `probe_v2.py`, `probe_v3diff.py`):
+  rows 3,039 to 3,085, 127 changed.
 - Tests: `core/tests_drill_results.py`; the 1911 Gold profile (18 rows) is in
   the mobile suite's overflow and touch-target routes.
 
