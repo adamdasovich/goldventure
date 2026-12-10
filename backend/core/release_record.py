@@ -281,9 +281,12 @@ def _goes_on(line: str, next_line: str) -> bool:
 
 _N = r'(\d{1,4}(?:[.,]\d{1,3})?)'
 _LEN = r'\s?(?:m|metres|meters)\b'
-_GRADE_UNIT = (r'\s?(g/t|gpt|g/tonne|%|ppm)\s*((?:Au|Ag|Cu|Zn|Pb|Ni|Mo|Li2O|U3O8|eU3O8|Sb|WO3|Co|TREO)'
-               r'(?:\s?Eq)?\b|gold(?:[- ]equivalent)?|silver(?:[- ]equivalent)?|copper(?:[- ]equivalent)?|'
-               r'zinc|lead|nickel|uranium|antimony|tungsten|lithium oxide)?')
+# "Ag equivalent" is AgEq (Prismo's "4,311 g/t Ag equivalent over 1.35
+# meters" had been read as silver, 2026-12-10).
+_METAL_ALT = (r'(?:Au|Ag|Cu|Zn|Pb|Ni|Mo|Li2O|U3O8|eU3O8|Sb|WO3|Co|TREO)(?:\s?Eq(?:uivalent)?)?\b|'
+              r'gold(?:[- ]equivalent)?|silver(?:[- ]equivalent)?|copper(?:[- ]equivalent)?|'
+              r'zinc|lead|nickel|uranium|antimony|tungsten|lithium oxide')
+_GRADE_UNIT = r'\s?(g/t|gpt|g/tonne|%|ppm)\s*(' + _METAL_ALT + r')?'
 _METAL_NAMES = {'gold': 'Au', 'silver': 'Ag', 'copper': 'Cu', 'zinc': 'Zn', 'lead': 'Pb', 'nickel': 'Ni',
                 'uranium': 'U3O8', 'antimony': 'Sb', 'tungsten': 'WO3', 'lithium oxide': 'Li2O',
                 'gold-equivalent': 'AuEq', 'gold equivalent': 'AuEq', 'silver-equivalent': 'AgEq',
@@ -297,7 +300,7 @@ def _metal(raw: str) -> str:
     low = raw.lower()
     if low in _METAL_NAMES:
         return _METAL_NAMES[low]
-    m = re.match(r'(?i)(eU3O8|U3O8|Li2O|TREO|WO3|[A-Z][a-z]?)\s?(eq)?$', raw)
+    m = re.match(r'(?i)(eU3O8|U3O8|Li2O|TREO|WO3|[A-Z][a-z]?)\s?(eq(?:uivalent)?)?$', raw)
     if not m:
         return raw
     sym = {'EU3O8': 'eU3O8', 'U3O8': 'U3O8', 'LI2O': 'Li2O', 'TREO': 'TREO', 'WO3': 'WO3'}.get(
@@ -308,6 +311,19 @@ _GRADE_THEN_LEN = re.compile(_N + _GRADE_UNIT + r'\)?\s+(?:\w+\s+){0,2}?(?:over|
 # A length after "at", "from", "to" or "depth of" is a depth ("a photo of
 # KLM26-030 at 361 m grading 121.75 g/t Au"), not the interval's width.
 _DEPTH_BEFORE = re.compile(r'(?:\bat|\bfrom|\bto|\bdepth of|\bbelow|\bdownhole)\s*$', re.I)
+# A run of grades, each naming its metal, shares one width: "1.36% Cu and
+# 3.10 g/t Ag over 36.30m" (Metals Creek), "126 m at 0.46% Cu, 0.53 g/t Au,
+# 2.14 g/t Ag". The two patterns above bind the width to one end of the run
+# only, so a copper release read as silver (2026-12-10, "Drill results on
+# file"). Not where the run's first grade belongs to a width of its own
+# ("10 m of 2% Cu and 1 g/t Au over 5 m"): two intervals, as written.
+_ITEM = _N + r'\s?(g/t|gpt|g/tonne|%|ppm)\s*(' + _METAL_ALT + r')'
+_SEP = r'(?:\s*,\s*(?:and\s+)?|\s+(?:and|plus|&)\s+)'
+_ITEM_RX = re.compile(_ITEM, re.I)
+_LIST_BEFORE = re.compile(r'(?<![\w.,])(?:' + _ITEM + _SEP + r')+$', re.I)
+_LIST_AFTER = re.compile(r'(?:' + _SEP + _ITEM + r')+', re.I)
+_WIDTH_OF_BEFORE = re.compile(_N + _LEN + r'\s+(?:of|grading|at|@|averaging)\s+$', re.I)
+_OVER_AFTER = re.compile(r'\)?\s+(?:\w+\s+){0,2}?(?:over|across)\s+' + _N + _LEN, re.I)
 
 
 def _num(s: str) -> Optional[float]:
@@ -320,20 +336,33 @@ def _num(s: str) -> Optional[float]:
 
 def intercepts(text: str) -> List[dict]:
     """Length-and-grade pairs the release states ("14.0 m of 0.62 g/t Au",
-    "0.62 g/t Au over 14 m"), as written."""
+    "0.62 g/t Au over 14 m"), as written, in the order the text states them;
+    `start` is each grade's place in the text. A run of grades with their
+    metals shares its width (`_LIST_BEFORE`)."""
+    text = text or ''
     out = []
-    for m in _LEN_THEN_GRADE.finditer(text or ''):
-        if _DEPTH_BEFORE.search((text or '')[max(0, m.start() - 14):m.start()]):
+
+    def add(length_s, grade_s, unit, metal, start, end):
+        length, grade = _num(length_s), _num(grade_s)
+        if length and grade:
+            out.append({'length': length, 'grade': grade, 'unit': unit.lower().replace('gpt', 'g/t'),
+                        'metal': _metal(metal or ''), 'text': norm(text[start:end]), 'start': start})
+
+    for m in _LEN_THEN_GRADE.finditer(text):
+        if _DEPTH_BEFORE.search(text[max(0, m.start() - 14):m.start()]):
             continue
-        length, grade, unit, metal = _num(m.group(1)), _num(m.group(2)), m.group(3), m.group(4) or ''
-        if length and grade:
-            out.append({'length': length, 'grade': grade, 'unit': unit.lower().replace('gpt', 'g/t'),
-                        'metal': _metal(metal), 'text': norm(m.group(0))})
-    for m in _GRADE_THEN_LEN.finditer(text or ''):
-        grade, unit, metal, length = _num(m.group(1)), m.group(2), m.group(3) or '', _num(m.group(4))
-        if length and grade:
-            out.append({'length': length, 'grade': grade, 'unit': unit.lower().replace('gpt', 'g/t'),
-                        'metal': _metal(metal), 'text': norm(m.group(0))})
+        add(m.group(1), m.group(2), m.group(3), m.group(4), m.start(), m.end())
+        tail = _LIST_AFTER.match(text, m.end()) if m.group(4) else None
+        if tail and not _OVER_AFTER.match(text, tail.end()):
+            for it in _ITEM_RX.finditer(text, tail.start(), tail.end()):
+                add(m.group(1), it.group(1), it.group(2), it.group(3), it.start(), it.end())
+    for m in _GRADE_THEN_LEN.finditer(text):
+        head = _LIST_BEFORE.search(text, max(0, m.start() - 240), m.start()) if m.group(3) else None
+        if head and not _WIDTH_OF_BEFORE.search(text, max(0, head.start() - 40), head.start()):
+            for it in _ITEM_RX.finditer(text, head.start(), head.end()):
+                add(m.group(4), it.group(1), it.group(2), it.group(3), it.start(), m.end())
+        add(m.group(4), m.group(1), m.group(2), m.group(3), m.start(), m.end())
+    out.sort(key=lambda i: i['start'])
     # Implausible pairs are the pattern's misreadings: a hole length, a
     # percentage of something else.
     # A percentage needs its metal: "10.99 % over 14 m" says nothing a

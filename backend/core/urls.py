@@ -325,6 +325,8 @@ urlpatterns = [
     path('companies/<int:company_id>/benchmark/', views.company_benchmark, name='company_benchmark'),
     path('companies/<int:company_id>/dilution-receipt/', views.company_dilution_receipt,
          name='company_dilution_receipt'),
+    path('companies/<int:company_id>/drill-results/', views.company_drill_results,
+         name='company_drill_results'),
     path('admin/indexes/review/', views.admin_index_review, name='admin_index_review'),
 
     # News Articles endpoints
