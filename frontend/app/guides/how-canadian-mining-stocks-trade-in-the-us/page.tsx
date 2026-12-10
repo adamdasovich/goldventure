@@ -32,7 +32,13 @@ import { FLOORS } from "@/lib/countFloors";
  * page is drawn by script), so the page no longer says which exchanges are
  * on it: it says what the record shows, companies of all three Canadian
  * exchanges on OTCQX and OTCQB. Read the list in a browser at the next
- * check.
+ * check. Later the same day two sentences that rested on judgement were
+ * put on their source: the 55% test as Note 1 to the rule words it (the
+ * issuer's last fiscal year, worldwide trading, one country or two taken
+ * together), and a renamed company's US symbol as the record shows it
+ * (American Tungsten took a new one with its new name, Andina Copper kept
+ * its own through a new name and a new home ticker; "often" was not
+ * counted).
  *
  * No FAQPage markup (the plan: add no more); the questions are on the page.
  * The record section reads the companies table (UsListingRecord): six hours.
@@ -430,10 +436,11 @@ export default function CanadianStocksInTheUsGuide() {
               <p className="text-slate-300 mb-4 leading-relaxed">
                 Two housekeeping points. After a share consolidation the US
                 symbol usually ends in D for 20 business days and then goes back
-                to what it was. A name change alone brings no D, though the
-                company often takes a new US symbol with the new name. Company
-                profiles on this site show the home ticker and the US symbol
-                side by side, as the company states them.
+                to what it was. A name change alone brings no D. The US symbol
+                may change with the name or stay as it was: both are found among
+                the renamed companies on file here. Company profiles on this
+                site show the home ticker and the US symbol side by side, as the
+                company states them.
               </p>
             </section>
 
@@ -532,11 +539,12 @@ export default function CanadianStocksInTheUsGuide() {
                 exempts a foreign private issuer, with no application to make,
                 if three things are true: it is not otherwise required to file
                 reports with the SEC, it keeps a listing on an exchange outside
-                the US that is its primary trading market (where at least 55% of
-                the trading in the shares takes place), and it publishes in
-                English, on its website or through its home regulator&apos;s
-                system, the disclosure it makes at home. The OTCQX, OTCQB and
-                OTCID tiers are built on that exemption.
+                the US that is its primary trading market (at least 55% of the
+                worldwide trading in the shares in its last fiscal year took
+                place there, or in two countries outside the US taken together),
+                and it publishes in English, on its website or through its home
+                regulator&apos;s system, the disclosure it makes at home. The
+                OTCQX, OTCQB and OTCID tiers are built on that exemption.
               </p>
               <p className="text-slate-300 mb-4 leading-relaxed">
                 A company that lists on NYSE American, the NYSE or Nasdaq does

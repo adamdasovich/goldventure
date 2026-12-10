@@ -409,3 +409,50 @@ test("British Columbia is 'BC' where the long form cannot fit", () => {
     "Sunrise Lake Silver Project – Honey Badger Silver (TSXV: TUF)",
   );
 });
+
+test("a place stated only in the name's bracket comes back when the bracket goes", () => {
+  // 2026-12-09: with the bracket the shortest form is 71 characters; the
+  // title dropped the bracket and the province went with it.
+  const t = projectTitle(
+    "Yankee-Dundee Project (British Columbia)",
+    "Stillwater Critical Minerals",
+    "TSXV: PGE",
+    "British Columbia",
+  );
+  assert.equal(
+    t,
+    "Yankee-Dundee Project, British Columbia – Stillwater Critical Minerals",
+  );
+  assert.ok(t.length <= TITLE_MAX);
+  // The short form where the long one cannot fit beside the company.
+  assert.equal(
+    projectTitle(
+      "Kitsault Valley Silver-Gold Project (British Columbia)",
+      "Dolly Varden Silver Corporation",
+      "TSXV: DV",
+      "British Columbia",
+    ),
+    "Kitsault Valley Silver-Gold Project, BC – Dolly Varden Silver",
+  );
+  // The whole name fits: the bracket stays and nothing is said twice.
+  assert.equal(
+    projectTitle(
+      "Cora (Arizona) Copper Project",
+      "T2 Metals Corp.",
+      "",
+      "Arizona",
+    ),
+    "Cora (Arizona) Copper Project – T2 Metals Corp.",
+  );
+  // A bracket that says something else changes nothing: no place is added
+  // that the name outside the bracket already states.
+  assert.equal(
+    projectTitle(
+      "Gabbs Project, Nevada (Sullivan Zone)",
+      "P2 Gold Inc.",
+      "TSXV: PGLD",
+      "Nevada",
+    ),
+    "Gabbs Project, Nevada (Sullivan Zone) – P2 Gold Inc. (TSXV: PGLD)",
+  );
+});

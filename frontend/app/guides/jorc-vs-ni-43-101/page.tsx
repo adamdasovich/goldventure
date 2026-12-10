@@ -26,7 +26,10 @@ import { FLOORS } from "@/lib/countFloors";
  * omitted line, the fifth section, where drill spacing sits, and whose list
  * the Recognised Professional Organisations are on. "Usually a PEA" rests
  * on that staff notice and on the record here (the earliest study on file
- * was a PEA for 32 of 49 projects that day).
+ * was a PEA for 32 of 49 projects that day). Drill spacing: the form in
+ * force names "spacing or density" only for samples from exploration other
+ * than drilling (item 9(c)); the page says so and points at items 10 and
+ * 14, where it had said "in item 10" (one for the geologist's read).
  *
  * No technical-review line: the geologist has not read this guide. No
  * FAQPage markup (the plan: add no more); the questions are on the page.
@@ -590,9 +593,13 @@ export default function JorcVsNi43101Guide() {
                 metallurgy, infrastructure and, at study stage, the full
                 economic model. A reader who wants the cut-off grade and the
                 estimation method will find them in section 3 of Table 1 or in
-                item 14 of a Canadian report. The drill spacing is in section 1
-                of Table 1, under &quot;Data spacing and distribution&quot;, and
-                in a Canadian report with the drilling, in item 10.
+                item 14 of a Canadian report. The drill spacing has its own line
+                in section 1 of Table 1, &quot;Data spacing and
+                distribution&quot;. The form of a Canadian report asks for
+                spacing only of samples from work other than drilling (item 9).
+                For the drilling, item 10 asks for its type and extent and item
+                14 for the assumptions behind the estimate, so the drill spacing
+                is to be looked for in those two.
               </p>
             </section>
 

@@ -9,6 +9,7 @@ import WeeklyReport, {
 } from "@/components/reports/WeeklyReport";
 import PhraseEntry from "@/components/phrase/PhraseEntry";
 import { fetchPhraseEntry } from "@/lib/phraseWeek";
+import { weeklyPdfPath, weeklyPrintPath } from "@/lib/weeklyReportLinks";
 
 const SITE_URL = "https://juniorminingintelligence.com";
 const API_BASE_URL =
@@ -98,7 +99,7 @@ export default async function WeeklyReportDetailPage({ params }: PageProps) {
   // Rendered natively from the frozen snapshot since 2026-09-22. The
   // print-styled HTML the email carries is still served by Django and
   // linked below, as is the PDF.
-  const htmlUrl = `/api/reports/weekly/${week_ending}/`;
+  const htmlUrl = weeklyPrintPath(week_ending);
 
   return (
     <>
@@ -128,9 +129,9 @@ export default async function WeeklyReportDetailPage({ params }: PageProps) {
               </p>
             </div>
             <div className="flex gap-2">
-              {data.pdf_url && (
+              {data.has_pdf && (
                 <a
-                  href={data.pdf_url}
+                  href={weeklyPdfPath(week_ending)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-50"

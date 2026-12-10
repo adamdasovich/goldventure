@@ -1,9 +1,6 @@
 import type { Metadata } from "next";
 import { FLOORS } from "@/lib/countFloors";
-import {
-  routeModifiedIso,
-  routeModifiedLong,
-} from "@/lib/routeLastModified";
+import { routeModifiedIso, routeModifiedLong } from "@/lib/routeLastModified";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
@@ -229,7 +226,12 @@ export default function JuniorGoldMiningCompaniesGuide() {
               tracking junior gold mining stocks in 2026
             </p>
             <div className="flex items-center space-x-4 text-sm text-slate-400">
-              <span>📅 Updated: {routeModifiedLong("/guides/junior-gold-mining-companies-guide")}</span>
+              <span>
+                📅 Updated:{" "}
+                {routeModifiedLong(
+                  "/guides/junior-gold-mining-companies-guide",
+                )}
+              </span>
               <span>⏱️ 15 min read</span>
               <span>📊 3,500+ words</span>
             </div>
@@ -690,7 +692,7 @@ export default function JuniorGoldMiningCompaniesGuide() {
                     </Link>{" "}
                     with Inferred and Indicated{" "}
                     <Link
-                      href="/glossary#mineral-resource"
+                      href="/glossary/mineral-resource"
                       className="text-gold-400 hover:underline"
                     >
                       mineral resource estimates
@@ -1227,9 +1229,9 @@ export default function JuniorGoldMiningCompaniesGuide() {
                   🔍 Explore Junior Mining Companies
                 </h3>
                 <p className="text-slate-300 mb-4">
-                  Access our database of {FLOORS.companies} junior gold mining companies with
-                  detailed profiles, resource estimates, project maps, and
-                  AI-powered analysis.
+                  Access our database of {FLOORS.companies} junior gold mining
+                  companies with detailed profiles, resource estimates, project
+                  maps, and AI-powered analysis.
                 </p>
                 <Link
                   href="/companies"
@@ -1539,8 +1541,8 @@ export default function JuniorGoldMiningCompaniesGuide() {
                       Junior Gold Mining Intelligence
                     </Link>
                   </strong>{" "}
-                  - Comprehensive database of {FLOORS.companies} junior miners with AI-powered
-                  analysis
+                  - Comprehensive database of {FLOORS.companies} junior miners
+                  with AI-powered analysis
                 </li>
                 <li>
                   <strong>
@@ -1564,7 +1566,8 @@ export default function JuniorGoldMiningCompaniesGuide() {
                       Mining Glossary
                     </Link>
                   </strong>{" "}
-                  - {FLOORS.glossary_terms} essential mining terms and definitions
+                  - {FLOORS.glossary_terms} essential mining terms and
+                  definitions
                 </li>
               </ul>
 
@@ -1784,9 +1787,10 @@ export default function JuniorGoldMiningCompaniesGuide() {
                   Ready to Start Exploring Junior Mining Stocks?
                 </h3>
                 <p className="text-slate-300 mb-6 max-w-2xl mx-auto">
-                  Access our comprehensive database of {FLOORS.companies} junior gold mining
-                  companies with lightning-fast data, NI 43-101 resource
-                  estimates, exploration updates, and AI-powered analysis.
+                  Access our comprehensive database of {FLOORS.companies} junior
+                  gold mining companies with lightning-fast data, NI 43-101
+                  resource estimates, exploration updates, and AI-powered
+                  analysis.
                 </p>
                 <div className="flex flex-col sm:flex-row gap-4 justify-center">
                   <Link
@@ -1871,10 +1875,10 @@ export default function JuniorGoldMiningCompaniesGuide() {
                 </p>
                 <p className="text-slate-300 text-sm leading-relaxed">
                   Junior Gold Mining Intelligence provides comprehensive data,
-                  analysis, and tools for tracking {FLOORS.companies} junior gold mining
-                  companies. Our platform combines lightning-fast exploration
-                  data, NI 43-101 technical reports, and AI-powered insights to
-                  help investors make informed decisions.
+                  analysis, and tools for tracking {FLOORS.companies} junior
+                  gold mining companies. Our platform combines lightning-fast
+                  exploration data, NI 43-101 technical reports, and AI-powered
+                  insights to help investors make informed decisions.
                 </p>
               </div>
             </div>

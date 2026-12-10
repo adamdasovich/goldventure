@@ -154,7 +154,11 @@ export function nameHasPlace(named: string, place: string): boolean {
  *  no limit) and six had dropped the company for a bracket. A place the
  *  name already states is not added (`nameHasPlace`), and where no form
  *  with the province fits, its short form is tried before the province is
- *  given up ("BC": nine projects in British Columbia on 2026-12-09). */
+ *  given up ("BC": nine projects in British Columbia on 2026-12-09). A
+ *  name that states the place only inside its bracket ("Yankee-Dundee
+ *  Project (British Columbia)") gets the place back after the name when the
+ *  bracket has to go: nine names were of that kind on 2026-12-09, one of
+ *  them verified, and its title had lost the province with the bracket. */
 export function projectTitle(
   named: string,
   company: string,
@@ -167,42 +171,49 @@ export function projectTitle(
   const listed = ticker ? ` (${squash(ticker)})` : "";
   // The verified province after the name (SEO plan, 2026-12-09: searchers
   // type the place, "plata yukon"), kept before the ticker is.
-  const where = place && !nameHasPlace(full, place) ? squash(place) : "";
+  const stated = !!place && nameHasPlace(full, place);
+  const where = place && !stated ? squash(place) : "";
   const at = where ? `, ${where}` : "";
+  const hasBracket = !!bare && bare !== full;
+  // The place the bracket alone states, for the forms without the bracket.
+  const lost =
+    stated && hasBracket && !nameHasPlace(bare, place) ? squash(place) : "";
   const options: string[] = [];
-  const withPlace = (mark: string) => {
+  const placed = (name: string, mark: string) => {
     options.push(
-      `${full}${mark} – ${firm}${listed}`,
-      `${full}${mark} – ${firm}`,
+      `${name}${mark} – ${firm}${listed}`,
+      `${name}${mark} – ${firm}`,
     );
-    if (bare && bare !== full)
-      options.push(
-        `${bare}${mark} – ${firm}${listed}`,
-        `${bare}${mark} – ${firm}`,
-      );
-    // The company without its legal form before the place is given up
-    // (2026-12-09: of 691 verified projects 55 lost the province to the
-    // 70 characters, 23 of them in British Columbia; 30 keep it this way).
-    const short = withoutLegalForm(firm);
-    if (short && short !== firm) {
-      options.push(
-        `${full}${mark} – ${short}${listed}`,
-        `${full}${mark} – ${short}`,
-      );
-      if (bare && bare !== full)
-        options.push(
-          `${bare}${mark} – ${short}${listed}`,
-          `${bare}${mark} – ${short}`,
-        );
-    }
   };
-  if (at) {
-    withPlace(at);
-    const brief = SHORT_PLACE[where.toLowerCase()];
-    if (brief) withPlace(`, ${brief}`);
-  }
+  // The company without its legal form before the place is given up
+  // (2026-12-09: of 691 verified projects 55 lost the province to the
+  // 70 characters, 23 of them in British Columbia; 30 keep it this way).
+  const short = withoutLegalForm(firm);
+  const placedShort = (name: string, mark: string) => {
+    if (short && short !== firm)
+      options.push(
+        `${name}${mark} – ${short}${listed}`,
+        `${name}${mark} – ${short}`,
+      );
+  };
+  const withPlace = (mark: string) => {
+    placed(full, mark);
+    if (hasBracket) placed(bare, mark);
+    placedShort(full, mark);
+    if (hasBracket) placedShort(bare, mark);
+  };
+  const marks = (province: string) => {
+    const brief = SHORT_PLACE[province.toLowerCase()];
+    return brief ? [`, ${province}`, `, ${brief}`] : [`, ${province}`];
+  };
+  if (at) for (const mark of marks(where)) withPlace(mark);
   options.push(`${full} – ${firm}${listed}`, `${full} – ${firm}`);
-  if (bare && bare !== full) {
+  if (lost)
+    for (const mark of marks(lost)) {
+      placed(bare, mark);
+      placedShort(bare, mark);
+    }
+  if (hasBracket) {
     options.push(`${bare} – ${firm}${listed}`, `${bare} – ${firm}`);
   }
   if (at) options.push(`${full}${at}`);

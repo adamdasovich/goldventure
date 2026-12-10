@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { weeklyPdfPath } from "@/lib/weeklyReportLinks";
 
 const CANONICAL = "https://juniorminingintelligence.com/reports/weekly";
 const API_BASE_URL =
@@ -128,9 +129,9 @@ export default async function WeeklyReportsArchivePage() {
                     >
                       Read
                     </Link>
-                    {report.pdf_url && (
+                    {report.has_pdf && (
                       <a
-                        href={report.pdf_url}
+                        href={weeklyPdfPath(report.week_ending)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex min-h-11 items-center rounded border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-50 md:min-h-0"

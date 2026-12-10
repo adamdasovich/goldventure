@@ -258,7 +258,10 @@ export interface WeeklyData {
   window_start: string;
   window_end: string;
   generated_at?: string | null;
+  // The API's own address for the PDF, built from the host that asked: not
+  // for a link (lib/weeklyReportLinks.ts). `has_pdf` says whether one exists.
   pdf_url?: string | null;
+  has_pdf?: boolean;
   executive_summary?: string;
   narrative?: {
     executive_summary?: string;
@@ -904,7 +907,12 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
             ["developments", "Developments"],
             ["market", "Market"],
             ["capital", "Capital"],
-            ["filings", "Filings"],
+            // A report from before the filings section, or a week with none,
+            // has no such section: its nav link went nowhere (found on
+            // /reports/weekly/2026-05-22 on 2026-12-09).
+            ...(ff && (ff.items.length > 0 || ff.due.length > 0)
+              ? [["filings", "Filings"]]
+              : []),
             ["insiders", "Insiders"],
             ["drilling", "Drilling"],
             ["ahead", "Week ahead"],

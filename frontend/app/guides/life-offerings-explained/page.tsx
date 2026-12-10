@@ -30,7 +30,9 @@ import { FLOORS } from "@/lib/countFloors";
  * to the form's "other persons"; it added the cooling-off sentence, which
  * says only what Part 5A and the form do (whether Quebec's two-day right
  * reaches a LIFE purchase was not settled). "Some" units wait 60 days: 13
- * of the 92 LIFE unit rounds on file that day.
+ * of the 92 LIFE unit rounds on file that day. The example release is
+ * invented and says so (it was called "typical" and carries that 60-day
+ * clause).
  *
  * No FAQPage markup (the plan: add no more); the questions are on the page.
  * The record section reads the financing table (LifeRecord): six hours.
@@ -702,17 +704,17 @@ export default function LifeOfferingsGuide() {
                 How to read a LIFE announcement
               </h2>
               <p className="text-slate-300 mb-4 leading-relaxed">
-                A typical release reads: &quot;The Company announces a
-                non-brokered private placement of up to 12,500,000 units at
-                C$0.40 per unit for gross proceeds of up to C$5,000,000,
-                pursuant to the listed issuer financing exemption under Part 5A
-                of National Instrument 45-106. Each unit consists of one common
-                share and one-half of one warrant, each whole warrant
-                exercisable at C$0.60 for 24 months, commencing 60 days after
-                closing. There is an offering document related to the offering
-                that can be accessed under the Company&apos;s profile at
-                www.sedarplus.ca and on the Company&apos;s website.&quot; What
-                to take from it:
+                A release reads along these lines (the company and the figures
+                are invented): &quot;The Company announces a non-brokered
+                private placement of up to 12,500,000 units at C$0.40 per unit
+                for gross proceeds of up to C$5,000,000, pursuant to the listed
+                issuer financing exemption under Part 5A of National Instrument
+                45-106. Each unit consists of one common share and one-half of
+                one warrant, each whole warrant exercisable at C$0.60 for 24
+                months, commencing 60 days after closing. There is an offering
+                document related to the offering that can be accessed under the
+                Company&apos;s profile at www.sedarplus.ca and on the
+                Company&apos;s website.&quot; What to take from it:
               </p>
               <ul className="list-disc pl-6 space-y-2 text-slate-300 mb-4">
                 <li>
