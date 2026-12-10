@@ -491,8 +491,8 @@ export default function DilutionTrackerClient() {
                           <td className="py-2 pr-4 text-right text-slate-300">
                             {fmtShares(f.shares_issued)}
                             {f.receipts_in_escrow && (
-                              <span className="block text-xs text-slate-500">
-                                receipts in escrow, not counted
+                              <span className="block whitespace-nowrap text-xs text-slate-500">
+                                in escrow, not counted
                               </span>
                             )}
                           </td>
