@@ -206,6 +206,24 @@ class StoreAndServeTests(BuildTests):
         self.assertIsNotNone(forced.revised_at)
         self.assertEqual(MonthlyFinancingReport.objects.count(), 1)
 
+    def test_the_day_a_report_was_revised_is_torontos(self):
+        # 2026-12-09: revised at 7:24 PM Toronto, which is the 10th in UTC;
+        # the page prints the day from the string's first ten characters and
+        # said "revised December 10".
+        from datetime import datetime, timezone as dt_timezone
+
+        from core.models import MonthlyFinancingReport
+        report, _ = fm.store(2026, 11, today=date(2026, 12, 1))
+        late = datetime(2026, 12, 10, 0, 24, tzinfo=dt_timezone.utc)
+        MonthlyFinancingReport.objects.filter(pk=report.pk).update(generated_at=late, revised_at=late)
+        report.refresh_from_db()
+        payload = fm.public_payload(report)
+        self.assertTrue(payload['revised_at'].startswith('2026-12-09T19:24'), payload['revised_at'])
+        self.assertTrue(payload['generated_at'].startswith('2026-12-09T19:24'))
+        listing = self.client.get(reverse('monthly_financings_list')).json()
+        self.assertTrue(listing['months'][0]['revised_at'].startswith('2026-12-09T19:24'))
+        self.assertIsNone(fm.toronto_iso(None))
+
     def test_the_endpoints(self):
         self.assertEqual(self.client.get(reverse('monthly_financings_detail', args=['2026-11'])).status_code, 404)
         fm.store(2026, 11, today=date(2026, 12, 1))

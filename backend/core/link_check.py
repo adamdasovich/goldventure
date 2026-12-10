@@ -26,6 +26,25 @@ What is read:
 - **The answer.** 200 is fine. A redirect is listed apart and is not a
   fault (a renamed company's old address). Anything else (404, 410, a 5xx,
   no answer) is a broken link, named with the first page that carries it.
+- **Anchors** (the same evening). A link that ends in `#section`, to its
+  own page or another, wants an element with that id in the target's HTML
+  as the server sends it. Of 356 distinct anchors on the pages read that
+  day two had none: a guide's `/glossary#mineral-resource` (the term has a
+  page of its own) and an old weekly report's nav link to a section it does
+  not have. A target the run does not open anyway is opened for its ids,
+  `FRAGMENT_PAGES` of them at most (none was needed that day).
+- **Addresses only this machine can open.** A link to `localhost`, a
+  loopback or a private address is a fault whatever it answers here, and is
+  never asked for: 31 "PDF" links on /reports/weekly read
+  `http://localhost:8000/...`, the API's own idea of its address, for every
+  reader (found the same evening by counting the links that leave the site).
+
+What is not read, counted on 2026-12-09 before deciding: the links that
+leave the site were 1,031 addresses on 307 hosts, all but a handful the
+companies' own release pages (490 on /news alone), which the crawl and the
+body fetch read every day; the pages a person wrote link out three times
+(creativecommons.org, db-ip.com, sedi.ca). Nor the links in emails, which
+are built in Python from routes the sitemap also lists.
 
 One request at a time, a short pause between them, no redirect followed,
 the body of a linked page not read past its first bytes. It writes nothing
@@ -42,8 +61,8 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterable, List, Optional, Tuple
-from urllib.parse import urlsplit
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
+from urllib.parse import unquote, urlsplit
 
 USER_AGENT = 'JMI-link-check/1.0 (the site reading its own links; core/link_check.py)'
 ROW_LINKS = 3
@@ -51,6 +70,8 @@ LIST_FROM = 25
 FAMILY_SAMPLE = 2
 PAUSE_SECONDS = 0.05
 TIMEOUT_SECONDS = 45
+# Pages opened only because a link names an anchor on them.
+FRAGMENT_PAGES = 25
 
 # One template, many rows. Order matters: the first pattern that matches names
 # the family. A hub (`/insiders`, `/insiders/people`, `/glossary`, `/glossary/category/<x>`,
@@ -74,6 +95,12 @@ SKIP_LINK = re.compile(r'^/(_next/|api/(?!indexes/[a-z-]+/csv/|reports/financing
 
 _HREF = re.compile(r'<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', re.I)
 _LOC = re.compile(r'<loc>\s*([^<\s]+)\s*</loc>', re.I)
+# What a `#fragment` can land on: an element's id, or the name of an old
+# style anchor. Read wide (a form field's name counts): a miss is the fault.
+_ANCHOR = re.compile(r'\b(?:id|name)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', re.I)
+_LOCAL_HOST = re.compile(
+    r'^(?:localhost|0\.0\.0\.0|::1|127(?:\.\d+){3}|10(?:\.\d+){3}|192\.168(?:\.\d+){2}'
+    r'|172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2})$', re.I)
 
 
 def family_of(path: str) -> Optional[str]:
@@ -105,14 +132,69 @@ def clean_path(href: str, host: str) -> Optional[str]:
     return path or '/'
 
 
+def _hrefs(html: str) -> Iterator[str]:
+    for m in _HREF.finditer(html or ''):
+        yield (m.group(1) if m.group(1) is not None else m.group(2)).strip().replace('&amp;', '&')
+
+
 def page_links(html: str, host: str) -> List[str]:
     """Distinct internal paths linked from a page's HTML, in page order."""
     seen, out = set(), []
-    for m in _HREF.finditer(html or ''):
-        path = clean_path(m.group(1) if m.group(1) is not None else m.group(2), host)
+    for href in _hrefs(html):
+        path = clean_path(href, host)
         if path and path not in seen:
             seen.add(path)
             out.append(path)
+    return out
+
+
+def local_address(href: str) -> bool:
+    """True for an address only the serving machine can open: localhost, a
+    loopback or a private network address."""
+    href = (href or '').strip()
+    if href.startswith('//'):
+        href = 'https:' + href
+    if not href.startswith(('http://', 'https://')):
+        return False
+    try:
+        name = (urlsplit(href).hostname or '').lower()
+    except ValueError:
+        return False
+    return bool(_LOCAL_HOST.match(name)) or name.endswith(('.localhost', '.local', '.internal'))
+
+
+def page_local_links(html: str) -> List[str]:
+    """Distinct links on a page to an address only this machine can open."""
+    seen, out = set(), []
+    for href in _hrefs(html):
+        if local_address(href) and href not in seen:
+            seen.add(href)
+            out.append(href)
+    return out
+
+
+def page_anchors(html: str) -> Set[str]:
+    """Every id (and anchor name) in a page's HTML."""
+    return {m.group(1) if m.group(1) is not None else m.group(2) for m in _ANCHOR.finditer(html or '')}
+
+
+def page_fragments(html: str, host: str, page: str) -> List[Tuple[str, str]]:
+    """Distinct (target path, fragment) of the links on `page` that name an
+    anchor, on the page itself or on another page of the site. A text
+    fragment (`#:~:text=`) names no element and is left out."""
+    seen, out = set(), []
+    for href in _hrefs(html):
+        before, mark, fragment = href.partition('#')
+        fragment = unquote(fragment)
+        if not mark or not fragment or fragment.startswith(':~:'):
+            continue
+        target = page if (not before or before.startswith('?')) else clean_path(before, host)
+        if not target or SKIP_LINK.match(target):
+            continue
+        key = (target, fragment)
+        if key not in seen:
+            seen.add(key)
+            out.append(key)
     return out
 
 
@@ -205,24 +287,37 @@ class Report:
     rows_skipped: int = 0
     broken: List[Tuple[str, int, str, str]] = field(default_factory=list)      # path, status, detail, on page
     redirects: List[Tuple[str, int, str, str]] = field(default_factory=list)
+    missing_anchors: List[Tuple[str, str, str]] = field(default_factory=list)   # path, fragment, on page
+    local: List[Tuple[str, str]] = field(default_factory=list)                  # href, on page
+    anchors_read: int = 0
+    anchors_unread: int = 0
     seconds: float = 0.0
     stopped_early: bool = False
 
     @property
     def ok(self) -> bool:
-        return not self.broken and not self.pages_failed
+        return not (self.broken or self.pages_failed or self.missing_anchors or self.local)
 
     def lines(self, redirects: bool = True) -> List[str]:
         out = [f'{self.pages_read} pages read on {self.base}, {self.links_asked} distinct links asked for '
                f'({self.rows_skipped} rows of long lists left out), '
                f'{self.seconds:.0f} s: {len(self.broken)} broken, {len(self.pages_failed)} pages that did '
-               f'not open, {len(self.redirects)} redirects.']
+               f'not open, {len(self.redirects)} redirects; {self.anchors_read} anchors read, '
+               f'{len(self.missing_anchors)} missing; {len(self.local)} links to an address only this '
+               f'machine can open.']
         if self.stopped_early:
             out.append('Stopped at the time limit: the rest was not read.')
+        if self.anchors_unread:
+            out.append(f'{self.anchors_unread} anchors not read: their pages are not among the ones opened '
+                       f'and the limit of {FRAGMENT_PAGES} more was reached.')
         for path, status, detail in self.pages_failed:
             out.append(f'  PAGE {status or "no answer"} {path}  {detail}'.rstrip())
         for path, status, detail, page in self.broken:
             out.append(f'  BROKEN {status or "no answer"} {path}  (linked on {page})  {detail}'.rstrip())
+        for path, fragment, page in self.missing_anchors:
+            out.append(f'  ANCHOR {path}#{fragment}  (linked on {page})  no element with that id in the page as served')
+        for href, page in self.local:
+            out.append(f'  LOCAL {href}  (linked on {page})  only the server itself can open this address')
         if redirects:
             for path, status, target, page in self.redirects:
                 out.append(f'  redirect {status} {path} -> {target}  (linked on {page})')
@@ -252,6 +347,9 @@ def run(base: str, pages: Optional[List[str]] = None,
 
     asked: Dict[str, int] = {}
     to_open = set(pages)        # a linked page that is read anyway is not asked for twice
+    anchors: Dict[str, Optional[Set[str]]] = {}        # page -> its ids (None: it did not open)
+    wanted: Dict[Tuple[str, str], str] = {}            # (target, fragment) -> first page that links it
+    local_seen: Set[str] = set()
     for page in pages:
         if out_of_time():
             report.stopped_early = True
@@ -259,9 +357,17 @@ def run(base: str, pages: Optional[List[str]] = None,
         status, html = fetch(page, True)
         asked.setdefault(page, status)
         if status != 200:
+            anchors[page] = None
             report.pages_failed.append((page, status, html if status in (0, 301, 302, 307, 308) else ''))
             continue
         report.pages_read += 1
+        anchors[page] = page_anchors(html)
+        for key in page_fragments(html, host, page):
+            wanted.setdefault(key, page)
+        for href in page_local_links(html):
+            if href not in local_seen:
+                local_seen.add(href)
+                report.local.append((href, page))
         links, skipped = links_to_ask(page_links(html, host))
         report.rows_skipped += skipped
         for path in links:
@@ -281,5 +387,28 @@ def run(base: str, pages: Optional[List[str]] = None,
                 report.broken.append((path, code, detail if code == 0 else '', page))
             if pause:
                 time.sleep(pause)
+
+    # Anchors: the target's ids are in hand when the run opened it; another
+    # target is opened for them, a few at most. A target that did not answer
+    # 200 is already a broken link or a redirect in the lists above.
+    extra = 0
+    for (target, fragment), page in wanted.items():
+        if target not in anchors:
+            if asked.get(target, 200) != 200:
+                continue
+            if report.stopped_early or extra >= FRAGMENT_PAGES or out_of_time():
+                report.anchors_unread += 1
+                continue
+            code, html = fetch(target, True)
+            extra += 1
+            anchors[target] = page_anchors(html) if code == 200 else None
+            if pause:
+                time.sleep(pause)
+        ids = anchors[target]
+        if ids is None:
+            continue
+        report.anchors_read += 1
+        if fragment not in ids:
+            report.missing_anchors.append((target, fragment, page))
     report.seconds = time.monotonic() - started
     return report

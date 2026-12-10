@@ -137,6 +137,37 @@ class DecideTests(SimpleTestCase):
         old = ["X (TSXV: OUR) (OTC: OURFF)"] * ul.TIER_STATEMENTS + ["X (TSXV: OUR) (OTCQB: OURFF)"]
         self.assertEqual(ul.decide(self.rows(*old), "OUR").market, "otc")
 
+    def test_three_plain_statements_in_a_row_drop_the_tier(self):
+        # 2026-12-09: the look-back is three statements. Prismo Metals wrote
+        # OTCQB to July and the plain label in its three releases since, and
+        # read OTCQB with a look-back of six; Yahoo names its symbol Pink.
+        plain, qb, qx = ("X (TSXV: OUR) (OTC: OURFF)", "X (TSXV: OUR) (OTCQB: OURFF)",
+                         "X (TSXV: OUR) (OTCQX: OURFF)")
+        self.assertEqual(ul.TIER_STATEMENTS, 3)
+        prismo = [plain, plain, plain, qb, qb, qb, qb, qb]
+        self.assertEqual(ul.decide(self.rows(*prismo), "OUR").market, "otc")
+        # McFarlane Lake's form: the tier is the third newest statement.
+        mcfarlane = [plain, plain, qb, plain, plain, plain, qb, qb]
+        self.assertEqual(ul.decide(self.rows(*mcfarlane), "OUR").market, "otcqb")
+        # Two statements, the tier named in the older one: it stands.
+        self.assertEqual(ul.decide(self.rows(plain, qx), "OUR").market, "otcqx")
+
+    def test_a_statement_is_a_release_not_a_day(self):
+        # San Lorenzo: two releases on one day and the one before, all with
+        # the plain label, are three statements; the OTCQB before them is not
+        # looked back to.
+        plain, qb = "X (TSXV: OUR) (OTC: OURFF)", "X (TSXV: OUR) (OTCQB: OURFF)"
+        day = self.D
+        rows = [(day, plain), (day, plain + " again"), (day - timedelta(days=29), plain),
+                (day - timedelta(days=38), qb), (day - timedelta(days=73), qb)]
+        self.assertEqual(ul.decide(rows, "OUR").market, "otc")
+        # Counted by day the same releases would read OTCQB: one fewer plain
+        # statement and the tier is back in reach.
+        self.assertEqual(ul.decide(rows[1:], "OUR").market, "otcqb")
+        # Two releases of the newest day that disagree: the named tier is read.
+        self.assertEqual(ul.decide([(day, plain), (day, qb), (day - timedelta(days=5), plain)], "OUR").market,
+                         "otcqb")
+
     def test_a_consolidations_temporary_symbol_is_never_taken(self):
         lines = ["X (TSXV: APGO) (OTCQB: APGOD)", "X (TSXV: APGO) (OTCQB: APGOD)",
                  "X (TSXV: APGO) (OTCQB: APGOF)", "X (TSXV: APGO) (OTCQB: APGOF)"]

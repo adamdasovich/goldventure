@@ -165,6 +165,66 @@ class RunTests(SimpleTestCase):
         self.assertFalse(report.ok)
         self.assertEqual(report.pages_failed, [('/sitemap.xml', 502, '')])
 
+    def test_an_anchor_wants_an_id_in_the_target_as_served(self):
+        # 2026-12-09: /glossary#mineral-resource on a guide (the glossary's ids
+        # are its letters) and an old report's nav link to a section it lacks.
+        pages = {
+            '/guides/a': ('<h2 id="how">How</h2><a href="#how">ok</a><a href="#gone">gone</a>'
+                          '<a href="/glossary#mineral-resource">term</a><a href="/glossary#letter-M">M</a>'
+                          '<a href="?tab=x#how">same page</a><a href="/guides/b#:~:text=quoted">text</a>'
+                          '<a href="#">top</a><a href="/guides/b#caf%C3%A9">accent</a>'),
+            '/glossary': '<section id="letter-M"></section>',
+            '/guides/b': "<a name='café'></a>",
+        }
+        fetch = site(pages)
+        report = link_check.run(BASE, pages=['/guides/a', '/glossary'], fetch=fetch, pause=0)
+        self.assertFalse(report.ok)
+        self.assertEqual(report.missing_anchors, [('/guides/a', 'gone', '/guides/a'),
+                                                  ('/glossary', 'mineral-resource', '/guides/a')])
+        # how, gone, mineral-resource, letter-M and café: five anchors, the last on a page opened for it
+        self.assertEqual(report.anchors_read, 5)
+        self.assertEqual([p for p, body in fetch.calls if body], ['/guides/a', '/glossary', '/guides/b'])
+        text = '\n'.join(report.lines())
+        self.assertIn('ANCHOR /glossary#mineral-resource  (linked on /guides/a)', text)
+        self.assertIn('5 anchors read, 2 missing', text)
+
+    def test_an_anchor_on_a_page_that_does_not_answer_is_the_links_fault_only(self):
+        fetch = site({'/guides/a': '<a href="/guides/gone#part">x</a><a href="/old#part">y</a>'},
+                     statuses={'/guides/gone': 404}, redirects={'/old': '/new'})
+        report = link_check.run(BASE, pages=['/guides/a'], fetch=fetch, pause=0)
+        self.assertEqual(report.broken, [('/guides/gone', 404, '', '/guides/a')])
+        self.assertEqual((report.missing_anchors, report.anchors_read), ([], 0))
+
+    def test_pages_opened_for_an_anchor_have_a_limit(self):
+        links = ''.join(f'<a href="/guides/p{i}#s">x</a>' for i in range(link_check.FRAGMENT_PAGES + 3))
+        fetch = site({'/guides/a': links})
+        report = link_check.run(BASE, pages=['/guides/a'], fetch=fetch, pause=0)
+        self.assertEqual(report.anchors_unread, 3)
+        self.assertEqual(len(report.missing_anchors), link_check.FRAGMENT_PAGES)
+        self.assertIn('3 anchors not read', '\n'.join(report.lines()))
+
+    def test_a_link_to_this_machines_own_address_is_a_fault_and_is_never_asked_for(self):
+        # 2026-12-09: 31 "PDF" links on /reports/weekly read http://localhost:8000/...
+        pages = {'/reports/weekly': ('<a href="http://localhost:8000/api/reports/weekly/2026-12-04/pdf/">PDF</a>'
+                                     '<a href="http://localhost:8000/api/reports/weekly/2026-12-04/pdf/">PDF</a>'
+                                     '<a href="http://127.0.0.1:3000/x">x</a><a href="https://10.118.0.3/y">y</a>'
+                                     '<a href="https://www.sedarplus.ca/z">out</a><a href="/methods">in</a>')}
+        fetch = site(pages)
+        report = link_check.run(BASE, pages=['/reports/weekly'], fetch=fetch, pause=0)
+        self.assertFalse(report.ok)
+        self.assertEqual([href for href, _ in report.local],
+                         ['http://localhost:8000/api/reports/weekly/2026-12-04/pdf/',
+                          'http://127.0.0.1:3000/x', 'https://10.118.0.3/y'])
+        self.assertEqual(sorted(p for p, _ in fetch.calls), ['/methods', '/reports/weekly'])
+        self.assertIn('LOCAL http://localhost:8000/api/reports/weekly/2026-12-04/pdf/  (linked on /reports/weekly)',
+                      '\n'.join(report.lines()))
+        for href in ('https://localhostess.example/x', 'https://172.32.0.1/x', '/localhost', 'mailto:a@localhost',
+                     'https://1911gold.com/news'):
+            self.assertFalse(link_check.local_address(href), href)
+        for href in ('http://LOCALHOST/x', '//localhost:8000/y', 'http://[::1]:8000/z', 'https://172.16.4.4/',
+                     'http://192.168.1.10/', 'http://api.internal/x'):
+            self.assertTrue(link_check.local_address(href), href)
+
     def test_time_limit_stops_the_read(self):
         fetch = site({'/guides/a': '<a href="/x">x</a>', '/guides/b': ''})
         report = link_check.run(BASE, pages=['/guides/a', '/guides/b'], fetch=fetch, pause=0, max_seconds=-1)
@@ -210,7 +270,20 @@ class CommandAndTaskTests(SimpleTestCase):
             self.assertEqual((out['broken'], out['mailed']), (1, True))
             subject, text = notice.call_args.args
             self.assertIn('1 broken link(s)', subject)
+            self.assertNotIn('anchor', subject)
             self.assertIn('BROKEN 404 /glossary/x  (linked on /guides/a)', text)
+            # an anchor or a local address alone is mailed too, and named in the subject
+            other = link_check.Report(base=BASE, pages_read=3, links_asked=9,
+                                      missing_anchors=[('/glossary', 'mineral-resource', '/guides/a')],
+                                      local=[('http://localhost:8000/x', '/reports/weekly')])
+            with patch.object(link_check, 'run', return_value=other):
+                out = tasks_link_check.check_page_links_task()
+            self.assertEqual((out['broken'], out['missing_anchors'], out['local'], out['mailed']), (0, 1, 1, True))
+            subject, text = notice.call_args.args
+            self.assertIn('0 broken link(s)', subject)
+            self.assertIn('1 missing anchor(s), 1 link(s) to a local address', subject)
+            self.assertIn('ANCHOR /glossary#mineral-resource  (linked on /guides/a)', text)
+            self.assertIn('LOCAL http://localhost:8000/x  (linked on /reports/weekly)', text)
 
     def test_the_task_can_be_switched_off(self):
         from core import tasks_link_check

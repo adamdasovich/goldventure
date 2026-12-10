@@ -506,14 +506,25 @@ def weeks_in(year: int, month: int) -> List[str]:
             .order_by('week_ending').values_list('week_ending', flat=True)]
 
 
+def toronto_iso(moment) -> Optional[str]:
+    """A stored instant as an ISO string on Toronto's clock. The page prints
+    the day it reads from the string's first ten characters: served in UTC,
+    a report revised at 7:24 PM on December 9 said "revised December 10"
+    (2026-12-09; the droplet is a day ahead from 7 PM in winter)."""
+    if not moment:
+        return None
+    from django.utils import timezone
+    return timezone.localtime(moment).isoformat()
+
+
 def public_payload(report) -> dict:
     """The snapshot as the page reads it, with the words made from it."""
     figures = dict(report.data or {})
     year, month = report.month.year, report.month.month
     return {
         **figures,
-        'generated_at': report.generated_at.isoformat() if report.generated_at else None,
-        'revised_at': report.revised_at.isoformat() if report.revised_at else None,
+        'generated_at': toronto_iso(report.generated_at),
+        'revised_at': toronto_iso(report.revised_at),
         'title': title(figures),
         'summary': summary_lines(figures),
         'weeks': weeks_in(year, month),

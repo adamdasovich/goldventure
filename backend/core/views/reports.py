@@ -203,6 +203,8 @@ def _monthly_report(month: str):
 @require_GET
 def monthly_financings_list(request):
     """The months with a report, newest first."""
+    from core import financing_month as fm
+
     months = []
     for report in MonthlyFinancingReport.objects.order_by('-month')[:60]:
         data = report.data or {}
@@ -212,8 +214,8 @@ def monthly_financings_list(request):
             'label': data.get('label') or report.month.strftime('%B %Y'),
             'equity_rounds': equity.get('rounds', 0),
             'equity_amount': equity.get('amount', 0),
-            'generated_at': report.generated_at.isoformat() if report.generated_at else None,
-            'revised_at': report.revised_at.isoformat() if report.revised_at else None,
+            'generated_at': fm.toronto_iso(report.generated_at),
+            'revised_at': fm.toronto_iso(report.revised_at),
         })
     return JsonResponse({'count': len(months), 'months': months})
 

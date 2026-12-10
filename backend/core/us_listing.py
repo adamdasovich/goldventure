@@ -58,7 +58,23 @@ MAX_RELEASES = 60
 # "OTCQB: NZAUF" in most releases and "OTC: NZAUF" in some, and read as
 # plain OTC whenever the newest was one of those (17 companies carried the
 # plain label on 2026-12-09).
-TIER_STATEMENTS = 6
+#
+# Three statements, not six (the same evening). A company that drops a tier
+# also goes on to write the plain label, and with six a tier named months
+# ago stood: Prismo Metals wrote OTCQB to 2026-07-15 and the plain label in
+# its next three releases, San Lorenzo OTCQB twice and the plain label in
+# the three after. OTC Markets' own pages could not be read (the site
+# answers a script with an empty page), so every stored tier was compared
+# with the exchange Yahoo's chart endpoint names for the symbol (OQX, OQB,
+# PNK; 15 of 15 companies that state one tier in every release agreed, and
+# 310 of the 323 stored tiers): both read as Pink there, and the five
+# companies that alternate between a tier and the plain label (McFarlane
+# Lake, Triumph Gold, Max Resource, Mirasol, Red Metal) as the tier named.
+# With three, those five keep it and the two read plain "OTC", which claims
+# no tier. Inventus (OTCQX on 2026-11-25, the plain label on 12-08, Pink at
+# Yahoo) keeps the tier its last named statement gives: a tier two weeks old
+# may be newer than Yahoo's label.
+TIER_STATEMENTS = 3
 
 # Labels, longest first within a family so "NYSE American" is not read as
 # "NYSE". Each maps to a market key; keys outside US_MARKETS are the other
@@ -275,9 +291,10 @@ def decide(rows: Iterable[tuple], ticker: str) -> Verdict:
             if held is None or _TIER_ORDER.index(reading.market) < _TIER_ORDER.index(held):
                 stated[reading.symbol] = reading.market
         for symbol, market in stated.items():
-            entry = by_symbol.setdefault(symbol, {'days': [], 'markets': {}})
+            entry = by_symbol.setdefault(symbol, {'days': [], 'markets': {}, 'stated': []})
             entry['days'].append(day)
             entry['markets'].setdefault(day, market)
+            entry['stated'].append((day, market))
     if not by_symbol:
         verdict.reason = 'no US listing stated' if verdict.listing_releases else 'no listing line'
         return verdict
@@ -304,23 +321,27 @@ def decide(rows: Iterable[tuple], ticker: str) -> Verdict:
         verdict.reason = f'{symbol} last stated {newest}, listing lines run to {newest_line}'
         return verdict
     verdict.symbol = symbol
-    verdict.market = _tier(entry['markets'])
+    verdict.market = _tier(entry['stated'])
     verdict.seen_on = newest
     verdict.releases = len(entry['days'])
     return verdict
 
 
-def _tier(markets: dict) -> str:
-    """The symbol's market from {day: market}: the newest statement's,
-    unless that is the plain "OTC" and one of the last TIER_STATEMENTS
-    statements names a tier, when it is the newest tier named."""
-    days = sorted(markets, reverse=True)
-    newest = markets[days[0]]
+def _tier(stated: list) -> str:
+    """The symbol's market from its statements, one (day, market) a release:
+    the newest statement's, unless that is the plain "OTC" and one of the
+    last TIER_STATEMENTS statements names a tier, when it is the newest tier
+    named. A statement is a release, not a day: San Lorenzo's two releases
+    of 2026-10-16 are two of its three plain statements in a row (counted by
+    day, the OTCQB of September 8 was still the third). Among releases of
+    one day a named tier is read first."""
+    newest_first = sorted(stated, key=lambda s: (-s[0].toordinal(), _TIER_ORDER.index(s[1])))
+    newest = newest_first[0][1]
     if newest != 'otc':
         return newest
-    for day in days[1:TIER_STATEMENTS]:
-        if markets[day] in OTC_MARKETS and markets[day] != 'otc':
-            return markets[day]
+    for _day, market in newest_first[1:TIER_STATEMENTS]:
+        if market in OTC_MARKETS and market != 'otc':
+            return market
     return newest
 
 

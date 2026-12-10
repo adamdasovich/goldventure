@@ -38,15 +38,23 @@ def check_page_links_task(send: bool = True):
                     'A BROKEN line is a link on a page of ours that does not answer 200; the page named is the',
                     'first that carries it. Fix the link in the page\'s source (or restore the address), deploy,',
                     'then: manage.py check_page_links <the page>',
+                    'An ANCHOR line is a link to #something that no element of the target page carries as its',
+                    'id: the link opens the page at its top. A LOCAL line is a link to an address only the',
+                    'server can open (localhost, a private address): it is broken for every reader.',
                 ])
-            mailed = bool(EmailService.send_admin_notice(
-                f'Link check: {len(report.broken)} broken link(s), {len(report.pages_failed)} page(s) not opening',
-                text))
+            subject = (f'Link check: {len(report.broken)} broken link(s), {len(report.pages_failed)} page(s) '
+                       f'not opening')
+            if report.missing_anchors:
+                subject += f', {len(report.missing_anchors)} missing anchor(s)'
+            if report.local:
+                subject += f', {len(report.local)} link(s) to a local address'
+            mailed = bool(EmailService.send_admin_notice(subject, text))
         except Exception:  # noqa: BLE001 - the log lines above still say what was found
             logger.exception('[LINK CHECK] notice not sent')
     return {
         'pages_read': report.pages_read, 'links_asked': report.links_asked,
         'broken': len(report.broken), 'pages_failed': len(report.pages_failed),
-        'redirects': len(report.redirects), 'seconds': round(report.seconds),
+        'redirects': len(report.redirects), 'missing_anchors': len(report.missing_anchors),
+        'local': len(report.local), 'seconds': round(report.seconds),
         'stopped_early': report.stopped_early, 'mailed': mailed,
     }
