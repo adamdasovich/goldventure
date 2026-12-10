@@ -5244,9 +5244,10 @@ docstring is the spec, with the replay's counts); API
   since may name a different interval.
 - Replayed read-only over every active company that day
   (`c:/tmp/decisions/seo_plan_2026_12_09/drill10/`: `drill_replay10*.py`,
-  `drill_trial10*.py`, outputs on the server under `/tmp/drill10/` until
-  cleared): 316 of 416 companies with a row, 232 with three or more, 3,039
-  rows; samples of 30 read at each step.
+  `drill_trial10*.py`, run as the service user from `/tmp`, outputs not
+  kept): 316 of 416 companies with a row, 232 with three or more, 3,039
+  rows; samples of 30 read at each step. Deployed 1277e23e (API) and
+  aa24ce7e (page); gunicorn only, no Celery task imports either module.
 - Tests: `core/tests_drill_results.py`; the 1911 Gold profile (18 rows) is in
   the mobile suite's overflow and touch-target routes.
 
