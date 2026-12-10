@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from django.conf import settings
 from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.clickjacking import xframe_options_sameorigin
@@ -21,9 +22,21 @@ from core.models import Company, MonthlyFinancingReport, WeeklyIndustryReport
 from core.reports.insider_activity import public_insider_view
 
 
+def _public_url(path: str) -> str:
+    """The address a reader can open for an API path: the site's own, from
+    settings.SITE_URL, never the host of the request that asked. The report
+    pages are rendered on the server, which asks the API at its loopback
+    address; built with `request.build_absolute_uri`, `pdf_url` and
+    `html_url` then read `http://localhost:8000/...`, which was every "PDF"
+    link on the Weekly Snapshot pages until 2026-12-09 and stayed in a
+    report page's data after the pages began building the path themselves
+    (2026-12-10)."""
+    return f"{settings.SITE_URL.rstrip('/')}{path}"
+
+
 def _serialize(report: WeeklyIndustryReport, request) -> dict:
     week = report.week_ending.isoformat()
-    base = request.build_absolute_uri('/api/reports/weekly/')
+    base = _public_url('/api/reports/weekly/')
     return {
         'week_ending': week,
         'status': report.status,
@@ -326,7 +339,7 @@ def weekly_report_data(request, week_ending: str):
     data['generated_at'] = report.generated_at.isoformat() if report.generated_at else None
     data['has_pdf'] = bool(report.pdf_file)
     data['pdf_url'] = (
-        request.build_absolute_uri(f'/api/reports/weekly/{report.week_ending.isoformat()}/pdf/')
+        _public_url(f'/api/reports/weekly/{report.week_ending.isoformat()}/pdf/')
         if report.pdf_file else None
     )
     data['executive_summary'] = report.executive_summary
