@@ -11,10 +11,12 @@ import type { RelatedCompanies } from "@/lib/relatedCompanies";
 import {
   projectHref,
   type CompanyReport,
+  type DrillResults,
   type SimilarCompany,
 } from "@/lib/companyExtrasApi";
 import CompanyBenchmark from "@/components/indexes/CompanyBenchmark";
 import CompanyToolsRow from "@/components/company/CompanyToolsRow";
+import DrillResultsOnFile from "@/components/company/DrillResultsOnFile";
 import FinancingTimeline, {
   hasFinancingTimeline,
   type TimelineAmendment,
@@ -432,6 +434,7 @@ export default function CompanyProfileContent({
   hasInsiderFilings = false,
   reports = [],
   similar = [],
+  drillResults = null,
 }: {
   company: Company;
   projects: Project[];
@@ -450,6 +453,8 @@ export default function CompanyProfileContent({
   reports?: CompanyReport[];
   /** Nearest companies by profile vector (GET /companies/<id>/similar/). */
   similar?: SimilarCompany[];
+  /** Drill results on file (GET /companies/<id>/drill-results/). */
+  drillResults?: DrillResults | null;
 }) {
   const financings = company.financings || [];
   const summary = buildSummary(company, projects, financings, news);
@@ -825,6 +830,9 @@ export default function CompanyProfileContent({
             </p>
           </section>
         )}
+
+        {/* ---------- drill results the releases state (2026-12-10) ---------- */}
+        <DrillResultsOnFile data={drillResults} />
 
         {/* ---------- processed technical reports ---------- */}
         <ReportsOnFile reports={reports} company={company} />

@@ -14,6 +14,7 @@ import { fetchWithRetry } from "@/lib/newsFeed";
 import { relatedCompanies } from "@/lib/relatedCompanies";
 import {
   fetchCompanyReports,
+  fetchDrillResults,
   fetchSimilarCompanies,
 } from "@/lib/companyExtrasApi";
 import { fetchPublicAnswers } from "@/lib/publicAnswers";
@@ -66,6 +67,7 @@ export default async function CompanyDetailPage({ params }: Props) {
     insiderRes,
     reports,
     similar,
+    drillResults,
   ] = await Promise.all([
     fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/`, opts),
     fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/projects/`, opts),
@@ -90,6 +92,8 @@ export default async function CompanyDetailPage({ params }: Props) {
     // empty list on any failure (lib/companyExtrasApi.ts).
     fetchCompanyReports(numericId),
     fetchSimilarCompanies(numericId),
+    // Drill results on file: optional the same way, null on any failure.
+    fetchDrillResults(numericId),
   ]);
   // Published Socrates answers about the company, for the Overview tab:
   // optional (an empty list on any failure) and refreshed in the browser,
@@ -198,6 +202,7 @@ export default async function CompanyDetailPage({ params }: Props) {
         hasInsiderFilings={hasInsiderFilings}
         reports={reports}
         similar={similar}
+        drillResults={drillResults}
       />
     </>
   );

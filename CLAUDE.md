@@ -5210,6 +5210,48 @@ The part 5 review's leads. BACKLOG has each call (Done lines of 2026-12-10).
 
 ---
 
+## Drill results on file (2026-12-10)
+
+The SEO plan's first 90+ day build (the doc's "[company] drill results: No
+page ... A section, not a new URL"): a server-rendered section of the company
+profile, in `CompanyProfileContent` after the resource estimates
+(`components/company/DrillResultsOnFile.tsx`, `#drill-results`). The
+company's releases of the past four years that report drill results, newest
+first, twelve at most, each with the interval of the highest grade times
+width it states, the release's own figures; then one line on widths and a
+link to the drill guide ("how to read drill results"). Titles and meta
+descriptions unchanged. Every word is made in `core/drill_results.py` (its
+docstring is the spec, with the replay's counts); API
+`companies/<id>/drill-results/` (public, cached per company and Toronto day;
+`rows` empty draws nothing). Not the Drill Scanner, which filters headlines.
+
+- Which releases: Jev's type `drill_results` with `jev_reports_result` at the
+  materiality threshold (plans, commencements, quarterlies and acquisitions
+  quoting old holes fall out), less surface work, surveys and texts that
+  never name drilling. A release Jev has not read waits for the nightly
+  catch-up.
+- Which interval: the headline's first interval's metal, else the metal the
+  headline names (by word or symbol, the company's own name taken out), else
+  the one stated most; an interval an earlier release stated, one its own
+  sentence calls historical, previously released or a surface sample, and
+  one the text also gives under another metal are left out. No metal named,
+  or a headline metal the text gives no interval of: no row. No hole id.
+- The interval reader is The Release and the Record's
+  (`release_record.intercepts`), changed the same day for both: a run of
+  grades with their metals shares its width ("1.36% Cu and 3.10 g/t Ag over
+  36.30m"), "Ag equivalent" is AgEq, intervals come in the order written with
+  their `start`. Published Release-and-Record cards are frozen; a card built
+  since may name a different interval.
+- Replayed read-only over every active company that day
+  (`c:/tmp/decisions/seo_plan_2026_12_09/drill10/`: `drill_replay10*.py`,
+  `drill_trial10*.py`, outputs on the server under `/tmp/drill10/` until
+  cleared): 316 of 416 companies with a row, 232 with three or more, 3,039
+  rows; samples of 30 read at each step.
+- Tests: `core/tests_drill_results.py`; the 1911 Gold profile (18 rows) is in
+  the mobile suite's overflow and touch-target routes.
+
+---
+
 ## Insider Activity (SEDI via TMX Money)
 
 Prospector feature (free in beta): insider buys/sells per company on the

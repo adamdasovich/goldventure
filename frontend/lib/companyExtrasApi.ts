@@ -27,6 +27,27 @@ export interface CompanyReport {
   project: { id: number; name: string } | null;
 }
 
+/** One row of "Drill results on file" (backend: core/drill_results.py). Every
+ *  word is the API's; the page only draws it. */
+export interface DrillResultRow {
+  release_id: number;
+  date: string;
+  date_text: string;
+  title: string;
+  url: string;
+  interval: string;
+}
+
+export interface DrillResults {
+  company_id: number;
+  heading: string;
+  rows: DrillResultRow[];
+  total: number;
+  lead?: string;
+  note?: string;
+  guide?: { before: string; text: string; href: string; after: string };
+}
+
 export interface SimilarCompany {
   id: number;
   name: string;
@@ -108,6 +129,8 @@ export const companyExtrasPaths = {
   reports: (companyId: number | string) => `/companies/${companyId}/reports/`,
   mda: (companyId: number | string) => `/companies/${companyId}/mda/`,
   similar: (companyId: number | string) => `/companies/${companyId}/similar/`,
+  drillResults: (companyId: number | string) =>
+    `/companies/${companyId}/drill-results/`,
   projectDisclosures: (
     companyId: number | string,
     projectId: number | string,
@@ -170,6 +193,22 @@ export async function fetchCompanyReports(
     return Array.isArray(rows) ? rows : [];
   } catch {
     return [];
+  }
+}
+
+/** Optional on the profile, like the reports: null on any failure, and the
+ *  section is not drawn. The API caches it per Toronto day. */
+export async function fetchDrillResults(
+  companyId: number,
+): Promise<DrillResults | null> {
+  try {
+    const data = await serverJson<DrillResults>(
+      companyExtrasPaths.drillResults(companyId),
+      3600,
+    );
+    return data && Array.isArray(data.rows) ? data : null;
+  } catch {
+    return null;
   }
 }
 
