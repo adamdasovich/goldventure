@@ -4798,7 +4798,7 @@ the site at a better position than Canada and clicked a quarter as often.
   'admin') / `us_symbol_seen_on` / `us_symbol_checked_at` (migration 0181).
   A symbol typed in the Django admin is the editor's and the weekly read
   leaves it; emptying it hands the company back. `manage.py
-  refresh_us_symbols [--company ID] [--apply] [--no-revalidate]` (a dry run
+refresh_us_symbols [--company ID] [--apply] [--no-revalidate]` (a dry run
   by default); weekly Sundays 5:55 AM ET (`tasks_us_listing`, `default`, log
   tag `[US SYMBOLS]`).
 - Frontend: `usListingLine` / `usTickerSymbol` in `lib/companySeo.ts`
@@ -4816,9 +4816,11 @@ the site at a better position than Canada and clicked a quarter as often.
   form of its own (Globex), named only in a headline (Axo), or stated in one
   release.
 - The tier is the newest statement's, unless that is the plain "OTC" and
-  one of the symbol's last six statements names a tier (`_tier`,
-  2026-12-09 part 4: Rua Gold's form; the newest named tier, not the best,
-  so a move down is still read).
+  one of the symbol's last three statements names a tier (`_tier`,
+  `TIER_STATEMENTS`; the newest named tier, not the best, so a move down
+  is still read). A statement is a release, not a day. Six statements
+  until the evening of 2026-12-09: the section "US tiers, the link
+  check's two new reads" has why.
 - Tests: `core/tests_us_listing.py`, `tests/unit/usListing.test.mjs`.
 
 ---
@@ -4853,7 +4855,7 @@ miners raised in a month (the SEO plan's first linkable report). November
   the press note as a draft. **Nothing sends the note outside: that is the
   owner's.** Log tag `[FINANCING MONTH]`.
 - `manage.py financing_month_report [--month YYYY-MM] [--apply] [--force]
-  [--unpublish] [--json]` (a dry run by default; run `--apply` as the
+[--unpublish] [--json]` (a dry run by default; run `--apply` as the
   service user).
 - Frontend: the weekly roundup's dynamic segment serves a month as well as
   a week (`MONTH_RE` in `lib/financingMonth.ts`; Next allows one dynamic
@@ -5010,8 +5012,9 @@ that day.
   symbol with a shorter tail ("News, financings & NI 43-101 reports.")
   before it gives the symbol up (eight profiles had lost it by one to six
   characters). The US tier: when a symbol's newest statement is the plain
-  "OTC", the tier is the newest named one among its last six statements
-  (`us_listing._tier`; 8 of 407 moved). Socrates' dossier carries
+  "OTC", the tier is the newest named one among its last statements
+  (`us_listing._tier`; 8 of 407 moved; six statements then, three since
+  that evening, below). Socrates' dossier carries
   `identity.us_listing`; the company snapshot export ends with US Symbol
   and US Market. The monthly financing reports are listed read-only in the
   Django admin, and the hub offers the snippet for
@@ -5020,6 +5023,87 @@ that day.
   with the Write tool and run by path: a heredoc turned four `\b` into
   backspace bytes in `lib/metaDescription.ts` that day (the control-byte
   hook caught it).
+
+---
+
+## US tiers, the link check's two new reads (2026-12-09, part 5)
+
+The part 4 review's points 1, 2 and 5, the LIFE offerings found on no
+round and the project names left. BACKLOG has each call.
+
+- **US tiers against a second reading.** otcmarkets.com answers a fetch
+  with an empty page and drops a headless browser's connection: its pages
+  are for a person in a browser. Yahoo's chart endpoint (the price fetch's
+  own source for US listings) names an OTC symbol's market in
+  `exchangeName`: OQX, OQB, OID (OTCID), PNK. Read for all 332 stored
+  symbols, spaced 2 s (`yahoo_tier_all.py` in
+  `c:/tmp/decisions/seo_plan_2026_12_09/part5/`, read-only): 15 of 15
+  companies that state one tier in every release agreed, and 310 of the
+  323 stored tiers. Yahoo lags too (Goliath's last four releases say
+  OTCQB, Yahoo OQX), so it is a second reading and never the source: the
+  tier printed is still the company's own word. What it changed: the
+  look-back behind a plain "OTC" is three statements, one a release
+  (`TIER_STATEMENTS`, `_tier`; it was six, and counted days, so two
+  releases of one day were one). Prismo Metals and San Lorenzo, whose last
+  three releases write the plain label and whose symbols Yahoo names Pink,
+  read plain "OTC"; the five companies that alternate keep their tier.
+  Replay a change with `us_tier_trial.py` (the edited module beside the
+  deployed one, every company).
+- **The link check reads anchors and local addresses**
+  (`core/link_check.py`). A link ending in `#section`, to its own page or
+  another, wants an element with that id in the target's HTML as served
+  (`page_fragments`, `page_anchors`; a target the run does not open is
+  opened for its ids, `FRAGMENT_PAGES` 25 at most); a link to localhost, a
+  loopback or a private address is a fault and is never asked for
+  (`local_address`). Both make the report not ok (lines `ANCHOR` and
+  `LOCAL`, named in the mail's subject). Counted before building: 356
+  distinct anchors on the 158 pages, two missing; 31 links to
+  `localhost:8000`. Not built, and why: the 1,031 addresses that leave the
+  site are the companies' own release pages (490 on /news), which the
+  crawl reads daily, and the pages a person wrote link out three times; a
+  dead company link inside a published answer's text is already reported
+  as a broken link, since answers are pages the check opens; an old
+  company slug answers 308 in one hop and is listed, not a fault; emails
+  build their links in Python.
+- **An address the API builds is not a link.** `request.build_absolute_uri`
+  gives the host that asked, and a server-rendered page asks at
+  `localhost:8000`: the Weekly Snapshot list and every report's page
+  printed `pdf_url` as its "PDF" link, `http://localhost:8000/...` for
+  every reader (no PDF request in 14 days of nginx logs).
+  `lib/weeklyReportLinks.ts` builds the path (`/api/...`, which nginx
+  routes); `tests/unit/weeklyReportLinks.test.mjs` keeps `pdf_url` and
+  `html_url` out of any href. A new page that links a file the API serves
+  builds the path itself.
+- **A stored instant is served on Toronto's clock** where a page prints
+  its day (`financing_month.toronto_iso`): the monthly report's page reads
+  the day from the string's first ten characters, and a report revised at
+  7:24 PM said "revised December 10".
+- **`projectTitle`**: a name that states its place only inside a bracket
+  ("Yankee-Dundee Project (British Columbia)") gets the place back after
+  the name when the bracket has to go (replayed: 1 of 1,326 titles).
+  Sixteen verified projects still lose the province to the 70
+  characters, six of them in "Newfoundland and Labrador" (25 characters;
+  a short form cannot tell the island from Labrador): left.
+- **A project name with two words glued** ("Queensway GoldProject") is not
+  read as saying Project, and the page printed "GoldProject Project": five
+  renamed on production, with eight other rows renamed or made inactive
+  (`project_names2.py`, backup `project_names2_2026_12_09-*.json`). A
+  duplicate row with nothing attached is made inactive and its name
+  becomes the kept row's alias; `find_existing_project` reads active rows
+  first, so an inactive twin may hold the same name.
+- **Recorded from flags the owner had dismissed**, on his word in that
+  run's prompt: Galway's C$11.5M LIFE offering (#1971) and 1911 Gold's two
+  of 2025 (#1972, #1973), through `financing_lifecycle` with each flag
+  reset to pending first and its old verdict kept in its review notes
+  (`life_rounds_apply.py`, backup `life_rounds_2026_12_09-*.json`). An
+  offering the exchange refused and that never closed is not a round
+  (1911 Gold's C$17M of September 2025: its three flags stay dismissed,
+  with the reason). A round recorded late into a month the stored monthly
+  report charts wants `financing_month_report --month M --apply --force`
+  (November's December 2025 bar was 75 rounds, 77 after).
+- Tests: `core/tests_link_check.py`, `core/tests_us_listing.py`,
+  `core/tests_financing_month.py`, `tests/unit/weeklyReportLinks.test.mjs`,
+  `tests/unit/metaDescription.test.mjs`.
 
 ---
 
