@@ -5333,10 +5333,14 @@ Five builds, plus the company count of 0a04b368:
   `User-Agent: *` group.
 - Tests: `core/tests_public_addresses.py`, `core/tests_platform_stats.py`,
   `tests/unit/proxy.test.mjs`, `tests/unit/redirects.test.mjs`,
-  `tests/unit/weeklyReportLinks.test.mjs`. A Weekly Snapshot report page
-  fails the phone specs on production for reasons older than this (the
-  "Filed this week" section is 581px at 390; 14 targets under 44px): a
-  BACKLOG line, and the route is not in the specs' lists.
+  `tests/unit/weeklyReportLinks.test.mjs`. The report page's older phone
+  faults were fixed the same evening (40b31066): its grids have one
+  column below lg, the metal and index rows drop the sparkline below
+  400px, its controls are 44px below md, and
+  `/reports/weekly/2026-12-04` is in the overflow and touch-target lists.
+  A Socrates source's date is a bare day: `EvidencePanel` prints it with
+  `lib/format` `fmtDate` (UTC), the same on the server and in every
+  reader's zone (it threw React #418 outside UTC until then).
 
 ---
 
