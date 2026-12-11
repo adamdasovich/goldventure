@@ -66,7 +66,7 @@ test("next.config.ts sends /terms noindex exactly while it is a draft", () => {
 });
 
 test("the sitemap lists /terms only once it is in force", () => {
-  const sitemap = read("../../app/sitemap.ts");
+  const sitemap = read("../../lib/sitemapEntries.ts");
   assert.equal(/["'`][^"'`]*\/terms["'`]/.test(sitemap), TERMS_IN_FORCE);
 });
 

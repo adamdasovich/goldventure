@@ -88,7 +88,8 @@ class Command(BaseCommand):
         self._revalidate(year)
 
     def _revalidate(self, year: int):
-        result = frontend_cache.revalidate([f'/indexes/{year}', '/indexes', '/sitemap.xml'])
+        result = frontend_cache.revalidate([f'/indexes/{year}', '/indexes', '/sitemap.xml',
+                                            '/sitemaps/sitemap/indexes.xml'])
         self.stdout.write(f"frontend cache: {'dropped on both instances' if result['ok'] else result}")
 
     def _print(self, s: dict, checks: dict):

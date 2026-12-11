@@ -31,9 +31,11 @@ class Command(BaseCommand):
         if opts['pages']:
             if pages is None:
                 from urllib.parse import urlsplit
-                status, xml = link_check.http_fetch(base)('/sitemap.xml', True)
+                fetch = link_check.http_fetch(base)
+                status, xml = fetch('/sitemap.xml', True)
                 if status != 200:
                     raise CommandError(f'/sitemap.xml answered {status or "nothing"} on {base}')
+                xml = link_check.read_children(xml, fetch)
                 pages = link_check.pick_pages(link_check.sitemap_paths(xml, urlsplit(base).netloc))
             for p in pages:
                 self.stdout.write(p)

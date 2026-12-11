@@ -14,7 +14,7 @@ import type { ExchangePage } from "@/lib/commodityExchange";
 import { indexableGlossaryCategories } from "@/lib/glossaryCategories";
 import { termPageAnchors } from "@/lib/glossaryTermExtras";
 import { lastModifiedFor, safeLastModified } from "@/lib/routeLastModified";
-import { TOOLS } from "./investor-tools/tools";
+import { TOOLS } from "@/app/investor-tools/tools";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import { DIRECTORY_PUBLIC } from "@/lib/serviceDirectory";
 import { fetchMonthList } from "@/lib/financingMonth";
@@ -62,7 +62,8 @@ const API_BASE_URL = RESOLVED_API_BASE_URL || "http://localhost:8000/api";
 //
 // Do NOT "fix" a stale sitemap by adding `rm -rf .next/cache` to the deploy —
 // that discards the whole incremental build cache and slows every deploy.
-export const revalidate = 3600;
+// (The routes that serve these entries, app/sitemap.xml/route.ts and
+// app/sitemaps/sitemap.ts, carry `revalidate = 3600`.)
 
 /** The commodity facet set from the last render whose fetches all answered;
  *  resubmitted when a later render's facet fetch fails (see below). Module
@@ -88,7 +89,7 @@ interface SitemapWeek {
   generated_at: string | null;
 }
 
-export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+async function buildSitemapEntries(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = "https://juniorminingintelligence.com";
 
   // Fetch ALL companies using pagination (page_size=100 to cut request count)
@@ -969,4 +970,21 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...propertyRoutes,
     ...productRoutes,
   ].filter((entry) => !seen.has(entry.url) && !!seen.add(entry.url));
+}
+
+/** Every sitemap entry, built at most once a minute per server process:
+ *  the index (app/sitemap.xml/route.ts) and its twelve children
+ *  (app/sitemaps/sitemap.ts) are rendered together, and each would
+ *  otherwise make the same API calls again. A failed build is not kept. */
+let memo: { at: number; entries: Promise<MetadataRoute.Sitemap> } | null = null;
+
+export function allSitemapEntries(): Promise<MetadataRoute.Sitemap> {
+  if (!memo || Date.now() - memo.at > 60_000) {
+    const entries = buildSitemapEntries().catch((error) => {
+      memo = null;
+      throw error;
+    });
+    memo = { at: Date.now(), entries };
+  }
+  return memo.entries;
 }

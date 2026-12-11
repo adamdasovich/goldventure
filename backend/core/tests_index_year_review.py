@@ -169,7 +169,8 @@ class YearReviewTests(TestCase):
             reval.assert_not_called()
 
             call_command("index_year_review", year=2026, apply=True, stdout=StringIO())
-            reval.assert_called_with(["/indexes/2026", "/indexes", "/sitemap.xml"])
+            reval.assert_called_with(["/indexes/2026", "/indexes", "/sitemap.xml",
+                                      "/sitemaps/sitemap/indexes.xml"])
         body = self.client.get(url).json()
         self.assertEqual((body["year"], body["through"], body["is_published"]), (2026, "2026-12-03", False))
         self.assertEqual(body["financings"]["equity"]["rounds"], 2)

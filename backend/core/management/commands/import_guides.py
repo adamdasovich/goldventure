@@ -144,17 +144,23 @@ def discover_guide_paths(session: requests.Session, base_url: str, stderr=None) 
     can fall back to the pages already in the table rather than treating an
     outage as "every page was removed".
     """
-    sitemap_url = base_url.rstrip("/") + "/sitemap.xml"
-    try:
-        resp = session.get(sitemap_url, timeout=30)
+    from core.sitemap_read import SITEMAP_PATH, SitemapError, expand
+
+    def get(path: str) -> str:
+        resp = session.get(base_url.rstrip("/") + path, timeout=30)
         resp.raise_for_status()
-    except requests.RequestException as exc:
+        return resp.text
+
+    # /sitemap.xml is an index of one sitemap per template since 2026-12-11.
+    try:
+        xml = expand(get(SITEMAP_PATH), get)
+    except (requests.RequestException, SitemapError) as exc:
         if stderr:
             stderr.write(f"  sitemap fetch failed ({exc}); using the pages already imported")
         return None
 
     paths: Dict[str, PageSpec] = {}
-    for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", resp.text):
+    for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", xml):
         path = "/" + urlparse(loc).path.strip("/")
         guide = _GUIDE_PATH.match(path)
         if guide:

@@ -324,6 +324,24 @@ class Report:
         return out
 
 
+def read_children(xml: str, fetch: Callable[[str, bool], Tuple[int, str]],
+                  report: Optional['Report'] = None) -> str:
+    """The sitemap's page entries: /sitemap.xml is an index of one sitemap
+    per template since 2026-12-11 (core/sitemap_read.py). A child that does
+    not open is put on the report's failed pages and left out."""
+    from core.sitemap_read import expand
+
+    def get(path: str) -> Optional[str]:
+        status, text = fetch(path, True)
+        if status != 200:
+            if report is not None:
+                report.pages_failed.append((path, status, text if status == 0 else ''))
+            return None
+        return text
+
+    return expand(xml, get, strict=False)
+
+
 def run(base: str, pages: Optional[List[str]] = None,
         fetch: Optional[Callable[[str, bool], Tuple[int, str]]] = None,
         pause: float = PAUSE_SECONDS, max_seconds: Optional[float] = None) -> Report:
@@ -343,7 +361,7 @@ def run(base: str, pages: Optional[List[str]] = None,
             report.pages_failed.append(('/sitemap.xml', status, xml if status == 0 else ''))
             report.seconds = time.monotonic() - started
             return report
-        pages = pick_pages(sitemap_paths(xml, host))
+        pages = pick_pages(sitemap_paths(read_children(xml, fetch, report), host))
 
     asked: Dict[str, int] = {}
     to_open = set(pages)        # a linked page that is read anyway is not asked for twice

@@ -56,11 +56,24 @@ def submit_urls(urls) -> dict:
     return {"status": r.status_code, "count": len(urls)}
 
 
+def _live_sitemap() -> str:
+    """The live sitemap's page entries as one document. /sitemap.xml is an
+    index of one sitemap per template since 2026-12-11; core/sitemap_read
+    joins its children. Raises requests.RequestException, or SitemapError
+    when a child does not load."""
+    from core.sitemap_read import SITEMAP_PATH, expand
+
+    def get(path: str) -> str:
+        r = requests.get(f"https://{HOST}{path}", timeout=60)
+        r.raise_for_status()
+        return r.text
+
+    return expand(get(SITEMAP_PATH), get)
+
+
 def sitemap_urls() -> list[str]:
     """Every <loc> in the live sitemap."""
-    r = requests.get(f"https://{HOST}/sitemap.xml", timeout=60)
-    r.raise_for_status()
-    return re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", r.text)
+    return re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", _live_sitemap())
 
 
 # ---------------------------------------------------------------------------
@@ -103,9 +116,7 @@ def parse_sitemap(xml: str) -> dict[str, str]:
 
 
 def fetch_sitemap() -> dict[str, str]:
-    r = requests.get(f"https://{HOST}/sitemap.xml", timeout=60)
-    r.raise_for_status()
-    return parse_sitemap(r.text)
+    return parse_sitemap(_live_sitemap())
 
 
 def changed_urls(entries: dict[str, str], sent: dict[str, str]) -> list[str]:
