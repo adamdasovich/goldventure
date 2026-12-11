@@ -77,6 +77,14 @@ class AsxFormTests(SimpleTestCase):
         for title in ("Mithril Closes Placement Following Trading Halt", "Halt of Drilling at Diaguili"):
             self.assertFalse(asx.is_form(title), title)
 
+    def test_consolidation_notices(self):
+        # The owner's word, 2026-12-11: the Appendix 3A.3 notification.
+        for title in ("Consolidation/Split - MTH", "Update - Consolidation/Split - BAT",
+                      "Notification of Consolidation/Split", "WTM - Consolidation / Split"):
+            self.assertTrue(asx.is_form(title), title)
+        for title in ("Share Consolidation Approved at General Meeting", "Mithril Completes 10:1 Consolidation"):
+            self.assertFalse(asx.is_form(title), title)
+
     def test_not_forms(self):
         for title in ("Results of Meeting", "Maiden Drilling at Diaguili High Grade Copper Gold Project",
                       "Successful $5m Placement to Fund Drilling", "Completion of Placement",

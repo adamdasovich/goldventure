@@ -85,7 +85,14 @@ FORM_TITLE_RE = re.compile(
     # AuMEGA). The QuoteMedia reader and the wire watch already drop the
     # regulator's halt notices.
     r"|(?:request\s+for\s+(?:a\s+)?)?(?:trading\s+halt|voluntary\s+suspension)\b"
-    r"|(?:suspension\s+from|reinstatement\s+to)\s+(?:official\s+)?quotation\b)",
+    r"|(?:suspension\s+from|reinstatement\s+to)\s+(?:official\s+)?quotation\b"
+    # Since 2026-12-11 (the owner's word) the notification of a share
+    # consolidation or split (Appendix 3A.3), lodged as "Consolidation/Split -
+    # MTH" and updated as "Update - Consolidation/Split - BAT" (three rows on
+    # file then, Mithril's and Waratah's, marked not a release in place). The
+    # consolidation itself is still read from the stored title
+    # (share_terms.unrecorded_consolidation_releases reads every row).
+    r"|(?:update\s*[-–—:]\s*)?(?:notification\s+of\s+)?consolidation\s*/\s*split\b)",
     re.IGNORECASE)
 # The feed's type for the holder and director notices; every one is a form.
 FORM_TYPES = frozenset({"SECURITY HOLDER DETAILS"})
