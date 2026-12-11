@@ -901,7 +901,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
         aria-label="Sections"
         className="sticky top-0 z-10 -mx-4 mb-4 overflow-x-auto border-b border-slate-200 bg-slate-50/95 px-4 backdrop-blur"
       >
-        <ul className="flex gap-1 whitespace-nowrap py-2">
+        <ul className="flex gap-1 whitespace-nowrap py-1 md:py-2">
           {[
             ["summary", "Summary"],
             ["developments", "Developments"],
@@ -928,7 +928,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
               <li key={id}>
                 <a
                   href={`#${id}`}
-                  className="inline-block rounded-md px-2.5 py-1 text-[13px] text-slate-600 hover:bg-slate-100"
+                  className="inline-flex min-h-11 items-center rounded-md px-2.5 py-1 text-[13px] text-slate-600 hover:bg-slate-100 md:min-h-0"
                 >
                   {t}
                 </a>
@@ -1099,7 +1099,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
       {/* market */}
       <section
         id="market"
-        className="mt-9 grid scroll-mt-14 gap-7 lg:grid-cols-[1.15fr_1fr]"
+        className="mt-9 grid scroll-mt-14 grid-cols-1 gap-7 lg:grid-cols-[1.15fr_1fr]"
       >
         {cohorts.length > 0 && (
           <div>
@@ -1219,13 +1219,16 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
             )}
           </div>
         )}
+        {/* Below 400px the metal and index rows drop their sparkline
+            column: at 320px its 96px left the metal's name 30px, and the
+            name's longest word widened the row past the screen (2026-12-11). */}
         {metals.length > 0 && (
           <div>
             <SectionHead title="Metals" sub="Week-over-week · 4-week trend" />
             {metals.map((m) => (
               <div
                 key={m.metal}
-                className="grid grid-cols-[1fr_96px_70px_62px] items-center gap-2.5 border-t border-slate-200 py-2 first:border-t-0"
+                className="grid grid-cols-[1fr_70px_62px] items-center gap-2.5 border-t border-slate-200 py-2 first:border-t-0 min-[400px]:grid-cols-[1fr_96px_70px_62px]"
               >
                 <div className="font-semibold">
                   {(
@@ -1244,7 +1247,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                     /{m.unit}
                   </span>
                 </div>
-                <div title="Last 22 trading days">
+                <div title="Last 22 trading days" className="hidden min-[400px]:block">
                   <Sparkline series={m.series} />
                 </div>
                 <div
@@ -1307,7 +1310,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
             {data.indexes!.map((ix) => (
               <div
                 key={ix.code}
-                className="grid grid-cols-[1fr_96px_80px_70px] items-center gap-2.5 border-t border-slate-200 px-3 py-2 first:border-t-0 sm:grid-cols-[1fr_96px_80px_70px_1.4fr]"
+                className="grid grid-cols-[1fr_80px_70px] items-center gap-2.5 border-t border-slate-200 px-3 py-2 first:border-t-0 min-[400px]:grid-cols-[1fr_96px_80px_70px] sm:grid-cols-[1fr_96px_80px_70px_1.4fr]"
               >
                 <div>
                   <Link
@@ -1321,7 +1324,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                     {ix.small_sample ? " · equal-weighted" : ""}
                   </span>
                 </div>
-                <div title="Last 22 trading days">
+                <div title="Last 22 trading days" className="hidden min-[400px]:block">
                   <Sparkline series={ix.series} />
                 </div>
                 <div className="text-right font-semibold tabular-nums">
@@ -1334,7 +1337,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                 >
                   {pct(ix.wow_change_pct, 2)}
                 </div>
-                <div className="col-span-4 text-xs text-slate-600 sm:col-span-1">
+                <div className="col-span-3 text-xs text-slate-600 min-[400px]:col-span-4 sm:col-span-1">
                   {ix.best && (
                     <>
                       <span className="text-green-700">
@@ -1406,7 +1409,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
             title="Capital markets"
             sub={`${f.count} financings announced · ${money(f.total_amount_usd)}${f.avg_deal_usd ? ` · average ${money(f.avg_deal_usd)}` : ""}${f.with_warrants != null ? ` · ${f.with_warrants} of ${f.count} carry warrants` : ""}`}
           />
-          <div className="grid gap-7 lg:grid-cols-[1.15fr_1fr]">
+          <div className="grid grid-cols-1 gap-7 lg:grid-cols-[1.15fr_1fr]">
             <div>
               {(f.by_type || []).length > 0 && (
                 <>
@@ -1716,7 +1719,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                             />
                             <Ticker t={b.ticker} />
                           </td>
-                          <td className="py-1.5 pr-2 text-right text-xs text-slate-500 whitespace-nowrap">
+                          <td className="py-1.5 pr-2 text-right text-xs text-slate-500 sm:whitespace-nowrap">
                             {b.buy_count} buy{b.buy_count === 1 ? "" : "s"} ·{" "}
                             {b.insiders} insider{b.insiders === 1 ? "" : "s"}
                           </td>
@@ -1787,7 +1790,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                             />
                             <Ticker t={s.ticker} />
                           </td>
-                          <td className="py-1.5 pr-2 text-right text-xs text-slate-500 whitespace-nowrap">
+                          <td className="py-1.5 pr-2 text-right text-xs text-slate-500 sm:whitespace-nowrap">
                             {s.sell_count} sell{s.sell_count === 1 ? "" : "s"} ·{" "}
                             {s.insiders} insider{s.insiders === 1 ? "" : "s"}
                           </td>
@@ -1863,7 +1866,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
             isNew
             sub={`${ff.count} current-period filing${ff.count === 1 ? "" : "s"} from ${ff.companies} compan${ff.companies === 1 ? "y" : "ies"} · ${ff.coverage.companies_hunted} companies tracked for filings`}
           />
-          <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.3fr_1fr]">
             <Card>
               <h3 className="font-semibold">Filed this week</h3>
               <p className="mb-2 mt-0.5 text-xs text-slate-500">
@@ -2320,7 +2323,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                   <button
                     type="button"
                     onClick={() => setDueAll(!dueAll)}
-                    className="mt-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[13px] font-medium text-slate-700 hover:border-slate-400"
+                    className="mt-2 min-h-11 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[13px] font-medium text-slate-700 hover:border-slate-400 md:min-h-0"
                   >
                     {dueAll ? "Show fewer" : `Show all ${dueList.length}`}
                   </button>

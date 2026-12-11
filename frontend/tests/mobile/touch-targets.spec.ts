@@ -48,6 +48,9 @@ const ROUTES = [
   "/indexes/jmi",
   // The card's page (2026-12-04): its share row and one link per member.
   "/indexes/jmi/moved",
+  // A Weekly Snapshot report (2026-12-11): Download PDF, Print view, the
+  // section chips, the copy buttons and "Show all".
+  "/reports/weekly/2026-12-04",
   // A Dilution Receipt's page (2026-12-04): its share row and one link per
   // round to its release.
   "/investor-tools/dilution-tracker/receipt/1",

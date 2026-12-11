@@ -142,7 +142,7 @@ export default async function WeeklyReportDetailPage({ params }: PageProps) {
                   href={weeklyPdfPath(week_ending)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+                  className="inline-flex min-h-11 items-center rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-50 md:min-h-0"
                 >
                   Download PDF
                 </a>
@@ -151,7 +151,7 @@ export default async function WeeklyReportDetailPage({ params }: PageProps) {
                 href={htmlUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+                className="inline-flex min-h-11 items-center rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-50 md:min-h-0"
               >
                 Print view
               </a>

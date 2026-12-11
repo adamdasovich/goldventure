@@ -25,6 +25,7 @@ import {
   type SocratesSource,
 } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
+import { fmtDate } from "@/lib/format";
 import { isInternalHref } from "@/lib/internalHref";
 import WatchButton from "@/components/WatchButton";
 import { ReceiptCard } from "./ReceiptCard";
@@ -63,15 +64,16 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   provider: Briefcase,
 };
 
-function fmtDate(d: string | null) {
+/**
+ * A source's date is a bare day (`str(date)[:10]` in the backend's
+ * `_source`), printed as written in every time zone. Formatted in the
+ * reader's zone with no `timeZone`, the published answer page (rendered on
+ * the UTC server) printed "Dec 4" and a browser west of Greenwich "Dec 3":
+ * React #418 for every reader outside UTC (2026-12-11).
+ */
+function sourceDate(d: string | null) {
   if (!d) return "";
-  const dt = new Date(d);
-  if (Number.isNaN(dt.getTime())) return d;
-  return dt.toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  return fmtDate(d) || d;
 }
 
 /**
@@ -169,7 +171,7 @@ export default function EvidencePanel({
                     <span className="block truncate text-xs text-slate-500">
                       {label}
                       {s.subtitle ? ` · ${s.subtitle}` : ""}
-                      {s.date ? ` · ${fmtDate(s.date)}` : ""}
+                      {s.date ? ` · ${sourceDate(s.date)}` : ""}
                     </span>
                   </span>
                 </>

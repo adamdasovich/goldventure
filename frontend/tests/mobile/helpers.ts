@@ -77,6 +77,9 @@ export const PUBLIC_ROUTES = [
   // 2026-12-09: the terms of use, in force that day and never measured at
   // 320 / 375 / 390 or held sideways.
   "/terms",
+  // 2026-12-11: a Weekly Snapshot report: its "Filed this week" table, the
+  // section chips and the "Use these figures" block.
+  "/reports/weekly/2026-12-04",
   // 2026-12-09: a project page (Honey Badger's Plata): the h1 with its
   // subline, the "Read further" grid and the nearby-projects list.
   "/companies/176-honey-badger-silver/projects/515",

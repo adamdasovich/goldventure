@@ -27,7 +27,7 @@ assert.equal(
   0,
   "lib/format.ts now imports something; stub it in this test",
 );
-const { fmtDayToronto } = await import(
+const { fmtDate, fmtDayToronto } = await import(
   `data:text/javascript;base64,${Buffer.from(transpiled).toString("base64")}`
 );
 
@@ -51,4 +51,36 @@ test("missing or unparseable is blank", () => {
   assert.equal(fmtDayToronto(undefined), "");
   assert.equal(fmtDayToronto(""), "");
   assert.equal(fmtDayToronto("not a date"), "");
+});
+
+// 2026-12-11: the Evidence panel printed a source's bare day in the reader's
+// zone with no timeZone, so the answer page rendered on the UTC server said
+// "Dec 4" and a browser in Toronto "Dec 3" (React #418). It prints the day
+// as written now, through fmtDate.
+test("a source's bare day reads the same in every zone", () => {
+  const before = process.env.TZ;
+  try {
+    for (const tz of [
+      "UTC",
+      "America/Toronto",
+      "America/Vancouver",
+      "Pacific/Auckland",
+    ]) {
+      process.env.TZ = tz;
+      assert.equal(fmtDate("2026-12-04"), "Dec 4, 2026", tz);
+      assert.equal(fmtDate("2026-01-01"), "Jan 1, 2026", tz);
+    }
+  } finally {
+    if (before === undefined) delete process.env.TZ;
+    else process.env.TZ = before;
+  }
+});
+
+test("the Evidence panel formats no date in the reader's zone", () => {
+  const panel = readFileSync(
+    new URL("../../components/socrates/EvidencePanel.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(panel, /toLocale(Date)?String\(\s*undefined/);
+  assert.match(panel, /from "@\/lib\/format"/);
 });
