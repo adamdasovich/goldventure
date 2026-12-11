@@ -35,7 +35,7 @@ export default function ReleaseRecordCard({
           {card.company.name}
         </Link>
         {card.company.ticker && (
-          <span className="ml-2 text-sm font-normal text-slate-400">
+          <span className="ml-2 inline-block whitespace-nowrap text-sm font-normal text-slate-400">
             {card.company.exchange}: {card.company.ticker}
           </span>
         )}

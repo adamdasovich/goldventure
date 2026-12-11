@@ -4726,8 +4726,26 @@ item. Shipped that day: rollouts 1 to 5.
     `/financing`). The member's private view and the admin page were drawn
     on 2026-12-05 (run 11, as for Phrase of the Week's admin page) at 320,
     390 and 1366 px, no overflow; the "…" fault above was found there.
-  - Tests: `core/tests_release_record.py` (16); `/release-record` is in the
-    mobile suite's overflow routes.
+  - Drawn again on 2026-12-10 with 611d04b9's longer fact wording, before
+    any card was published (`c:/tmp/decisions/backlog_run_2026_12_10/card11/`:
+    `c11_pick.py` picks the cards, `c11_payloads.py` takes the deployed
+    views' payloads in a rolled-back transaction without calling a cached
+    view, `mock_c11_api.mjs`, `c11_shots.mjs`). Four faults, fixed: the
+    picture cut each figure at 120 characters, which printed Alaska Silver's
+    resource line (147, with ounces) as "... Inferred 6.4 Mt at…"; it now
+    chooses figures and their size by an estimate of their lines
+    (`recordPictureLayout` in `lib/releaseRecord.ts`: every figure at 21 px,
+    then 19; then the second figure of a pair that is not a results claim
+    left to the page; a results claim's two interval lines stay together;
+    no figure is ever cut). A quote ended on the bracket or mark that opens
+    a defined term ('high-grade gold (“', 'Argentina (the “'), printed
+    '(“…”' (`without_open_end`; 18 of 1,198 quotes of 400 days changed,
+    each such an end). The editor's page printed `published_at[:10]` in UTC,
+    so an evening publish read as the next day (the views serve instants on
+    Toronto's clock). And the ticker wrapped after its colon at 320 px.
+  - Tests: `core/tests_release_record.py` (30),
+    `tests/unit/releaseRecord.test.mjs`; `/release-record` is in the mobile
+    suite's overflow routes.
 - **The Unimpressed mark** (after the first five, 7 of 7, last; doc
   section 1; 2026-12-05; `core/terms_mark.py`, migration 0170): a grey mark
   on ONE financing's terms, never on a company, when two or more published

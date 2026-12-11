@@ -52,10 +52,17 @@ def _release(release_id):
             .select_related('company').first())
 
 
+def _toronto(at):
+    """An instant on Toronto's clock: the editor's page prints its first ten
+    characters as the day, and in UTC a card published after 7 PM read as
+    the next day's (drawn 2026-12-10)."""
+    return timezone.localtime(at).isoformat() if at else None
+
+
 def _public(rec: ReleaseRecord) -> dict:
     return {
         'card': rec.card,
-        'published_at': rec.published_at.isoformat() if rec.published_at else None,
+        'published_at': _toronto(rec.published_at),
         'corrections': [{'date': timezone.localtime(c.created_at).date().isoformat(), 'text': c.text}
                         for c in rec.corrections.all()],
     }
@@ -101,7 +108,7 @@ def release_record_list(request):
             'company': r.release.company.name,
             'title': (r.card.get('release') or {}).get('title') or r.release.title,
             'date': r.release.release_date.isoformat(),
-            'published_at': r.published_at.isoformat() if r.published_at else None,
+            'published_at': _toronto(r.published_at),
         } for r in rows]}
         cache.set(key, data, PUBLIC_TTL)
     return Response(data)
@@ -136,11 +143,12 @@ def _row(rec: ReleaseRecord) -> dict:
         'status': rec.status,
         'card': rec.card,
         'card_hash': rec.card_hash,
-        'built_at': rec.built_at.isoformat() if rec.built_at else None,
+        'built_at': _toronto(rec.built_at),
         'requests': rec.requests,
-        'last_requested_at': rec.last_requested_at.isoformat() if rec.last_requested_at else None,
-        'published_at': rec.published_at.isoformat() if rec.published_at else None,
-        'corrections': [{'date': c.created_at.date().isoformat(), 'text': c.text} for c in rec.corrections.all()],
+        'last_requested_at': _toronto(rec.last_requested_at),
+        'published_at': _toronto(rec.published_at),
+        'corrections': [{'date': timezone.localtime(c.created_at).date().isoformat(), 'text': c.text}
+                        for c in rec.corrections.all()],
     }
 
 

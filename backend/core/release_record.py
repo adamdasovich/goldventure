@@ -174,6 +174,25 @@ def clause_around(text: str, start: int, end: int) -> str:
     return ' '.join(piece).strip(' ,;:')
 
 
+_OPEN_END = re.compile(r'(?:[(\[{](?:\s*(?:the|an?))?|[“‘]|(?:(?<=[\s(\[{])|^)["\'])\s*$', re.I)
+
+
+def without_open_end(quote: str) -> str:
+    """The quote without a bracket or quotation mark at its end that opens
+    what it leaves out: Banyan R22527's line ends 'high-grade gold (“' (a
+    defined term the stored text breaks onto the next line), and the card
+    printed '... gold (“…”' (drawn 2026-12-10); so with the article a
+    defined term's bracket opens with ('Santa Cruz, Argentina (the “'). A
+    straight quotation mark is taken off only after a space or a bracket:
+    elsewhere it closes ('calls it "world-class"'). Replayed over the 1,198
+    quotes of 400 days: 18 changed, each ending on such a mark."""
+    prev = None
+    while quote and quote != prev:
+        prev = quote
+        quote = _OPEN_END.sub('', quote).rstrip(' ,;:')
+    return quote
+
+
 def verbatim(quote: str, release) -> bool:
     """The quote is in the headline or the stored text, as written
     (whitespace aside)."""
@@ -202,7 +221,9 @@ def find_quotes(release) -> List[dict]:
                 clause_around(text, best.start(), best.end())
             if not verbatim(quote, release):
                 continue
-            quote = quote.strip(' ,;:')
+            quote = without_open_end(quote.strip(' ,;:'))
+            if not quote:
+                continue
             # A quote that begins after a ticker's bracket starts at the
             # words after it ("SICOF) is pleased to report" read badly).
             k = quote.rfind(') ', 0, max(quote.find(best.group(0)), 0))

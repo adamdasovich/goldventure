@@ -170,6 +170,27 @@ class QuoteTests(SimpleTestCase):
         r = self.R("Update", "The shares of the company are listed on Tier 1 of the TSX Venture Exchange today.")
         self.assertEqual(rr.find_quotes(r), [])
 
+    def test_a_quote_does_not_end_on_what_opens_the_words_left_out(self):
+        # Banyan R22527 (drawn 2026-12-10): the stored text broke a defined
+        # term's bracket onto the next line, and the card printed
+        # '... high-grade gold (“…”'.
+        r = self.R("Drill update", "Northern Bluff is pleased to report results from six drillholes at the Main "
+                                   "Zone (Table 1). Drillhole BC-21 intersected high-grade gold (“\n"
+                                   "Au\n”) in four discrete zones.")
+        q = rr.find_quotes(r)[0]
+        self.assertEqual(q["quote"], "Drillhole BC-21 intersected high-grade gold")
+        self.assertTrue(q["cut_after"])
+        self.assertTrue(rr.verbatim(q["quote"], r))
+        # A closing straight quotation mark stays.
+        self.assertEqual(rr.without_open_end('The company calls it "world-class"'),
+                         'The company calls it "world-class"')
+        self.assertEqual(rr.without_open_end('described as "'), "described as")
+        self.assertEqual(rr.without_open_end("(“"), "")
+        self.assertEqual(rr.without_open_end("gold-silver project in Santa Cruz, Argentina (the “"),
+                         "gold-silver project in Santa Cruz, Argentina")
+        self.assertEqual(rr.without_open_end("the Theory (A"), "the Theory")
+        self.assertEqual(rr.without_open_end("the Mani target"), "the Mani target")
+
     def test_a_quote_not_in_the_text_is_not_verbatim(self):
         self.assertFalse(rr.verbatim("exceptional grades", self.R("Headline", "Nothing like it here.")))
 
@@ -322,6 +343,30 @@ class CardTests(TestCase):
                          "Hole BC-12, not BC-21.")
         c.post(f"/api/admin/release-record/{self.release.id}/withdraw/", format="json")
         self.assertEqual(anon.get(f"/api/release-record/{self.release.id}/").status_code, 404)
+
+    def test_an_evening_publish_reads_as_its_toronto_day(self):
+        # The editor's page prints published_at[:10] as the day: served in
+        # UTC, a card published at 7:23 PM read as the next day's (drawn
+        # 2026-12-10). So does a correction's date.
+        from datetime import datetime, timezone as dt_timezone
+        from unittest import mock
+
+        from core.models import ReleaseRecord, ReleaseRecordCorrection
+        editor = get_user_model().objects.create_user(username="e3", email="e3@x.test", password="x" * 14,
+                                                      is_superuser=True, is_staff=True)
+        evening = datetime(2026, 12, 11, 0, 23, tzinfo=dt_timezone.utc)  # 7:23 PM Toronto, Dec 10
+        rec = ReleaseRecord.objects.create(release=self.release, status="published", card=rr.build(self.release),
+                                           published_at=evening, built_at=evening, last_requested_at=evening)
+        with mock.patch("django.utils.timezone.now", return_value=evening):
+            ReleaseRecordCorrection.objects.create(record=rec, text="Hole BC-12.", created_by=editor)
+        c = APIClient()
+        c.force_authenticate(editor)
+        row = c.get("/api/admin/release-record/").json()["published"][0]
+        for key in ("published_at", "built_at", "last_requested_at"):
+            self.assertEqual(row[key][:10], "2026-12-10", key)
+        self.assertEqual(row["corrections"][0]["date"], "2026-12-10")
+        self.assertEqual(APIClient().get("/api/release-record/").json()["results"][0]["published_at"][:10],
+                         "2026-12-10")
 
     def test_a_quote_gone_from_the_text_is_refused_at_publish(self):
         from core.models import ReleaseRecord

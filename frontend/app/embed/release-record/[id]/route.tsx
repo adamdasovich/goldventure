@@ -1,7 +1,9 @@
 import { ImageResponse } from "next/og";
 import {
+  clipText,
   fmtRecordDate,
   RECORD_NAME,
+  recordPictureLayout,
   shownQuote,
   type PublishedRecord,
 } from "@/lib/releaseRecord";
@@ -11,7 +13,8 @@ import {
  * a 1200 x 630 picture (the Socrates Personality Layer doc, section 4: the
  * image exists only after the editor publishes the card). Every word is the
  * API's (`release-record/<id>/`, core/release_record.py); this route only
- * draws it. At most two quotes and two figures each fit; the page has the
+ * draws it. At most two quotes and two figures each, and no figure cut
+ * (`recordPictureLayout` chooses them and their size); the page has the
  * rest. Ten minutes per card and pm2 instance; the last picture is served
  * again when the API fails; an unpublished card is a 404.
  */
@@ -55,14 +58,10 @@ function keep(key: string, body: ArrayBuffer) {
   }
 }
 
-const clip = (s: string, n: number) =>
-  s.length <= n ? s : `${s.slice(0, n - 1).replace(/\s+\S*$/, "")}…`;
-
 function Card({ rec }: { rec: PublishedRecord }) {
   const card = rec.card;
-  const pairs = card.pairs.slice(0, 2);
-  const more = card.pairs.length - pairs.length;
-  const quoteSize = pairs.length === 1 ? 34 : 26;
+  const { pairs, facts, quoteSize, quoteClip, factSize, more } =
+    recordPictureLayout(card);
   return (
     <div
       style={{
@@ -83,7 +82,7 @@ function Card({ rec }: { rec: PublishedRecord }) {
       <div
         style={{ display: "flex", fontSize: 30, fontWeight: 700, marginTop: 8 }}
       >
-        {clip(
+        {clipText(
           `${card.company.name} · release of ${fmtRecordDate(card.release.date)}`,
           70,
         )}
@@ -121,7 +120,7 @@ function Card({ rec }: { rec: PublishedRecord }) {
               color: INK,
             }}
           >
-            {`“${clip(shownQuote(p), pairs.length === 1 ? 190 : 120)}”`}
+            {`“${clipText(shownQuote(p), quoteClip)}”`}
           </div>
           <div
             style={{
@@ -131,7 +130,7 @@ function Card({ rec }: { rec: PublishedRecord }) {
               width: 520,
             }}
           >
-            {p.facts.slice(0, 2).map((f, j) => (
+            {facts[i].map((f, j) => (
               <div
                 key={j}
                 style={{
@@ -143,12 +142,12 @@ function Card({ rec }: { rec: PublishedRecord }) {
                 <div
                   style={{
                     display: "flex",
-                    fontSize: 21,
+                    fontSize: factSize,
                     lineHeight: 1.3,
                     color: SOFT,
                   }}
                 >
-                  {clip(f.text, 120)}
+                  {f.text}
                 </div>
                 <div
                   style={{
@@ -178,7 +177,7 @@ function Card({ rec }: { rec: PublishedRecord }) {
       >
         <div style={{ display: "flex" }}>
           {more > 0
-            ? `${card.footer} One more quote on the page.`
+            ? `${card.footer} ${more === 1 ? "One more quote" : "Two more quotes"} on the page.`
             : card.footer}
         </div>
         <div style={{ display: "flex", color: GOLD }}>

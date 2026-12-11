@@ -202,7 +202,7 @@ export default function ReleaseRecordAdminPage() {
         <input
           value={lookup}
           onChange={(e) => setLookup(e.target.value)}
-          placeholder="Build the card for a release id"
+          placeholder="Release id"
           aria-label="Release id"
           inputMode="numeric"
           className="min-w-0 flex-1 rounded border border-slate-600 bg-slate-900 px-2 py-1.5 text-base text-slate-100"
