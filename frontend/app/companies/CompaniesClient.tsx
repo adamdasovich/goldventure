@@ -564,7 +564,9 @@ export default function CompaniesClient({
               </div>
             </div>
 
-            {/* Selected commodity tags */}
+            {/* Selected commodity tags. Below lg each tag's × is a 44px
+                square at the pill's right end (it was the bare 12px icon,
+                2026-12-11); from lg the pill is as before. */}
             {selectedCommodities.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {selectedCommodities.map((commodity) => {
@@ -575,18 +577,18 @@ export default function CompaniesClient({
                   return (
                     <span
                       key={commodity}
-                      className="inline-flex items-center gap-1 px-3 py-1 bg-gold-500/20 text-gold-400 rounded-full text-sm"
+                      className="inline-flex items-center gap-1 pl-3 lg:pr-3 lg:py-1 bg-gold-500/20 text-gold-400 rounded-full text-sm"
                     >
                       {commodityLabel}
                       <button
                         type="button"
                         onClick={() => toggleCommodity(commodity)}
-                        className="hover:text-gold-300"
+                        className="inline-flex items-center justify-center w-11 h-11 lg:w-auto lg:h-auto rounded-full hover:text-gold-300"
                         title={`Remove ${commodityLabel} filter`}
                         aria-label={`Remove ${commodityLabel} filter`}
                       >
                         <svg
-                          className="w-3 h-3"
+                          className="w-4 h-4 lg:w-3 lg:h-3"
                           fill="none"
                           stroke="currentColor"
                           viewBox="0 0 24 24"
