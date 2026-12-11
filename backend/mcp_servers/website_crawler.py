@@ -2013,10 +2013,19 @@ class MiningDocumentCrawler:
             # Also check source page - if found on /news/ page, it's likely a news release
             is_from_news_page = any(kw in source_page for kw in ['/news/', '/news-releases/', '/press-releases/', '/press/'])
             has_news_pattern = any(kw in combined_text for kw in ['/news/', 'nr-', '_nr_', '_nr.', 'omg_nr', 'press-release', 'press_release', '/press-releases/', '/news-releases/', 'news_release', 'newsrelease', 'drill_results', 'drill-results', 'announces', 'announcement'])
-            if is_from_news_page or has_news_pattern:
+            # A link on a news page whose own words name a deck or a fact
+            # sheet is one (2026-12-11): West Red Lake's "Corporate
+            # Presentation" link to WRLG_PFS_slides_11.04.26-Final_WEB.pdf
+            # was typed a release for the page it sat on, so neither the
+            # deck refresh nor the report gate saw it.
+            if has_news_pattern or (is_from_news_page and not _deck_type(link_text, url)):
                 doc_type = 'news_release'
-            # NI 43-101 reports
-            elif any(kw in combined_text for kw in ['ni 43-101', 'ni43-101', 'ni43101', '43-101', 'technical-report']):
+            # NI 43-101 reports, and the US S-K 1300 technical report summary
+            # (2026-12-11: UEC's Texas Hub-and-Spoke and Yuty reports, and
+            # Tier One's tieronetechrpt08252022ja.pdf, came out 'other').
+            elif any(kw in combined_text for kw in ['ni 43-101', 'ni43-101', 'ni43101', '43-101', 'technical-report',
+                                                     'technical report', 'technical_report', 'techrpt', 's-k 1300',
+                                                     's-k1300', 'sk-1300', 'sk1300', 'sk 1300']):
                 doc_type = 'ni43101'
             # Decks and fact sheets, by the deck refresh's own reading
             # (core.company_decks.deck_type). Until 2026-12-08 this branch

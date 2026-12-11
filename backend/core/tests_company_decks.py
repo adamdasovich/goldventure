@@ -602,6 +602,55 @@ class DiscoveryDeckTypeTests(SimpleTestCase):
             ('ESG presentation', 'https://x.com/docs/esg.pdf'),
         ), ['ni43101', 'financial_statement', 'other'])
 
+    def test_a_deck_linked_from_a_news_page_is_a_deck(self):
+        # West Red Lake's "Corporate Presentation" to its PFS slides
+        # (2026-12-11): typed a release for the page it sat on.
+        from mcp_servers.website_crawler import MiningDocumentCrawler
+        crawler = MiningDocumentCrawler()
+        page = 'https://x.com/news/pfs-results/'
+        crawler.pdf_urls = [
+            {'url': 'https://x.com/uploads/WRLG_PFS_slides_11.04.26-Final_WEB.pdf',
+             'link_text': 'Corporate Presentation', 'source_page': page},
+            {'url': 'https://x.com/uploads/nr-2026-11-04.pdf', 'link_text': 'Download', 'source_page': page},
+            {'url': 'https://x.com/uploads/deck.pdf', 'link_text': 'X Announces New Corporate Presentation',
+             'source_page': page},
+        ]
+        types = {d['url'].rsplit('/', 1)[-1]: d['document_type'] for d in crawler._process_discovered_pdfs([])}
+        self.assertEqual(types, {'WRLG_PFS_slides_11.04.26-Final_WEB.pdf': 'presentation',
+                                 'nr-2026-11-04.pdf': 'news_release', 'deck.pdf': 'news_release'})
+
+    def test_main_crawler_reads_sk_1300_and_written_out_technical_reports(self):
+        # UEC's S-K 1300 summaries and Tier One's techrpt (2026-12-11).
+        self.assertEqual(self._types(
+            ('S-K 1300 Technical Report Summary', 'https://x.com/_resources/reports/Yuty-S-K-1300-report.pdf'),
+            ('Tieronetechrpt08252022Ja', 'https://x.com/files/tieronetechrpt08252022ja.pdf'),
+            ('Technical Report - Mineral Resource Estimate', 'https://x.com/_resources/financials/TR-and-MRE.pdf'),
+        ), ['ni43101', 'ni43101', 'ni43101'])
+
+    def test_technical_page_fallback_leaves_out_filings_jobs_and_releases(self):
+        # The 12-08 trial's technical pages, counted 2026-12-11.
+        from mcp_servers.report_hunter import technical_link_subtype as sub
+        for name, url in (
+            ('FS', 'https://x.com/a/WRLG-Q1-2026-FS-FINAL.pdf'),
+            ('Download FS (PDF)', 'https://x.com/a/HBS-06-30-2026FINAL.pdf'),
+            ('États financiers', 'https://x.com/a/FS_20260331.pdf'),
+            ('3rd Quarter Management Discussion & Analysis', 'https://x.com/a/wmcl_m_da_q3_2024.pdf'),
+            ('Technical Document', 'https://x.com/a/Electrician.pdf'),
+            ('Technical Document', 'https://x.com/a/Casing-Crew-Technician.pdf'),
+            ('FRENCH', 'https://x.com/a/fr_20261203.pdf'),
+            ('Technical Document', 'https://x.com/a/2019_10_28_aug_newsrelease_aurynsamples.pdf'),
+        ):
+            self.assertEqual(sub(name, url), 'other', name + ' ' + url)
+        for name, url in (
+            ('S-K 1300 Technical Report Summary', 'https://x.com/a/Yuty-S-K-1300-report.pdf'),
+            ('Treaty Creek Technical Report', 'https://x.com/a/2026-03-09-Treaty_Creek_Technical_Report.pdf'),
+            ('Technical Document', 'https://x.com/a/tieronetechrpt08252022ja.pdf'),
+            ('DOWNLOAD', 'https://x.com/a/AYMC_20260501-YT_TECHNICAL_REPORT_Birch_2025.pdf'),
+            ('Download', 'https://x.com/a/2022-Valentine.pdf'),
+        ):
+            self.assertEqual(sub(name, url), 'technical_report', name + ' ' + url)
+        self.assertEqual(sub('Feasibility Study (FS)', 'https://x.com/a/fs-2023.pdf'), 'feasibility_study')
+
     def test_technical_page_types_a_fact_sheet(self):
         from mcp_servers.report_hunter import technical_link_subtype
         self.assertEqual(technical_link_subtype('Project Fact Sheet', 'https://x.com/t/fs.pdf'), 'fact_sheet')

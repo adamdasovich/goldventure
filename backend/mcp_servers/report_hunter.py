@@ -796,6 +796,27 @@ _TECH_SUBTYPE_PATTERNS = (
 )
 
 
+# What the fallback took on the technical pages of the 12-08 discovery
+# trial's 20 companies, counted 2026-12-11 (part 5,
+# c:/tmp/decisions/backlog_run_2026_12_11_p5/tech_page_trial.py): statements
+# linked as "FS", "Download FS (PDF)" or "États financiers" (West Red Lake,
+# Honey Badger, Wallbridge's pages under Sunday Lake), MD&As written out
+# ("Management Discussion & Analysis", "m_da"), quarterly reports, UEC's job
+# postings on its project pages (Electrician.pdf, Casing-Crew-Technician.pdf,
+# Field-Geologist.pdf), Troilus's "FRENCH" release PDFs and Tier One's 2019
+# "..._newsrelease_..." files. A bare FS is a statement here: a feasibility
+# study's name says feasibility, PFS or DFS, which the subtypes read first.
+_TECH_REPORT_NAME = re.compile(r'technical[\s_-]*report|techrpt|(?<![a-z])s[\s_-]?k[\s_-]*1300(?!\d)', re.IGNORECASE)
+_TECH_PAGE_NOT_A_REPORT = re.compile(
+    r'(?<![a-z])fs(?![a-z])|(?<![a-z])financials?(?![a-z])|financial[\s_-]*statements?|'
+    r'[ée]tats?[\s_-]+financiers|rapport[\s_-]+de[\s_-]+gestion|management\W{0,3}s?[\s_-]+discussion|'
+    r'(?<![a-z])m[\s_-]?d[\s_&-]?a(?![a-z])|quarterly[\s_-]+report|news[\s_-]*release|press[\s_-]*release|'
+    r'(?<![a-z])(?:french|fran[cç]ais)(?![a-z])|'
+    r'(?<![a-z])(?:technician|electrician|crew|sampler|geologist|operator|careers?|jobs?|hiring|employment)(?![a-z])',
+    re.IGNORECASE,
+)
+
+
 def technical_link_subtype(link_name: str, pdf_url: str) -> str:
     """
     Subtype for a PDF linked from a technical-documents page, judged on the
@@ -825,6 +846,13 @@ def technical_link_subtype(link_name: str, pdf_url: str) -> str:
     if any(re.search(r'presentation|corporate\s+deck', v) for v in variants):
         return 'presentation'
     if any(NON_REPORT_HINT.search(v) or _NEGATIVE_HINT.search(v) for v in variants):
+        return 'other'
+    # A name that says technical report keeps the fallback before the
+    # technical page's own negatives (S-K 1300 summaries, "Treaty Creek
+    # Technical Report", Tier One's "techrpt").
+    if any(_TECH_REPORT_NAME.search(v) for v in variants):
+        return 'technical_report'
+    if any(_TECH_PAGE_NOT_A_REPORT.search(v) for v in variants):
         return 'other'
     return 'technical_report'
 
