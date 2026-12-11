@@ -327,37 +327,11 @@ export default function CompaniesClient({
             className="mx-auto mb-8 animate-slide-in-up"
           />
 
-          {/* Eight chips wrapped to four rows on a phone and pushed the
-              listings below the fold. One swipeable row below sm, wrapped
-              above. Labels keep "companies" — they are the anchor text for
-              the /companies/commodity/* pages. */}
-          <div className="mb-8 animate-slide-in-up">
-            <p className="text-xs uppercase tracking-wider text-slate-500 mb-2">
-              Browse by commodity
-            </p>
-            <div className="flex gap-2 overflow-x-auto scrollbar-none sm:flex-wrap sm:justify-center sm:overflow-visible -mx-4 px-4 sm:mx-0 sm:px-0">
-              {(
-                [
-                  ["gold", "Gold"],
-                  ["silver", "Silver"],
-                  ["copper", "Copper"],
-                  ["lithium", "Lithium"],
-                  ["nickel", "Nickel"],
-                  ["uranium", "Uranium"],
-                  ["rare-earths", "Rare Earths"],
-                  ["critical-minerals", "Critical Minerals"],
-                ] as const
-              ).map(([slug, label]) => (
-                <Link
-                  key={slug}
-                  href={`/companies/commodity/${slug}`}
-                  className="shrink-0 px-4 py-2.5 min-h-11 inline-flex items-center whitespace-nowrap rounded-full border border-gold-500/30 text-gold-300 hover:bg-gold-500/10 text-sm transition-colors"
-                >
-                  {label} companies
-                </Link>
-              ))}
-            </div>
-          </div>
+          {/* The "Browse by commodity" chips stood here until 2026-12-11:
+              the owner took them out as a repeat of Filter by Commodity just
+              below. The /companies/commodity/* pages keep their links from
+              the home page (HomeBrowseLinks), the profiles, the guides and
+              the sitemap. */}
 
           {!user && (
             <FreeAccountCTA
@@ -374,136 +348,183 @@ export default function CompaniesClient({
       <section className="py-8 px-4 sm:px-6 lg:px-8 bg-gradient-slate">
         <div className="max-w-7xl mx-auto">
           <div className="flex flex-col gap-4">
-            {/* Top row: Search, Commodity Filter, View Toggle */}
-            <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
-              {/* Search Bar */}
-              <div className="flex-1 w-full md:max-w-md">
-                <div className="relative">
-                  <input
-                    type="text"
-                    placeholder="Search by name or ticker..."
-                    value={searchQuery}
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value);
-                      setCurrentPage(1);
-                    }}
-                    className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-400 focus:outline-none focus:border-gold-400 transition-colors"
-                  />
-                  <svg
-                    className="absolute right-3 top-3.5 w-5 h-5 text-slate-400"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+            {/* Top row: Search, Commodity Filter, View Toggle. Until
+                2026-12-11 one flex row from md: below it the filter button
+                sat centred on a line of its own, Export CSV and the count
+                wrapped to two lines and, signed in, the actions ran past
+                the screen; at 768px the search box was 95px wide. Now the
+                search and the filter are one group (stacked below sm, side
+                by side above) and the actions another, which wraps with the
+                view toggle kept at the right; the two groups share a row
+                from xl only, where the search keeps its width. */}
+            <div className="flex flex-col xl:flex-row gap-3 xl:gap-4 xl:items-center xl:justify-between">
+              <div className="flex flex-col sm:flex-row gap-3 xl:flex-1 xl:max-w-3xl">
+                {/* Search Bar */}
+                <div className="w-full sm:flex-1 sm:min-w-0">
+                  <div className="relative">
+                    <input
+                      type="text"
+                      placeholder="Search by name or ticker..."
+                      value={searchQuery}
+                      onChange={(e) => {
+                        setSearchQuery(e.target.value);
+                        setCurrentPage(1);
+                      }}
+                      className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-400 focus:outline-none focus:border-gold-400 transition-colors"
                     />
-                  </svg>
+                    <svg
+                      className="absolute right-3 top-3.5 w-5 h-5 text-slate-400"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+                      />
+                    </svg>
+                  </div>
+                </div>
+
+                {/* Commodity Filter Dropdown: the button is the row's width
+                  below sm, and so is its menu, which as a fixed 320px from
+                  the button's left edge ran 13 to 41px past a phone. From
+                  sm the button ends its group, so the menu hangs from its
+                  right edge. */}
+                <div className="relative w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setShowCommodityDropdown(!showCommodityDropdown)
+                    }
+                    aria-expanded={showCommodityDropdown}
+                    className="flex w-full sm:w-auto items-center gap-2 px-4 py-3 bg-slate-800/50 border border-slate-700 rounded-lg text-white whitespace-nowrap hover:border-gold-400 transition-colors"
+                  >
+                    <svg
+                      className="w-5 h-5 text-gold-400"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"
+                      />
+                    </svg>
+                    <span className="flex-1 text-left">
+                      {selectedCommodities.length > 0
+                        ? `${selectedCommodities.length} Commodity${selectedCommodities.length > 1 ? " Types" : ""}`
+                        : "Filter by Commodity"}
+                    </span>
+                    <svg
+                      className={`w-4 h-4 transition-transform ${showCommodityDropdown ? "rotate-180" : ""}`}
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M19 9l-7 7-7-7"
+                      />
+                    </svg>
+                  </button>
+
+                  {showCommodityDropdown && (
+                    <div className="absolute top-full left-0 right-0 sm:left-auto mt-2 sm:w-80 max-h-96 overflow-y-auto bg-slate-800 border border-slate-700 rounded-lg shadow-xl z-50">
+                      <div className="p-3 border-b border-slate-700 flex justify-between items-center">
+                        <span className="text-sm text-slate-400">
+                          Select Commodities
+                        </span>
+                        {selectedCommodities.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={clearCommodities}
+                            className="text-xs text-gold-400 hover:text-gold-300"
+                          >
+                            Clear All
+                          </button>
+                        )}
+                      </div>
+                      {Object.entries(COMMODITY_GROUPS).map(
+                        ([group, commodities]) => (
+                          <div key={group} className="p-2">
+                            <div className="text-xs font-semibold text-gold-400 uppercase tracking-wide px-2 py-1">
+                              {group}
+                            </div>
+                            {commodities.map(({ value, label }) => (
+                              <label
+                                key={value}
+                                className="flex items-center gap-2 px-2 py-3 lg:py-1.5 hover:bg-slate-700/50 rounded cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={selectedCommodities.includes(value)}
+                                  onChange={() => toggleCommodity(value)}
+                                  className="w-4 h-4 rounded border-slate-600 text-gold-500 focus:ring-gold-500 bg-slate-700"
+                                />
+                                <span className="text-sm text-slate-300">
+                                  {label}
+                                </span>
+                              </label>
+                            ))}
+                          </div>
+                        ),
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Commodity Filter Dropdown */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setShowCommodityDropdown(!showCommodityDropdown)
-                  }
-                  className="flex items-center gap-2 px-4 py-3 bg-slate-800/50 border border-slate-700 rounded-lg text-white hover:border-gold-400 transition-colors"
-                >
-                  <svg
-                    className="w-5 h-5 text-gold-400"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"
-                    />
-                  </svg>
-                  <span>
-                    {selectedCommodities.length > 0
-                      ? `${selectedCommodities.length} Commodity${selectedCommodities.length > 1 ? " Types" : ""}`
-                      : "Filter by Commodity"}
-                  </span>
-                  <svg
-                    className={`w-4 h-4 transition-transform ${showCommodityDropdown ? "rotate-180" : ""}`}
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M19 9l-7 7-7-7"
-                    />
-                  </svg>
-                </button>
-
-                {showCommodityDropdown && (
-                  <div className="absolute top-full left-0 mt-2 w-80 max-h-96 overflow-y-auto bg-slate-800 border border-slate-700 rounded-lg shadow-xl z-50">
-                    <div className="p-3 border-b border-slate-700 flex justify-between items-center">
-                      <span className="text-sm text-slate-400">
-                        Select Commodities
-                      </span>
-                      {selectedCommodities.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={clearCommodities}
-                          className="text-xs text-gold-400 hover:text-gold-300"
-                        >
-                          Clear All
-                        </button>
-                      )}
-                    </div>
-                    {Object.entries(COMMODITY_GROUPS).map(
-                      ([group, commodities]) => (
-                        <div key={group} className="p-2">
-                          <div className="text-xs font-semibold text-gold-400 uppercase tracking-wide px-2 py-1">
-                            {group}
-                          </div>
-                          {commodities.map(({ value, label }) => (
-                            <label
-                              key={value}
-                              className="flex items-center gap-2 px-2 py-1.5 hover:bg-slate-700/50 rounded cursor-pointer"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={selectedCommodities.includes(value)}
-                                onChange={() => toggleCommodity(value)}
-                                className="w-4 h-4 rounded border-slate-600 text-gold-500 focus:ring-gold-500 bg-slate-700"
-                              />
-                              <span className="text-sm text-slate-300">
-                                {label}
-                              </span>
-                            </label>
-                          ))}
-                        </div>
-                      ),
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* View Toggle and Stats */}
-              <div className="flex items-center gap-4">
-                {/* Shown to everyone, including logged-out visitors: a download
+              {/* View Toggle and Stats: below sm the buttons on one line and
+                  the count with the view toggle on the next (one line of
+                  all four needs 346px and wrapped on a 375px phone); from
+                  sm one line, the view toggle at its right end. */}
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center xl:gap-4">
+                <div className="flex items-center gap-3 xl:gap-4">
+                  {/* Shown to everyone, including logged-out visitors: a download
                     they can see and cannot use converts better than one they
                     never knew existed. The server enforces the gate. */}
-                <ExportCompaniesButton />
-                {user && (
-                  <Link href="/companies/new">
+                  <ExportCompaniesButton />
+                  {user && (
+                    <Link href="/companies/new">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        className="flex items-center gap-2 whitespace-nowrap"
+                      >
+                        <svg
+                          className="w-4 h-4"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={2}
+                            d="M12 6v6m0 0v6m0-6h6m-6 0H6"
+                          />
+                        </svg>
+                        Add Company
+                      </Button>
+                    </Link>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-3 sm:flex-1 xl:flex-none xl:gap-4">
+                  <div className="text-slate-400 text-sm whitespace-nowrap">
+                    {totalCount} {totalCount === 1 ? "company" : "companies"}
+                  </div>
+                  <div className="flex gap-2">
                     <Button
-                      variant="primary"
+                      variant={viewMode === "grid" ? "primary" : "secondary"}
                       size="sm"
-                      className="flex items-center gap-2"
+                      onClick={() => setViewMode("grid")}
                     >
                       <svg
                         className="w-4 h-4"
@@ -515,55 +536,30 @@ export default function CompaniesClient({
                           strokeLinecap="round"
                           strokeLinejoin="round"
                           strokeWidth={2}
-                          d="M12 6v6m0 0v6m0-6h6m-6 0H6"
+                          d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"
                         />
                       </svg>
-                      Add Company
                     </Button>
-                  </Link>
-                )}
-                <div className="text-slate-400 text-sm">
-                  {totalCount} {totalCount === 1 ? "company" : "companies"}
-                </div>
-                <div className="flex gap-2">
-                  <Button
-                    variant={viewMode === "grid" ? "primary" : "secondary"}
-                    size="sm"
-                    onClick={() => setViewMode("grid")}
-                  >
-                    <svg
-                      className="w-4 h-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
+                    <Button
+                      variant={viewMode === "table" ? "primary" : "secondary"}
+                      size="sm"
+                      onClick={() => setViewMode("table")}
                     >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"
-                      />
-                    </svg>
-                  </Button>
-                  <Button
-                    variant={viewMode === "table" ? "primary" : "secondary"}
-                    size="sm"
-                    onClick={() => setViewMode("table")}
-                  >
-                    <svg
-                      className="w-4 h-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M4 6h16M4 10h16M4 14h16M4 18h16"
-                      />
-                    </svg>
-                  </Button>
+                      <svg
+                        className="w-4 h-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M4 6h16M4 10h16M4 14h16M4 18h16"
+                        />
+                      </svg>
+                    </Button>
+                  </div>
                 </div>
               </div>
             </div>

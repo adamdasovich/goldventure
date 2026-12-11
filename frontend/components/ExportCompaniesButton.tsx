@@ -62,6 +62,7 @@ export default function ExportCompaniesButton({
           size="sm"
           onClick={download}
           disabled={busy}
+          className="whitespace-nowrap"
           title={
             canExport
               ? "Download the full company database as CSV"
