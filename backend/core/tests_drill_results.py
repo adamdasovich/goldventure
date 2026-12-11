@@ -39,6 +39,31 @@ class ReaderTests(SimpleTestCase):
         self.assertEqual(ivs("a wider interval with 4,311 g/t Ag equivalent over 1.35 meters"),
                          [(1.35, 4311.0, "g/t", "AgEq")])
 
+    def test_a_metal_inside_the_unit(self):
+        # Westward Gold's "g Au/t", Eloro's "g Ag eq/t" (2026-12-10).
+        self.assertEqual(ivs("Intersects 13.4 Metres of 6.55 g Au/t within 34.8 Metres of 2.84 g Au/t"),
+                         [(13.4, 6.55, "g/t", "Au"), (34.8, 2.84, "g/t", "Au")])
+        self.assertEqual(ivs("grading 1.8 g Ag eq/t over 3 m, and 2.5g Ag/t over 1 m"),
+                         [(3.0, 1.8, "g/t", "AgEq"), (1.0, 2.5, "g/t", "Ag")])
+        self.assertEqual(ivs("12 m of 4\ng Au/t"), [(12.0, 4.0, "g/t", "Au")])
+
+    def test_platinum_group_and_minor_metals(self):
+        self.assertEqual(ivs("Intersects 41.0m Grading 13.2 g/t Pt.eq at the Current Project"),
+                         [(41.0, 13.2, "g/t", "PtEq")])
+        self.assertEqual(ivs("returned 4.52 g/t Pt, 4.38 g/t Pd over 2.1 m; 2.1 g/t 3E over 12 m"),
+                         [(2.1, 4.52, "g/t", "Pt"), (2.1, 4.38, "g/t", "Pd"), (12.0, 2.1, "g/t", "3E")])
+        self.assertEqual(ivs("236.6 g/t Ga\u2082O\u2083 over 5 m; 5.2 g/t gallium over 3 m"),
+                         [(5.0, 236.6, "g/t", "Ga2O3"), (3.0, 5.2, "g/t", "Ga")])
+        self.assertEqual(ivs("NioBay Intercepts up to 1.03% Nb2O5 Over 1 Metre and 0.16% Ta2O5 over 1 metre"),
+                         [(1.0, 1.03, "%", "Nb2O5"), (1.0, 0.16, "%", "Ta2O5")])
+        # Indium is not read: "% in" is a word.
+        self.assertEqual(ivs("10 m of 2% in the zone"), [])
+        # Volta's oxides written out; Libra's "Rare Earths" is a headline metal.
+        self.assertEqual(ivs("Intersects 0.81% Total Rare Earth Oxide and 68.13 g/t Gallium Oxide over 688 m"),
+                         [(688.0, 0.81, "%", "TREO"), (688.0, 68.13, "g/t", "Ga2O3")])
+        self.assertEqual(dr.headline_metal("Libra Announces Rare Earths and Gallium Discovery at Penelope", []),
+                         ("TREO",))
+
     def test_intervals_come_in_the_order_written(self):
         found = rr.intercepts("9.00 g/t Au over 9.5 m; and 14.0 m of 0.62 g/t Au")
         self.assertEqual([i["grade"] for i in found], [9.0, 0.62])
@@ -46,9 +71,9 @@ class ReaderTests(SimpleTestCase):
 
 
 class _R:
-    def __init__(self, title, text="The drill hole returned results.", jev="drill_results", p=0.9):
+    def __init__(self, title, text="The drill hole returned results.", jev="drill_results", p=0.9, signals=None):
         self.title, self.full_text = title, text
-        self.jev_release_type, self.jev_reports_result = jev, p
+        self.jev_release_type, self.jev_reports_result, self.jev_signals = jev, p, signals
 
 
 class ReasonTests(SimpleTestCase):
@@ -59,6 +84,32 @@ class ReasonTests(SimpleTestCase):
         self.assertEqual(dr.reason(_R("Northern Bluff Commences 20,000 m Drill Program", p=0.2), 0.5),
                          "plan_or_notice")
         self.assertEqual(dr.reason(_R("Northern Bluff", jev=""), 0.5), "not_read")
+
+    def test_another_companys_news_is_not_its_drill_results(self):
+        # Triple One's "congratulates Pirate Gold on major copper-gold discovery".
+        unrelated = {"item_kind": {"choice": "unrelated", "p": {"unrelated": 0.58, "press_release": 0.4}}}
+        self.assertEqual(dr.reason(_R("Triple One congratulates Pirate Gold on discovery", signals=unrelated), 0.5),
+                         "another_company")
+        leaning = {"item_kind": {"choice": "press_release", "p": {"unrelated": 0.5, "press_release": 0.5}}}
+        self.assertEqual(dr.reason(_R("Bluff Drills 5 g/t Au over 10 m", signals=leaning), 0.5), "another_company")
+        own = {"item_kind": {"choice": "press_release", "p": {"unrelated": 0.02, "press_release": 0.98}}}
+        self.assertEqual(dr.reason(_R("Bluff Drills 5 g/t Au over 10 m", signals=own), 0.5), "")
+        self.assertEqual(dr.results_gate(_R("Bluff Commences Drilling", p=0.2), 0.5), "plan_or_notice")
+
+    def test_a_headline_that_calls_its_results_historical(self):
+        self.assertEqual(dr.reason(_R("Corcel Reports Historical Drill Results"), 0.5), "historical_headline")
+        self.assertEqual(dr.reason(_R("Apex Reports Historic Drill Hole E141 at Jersey"), 0.5), "historical_headline")
+        self.assertEqual(dr.reason(_R("North Peak Drills Next to Historic Chicago Mine, 56.4 g/t Au over 1.5m"), 0.5),
+                         "")
+        # New drilling before the historic clause keeps the row.
+        self.assertEqual(dr.reason(_R("Emperor Metals Unveils Bonanza-Grade Gold Discovery: 21.7m of 35.2 g/t Au, "
+                                      "While Expanding Ounces by Testing Previously Unsampled Historical Core"), 0.5), "")
+        self.assertEqual(dr.reason(_R("Gladiator Drills 36m of 1.23% Cu at Cowley Park and Returns 40.2m of 1.74% Cu "
+                                      "from Unassayed Historic Core"), 0.5), "")
+        self.assertEqual(dr.reason(_R("Gladiator Metals Announces Initial Drill Intercepts From Compilation of "
+                                      "Historic Drilling"), 0.5), "historical_headline")
+        self.assertEqual(dr.reason(_R("Initial Drilling at Coyote Basin Shows Radioactivity Correlating to "
+                                      "Historical Drilling"), 0.5), "")
 
     def test_surface_work_and_surveys_are_not_drill_results(self):
         self.assertEqual(dr.reason(_R("Trenching Returns 12 m of 5 g/t Au at Bluff"), 0.5), "surface_samples")
@@ -149,6 +200,48 @@ class LeadIntervalTests(SimpleTestCase):
         self.assertEqual(dr.headline_metals("Northern Bluff NI 43-101 Update on the Cu/Ni Zone", []),
                          [("Cu", "CuEq"), ("Ni", "NiEq")])
 
+    def test_a_headline_interval_without_a_metal_that_the_text_states_with_one(self):
+        # Fortune Bay's "9.9 g/t over 7.0 m" is the text's "9.89 g/t Au over 7.0 m".
+        text = ("Hole BX returned 9.89 g/t Au over 7.0 m within 3.70 g/t Au over 21.0 m. Other holes: 1.1 g/t over "
+                "2 m, 1.3 g/t over 2 m, 0.5 g/t over 1 m.")
+        best, why = dr.lead_interval(self.found(text), "Fortune Bay Drills 9.9 g/t over 7.0 m within 3.7 g/t over "
+                                                       "21.0 m in Large Step-Out", set(), ["Fortune Bay"])
+        self.assertEqual((dr.interval_text(best), why), ("3.7 g/t Au over 21 m", ""))
+
+    def test_a_grade_without_its_metal_takes_the_releases_only_metal(self):
+        text = "Hole TC-22-01 returned 1.25 g/t over 10.5 m. Gold mineralization is hosted in quartz veins."
+        found = dr.release_intervals(text, "Dynasty Gold Reports Thundercloud Results", ["Dynasty Gold"])
+        self.assertEqual([(i["grade"], i["metal"]) for i in found], [(1.25, "Au")])
+        best, why = dr.lead_interval(found, "Dynasty Gold Reports Thundercloud Results", set(), ["Dynasty Gold"])
+        self.assertEqual((dr.interval_text(best), why), ("1.25 g/t Au over 10.5 m", ""))
+        # Two metals, an equivalent, a metal the reader does not take: none.
+        self.assertEqual(dr.sole_metal("1.2 g/t over 3 m; copper values were low.", "Reports Gold Results"), "")
+        self.assertEqual(dr.sole_metal("1.2 g/t over 3 m of gold equivalent", "Reports Gold"), "")
+        self.assertEqual(dr.sole_metal("9 metres of 171 g/t germanium", "Reports Silver Results"), "")
+        self.assertEqual(dr.sole_metal("The hole cut 2 m of 1,250 ppm; eU3O8 by probe", "Reports Uranium"), "eU3O8")
+        self.assertEqual(dr.sole_metal("The hole cut 2 m of 1,250 ppm U3O8 and 900 ppm", "Reports Uranium"), "U3O8")
+
+    def test_earlier_texts_are_compared_as_written(self):
+        # Revival's R3895 carries a "Next" link to R3894 whose grade names no
+        # metal; R3894's own "1.4 g/T gold over 44.2 meters" is not restated.
+        seen = {dr.interval_key(i) for i in rr.intercepts("Next: Revival Gold Intersects 1.4 g/T Oxide Gold Over "
+                                                          "44.2 Meters")}
+        text = "Revival Gold Intersects 1.4 g/T Oxide Gold Over 44.2 Meters. Hole RM25-117: 1.4 g/T gold over 44.2 meters."
+        found = dr.release_intervals(text, "Revival Gold Intersects 1.4 g/T Oxide Gold Over 44.2 Meters",
+                                     ["Revival Gold"])
+        self.assertEqual([(i["metal"], i.get("filled", False), dr.stated_before(i, seen)) for i in found],
+                         [("Au", True, True), ("Au", False, False)])
+        best, why = dr.lead_interval(found, "Revival Gold Intersects 1.4 g/T Oxide Gold Over 44.2 Meters", seen,
+                                     ["Revival Gold"])
+        self.assertEqual((dr.interval_text(best), why), ("1.4 g/t Au over 44.2 m", ""))
+
+    def test_a_platinum_headline_is_answered_by_the_group(self):
+        self.assertEqual(dr.headline_metals("Prospector Drills New Pt-Pd Discovery at Roadcut", [])[0][:2],
+                         ("Pt", "PtEq"))
+        text = "WL003 intersected 0.49 g/t 3E over 21 m, including 2.1 g/t 3E over 2 m, and 0.3% Cu over 30 m."
+        best, _ = dr.lead_interval(self.found(text), "Prospector Drills New Platinum Discovery at Roadcut", set())
+        self.assertEqual(dr.interval_text(best), "0.49 g/t 3E over 21 m")
+
     def test_an_interval_without_its_metal_is_no_row(self):
         best, why = dr.lead_interval(self.found("9 metres of 171 g/t from 20 m"), "Cantex Receives Results", set())
         self.assertEqual((best, why), (None, "no_metal"))
@@ -186,6 +279,13 @@ class OldWorkTests(SimpleTestCase):
         # Honey Badger's "historic drill intercepts such as" ended its line.
         text = "Despite proven mineralization from historic drill intercepts such as \n77.7 g/t Ag over 6.99m (DDH 7)."
         self.assertTrue(self.at(text, "77.7"))
+
+    def test_a_list_goes_on_in_its_sentence_across_the_break(self):
+        # Honey Badger's second historic intercept had read as new (R15733).
+        text = ("Despite proven mineralization from historic drill intercepts such as \n77.7 g/t Ag over 2.1 m "
+                "(DDH 70-18) and 70.7 g/t Ag over 6.82 m (DDH 70-21).\nThe new hole HB-26-01 returned 12 g/t Ag "
+                "over 3 m.")
+        self.assertEqual([dr.interval_text(i) for i in dr.own_intervals(text)], ["12 g/t Ag over 3 m"])
 
     def test_historical_once_is_historical_throughout_the_text(self):
         # South Pacific's 152 m @ 1.17% Cu is "historical results" in its

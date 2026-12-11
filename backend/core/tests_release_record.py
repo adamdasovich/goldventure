@@ -183,10 +183,11 @@ def _company(name="Northern Bluff Resources"):
                                   is_active=True)
 
 
-def _release(company, title, text, day=date(2026, 12, 2)):
+def _release(company, title, text, day=date(2026, 12, 2), jev="drill_results", p=0.9, signals=None):
     from core.models import NewsRelease
     return NewsRelease.objects.create(company=company, title=title, release_type="drill_results", release_date=day,
-                                      url=f"https://nbx.test/{next(_SEQ)}", full_text=text, body_status="stored")
+                                      url=f"https://nbx.test/{next(_SEQ)}", full_text=text, body_status="stored",
+                                      jev_release_type=jev, jev_reports_result=p, jev_signals=signals)
 
 
 @override_settings(CACHES=LOCMEM)
@@ -251,6 +252,26 @@ class CardTests(TestCase):
                             day=date(2026, 12, 3))
         self.assertEqual(self.facts(drilling), ["Highest grade stated, historical and previously released intervals "
                                                 "left out: 2 g/t Au over 20 m."])
+
+    def test_intervals_only_beside_a_release_jev_reads_as_its_own_results(self):
+        # Northstar's "Commences Drilling at Historic High-Grade Cam Copper
+        # Mine" set 23.1% Cu over 1.4 m beside its claim (2026-12-10).
+        co = _company("Kestrel Ridge Mining")
+        text = "Historic hole C-7 returned 1.4 m of 23.1% Cu, and the company now commences drilling."
+        plan = _release(co, "Kestrel Ridge Commences Drilling at High-Grade Cam Copper Mine", text, p=0.2)
+        self.assertEqual(self.facts(plan, "High-Grade Cam Copper Mine"), [])
+        unread = _release(co, "Kestrel Ridge Drills High-Grade Copper", "Hole 2 returned 3.0 m of 2.0% Cu.",
+                          day=date(2026, 12, 3), jev="")
+        self.assertEqual(self.facts(unread, "High-Grade Copper"), [])
+        other = _release(co, "Kestrel Ridge congratulates a neighbour on a high-grade discovery",
+                         "The neighbour's hole returned 5.0 m of 4.0% Cu.", day=date(2026, 12, 4),
+                         signals={"item_kind": {"choice": "unrelated", "p": {"unrelated": 0.58}}})
+        self.assertEqual(self.facts(other, "high-grade discovery"), [])
+        own = _release(co, "Kestrel Ridge Drills High-Grade Copper at Cam", "Hole 3 returned 6.0 m of 3.0% Cu.",
+                       day=date(2026, 12, 5))
+        self.assertEqual(self.facts(own, "High-Grade Copper"),
+                         ["Highest grade stated, historical and previously released intervals left out: "
+                          "3% Cu over 6 m."])
 
     def test_nothing_is_said_of_what_is_not_on_file(self):
         r = _release(_company("Kestrel Ridge Mining"), "Kestrel Ridge Drills World-Class Target",

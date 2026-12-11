@@ -63,6 +63,20 @@ over every active company's shown releases on 2026-12-10
   9 m was germanium, "13.2 g/t" platinum equivalent (73 releases). Taking
   another metal's interval instead went wrong (NevGold's "1.06 G/T Oxide Au"
   fell to an antimony interval).
+- Changed 2026-12-10 (backlog run), each counted over every active company
+  first (`c:/tmp/decisions/backlog_run_2026_12_10/`): the reader takes a
+  metal inside its unit ("6.55 g Au/t", "g Ag eq/t"), the platinum group
+  ("g/t Pt.eq", "3E", "PGE"), gallium, germanium, tantalum, niobium, cesium
+  and scandium (oxides as written) and a singular "metre"; a grade with no
+  metal is given the release's metal when the release names one element and
+  no equivalent (`sole_metal`; earlier texts are compared as written,
+  `stated_before`, or a "Next" link's bare grade hid Revival's headline
+  interval), or the metal the text states it with when the headline gives
+  it bare (Fortune Bay); a release Jev reads as another company's news has
+  no row (`another_company`), nor one whose headline calls its results
+  historical with no new drilling before it (`historical_headline`); a list
+  goes on in the sentence that introduced it across a line break (Honey
+  Badger).
 - Not named: the hole. A hole id stood before the interval in a quarter of
   rows, and was often the previous interval's hole.
 - Not caught, read in the samples: an earlier hole quoted without the word
@@ -132,16 +146,26 @@ SURFACE_SAMPLE = re.compile(r'\b(?:channel|chip|grab|rock|surface|trench)\s+(?:[
 # Meters" is gold; "GT Resources Reports Improved Nickel Grades for the LK
 # Copper - Nickel - Palladium Project" is nickel, where the copper intervals
 # outnumber it).
+_PGM_SUMS = ('PGE', '2PGE', 'PGM', '3E', '4E', '5E')
+_PGM = ('Pt', 'PtEq', 'Pd', 'PdEq') + _PGM_SUMS
 HEADLINE_METALS = (
     ('gold', ('Au', 'AuEq')), ('silver', ('Ag', 'AgEq')), ('copper', ('Cu', 'CuEq')),
     ('zinc', ('Zn', 'ZnEq')), ('nickel', ('Ni', 'NiEq')), ('uranium', ('U3O8', 'eU3O8')),
     ('antimony', ('Sb',)), ('lithium', ('Li2O',)), ('tungsten', ('WO3',)), ('cobalt', ('Co',)),
-    ('molybdenum', ('Mo',)), ('rare earth', ('TREO',)), ('tin', ('Sn',)),
+    ('molybdenum', ('Mo',)), ('rare earths', ('TREO',)), ('rare earth', ('TREO',)), ('tin', ('Sn',)),
+    # The metals the reader takes since 2026-12-10 (backlog run): a platinum
+    # or palladium headline is answered by the group's sums too ("3E"), as
+    # the releases state them.
+    ('platinum', ('Pt', 'PtEq') + _PGM_SUMS), ('palladium', ('Pd', 'PdEq') + _PGM_SUMS), ('pge', _PGM),
+    ('pgm', _PGM),
+    ('rhodium', ('Rh',)), ('gallium', ('Ga', 'Ga2O3')), ('germanium', ('Ge',)),
+    ('tantalum', ('Ta', 'Ta2O5')), ('niobium', ('Nb2O5',)), ('cesium', ('Cs2O',)), ('caesium', ('Cs2O',)),
+    ('scandium', ('Sc2O3',)),
 )
 # By symbol too ("CORCEL DRILLS CU-AU SKARN"); not Ni, which is NI 43-101,
 # nor Co or Mo, which are words.
 _METAL_SYMBOLS = {'au': 'gold', 'ag': 'silver', 'cu': 'copper', 'zn': 'zinc', 'sb': 'antimony',
-                  'u3o8': 'uranium', 'li2o': 'lithium', 'sn': 'tin'}
+                  'u3o8': 'uranium', 'li2o': 'lithium', 'sn': 'tin', 'pt': 'platinum', 'pd': 'palladium'}
 _METAL_TOKEN = re.compile(r'\b(' + '|'.join(w for w, _ in HEADLINE_METALS) + '|' + '|'.join(_METAL_SYMBOLS)
                           + r')\b', re.I)
 # Ni is nickel when it is written as a symbol beside another ("Ni-Cu-Co-PGE",
@@ -231,16 +255,60 @@ def reports_result_threshold() -> float:
     return thresholds()[1]
 
 
+# Jev's item kind 'unrelated' (another company's news on this company's list)
+# at this probability or as its choice: Triple One's "congratulates Pirate
+# Gold on major copper-gold discovery" (0.58) and Libra Lithium's
+# "Congratulates Athena Gold on New Discovery" (0.69) had a drill row of the
+# other company's hole; they were the only two of 3,087 rows (2026-12-10).
+ANOTHER_COMPANY_P = 0.5
+# A verb of new work in a headline ("intercepts" is left out: "Drill
+# Intercepts From Compilation of Historic ..." uses it as a noun).
+NEW_WORK = re.compile(r'\b(?:drills|drilled|drilling|intersects|intersected|hits|cuts|discover(?:s|ed|y))\b', re.I)
+
+
+def another_company(release) -> bool:
+    """Jev reads the release as another company's news."""
+    kind = (getattr(release, 'jev_signals', None) or {}).get('item_kind') or {}
+    return kind.get('choice') == 'unrelated' or ((kind.get('p') or {}).get('unrelated') or 0) >= ANOTHER_COMPANY_P
+
+
+def results_gate(release, threshold: Optional[float] = None) -> str:
+    """'' when Jev has read the release and reads it as reporting the
+    company's own results, else why not: 'not_read', 'plan_or_notice'
+    (`jev_reports_result` under the materiality threshold) or
+    'another_company'. The drill rows' gate (`reason`), and since 2026-12-10
+    The Release and the Record's for the intervals it sets beside a results
+    claim (the owner's choice): a commencement, a budget or an acquisition
+    quotes intervals no earlier release on file stated."""
+    if not release.jev_release_type:
+        return 'not_read'
+    limit = reports_result_threshold() if threshold is None else threshold
+    if release.jev_reports_result is not None and release.jev_reports_result < limit:
+        return 'plan_or_notice'
+    if another_company(release):
+        return 'another_company'
+    return ''
+
+
 def reason(release, threshold: Optional[float] = None) -> str:
     """'' when the release reports drill results, else why not."""
     if not release.jev_release_type:
         return 'not_read'
     if release.jev_release_type != 'drill_results':
         return 'not_drill_results'
-    limit = reports_result_threshold() if threshold is None else threshold
-    if release.jev_reports_result is not None and release.jev_reports_result < limit:
-        return 'plan_or_notice'
+    gate = results_gate(release, threshold)
+    if gate:
+        return gate
     title = release.title or ''
+    old = OLD_HISTORIC.search(title)
+    if old and not NEW_WORK.search(title, 0, old.start()):
+        # "Reports Historical Drill Results", "Historic Drill Hole E141": the
+        # headline calls its results old work (2026-12-10). Not where a
+        # clause before it reports new drilling: Emperor's "Discovery: 21.7m
+        # of 35.2 g/t Au, While ... Testing Previously Unsampled Historical
+        # Core", Amarc's "Intersects 60 m Grading 0.90% CuEQ and Confirms
+        # ... in Historical Empress Drilling".
+        return 'historical_headline'
     drilling = DRILL_WORD.search(title)
     if SURFACE_WORD.search(title) and not drilling:
         return 'surface_samples'
@@ -301,6 +369,18 @@ def lead_group(fresh: List[dict], headline: str, names: Iterable[str] = ()) -> T
                      if i['metal'] in syms and (i['unit'], i['metal']) in counts), run[0])
         if (pick['unit'], pick['metal']) in counts:
             return (pick['unit'], pick['metal']), ''
+    elif not named:
+        # A headline interval with no metal that the text states with one,
+        # as written or rounded: Fortune Bay's "Drills 9.9 g/t over 7.0 m"
+        # is the text's "9.89 g/t Au over 7.0 m", where its eight grades
+        # with no metal outnumber the four with Au (2026-12-10).
+        for h in intercepts(headline or ''):
+            if h['metal']:
+                continue
+            hits = {(i['unit'], i['metal']) for i in fresh if i['metal'] and i['unit'] == h['unit']
+                    and abs(i['grade'] - h['grade']) <= 0.051 and abs(i['length'] - h['length']) <= 0.051}
+            if len(hits) == 1:
+                return hits.pop(), ''
     read = [syms for syms in named if any(m in syms for _, m in counts)]
     if read and (read[0] == named[0] or all(m for _, m in counts)):
         group = max((k for k in counts if k[1] in read[0]), key=counts.get)
@@ -352,7 +432,7 @@ def lead_interval(found: List[dict], headline: str, seen: Iterable[Tuple],
     if not found:
         return None, 'no_interval'
     seen = set(seen)
-    fresh = [i for i in found if interval_key(i) not in seen]
+    fresh = [i for i in found if not stated_before(i, seen)]
     if not fresh:
         return None, 'restated_only'
     group, why = lead_group(fresh, headline, names)
@@ -360,6 +440,93 @@ def lead_interval(found: List[dict], headline: str, seen: Iterable[Tuple],
         return None, why
     same = [i for i in fresh if (i['unit'], i['metal']) == group]
     return max(same, key=lambda i: i['grade'] * i['length']), ''
+
+
+# Every metal or mineral a release may name, each with the element it
+# stands for: a grade with no metal is given the release's metal only when
+# its headline and text name one element and no equivalent grade. Wider than
+# the reader's metals on purpose: "171 g/t" over 9 m was germanium, "13.2
+# g/t" platinum equivalent, and a release that names either is no
+# one-metal release. Lead only as Pb ("lead" is a verb), cobalt and
+# molybdenum only as words (Co., Mo are not).
+_ELEMENT_WORDS = {
+    'gold': 'Au', 'silver': 'Ag', 'copper': 'Cu', 'zinc': 'Zn', 'nickel': 'Ni', 'cobalt': 'Co',
+    'uranium': 'U', 'vanadium': 'V', 'molybdenum': 'Mo', 'tungsten': 'W', 'antimony': 'Sb', 'lithium': 'Li',
+    'tin': 'Sn', 'platinum': 'PGM', 'palladium': 'PGM', 'rhodium': 'PGM', 'pges?': 'PGM', 'pgms?': 'PGM',
+    'gallium': 'Ga', 'germanium': 'Ge', 'indium': 'In', 'tantalum': 'Ta', 'niobium': 'Nb', 'cesium': 'Cs',
+    'caesium': 'Cs', 'scandium': 'Sc', 'rare[- ]earths?': 'REE', 'rees?': 'REE', 'graphite': 'C',
+    'manganese': 'Mn', 'bismuth': 'Bi', 'tellurium': 'Te', 'chromium': 'Cr', 'chromite': 'Cr',
+    'titanium': 'Ti', 'iron ore': 'Fe', 'magnetite': 'Fe', 'potash': 'K', 'phosphate': 'P',
+    'fluorspar': 'F', 'fluorite': 'F', 'helium': 'He', 'diamonds?': 'C', 'beryllium': 'Be', 'boron': 'B',
+}
+_ELEMENT_SYMBOLS = {
+    'Au': 'Au', 'Ag': 'Ag', 'Cu': 'Cu', 'Zn': 'Zn', 'Pb': 'Pb', 'Ni': 'Ni', 'Sn': 'Sn', 'Sb': 'Sb',
+    'Pt': 'PGM', 'Pd': 'PGM', 'Rh': 'PGM', '3E': 'PGM', '4E': 'PGM', 'Ga': 'Ga', 'Ga2O3': 'Ga', 'Ge': 'Ge',
+    'Ta': 'Ta', 'Ta2O5': 'Ta', 'Nb2O5': 'Nb', 'Cs2O': 'Cs', 'Sc2O3': 'Sc', 'Bi': 'Bi', 'Te': 'Te',
+    'V2O5': 'V', 'U3O8': 'U', 'eU3O8': 'U', 'Li2O': 'Li', 'WO3': 'W', 'TREO': 'REE', 'MoS2': 'Mo',
+}
+_ELEMENT_WORD_RX = re.compile(r'\b(' + '|'.join(_ELEMENT_WORDS) + r')\b', re.I)
+_ELEMENT_SYMBOL_RX = re.compile(r'(?<![\w-])(' + '|'.join(sorted(_ELEMENT_SYMBOLS, key=len, reverse=True))
+                                + r')(?![\w₀-₉])')
+_EQUIVALENT_RX = re.compile(r'equivalent|\b(?:[A-Z][a-z]?|U3O8)[\s.]?eq\b', re.I)
+# The symbol a grade is given for each element it may be filled with.
+_FILL_SYMBOL = {'Au': 'Au', 'Ag': 'Ag', 'Cu': 'Cu', 'Zn': 'Zn', 'Ni': 'Ni', 'Sn': 'Sn', 'Sb': 'Sb',
+                'U': 'U3O8', 'Li': 'Li2O', 'W': 'WO3'}
+
+
+def sole_metal(text: str, headline: str = '', names: Iterable[str] = ()) -> str:
+    """The symbol a grade written with no metal stands for, when the release
+    (its headline and text, the company's own names left out) names one
+    element and no equivalent grade; else ''. Dynasty Gold's "1.25 g/t over
+    10.5 m" (its text names gold and nothing else), Laramide's uranium "ppm"
+    (2026-12-10: eight releases of 34 with no row for a grade with no metal
+    gain one; Discovery Mining's tables name gold and silver and stay
+    without). Uranium is "eU3O8" when that is the only form the text
+    writes."""
+    whole = f'{headline or ""}\n{text or ""}'
+    for n in names:
+        whole = re.sub(re.escape(n), ' ', whole, flags=re.I)
+    if _EQUIVALENT_RX.search(whole):
+        return ''
+    elements, symbols = set(), set()
+    for m in _ELEMENT_WORD_RX.finditer(whole):
+        word = m.group(1).lower()
+        elements.add(next(v for k, v in _ELEMENT_WORDS.items() if re.fullmatch(k, word)))
+    for m in _ELEMENT_SYMBOL_RX.finditer(whole):
+        elements.add(_ELEMENT_SYMBOLS[m.group(1)])
+        symbols.add(m.group(1))
+    if len(elements) != 1:
+        return ''
+    element = elements.pop()
+    if element == 'U' and symbols == {'eU3O8'}:
+        return 'eU3O8'
+    if element == 'U' and 'eU3O8' in symbols:
+        return ''
+    return _FILL_SYMBOL.get(element, '')
+
+
+def with_metal(found: List[dict], metal: str) -> List[dict]:
+    """`found` with `metal` given to each g/t or ppm grade written with
+    none; unchanged when `metal` is ''."""
+    if not metal:
+        return found
+    return [dict(i, metal=metal, filled=True) if not i['metal'] and i['unit'] in ('g/t', 'ppm') else i
+            for i in found]
+
+
+def written_key(i: dict) -> Tuple:
+    """`interval_key` as the text writes the interval: a metal `with_metal`
+    gave it is left out."""
+    return (round(i['grade'], 4), i['unit'], '', round(i['length'], 3)) if i.get('filled') else interval_key(i)
+
+
+def stated_before(i: dict, seen) -> bool:
+    """An earlier release stated the interval: `seen` holds the intervals of
+    earlier texts as written. Not filled with their own one metal: Revival's
+    R3895 carries a "Next" link to R3894, "1.4 g/T Oxide Gold Over 44.2
+    Meters", whose grade names no metal, and filled with gold it read as
+    R3894's own headline interval stated a release earlier (2026-12-10)."""
+    return interval_key(i) in seen or written_key(i) in seen
 
 
 def own_intervals(text: str, found: Optional[List[dict]] = None, samples: bool = True,
@@ -377,15 +544,36 @@ def own_intervals(text: str, found: Optional[List[dict]] = None, samples: bool =
     found = intercepts(text) if found is None else found
     bad = contradicted(found)
     claimed = {interval_key(i) for i in intercepts(headline)}
-    spread = set()
+    spread, quoted = set(), set()
+    prev = None
     for i in found:
         sentence = _lead_in(text, i['start'])
-        if OLD_HISTORIC.search(sentence) or (samples and SURFACE_SAMPLE.search(sentence)):
+        old = bool(OLD_HISTORIC.search(sentence) or (samples and SURFACE_SAMPLE.search(sentence)))
+        historical = quoted_as_historical(text, i['start'], samples)
+        if prev is not None and not _SENTENCE_END.search(text, prev[0]['start'], i['start']):
+            # A list goes on in its sentence across the line break that
+            # opens it: Honey Badger's "historic drill intercepts such as
+            # \n77.7 g/t Ag over ... (DDH 70-18) and 70.7 g/t Ag over ..."
+            # read its second item as new (R15733, 2026-12-10).
+            old, historical = old or prev[1], historical or prev[2]
+        if old:
             spread.add(interval_key(i))
+        if historical:
+            quoted.add(i['start'])
+        prev = (i, old, historical)
     spread -= claimed
-    return [i for i in found if not quoted_as_historical(text, i['start'], samples)
+    return [i for i in found if i['start'] not in quoted
             and interval_key(i) not in spread
             and (round(i['grade'], 4), i['unit'], round(i['length'], 3)) not in bad]
+
+
+def release_intervals(text: str, headline: str = '', names: Iterable[str] = ()) -> List[dict]:
+    """The intervals `text` states (`intercepts`), a grade with no metal
+    given the release's one metal (`sole_metal`)."""
+    found = intercepts(text)
+    if any(not i['metal'] for i in found):
+        found = with_metal(found, sole_metal(text, headline, names))
+    return found
 
 
 def new_intervals(release) -> List[dict]:
@@ -396,8 +584,10 @@ def new_intervals(release) -> List[dict]:
     from django.db.models import Q
 
     from .models import NewsRelease
-    own = own_intervals(release.full_text or '', samples=bool(DRILL_WORD.search(release.title or '')),
-                        headline=release.title or '')
+    names = name_forms(release.company) if release.company_id else []
+    text = release.full_text or ''
+    own = own_intervals(text, release_intervals(text, release.title or '', names),
+                        samples=bool(DRILL_WORD.search(release.title or '')), headline=release.title or '')
     if not own or not release.company_id:
         return own
     earlier = (NewsRelease.objects.filter(NewsRelease.shown_q(), company_id=release.company_id)
@@ -408,7 +598,7 @@ def new_intervals(release) -> List[dict]:
     seen = set()
     for text in earlier.iterator(chunk_size=200):
         seen.update(interval_key(i) for i in intercepts(text))
-    return [i for i in own if interval_key(i) not in seen]
+    return [i for i in own if not stated_before(i, seen)]
 
 
 def figure(x: float) -> str:
@@ -438,12 +628,13 @@ def rows_for(company, today: Optional[date] = None) -> Tuple[List[dict], Counter
     threshold = reports_result_threshold()
     qs = (NewsRelease.objects.filter(NewsRelease.shown_q(), company_id=company.id)
           .exclude(full_text='')
-          .only('id', 'title', 'release_date', 'url', 'full_text', 'jev_release_type', 'jev_reports_result')
+          .only('id', 'title', 'release_date', 'url', 'full_text', 'jev_release_type', 'jev_reports_result',
+                'jev_signals')
           .order_by('release_date', 'id'))
     names = name_forms(company)
     seen, rows, why = set(), [], Counter()
     for r in qs.iterator(chunk_size=200):
-        found = intercepts(r.full_text)
+        found = release_intervals(r.full_text, r.title or '', names)
         if r.release_date >= since:
             no = reason(r, threshold)
             if not no:
@@ -464,7 +655,7 @@ def rows_for(company, today: Optional[date] = None) -> Tuple[List[dict], Counter
                     })
             if no:
                 why[no] += 1
-        seen.update(interval_key(i) for i in found)
+        seen.update(written_key(i) for i in found)
     rows.reverse()
     return rows, why
 

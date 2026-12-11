@@ -280,39 +280,76 @@ def _goes_on(line: str, next_line: str) -> bool:
 # ---------------------------------------------------------------------------
 
 _N = r'(\d{1,4}(?:[.,]\d{1,3})?)'
-_LEN = r'\s?(?:m|metres|meters)\b'
+# "1 Metre" too (NioBay's "1.03% Nb2O5 Over 1 Metre", 2026-12-10).
+_LEN = r'\s?(?:m|metres?|meters?)\b'
 # "Ag equivalent" is AgEq (Prismo's "4,311 g/t Ag equivalent over 1.35
 # meters" had been read as silver, 2026-12-10).
 # Tin since 2026-12-10: Eloro's "33m grading 1.39% Sn" was not read, and its
 # tin quotes were set beside a lead interval. "Gold Eq" and "Ag.Eq" are the
 # equivalents too (American Eagle's "275 m of 0.9 g/t Gold Eq" had been read
 # as gold, Silver Storm's "516 g/t Ag.Eq" not at all).
-_METAL_ALT = (r'(?:Au|Ag|Cu|Zn|Pb|Ni|Mo|Sn|Li2O|U3O8|eU3O8|Sb|WO3|Co|TREO)(?:[\s.]?Eq(?:uivalent)?)?\b|'
+# Since 2026-12-10 (backlog run) also the platinum group (Pt, Pd, Rh, PGE,
+# PGM, the 3E / 4E sums, "Pt.eq"), gallium, germanium, tantalum, niobium,
+# cesium and scandium (oxides as written): Clean Air Metals' "41.0m Grading
+# 13.2 g/t Pt.eq", Stillwater's "3E" grades, Volta's "g/t Ga" and "g/t
+# gallium" had no drill row, or a row of another metal. An oxide written with
+# subscripts ("Ga₂O₃") is the same oxide. Not "In" (indium) or a bare "W",
+# which read words ("% in").
+_OXIDES = r'Ga2O3|Ga₂O₃|Ta2O5|Ta₂O₅|Nb2O5|Nb₂O₅|Cs2O|Cs₂O|Sc2O3|Sc₂O₃'
+_METAL_ALT = (r'(?:Au|Ag|Cu|Zn|Pb|Ni|Mo|Sn|Li2O|U3O8|eU3O8|Sb|WO3|Co|TREO|Pt|Pd|Rh|' + _OXIDES + r'|Ga|Ge|Ta)'
+              r'(?:[\s.]?Eq(?:uivalent)?)?(?![\w₀-₉])|'
+              r'(?:2PGE|PGE|PGM|3E|4E|5E)\b|'
               r'(?:gold|silver|copper)(?:[- ]eq(?:uivalent)?\b\.?)?|'
-              r'zinc|lead|nickel|uranium|antimony|tungsten|tin\b|lithium oxide')
+              r'zinc|lead|nickel|uranium|antimony|tungsten|tin\b|lithium oxide|'
+              r'(?:total\s+)?rare\s+earth\s+oxides?|gallium\s+oxide|'
+              r'platinum|palladium|rhodium|gallium|germanium')
 _GRADE_UNIT = r'\s?(g/t|gpt|g/tonne|%|ppm)\s*(' + _METAL_ALT + r')?'
 _METAL_NAMES = {'gold': 'Au', 'silver': 'Ag', 'copper': 'Cu', 'zinc': 'Zn', 'lead': 'Pb', 'nickel': 'Ni',
                 'uranium': 'U3O8', 'antimony': 'Sb', 'tungsten': 'WO3', 'tin': 'Sn', 'lithium oxide': 'Li2O',
                 'gold-equivalent': 'AuEq', 'gold equivalent': 'AuEq', 'silver-equivalent': 'AgEq',
-                'silver equivalent': 'AgEq', 'copper-equivalent': 'CuEq', 'copper equivalent': 'CuEq'}
+                'silver equivalent': 'AgEq', 'copper-equivalent': 'CuEq', 'copper equivalent': 'CuEq',
+                'platinum': 'Pt', 'palladium': 'Pd', 'rhodium': 'Rh', 'gallium': 'Ga', 'germanium': 'Ge',
+                # Volta's "0.81% Total Rare Earth Oxide and 68.13 g/t Gallium
+                # Oxide over 688 m" (its headline had read as gallium).
+                'gallium oxide': 'Ga2O3', 'rare earth oxide': 'TREO', 'rare earth oxides': 'TREO',
+                'total rare earth oxide': 'TREO', 'total rare earth oxides': 'TREO'}
+_SYMBOLS = {'EU3O8': 'eU3O8', 'U3O8': 'U3O8', 'LI2O': 'Li2O', 'TREO': 'TREO', 'WO3': 'WO3',
+            'GA2O3': 'Ga2O3', 'TA2O5': 'Ta2O5', 'NB2O5': 'Nb2O5', 'CS2O': 'Cs2O', 'SC2O3': 'Sc2O3',
+            'PGE': 'PGE', '2PGE': '2PGE', 'PGM': 'PGM', '3E': '3E', '4E': '4E', '5E': '5E'}
+_SUBSCRIPTS = str.maketrans('₀₁₂₃₄₅₆₇₈₉', '0123456789')
 
 
 def _metal(raw: str) -> str:
-    raw = (raw or '').strip()
+    raw = (raw or '').strip().translate(_SUBSCRIPTS)
     if not raw:
         return ''
-    low = raw.lower()
+    low = ' '.join(raw.lower().split())
     if low in _METAL_NAMES:
         return _METAL_NAMES[low]
     word = re.match(r'(gold|silver|copper)[- ]eq(?:uivalent)?\.?$', low)
     if word:
         return _METAL_NAMES[word.group(1)] + 'Eq'
-    m = re.match(r'(?i)(eU3O8|U3O8|Li2O|TREO|WO3|[A-Z][a-z]?)[\s.]?(eq(?:uivalent)?)?$', raw)
+    m = re.match(r'(?i)(eU3O8|U3O8|Li2O|TREO|WO3|Ga2O3|Ta2O5|Nb2O5|Cs2O|Sc2O3|2PGE|PGE|PGM|[345]E|[A-Z][a-z]?)'
+                 r'[\s.]?(eq(?:uivalent)?)?$', raw)
     if not m:
         return raw
-    sym = {'EU3O8': 'eU3O8', 'U3O8': 'U3O8', 'LI2O': 'Li2O', 'TREO': 'TREO', 'WO3': 'WO3'}.get(
-        m.group(1).upper(), m.group(1)[0].upper() + m.group(1)[1:].lower())
+    sym = _SYMBOLS.get(m.group(1).upper(), m.group(1)[0].upper() + m.group(1)[1:].lower())
     return sym + ('Eq' if m.group(2) else '')
+
+
+# A grade with its metal inside the unit: Westward Gold's "13.4 Metres of
+# 6.55 g Au/t", Eloro's "202.43g Ag eq/t (69.80g Ag/t, ...)", Vista Gold's
+# "4g Au/t" (33 releases on 2026-12-10, 17 of them with no drill row). Read
+# as "g/t Au", the text rewritten to the same length so every place in it
+# stays where it was.
+_UNIT_HOLDS_METAL = re.compile(r'(?<![A-Za-z])g(\s?)(Au|Ag|Pt|Pd)((?:[\s.]?eq(?:uivalent)?)?)(\s?)/(\s?)t\b', re.I)
+
+
+def _metal_out_of_unit(text: str) -> str:
+    def swap(m):
+        out = 'g/t' + m.group(2) + (' ' + m.group(3).lstrip(' .') if m.group(3) else '')
+        return out + ' ' * (len(m.group()) - len(out)) if len(out) <= len(m.group()) else m.group()
+    return _UNIT_HOLDS_METAL.sub(swap, text)
 _LEN_THEN_GRADE = re.compile(_N + _LEN + r'\s+(?:of|grading|at|@|averaging)\s+' + _N + _GRADE_UNIT, re.I)
 _GRADE_THEN_LEN = re.compile(_N + _GRADE_UNIT + r'\)?\s+(?:\w+\s+){0,2}?(?:over|across)\s+' + _N + _LEN, re.I)
 # A length after "at", "from", "to" or "depth of" is a depth ("a photo of
@@ -356,7 +393,7 @@ def intercepts(text: str) -> List[dict]:
     first `follows` (a copper release writes "0.46% Cu, 0.53 g/t Au, 2.14 g/t
     Ag", and counted alike the gold and silver of each run outnumbered its
     copper: `stated_most`)."""
-    text = text or ''
+    text = _metal_out_of_unit(text or '')
     out = []
 
     def add(length_s, grade_s, unit, metal, start, end, follows=False):
@@ -436,9 +473,18 @@ def results_facts(release, quote: str = '') -> List[dict]:
     counted the company's own name ("Kuya Silver"), and set an earlier
     release's hole beside the claim (ATEX's 852 m of 0.82% CuEq in five
     releases after the one that reported it). No card had been opened or
-    published then (no `ReleaseRecord` row)."""
+    published then (no `ReleaseRecord` row).
+
+    The intervals only when Jev reads the release as reporting the company's
+    own results (`drill_results.results_gate`, the drill rows' gate; the
+    owner's choice, 2026-12-10): a commencement (Northstar's "Commences
+    Drilling at Historic High-Grade Cam Copper Mine", 23.1% Cu over 1.4 m), a
+    budget or an acquisition quotes intervals no earlier release on file
+    stated."""
     from . import drill_results as dr
     out = []
+    if dr.results_gate(release):
+        return resource_facts(release, grade_only=True)
     fresh = dr.new_intervals(release)
     group = dr.claim_group(fresh, quote, release.title or '', dr.name_forms(release.company))
     same = [i for i in fresh if (i['unit'], i['metal']) == group] if group else []

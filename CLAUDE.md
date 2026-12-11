@@ -4681,7 +4681,14 @@ item. Shipped that day: rollouts 1 to 5.
     before any card was opened or published) the card took gold whenever the
     quote named it, counted the company's own name and set restated holes
     beside claims; card and drill row now agree on 1,003 of the 1,018
-    releases with both (340 differed). The reader is `intercepts`
+    releases with both (340 differed). Since 2026-12-10 (the owner's choice)
+    the intervals stand only beside a release Jev has read as reporting the
+    company's own results (`drill_results.results_gate`, the drill rows'
+    gate: `jev_reports_result` at the materiality threshold, not another
+    company's news); the resource on file still may. In the replay 162 of
+    2,455 results quotes lost their intervals, nearly all commencements,
+    budgets and programme updates (Northstar's "Commences Drilling at
+    Historic High-Grade Cam Copper Mine"). The reader is `intercepts`
     (length-and-grade in either order, a bracketed
     equivalent grade read, a length after "at / from / to" taken for a depth
     and skipped, a percentage only with its metal); then the resource on
@@ -5280,6 +5287,25 @@ docstring is the spec, with the replay's counts); API
   changed row and card read (`c:/tmp/decisions/seo_plan_2026_12_09/reader11/`:
   `fix_replay3.py`, `compare_v2_v3.py`, `probe_v2.py`, `probe_v3diff.py`):
   rows 3,039 to 3,085, 127 changed.
+- The backlog run of 2026-12-10 (`c:/tmp/decisions/backlog_run_2026_12_10/`:
+  `count_reader.py` counted each form first, `replay.py` twice and
+  `why_changed.py`, every changed row read): the reader takes a metal inside
+  its unit ("6.55 g Au/t", "g Ag eq/t"), the platinum group (Pt, Pd, Rh, PGE,
+  "3E", "Pt.eq"), gallium, germanium, tantalum, niobium, cesium, scandium and
+  rare-earth or gallium oxides written out, and a singular "metre"; a grade
+  with no metal takes the release's one element (`sole_metal`: headline and
+  text name one, no equivalent; earlier texts are still compared as written,
+  `stated_before`) or, for a bare headline interval, the metal the text
+  states it with (Fortune Bay); `reason` adds `another_company` (Jev item
+  kind 'unrelated' as its choice or at 0.5: neighbours congratulating
+  another company on its discovery) and `historical_headline` (`OLD_HISTORIC`
+  in the headline with no new-work verb before it, `NEW_WORK`); a list goes
+  on in its historical lead-in across a line break. Rows 3,087 to 3,109, 87
+  changed. The API's cache key is `drill_results:v2`: bump it with any rule
+  change, or the day's cached rows stay. Known gaps are BACKLOG lines: a
+  later release's headline in an older text's sidebar or "Next" link counts
+  as stated earlier (Radisson, NexGold), and an equivalent grade before a
+  bracket of its components is not read with its width (181 texts).
 - Tests: `core/tests_drill_results.py`; the 1911 Gold profile (18 rows) is in
   the mobile suite's overflow and touch-target routes.
 
