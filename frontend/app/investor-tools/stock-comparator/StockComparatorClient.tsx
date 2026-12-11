@@ -621,7 +621,7 @@ export default function StockComparatorClient() {
                                   row.start_date !== data.window_start && (
                                     <span
                                       data-testid="comparator-start-day"
-                                      className="block text-xs text-amber-300/80"
+                                      className="block whitespace-nowrap text-xs text-amber-300/80"
                                     >
                                       close of {fmtDate(row.start_date)}
                                     </span>
@@ -637,7 +637,7 @@ export default function StockComparatorClient() {
                                   row.end_date !== data.session && (
                                     <span
                                       data-testid="comparator-end-day"
-                                      className="block text-xs text-amber-300/80"
+                                      className="block whitespace-nowrap text-xs text-amber-300/80"
                                     >
                                       close of {fmtDate(row.end_date)}
                                     </span>
