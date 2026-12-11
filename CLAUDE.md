@@ -1024,7 +1024,12 @@ comments). Thresholds are `settings.JEV`.
   "financing", debt is money borrowed. Replayed over the 1,959 flags linked
   to a round (`fin_type_replay.py`): equity typed equity 1,778 to 1,825, as
   debt 14 to 6, as none 61 to 23; debt 37 to 36. The flag decision is its
-  own question and does not move.
+  own question and does not move. Since 2026-12-11 the type is asked again
+  with the release text once the flag's read (`extract_financing_terms_task`)
+  has it (`tasks_financing.retype_with_text`): over 1,968 linked flags the
+  family was right on 1,931 from the headline and 1,955 with the text (debt
+  44 of 44, Selkirk's flag 2963 among them; one warrant exercise lost),
+  US$0.24 (`fin_type_body_replay.py`).
 - **Not built, calibrated (2026-12-08):** a Jev question on circular links
   (`circ_link_replay.py`: on the 153 processed or rejected rows it would
   stop 3 non-circulars and read 2 real ones, notices bound with their
@@ -1084,7 +1089,14 @@ path. Full doc: `docs/FINANCIAL_DOCUMENTS_PIPELINE.md`.
   `manage.py reclassify_financial_documents --apply` replays the catalogue
   with no crawl. Doc §9.
 - Review queue (admin "Needs Review") = `needs_review` on live rows only;
-  "Mark reviewed" fills `reviewed_flags`. Links with no period:
+  "Mark reviewed" fills `reviewed_flags`. Finalize's two content flags
+  (2026-12-11): `content_kind_mismatch` is the audit reading the other
+  filing family, `cover_period_conflict` a cover period the row's kind
+  cannot have (a year on an interim row, a quarter on an annual one); until
+  then both raised the first, and of the 75 processed rows flagged on
+  2026-12-09 none read a family mismatch. Both ride `CONTENT_REVIEW_FLAGS`
+  through the replays; a person's relabel (`recheck_content_kind`) clears
+  both. Links with no period:
   `read_financial_covers` (pypdf, first two pages). Batch verdicts:
   `apply_financial_decisions FILE`. A wrong learned year-end:
   `fiscal_year_end_locked`. A changed year-end: `previous_fiscal_year_end_*` +
@@ -5516,9 +5528,31 @@ docstring is the spec, with the replay's counts); API
   states it (`spot_repriced`, the sentence bounded at a full stop: Abitibi's
   three releases, the only ones on file). Rows 20 changed (Selkirk, Aztec,
   Eloro, Outcrop to the metal their headline names first; Abitibi's three),
-  cards 14, every one read. The API's
-  cache key is `drill_results:v8`: bump it with any rule change, or the
-  day's cached rows stay. A replay of the card must load
+  cards 14, every one read. Part 5 (the same evening,
+  `c:/tmp/decisions/backlog_run_2026_12_11_p5/`): a figure the text cites
+  as an earlier release's is old wherever it is stated
+  (`cited_as_earlier`: the interval a "(see ... press / news release ...)"
+  follows, unless "previously / earlier / prior" or a verb of drilling
+  stands between them, as in Emperor's "hole DQ26-52 ... is in close
+  proximity to the previously reported DQ26-33 (see ...)"; the list the
+  citation closes, back across list words; any interval inside such a
+  citation; never one the headline states, its metal aside); "previously
+  returned / intersected ..." in a lead-in is old (`PREVIOUS_RESULT`)
+  unless another hole and its verb follow ("previously intersected in
+  holes EPUG26030 ..., hole EPUG26083 returned"); and a single line break
+  ends a sentence unless the line ends on a word that cannot end one or
+  the next opens with a comma, a bracket or a lowercase word, a one-letter
+  bullet ("o CP-040") and a line opening "within" aside (Brixton's "As
+  reported on \nNovember 16, 2026\n, discovery hole ... returned"). Each
+  rule counted alone first and every changed row read (a break ending a
+  sentence only after punctuation lost Snowline's headline result and was
+  not built). Together: rows 3,368 to 3,348, 65 changed (56 to the
+  release's own result or to none, 8 from one old or sampled figure to
+  another, Gladiator R12302 from a misprinted 16% Cu to a smaller real
+  interval; none from right to wrong); cards 66 changed and 7 dropped,
+  every one read, Pelangio R19063's the one wrong (a BACKLOG line). The
+  API's cache key is `drill_results:v9`: bump it with any rule change, or
+  the day's cached rows stay. A replay of the card must load
   the edited modules in a process of their own (`card_dump.py` twice,
   `card_compare.py`): the deployed `results_facts` imports `drill_results`
   when called, so one process compares the edited reader with itself (the
@@ -5975,7 +6009,18 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
   technical page's generic 'technical_report' fallback is not trusted: on
   the 20 companies of the 12-08 run it typed statements ("FS",
   "Financials", "États financiers"), job ads, releases and decks as reports
-  (141 of 147 set-aside copies; `c:/tmp/decisions/jev_audit_2026_12_08/tech_merge_trial.py`)
+  (141 of 147 set-aside copies; `c:/tmp/decisions/jev_audit_2026_12_08/tech_merge_trial.py`).
+  Since 2026-12-11 the fallback leaves out statements ("FS", "Download FS",
+  "États financiers"), written-out MD&As, job postings, "FRENCH" copies and
+  `newsrelease` files (`_TECH_PAGE_NOT_A_REPORT` in `report_hunter.py`; a
+  name saying technical report or S-K 1300 keeps it first): 100 of the 129
+  fallback links on the 20 companies, no real report among them. And the
+  main crawl types a link on a news page whose own words name a deck as a
+  deck (West Red Lake's PFS slides had been a release), and reads
+  "technical report" with a space, `techrpt` and S-K 1300 as `ni43101`
+  (10 links typed otherwise on the same companies, every one right;
+  `c:/tmp/decisions/backlog_run_2026_12_11_p5/typing_trial.py`,
+  `tech_page_trial.py`)
 
 - Many sites organize news by year (`/news/YYYY/`). Always add year-based URL patterns including current and previous 2 years
 - Multilingual sites combine prefixes: `/en/investors/news/YYYY/`
