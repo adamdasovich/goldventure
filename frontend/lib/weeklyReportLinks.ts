@@ -19,3 +19,35 @@ export function weeklyPdfPath(weekEnding: string): string {
 export function weeklyPrintPath(weekEnding: string): string {
   return `/api/reports/weekly/${weekEnding}/`;
 }
+
+/* ------------------------------------------------------------------ */
+/* Citing a week (2026-12-11): the report page's "Use these figures"   */
+/* block, from an outside SEO audit's proposal. The JMI levels and the */
+/* figures the report computes are CC BY 4.0 (/terms, "Reusing the     */
+/* data"); the link is the attribution.                                */
+/* ------------------------------------------------------------------ */
+
+const SITE = "https://juniorminingintelligence.com";
+
+/** The week's page, the address a citation names. */
+export function weeklyReportUrl(weekEnding: string): string {
+  return `${SITE}/reports/weekly/${weekEnding}`;
+}
+
+/** One line to paste under a quoted figure; `label` is the week's end as
+ *  the page prints it ("December 4, 2026"). Same shape as the index pages'
+ *  and the monthly report's "Cite as". */
+export function weeklyCiteLine(weekEnding: string, label: string): string {
+  return `Junior Mining Intelligence, "Weekly Snapshot, week ending ${label}", ${weeklyReportUrl(weekEnding)} (CC BY 4.0).`;
+}
+
+/** The same as an HTML link, tagged as the embeds are (utm_source=embed),
+ *  so a visit from a site that pasted it is counted as such. */
+export function weeklyLinkSnippet(weekEnding: string, label: string): string {
+  const href = `${weeklyReportUrl(weekEnding)}?utm_source=embed&amp;utm_medium=referral&amp;utm_campaign=weekly_cite`;
+  const text = `Junior Mining Intelligence, Weekly Snapshot, week ending ${label}`
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  return `<a href="${href}" target="_blank" rel="noopener">${text}</a>`;
+}

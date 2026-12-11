@@ -425,12 +425,104 @@ test("a page under either bar is looked up again after five minutes, a full one 
   }
 });
 
-test("a segment that is not a number is left to the page, unlooked-up", async () => {
-  for (const path of ["/companies/acme-gold", "/companies/commodity"]) {
+// ── a ticker or a slug instead of the id (2026-12-11) ─────────────────────
+// /companies/atx, /companies/ATX and /companies/atex-resources were 404s;
+// the API names the one visible company (companies/resolve/<ref>/).
+
+const ACME_REF = { id: 123, slug: "acme-gold" };
+
+test("a ticker in any case or a slug redirects to the canonical URL", async () => {
+  for (const ref of ["acg", "ACG", "acme-gold"]) {
+    const { res, calls } = await run(`/companies/${ref}`, {
+      [`companies/resolve/${ref}`]: ACME_REF,
+    });
+    assert.deepEqual(res, redirect("/companies/123-acme-gold"), ref);
+    assert.equal(calls.length, 1, ref);
+  }
+});
+
+test("a ticker keeps the /news suffix, the query and the hash", async () => {
+  const { res } = await run("/companies/ACG/news?page=2#top", {
+    "companies/resolve/ACG": ACME_REF,
+  });
+  assert.deepEqual(res, redirect("/companies/123-acme-gold/news?page=2#top"));
+});
+
+test("a word the API does not know is left to the page, and remembered", async () => {
+  const calls = mockApi({ "companies/resolve/null": 404 });
+  const { proxy } = await loadProxy();
+  assert.deepEqual(await proxy(request(`${SITE}/companies/null`)), NEXT);
+  // One key for every case: a ticker matches in any case.
+  assert.deepEqual(await proxy(request(`${SITE}/companies/NULL`)), NEXT);
+  assert.equal(calls.length, 1);
+});
+
+test("a ref lookup that fails passes through and is asked again", async () => {
+  for (const spec of [500, 403, "throw"]) {
+    const calls = mockApi({ "companies/resolve/acg": spec });
+    const { proxy } = await loadProxy();
+    assert.deepEqual(await proxy(request(`${SITE}/companies/acg`)), NEXT);
+    assert.deepEqual(await proxy(request(`${SITE}/companies/acg`)), NEXT);
+    assert.equal(calls.length, 2, String(spec));
+  }
+});
+
+test("the route's own siblings and malformed words are never looked up", async () => {
+  for (const path of [
+    "/companies/commodity",
+    "/companies/new",
+    "/companies/a_b",
+    "/companies/-acg",
+    "/companies/%20acg",
+  ]) {
     const { res, calls } = await run(path, {});
     assert.deepEqual(res, NEXT, path);
     assert.deepEqual(calls, [], path);
   }
+});
+
+// ── a published answer's outdated address (2026-12-11) ───────────────────
+
+const answerRedirect = (slug) => redirect(`/ask-socrates/q/${slug}`);
+
+test("an outdated answer address redirects to the current slug", async () => {
+  for (const ref of ["old-words-181", "181", "Current-Words-181"]) {
+    const { res } = await run(`/ask-socrates/q/${ref}`, {
+      [`socrates/public-slug/${ref}`]: { slug: "current-words-181" },
+    });
+    assert.deepEqual(res, answerRedirect("current-words-181"), ref);
+  }
+});
+
+test("an answer at its current slug, unknown, or with a failed lookup is served", async () => {
+  for (const spec of [{ slug: "current-words-181" }, 404, 500, "throw"]) {
+    const { res } = await run("/ask-socrates/q/current-words-181", {
+      "socrates/public-slug/current-words-181": spec,
+    });
+    assert.deepEqual(res, NEXT, JSON.stringify(spec));
+  }
+});
+
+test("an answer lookup is cached for a minute", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+  const calls = mockApi({
+    "socrates/public-slug/old-181": { slug: "new-181" },
+  });
+  const { proxy } = await loadProxy();
+  const hit = () => proxy(request(`${SITE}/ask-socrates/q/old-181`));
+  assert.deepEqual(await hit(), answerRedirect("new-181"));
+  t.mock.timers.tick(50 * 1000);
+  assert.deepEqual(await hit(), answerRedirect("new-181"));
+  assert.equal(calls.length, 1);
+  t.mock.timers.tick(20 * 1000);
+  await hit();
+  assert.equal(calls.length, 2);
+});
+
+test("an answer segment with characters no slug has is not looked up", async () => {
+  const { res, calls } = await run("/ask-socrates/q/a_b.c", {});
+  assert.deepEqual(res, NEXT);
+  assert.deepEqual(calls, []);
 });
 
 // ── project pages ─────────────────────────────────────────────────────────
@@ -539,7 +631,11 @@ test("a slash nginx dropped: an address the page would answer redirects to itsel
     ["/companies/123-acme-gold", company({}), "thin profile"],
     ["/companies/123-whatever", { "companies/123": { id: 123 } }, "no slug"],
     ["/companies/123-acme-gold", { "companies/123": "throw" }, "lookup fails"],
-    ["/companies/acme-gold", {}, "not a number"],
+    [
+      "/companies/acme-gold",
+      { "companies/resolve/acme-gold": 404 },
+      "not a number, no company by that ticker or slug",
+    ],
   ]) {
     const { res } = await runSlashDropped(path, routes);
     assert.deepEqual(res, redirect(path), label);

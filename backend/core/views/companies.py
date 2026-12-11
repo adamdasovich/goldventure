@@ -3,6 +3,7 @@ API Views for GoldVenture Platform
 """
 
 import logging
+import re
 
 from rest_framework import viewsets, status, permissions
 
@@ -269,6 +270,32 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             qs = qs.filter(self._search_q(q))
         rows = list(qs.order_by('name').values('id', 'name', 'slug', 'ticker_symbol', 'exchange')[:limit])
         return Response({'results': rows})
+
+    RESOLVE_REF = re.compile(r'^[A-Za-z0-9][A-Za-z0-9.\-]{0,99}$')
+
+    @action(detail=False, methods=['get'], url_path=r'resolve/(?P<ref>[^/]+)')
+    def resolve(self, request, ref=None):
+        """The one company a ticker or a slug names: {id, slug}, else 404.
+
+        frontend/proxy.ts asks this for an address such as /companies/atx,
+        /companies/ATX or /companies/atex-resources, which the [id] route
+        cannot read (it wants the leading id), and redirects to the
+        canonical /companies/<id>-<slug>. The slug is matched exactly, then
+        the ticker case-insensitively; two companies under one ticker (the
+        same symbol on two exchanges) name neither, and the address stays a
+        404. Visible companies only (_visible_companies). Added 2026-12-11:
+        an outside SEO audit had guessed /companies/ATX for ATEX."""
+        ref = (ref or '').strip()
+        if not self.RESOLVE_REF.match(ref):
+            return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
+        visible = self._visible_companies()
+        for qs in (visible.filter(slug=ref.lower()), visible.filter(ticker_symbol__iexact=ref)):
+            rows = list(qs.values('id', 'slug')[:2])
+            if len(rows) == 1:
+                return Response(rows[0])
+            if len(rows) > 1:
+                break
+        return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
 
     @action(detail=True, methods=['get'])
     def projects(self, request, pk=None):

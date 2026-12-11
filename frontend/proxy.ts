@@ -10,13 +10,15 @@ const API_BASE_URL =
 
 // Tight matcher: the company page, its news archive and its project pages,
 // not the other sub-routes (/companies/123/financing keeps working via the
-// numeric id the page handler strips itself).
+// numeric id the page handler strips itself); and a published answer's
+// page, whose outdated addresses redirect (answerProxy, 2026-12-11).
 export const config = {
   matcher: [
     "/companies/:id",
     "/companies/:id/news",
     "/companies/:id/projects/:projectId",
     "/companies/:id/events/:eventId",
+    "/ask-socrates/q/:slug",
   ],
 };
 
@@ -205,6 +207,134 @@ async function lookupProjectCompany(projectId: string): Promise<ProjectLookup> {
   }
 }
 
+/** A miss remembered for a while, in a map that cannot grow without bound
+ *  (a crawler walking guessed words would otherwise fill it). */
+function rememberMiss(map: Map<string, number>, key: string, ttl: number) {
+  if (map.size >= MISSING_CACHE_MAX) {
+    const now = Date.now();
+    for (const [k, at] of map) if (now - at >= ttl) map.delete(k);
+    if (map.size >= MISSING_CACHE_MAX) map.clear();
+  }
+  map.set(key, Date.now());
+}
+
+/**
+ * A ticker or a slug in the company segment (2026-12-11): /companies/atx,
+ * /companies/ATX and /companies/atex-resources are what people and AI
+ * assistants guess (an outside SEO audit did, for ATEX), and the [id] route
+ * reads only a leading id, so they were 404s. The API names the one visible
+ * company a slug or a ticker belongs to (companies/resolve/; a ticker two
+ * companies hold names neither) and the proxy redirects to its canonical
+ * address. The route's own static siblings are never looked up, and a word
+ * the API does not know is left to the page, which 404s it as before.
+ */
+const STATIC_SEGMENTS = new Set(["new", "commodity"]);
+const COMPANY_REF = /^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$/;
+const refCache = new Map<
+  string,
+  { id: string; slug: string | null; at: number }
+>();
+const refMissing = new Map<string, number>();
+
+type RefLookup =
+  | { status: "found"; id: string; slug: string | null }
+  | { status: "missing" }
+  | { status: "unavailable" };
+
+async function lookupCompanyRef(ref: string): Promise<RefLookup> {
+  // Tickers match in any case and slugs are lower case: one key for both.
+  const key = ref.toLowerCase();
+  const hit = refCache.get(key);
+  if (hit && Date.now() - hit.at < SLUG_TTL_MS) {
+    return { status: "found", id: hit.id, slug: hit.slug };
+  }
+  const missedAt = refMissing.get(key);
+  if (missedAt && Date.now() - missedAt < MISSING_TTL_MS) {
+    return { status: "missing" };
+  }
+  try {
+    const res = await fetch(
+      `${API_BASE_URL}/companies/resolve/${encodeURIComponent(ref)}/`,
+      { cache: "no-store" },
+    );
+    if (res.status === 404) {
+      rememberMiss(refMissing, key, MISSING_TTL_MS);
+      return { status: "missing" };
+    }
+    if (!res.ok) return { status: "unavailable" };
+    const body = (await res.json()) as { id?: number; slug?: string | null };
+    if (typeof body.id !== "number") return { status: "unavailable" };
+    const id = String(body.id);
+    const slug = typeof body.slug === "string" && body.slug ? body.slug : null;
+    refCache.set(key, { id, slug, at: Date.now() });
+    refMissing.delete(key);
+    return { status: "found", id, slug };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+/**
+ * A published answer's outdated address (2026-12-11): every public slug is
+ * "<words>-<id>", and the API gives the current slug for the slug itself or
+ * any address ending in its id (socrates/public-slug/). A different slug
+ * redirects there, so a slug can change without breaking a link; the
+ * current one, an unknown one and a failed lookup are left to the page,
+ * which 404s an answer that is not public. Cached a minute, the page's own
+ * window for an answer taken down.
+ */
+const ANSWER_PATH = /^\/ask-socrates\/q\/([^/]+)\/?$/;
+const ANSWER_REF = /^[A-Za-z0-9-]{1,240}$/;
+const ANSWER_TTL_MS = 60 * 1000;
+const answerCache = new Map<string, { slug: string; at: number }>();
+const answerMissing = new Map<string, number>();
+
+type AnswerLookup =
+  | { status: "found"; slug: string }
+  | { status: "missing" }
+  | { status: "unavailable" };
+
+async function lookupAnswerSlug(ref: string): Promise<AnswerLookup> {
+  const hit = answerCache.get(ref);
+  if (hit && Date.now() - hit.at < ANSWER_TTL_MS) {
+    return { status: "found", slug: hit.slug };
+  }
+  const missedAt = answerMissing.get(ref);
+  if (missedAt && Date.now() - missedAt < ANSWER_TTL_MS) {
+    return { status: "missing" };
+  }
+  try {
+    const res = await fetch(
+      `${API_BASE_URL}/socrates/public-slug/${encodeURIComponent(ref)}/`,
+      { cache: "no-store" },
+    );
+    if (res.status === 404) {
+      rememberMiss(answerMissing, ref, ANSWER_TTL_MS);
+      return { status: "missing" };
+    }
+    if (!res.ok) return { status: "unavailable" };
+    const body = (await res.json()) as { slug?: string };
+    if (typeof body.slug !== "string" || !body.slug)
+      return { status: "unavailable" };
+    answerCache.set(ref, { slug: body.slug, at: Date.now() });
+    answerMissing.delete(ref);
+    return { status: "found", slug: body.slug };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+async function answerProxy(request: NextRequest, segment: string) {
+  if (!ANSWER_REF.test(segment)) return pass(request);
+  const result = await lookupAnswerSlug(segment);
+  if (result.status !== "found" || result.slug === segment)
+    return pass(request);
+  const url = new URL(`/ask-socrates/q/${result.slug}`, request.nextUrl.origin);
+  url.search = request.nextUrl.search;
+  url.hash = request.nextUrl.hash;
+  return NextResponse.redirect(url, 308);
+}
+
 async function projectProxy(
   request: NextRequest,
   segment: string,
@@ -309,6 +439,9 @@ function serve(request: NextRequest, suffix: string, facts: CompanyFacts) {
 // build warned on every run); the function name follows. Same matcher, same
 // behaviour.
 export async function proxy(request: NextRequest) {
+  const answerMatch = ANSWER_PATH.exec(request.nextUrl.pathname);
+  if (answerMatch) return answerProxy(request, answerMatch[1]);
+
   const projectMatch = PROJECT_PATH.exec(request.nextUrl.pathname);
   if (projectMatch)
     return projectProxy(request, projectMatch[1], projectMatch[2]);
@@ -367,6 +500,12 @@ export async function proxy(request: NextRequest) {
     return canonicalRedirect(request, id, result.slug, suffix);
   }
 
-  // Not a number at all — let the page handler 404 it.
-  return pass(request);
+  // Not a number at all: a ticker or a slug goes to its company's canonical
+  // URL (lookupCompanyRef); anything else is the page handler's to answer
+  // (its static siblings) or 404.
+  if (STATIC_SEGMENTS.has(segment) || !COMPANY_REF.test(segment))
+    return pass(request);
+  const ref = await lookupCompanyRef(segment);
+  if (ref.status !== "found") return pass(request);
+  return canonicalRedirect(request, ref.id, ref.slug, suffix);
 }

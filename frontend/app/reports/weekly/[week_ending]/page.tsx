@@ -9,7 +9,15 @@ import WeeklyReport, {
 } from "@/components/reports/WeeklyReport";
 import PhraseEntry from "@/components/phrase/PhraseEntry";
 import { fetchPhraseEntry } from "@/lib/phraseWeek";
-import { weeklyPdfPath, weeklyPrintPath } from "@/lib/weeklyReportLinks";
+import {
+  weeklyCiteLine,
+  weeklyLinkSnippet,
+  weeklyPdfPath,
+  weeklyPrintPath,
+} from "@/lib/weeklyReportLinks";
+import CopyText from "@/components/reports/CopyText";
+import EmbedSnippet from "@/components/indexes/EmbedSnippet";
+import { chartSnippet } from "@/lib/indexEmbed";
 
 const SITE_URL = "https://juniorminingintelligence.com";
 const API_BASE_URL =
@@ -169,6 +177,63 @@ export default async function WeeklyReportDetailPage({ params }: PageProps) {
               </p>
             </section>
           )}
+
+          {/* Citing the week (2026-12-11, from an outside SEO audit): the
+              licence /terms states, a line and a link to copy, and the JMI
+              chart, the embed the index pages offer. */}
+          <section
+            aria-labelledby="use-these-figures"
+            data-testid="weekly-cite"
+            className="mt-10 max-w-3xl"
+          >
+            <h2
+              id="use-these-figures"
+              className="mb-3 text-xl font-bold text-slate-900"
+            >
+              Use these figures
+            </h2>
+            <p className="leading-relaxed text-slate-700">
+              The JMI index levels and the figures this report computes are free
+              to republish with a link to this page (
+              <a
+                href="https://creativecommons.org/licenses/by/4.0/"
+                rel="license noopener noreferrer"
+                target="_blank"
+                className="text-amber-800 underline underline-offset-2"
+              >
+                CC BY 4.0
+              </a>
+              ). The closing prices behind them and the companies&apos; own
+              releases are not covered.
+            </p>
+            <CopyText
+              label="Copy the citation"
+              text={weeklyCiteLine(week_ending, formatWeekEnding(week_ending))}
+              kind="weekly_cite"
+              target={week_ending}
+            />
+            <CopyText
+              label="Copy the link as HTML"
+              text={weeklyLinkSnippet(
+                week_ending,
+                formatWeekEnding(week_ending),
+              )}
+              kind="weekly_link"
+              target={week_ending}
+              code
+            />
+            <EmbedSnippet
+              kind="chart"
+              tone="light"
+              target="jmi"
+              label="Embed the JMI chart"
+              note="The Junior Mining Index's level and chart as a picture served from this site. It updates after each close, so it shows the index today, not as at this week. The link around it is the attribution."
+              image="/embed/chart/jmi"
+              width={600}
+              height={315}
+              snippet={chartSnippet("jmi", "JMI Junior Mining Index")}
+            />
+          </section>
         </main>
       </div>
     </>

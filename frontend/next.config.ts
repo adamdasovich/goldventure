@@ -181,6 +181,20 @@ const nextConfig: NextConfig = {
         destination: "/admin/news-flags-reports?tab=queue",
         permanent: false,
       },
+      // Addresses an outside SEO audit expected (2026-12-11), named after
+      // what the pages are: the published answers ("/answers") and the line
+      // under every page, "Data sources" (/methods). Neither path was ever
+      // used here; both were 404s.
+      {
+        source: "/answers",
+        destination: "/ask-socrates/answers",
+        permanent: true,
+      },
+      {
+        source: "/data-sources",
+        destination: "/methods",
+        permanent: true,
+      },
     ];
   },
 };

@@ -36,9 +36,31 @@ async function load(rel) {
   );
 }
 
-const { weeklyPdfPath, weeklyPrintPath } = await load(
-  "lib/weeklyReportLinks.ts",
-);
+const { weeklyPdfPath, weeklyPrintPath, weeklyCiteLine, weeklyLinkSnippet } =
+  await load("lib/weeklyReportLinks.ts");
+
+// 2026-12-11: the report page's "Use these figures" block (an outside SEO
+// audit's proposal): a citation line and an HTML link, each naming the
+// week's own page on the site's full address.
+test("a week's citation names its page and the licence", () => {
+  assert.equal(
+    weeklyCiteLine("2026-12-04", "December 4, 2026"),
+    'Junior Mining Intelligence, "Weekly Snapshot, week ending December 4, 2026", ' +
+      "https://juniorminingintelligence.com/reports/weekly/2026-12-04 (CC BY 4.0).",
+  );
+});
+
+test("a week's link snippet is one tagged link to its page", () => {
+  const html = weeklyLinkSnippet("2026-12-04", "December 4, 2026");
+  assert.equal(
+    html,
+    '<a href="https://juniorminingintelligence.com/reports/weekly/2026-12-04' +
+      '?utm_source=embed&amp;utm_medium=referral&amp;utm_campaign=weekly_cite" ' +
+      'target="_blank" rel="noopener">Junior Mining Intelligence, Weekly Snapshot, ' +
+      "week ending December 4, 2026</a>",
+  );
+  assert.equal(weeklyLinkSnippet("2026-12-04", "<b>&").includes("<b>"), false);
+});
 
 test("a week's PDF and print view are paths on this site", () => {
   assert.equal(

@@ -630,17 +630,61 @@ def socrates_public_detail(request, slug):
     turns = list(publishing.public_turns(d))
     first = next((t.content for t in sorted(turns, key=lambda t: (t.created_at, t.id))
                   if t.role == 'assistant'), '')
+    from ..reader_questions import answers_related_to
     return Response({
         'slug': d.public_slug,
         'title': publishing.heading(d),
         'excerpt': publishing.answer_excerpt(first),
         'company': _company_brief(d.company),
+        # The one live company the answer is about (its own, else the one
+        # its question names), for the page's profile link: 16 of 18 answers
+        # were asked unscoped, so `company` above is mostly null (2026-12-11).
+        'about_company': _about_company(d),
+        'related': answers_related_to(d.public_slug, limit=3),
         'asked_at': d.created_at.isoformat(),
         'published_at': d.published_at.isoformat() if d.published_at else None,
         'updated_at': _public_updated_at(d),
         'thesis': socrates_thesis.is_thesis_dialogue(turns),
         'turns': publishing.without_dead_company_rows([_public_turn_row(d, t) for t in turns]),
     })
+
+
+def _about_company(d):
+    from ..company_scope import live_companies
+    try:
+        ids = publishing.about_company_ids(d)
+    except Exception:  # noqa: BLE001 -- a lookup failure leaves the link out
+        ids = []
+    if len(ids) != 1:
+        return None
+    return _company_brief(live_companies().filter(id=ids[0]).first())
+
+
+_ANSWER_REF = re.compile(r'^[a-z0-9-]{1,240}$')
+_TRAILING_ID = re.compile(r'(?:^|-)(\d+)$')
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def socrates_public_slug(request, ref):
+    """The current slug of a published answer, for frontend/proxy.ts:
+    {slug} when ``ref`` is a published answer's slug, or ends in its id
+    (every public slug is "<words>-<id>", socrates_publishing.publish); else
+    404. The proxy redirects an outdated address to the current one, so a
+    slug can change without breaking a link (2026-12-11). An answer taken
+    down is a 404 here as on its page."""
+    ref = (ref or '').strip().lower()
+    if not _ANSWER_REF.match(ref):
+        return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
+    qs = _public_qs()
+    slug = qs.filter(public_slug=ref).values_list('public_slug', flat=True).first()
+    if slug is None:
+        m = _TRAILING_ID.search(ref)
+        if m:
+            slug = qs.filter(pk=int(m.group(1))).values_list('public_slug', flat=True).first()
+    if slug is None:
+        return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
+    return Response({'slug': slug})
 
 
 def _public_turn_row(d, t):

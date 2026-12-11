@@ -58,10 +58,29 @@ interface PublicTurn {
   reasons_hidden?: boolean;
 }
 
+interface CompanyBrief {
+  id: number;
+  name: string;
+  slug?: string | null;
+}
+
+interface RelatedAnswer {
+  slug: string;
+  title: string;
+  asked_at: string | null;
+}
+
 interface PublicDialogue {
   slug: string;
   title: string;
-  company: { id: number; name: string; slug?: string | null } | null;
+  company: CompanyBrief | null;
+  /** The one live company the answer is about (its own, else the one its
+   *  question names), for the profile link (2026-12-11). Absent from an API
+   *  older than that day. */
+  about_company?: CompanyBrief | null;
+  /** Other published answers: the same company's first, then the same
+   *  subject (backend reader_questions.answers_related_to). */
+  related?: RelatedAnswer[];
   /** When the first question was put. Absent from an API older than
    *  2026-11-22; the first turn's own date stands in. */
   asked_at?: string;
@@ -159,6 +178,8 @@ export default async function PublicAnswerPage({
   const firstA = d.turns.find((t) => t.role === "assistant");
   const askedAt = d.asked_at ?? firstQ?.created_at ?? null;
   const pageUrl = `${BASE}/ask-socrates/q/${d.slug}`;
+  const profileCompany = d.about_company ?? d.company ?? null;
+  const related = d.related ?? [];
   // Article, not QAPage (SEO plan, 2026-12-09; the plan's own confidence
   // was medium). QAPage is for a page where readers post answers to a
   // question; this answer is written by the site's assistant and chosen for
@@ -189,12 +210,12 @@ export default async function PublicAnswerPage({
           image: `${BASE}/og/answer/${encodeURIComponent(d.slug)}`,
           mainEntityOfPage: { "@type": "WebPage", "@id": pageUrl },
           isAccessibleForFree: true,
-          ...(d.company
+          ...(profileCompany
             ? {
                 about: {
                   "@type": "Corporation",
-                  name: d.company.name,
-                  url: `${BASE}${companyHref(d.company)}`,
+                  name: profileCompany.name,
+                  url: `${BASE}${companyHref(profileCompany)}`,
                 },
               }
             : {}),
@@ -307,11 +328,16 @@ export default async function PublicAnswerPage({
                     </p>
                   )}
                   {t.sources?.length > 0 && (
-                    <EvidencePanel
-                      compact
-                      sources={t.sources}
-                      className="mt-3 rounded-lg border border-slate-800 bg-slate-900/60 p-1"
-                    />
+                    <>
+                      <h2 className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        Sources
+                      </h2>
+                      <EvidencePanel
+                        compact
+                        sources={t.sources}
+                        className="mt-1 rounded-lg border border-slate-800 bg-slate-900/60 p-1"
+                      />
+                    </>
                   )}
                 </div>
                 {t.follow_up && (
@@ -341,6 +367,59 @@ export default async function PublicAnswerPage({
           title={d.title}
           excerpt={d.excerpt}
         />
+
+        {/* Where to go next, in the server HTML (2026-12-11): the company's
+            profile, which only a source row such as "?tab=insiders" linked,
+            and other published answers. Nothing when there is neither. */}
+        {(profileCompany || related.length > 0) && (
+          <section
+            aria-labelledby="more-on-this"
+            data-testid="answer-more"
+            className="mt-8 border-t border-slate-800 pt-6"
+          >
+            <h2
+              id="more-on-this"
+              className="font-display text-lg font-semibold text-gold-400"
+            >
+              More on this
+            </h2>
+            {profileCompany && (
+              <p className="mt-2 text-sm text-slate-300">
+                <Link
+                  href={companyHref(profileCompany)}
+                  className="inline-flex min-h-11 items-center text-gold-300 underline-offset-2 hover:underline md:min-h-6 lg:min-h-0"
+                >
+                  {profileCompany.name}: releases, financings, insider filings
+                  and reports →
+                </Link>
+              </p>
+            )}
+            {related.length > 0 && (
+              <>
+                <h3 className="mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Related answers
+                </h3>
+                <ul className="mt-1 space-y-1 text-sm">
+                  {related.map((r) => (
+                    <li key={r.slug}>
+                      <Link
+                        href={`/ask-socrates/q/${r.slug}`}
+                        className="inline-flex min-h-11 items-center text-slate-200 underline-offset-2 hover:text-gold-300 hover:underline md:min-h-6 lg:min-h-0"
+                      >
+                        {r.title}
+                      </Link>
+                      {r.asked_at && (
+                        <span className="ml-2 text-xs text-slate-500">
+                          {longDate(r.asked_at)}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </section>
+        )}
 
         <footer className="mt-10 rounded-2xl border border-gold-500/30 bg-slate-800/40 p-5 text-center">
           <p className="text-sm italic text-slate-400">

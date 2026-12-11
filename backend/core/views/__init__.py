@@ -66,6 +66,7 @@ from .socrates import (  # noqa: F401
     socrates_agora,
     socrates_public_list,
     socrates_public_detail,
+    socrates_public_slug,
     socrates_question_of_the_day,
     socrates_glossary_terms,
     socrates_usage,

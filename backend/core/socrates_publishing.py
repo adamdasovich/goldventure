@@ -300,6 +300,21 @@ def privacy_flags(turns) -> List[dict]:
     return flags_of(t.content or '' for t in turns if t.role == 'user')
 
 
+SLUG_BASE_MAX = 100
+
+
+def slug_base(text, limit: int = SLUG_BASE_MAX) -> str:
+    """The words of a public answer's address, at most ``limit`` characters
+    and ending at a whole word (2026-12-11; a plain cut at 100 had left
+    "...previous-raises-the-round-private-placemen-181"). A first word
+    longer than the limit is cut as before."""
+    s = slugify(text or '')
+    if len(s) <= limit:
+        return s
+    cut = s[:limit + 1].rsplit('-', 1)[0]
+    return (cut if cut and len(cut) < len(s[:limit + 1]) else s[:limit]).strip('-')
+
+
 def publish(d, user, public_title=None) -> None:
     """Publish (or publish again, which takes in the turns added since).
     The caller has checked ``refusal``.
@@ -325,7 +340,7 @@ def publish(d, user, public_title=None) -> None:
     if not d.public_slug:
         # From the heading as it stands at the first publish; a later change
         # of heading keeps the address.
-        base = slugify(heading(d))[:100] or 'dialogue'
+        base = slug_base(heading(d)) or 'dialogue'
         d.public_slug = f"{base}-{d.pk}"
     d.is_public = True
     d.published_at = timezone.now()

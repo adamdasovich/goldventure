@@ -648,6 +648,39 @@ def related_answers(question: str, company_id: Optional[int] = None, limit: int 
     return out[:limit]
 
 
+def answers_related_to(slug: str, limit: int = 3,
+                       published: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """Other published answers to list under a published answer's page
+    (2026-12-11): those about the same company first, newest question first,
+    then those whose headings share its subject by `related_score` (the
+    company names left out, RELATED_MIN_SCORE), best first. Each row is
+    {slug, title, asked_at}. None when the answer is not in the index."""
+    if published is None:
+        published = published_index()
+    me = next((p for p in published if p['slug'] == slug), None)
+    if me is None:
+        return []
+    mine = set(me.get('company_ids') or [])
+    others = [p for p in published if p['slug'] != slug]
+    same = sorted((p for p in others if mine & set(p.get('company_ids') or [])),
+                  key=lambda p: p.get('asked_at') or '', reverse=True)
+    taken = {p['slug'] for p in same}
+    names = _company_words()
+    topic = []
+    for p in others:
+        if p['slug'] in taken:
+            continue
+        theirs = set(p.get('company_ids') or [])
+        drop = frozenset().union(*(names.get(i, frozenset()) for i in mine | theirs))
+        score = related_score(me.get('heading') or '', p.get('heading') or '', False, drop)
+        if score >= RELATED_MIN_SCORE:
+            topic.append((score, p))
+    topic.sort(key=lambda sp: -sp[0])
+    rows = same + [p for _, p in topic]
+    return [{'slug': p['slug'], 'title': p.get('heading') or '', 'asked_at': p.get('asked_at')}
+            for p in rows[:limit]]
+
+
 RELATED_RESULT_KEY = 'socrates:related:v1'
 RELATED_RESULT_TTL = 300
 

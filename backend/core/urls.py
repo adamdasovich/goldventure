@@ -186,6 +186,7 @@ urlpatterns = [
     path('socrates/agora/', views.socrates_agora, name='socrates_agora'),
     path('socrates/public/', views.socrates_public_list, name='socrates_public_list'),
     path('socrates/public/<slug:slug>/', views.socrates_public_detail, name='socrates_public_detail'),
+    path('socrates/public-slug/<str:ref>/', views.socrates_public_slug, name='socrates_public_slug'),
     path('socrates/question-of-the-day/', views.socrates_question_of_the_day, name='socrates_question_of_the_day'),
     path('socrates/glossary-terms/', views.socrates_glossary_terms, name='socrates_glossary_terms'),
     # Today's count when a surface opens, and the one email a reader at the
