@@ -165,20 +165,12 @@ export default async function PlatformPage() {
         </section>
 
         {/* ============ Ask it ============ */}
-        {/* data-editor-launcher-avoid here and on "Where to start": the
-            Message the Editor launcher hides rather than sit on the
-            composer's send button or, at the end of the page, the last row
-            of links. */}
-        <section
-          id="ask"
-          data-editor-launcher-avoid
-          className="scroll-mt-20 max-w-3xl mx-auto w-full"
-        >
+        <section id="ask" className="scroll-mt-20 max-w-3xl mx-auto w-full">
           <AskSocratesPanel />
         </section>
 
         {/* ============ Where to start ============ */}
-        <section id="start" data-editor-launcher-avoid className="scroll-mt-20">
+        <section id="start" className="scroll-mt-20">
           <h2 className="text-3xl font-bold text-gold-400 mb-6 text-center">
             Where to start
           </h2>

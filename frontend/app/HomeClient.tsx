@@ -255,13 +255,7 @@ export default function HomeClient({
         {/* Four stacked decorative layers came off here — a grid overlay, a
           pulsing radial wash and a particle field. Depth now comes from
           spacing and scale, which is what the 2026 reference work does. */}
-        {/* data-editor-launcher-avoid: the Message the Editor launcher stays
-          off the hero (and the Core Shack card, the platform map and the
-          footer) at any size. */}
-        <section
-          data-editor-launcher-avoid
-          className="relative pt-4 sm:pt-6 md:pt-8 px-4 sm:px-6 lg:px-8 overflow-hidden"
-        >
+        <section className="relative pt-4 sm:pt-6 md:pt-8 px-4 sm:px-6 lg:px-8 overflow-hidden">
           <div className="absolute inset-0 bg-linear-to-b from-[#0a0e1a] via-slate-900 to-slate-900"></div>
 
           {/* One composition filling the zone between the ticker and the map
@@ -369,7 +363,6 @@ export default function HomeClient({
         {coreShack && (
           <section
             aria-label="The Core Shack"
-            data-editor-launcher-avoid
             className="px-4 sm:px-6 lg:px-8 md:mb-1"
           >
             <div className="max-w-5xl mx-auto">
@@ -499,10 +492,7 @@ export default function HomeClient({
       )}
 
       {/* ════════ Footer ════════ */}
-      <footer
-        data-editor-launcher-avoid
-        className="glass-nav py-12 px-4 sm:px-6 lg:px-8"
-      >
+      <footer className="glass-nav py-12 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto">
           {/* Top: logo + nav + social */}
           <div className="flex flex-col md:flex-row items-center justify-between gap-8 mb-8">
@@ -639,10 +629,8 @@ export default function HomeClient({
       </footer>
 
       {/* Live line to a human, distinct from the AI assistant in the hero.
-          Floats bottom-right, off the blocks marked
-          data-editor-launcher-avoid above: at the top of a 375x812 phone it
-          sat on the hero's Recent Company News pill, and at the bottom of
-          the page on the footer's Privacy, Glossary and Guides links. */}
+          Floats bottom-right and is always shown (the owner, 2026-12-11;
+          see AskEditorWidget). */}
       <AskEditorWidget onSignInClick={() => setShowLogin(true)} />
     </div>
   );

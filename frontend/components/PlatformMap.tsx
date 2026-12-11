@@ -349,14 +349,7 @@ export default function PlatformMap({
   const hydrated = useHydrated();
 
   return (
-    /* data-editor-launcher-avoid: the Message the Editor launcher hides
-       while the map is under it, rather than sit on the Socrates card's
-       controls (on /platform at 390x844 it covered "Ask a question" at first
-       paint) or on the feature cards that end a desktop's first screen
-       ("Open Financings" at 1280x800). The map carries its own Message the
-       Editor card, so nothing is lost while it is in view. */
     <div
-      data-editor-launcher-avoid
       /* The homepage's map (the heading, no Socrates card): 16px over the
          heading and 12px under it below sm, where the owner wanted the
          phone's height back (2026-12-01); /platform's is unchanged. */
@@ -402,8 +395,8 @@ export default function PlatformMap({
               financings and technical reports, in one library refreshed every
               morning. Ask Socrates is the site&apos;s research assistant. Ask
               about any junior miner and he answers from the releases, filings
-              and insider reports, with his sources listed. An answer usually takes
-              10 to 40 seconds.
+              and insider reports, with his sources listed. An answer usually
+              takes 10 to 40 seconds.
             </p>
 
             {/* One live line proves the library is real. Read from the API,

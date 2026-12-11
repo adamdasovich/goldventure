@@ -4,24 +4,22 @@ import { visit } from "./helpers";
 /**
  * The Message the Editor launcher (components/AskEditorWidget.tsx).
  *
- * It floats bottom-right and hides while its box, grown by
- * AVOID_CLEARANCE_PX on the top and left, meets a block a page marks with
- * `data-editor-launcher-avoid` (the homepage hero, the Core Shack card, the
- * platform map, the footer; /platform's own sections). A fixed scroll
- * threshold did this before and put the launcher on the hero's chips at three
- * phone sizes and never hid it on a phone held sideways.
+ * It floats bottom-right and is always shown (the owner, 2026-12-11). From
+ * 2026-11-04 it hid while it met a block marked `data-editor-launcher-avoid`
+ * (the homepage hero, the Core Shack card, the platform map, the footer), so
+ * on a phone it did not appear until the map had scrolled past. While it is
+ * mounted the site disclaimer, the last block of the page, gets room under
+ * its links (globals.css, `html[data-editor-launcher]`).
  *
- * Ported from the scratch checks of 2026-11-04 (verify-launcher.cjs and
- * verify-focus.cjs). Same assertions:
- *   - scrolled through in 40px steps, it is never visible while it meets a
- *     marked block, and never hidden when nothing marked is under it;
- *   - wherever it is shown at first paint, back at the top and at the end of
- *     the page, it covers no link, button or form control (between those it
- *     may pass over unmarked content, as any floating button does; what it
- *     passed over is attached to the test as a `passes-under` annotation);
+ * Assertions:
+ *   - scrolled through in 40px steps, it is shown and inside the window at
+ *     every step;
+ *   - at the end of the page it covers no link, button or form control
+ *     (elsewhere content passes under it, as under any floating button; what
+ *     it covers at first paint and what it passed over are attached to the
+ *     test as annotations);
  *   - no page errors;
- *   - turned sideways at the top of the page, it does not appear over a
- *     marked block;
+ *   - turned sideways and back, it stays shown;
  *   - keyboard open puts focus in the panel, Escape returns it to the
  *     launcher, and a used launcher stays shown at the top (it carries the
  *     reply badge); opened from the platform map's card, closing returns
@@ -36,8 +34,6 @@ import { visit } from "./helpers";
 
 const LAUNCHER =
   'button[aria-label="Message the editor a question about this site"]';
-/** AVOID_CLEARANCE_PX in AskEditorWidget.tsx. */
-const CLEARANCE = 16;
 const STEP = 40;
 const ROUTES = ["/", "/platform"];
 const ONCE = "375px";
@@ -68,9 +64,8 @@ const onceOnly = (projectName: string) =>
 
 interface LauncherState {
   present: boolean;
+  /** Not hidden by style, and its whole box inside the window. */
   visible: boolean;
-  /** Marked blocks the launcher's grown box meets (AskEditorWidget's test). */
-  meets: string[];
   /** Controls under the launcher's own box. */
   covered: string[];
   scrollY: number;
@@ -79,37 +74,25 @@ interface LauncherState {
 
 async function readState(page: Page): Promise<LauncherState> {
   return page.evaluate(
-    ({ selector, clearance }) => {
+    ({ selector }) => {
       const b = document.querySelector(selector);
       if (!b)
         return {
           present: false,
           visible: false,
-          meets: [],
           covered: [],
           scrollY: 0,
           maxScroll: 0,
         };
       const l = b.getBoundingClientRect();
-      const label = (el: Element) =>
-        el.tagName.toLowerCase() +
-        (el.id ? `#${el.id}` : "") +
-        (el.getAttribute("aria-label")
-          ? `[${el.getAttribute("aria-label")}]`
-          : "");
-      const meets = Array.from(
-        document.querySelectorAll("[data-editor-launcher-avoid]"),
-      )
-        .filter((el) => {
-          const r = el.getBoundingClientRect();
-          return (
-            r.bottom > l.top - clearance &&
-            r.top < l.bottom &&
-            r.right > l.left - clearance &&
-            r.left < l.right
-          );
-        })
-        .map(label);
+      const cs = getComputedStyle(b);
+      const inWindow =
+        l.width > 0 &&
+        l.height > 0 &&
+        l.top >= 0 &&
+        l.left >= 0 &&
+        l.bottom <= window.innerHeight + 0.5 &&
+        l.right <= document.documentElement.clientWidth + 0.5;
       const covered = Array.from(
         document.querySelectorAll("a[href], button, input, textarea, select"),
       )
@@ -131,8 +114,11 @@ async function readState(page: Page): Promise<LauncherState> {
         );
       return {
         present: true,
-        visible: getComputedStyle(b).visibility === "visible",
-        meets,
+        visible:
+          cs.visibility === "visible" &&
+          cs.display !== "none" &&
+          Number(cs.opacity) > 0 &&
+          inWindow,
         covered,
         scrollY: Math.round(window.scrollY),
         maxScroll: Math.round(
@@ -140,37 +126,24 @@ async function readState(page: Page): Promise<LauncherState> {
         ),
       };
     },
-    { selector: LAUNCHER, clearance: CLEARANCE },
+    { selector: LAUNCHER },
   );
 }
 
-/** Three animation frames: the scroll event, the widget's rAF check, React's commit. */
+/** Two animation frames: the scroll event and the paint after it. */
 const frames = (page: Page) =>
   page.evaluate(
     () =>
       new Promise<void>((resolve) => {
         let n = 0;
-        const tick = () => (++n >= 3 ? resolve() : requestAnimationFrame(tick));
+        const tick = () => (++n >= 2 ? resolve() : requestAnimationFrame(tick));
         requestAnimationFrame(tick);
       }),
   );
 
-/**
- * Hidden and shown disagree with what is under it. A hide runs a 200ms
- * opacity/visibility transition, during which the computed visibility is
- * still `visible`, so a disagreement is re-read after the transition
- * (the scripts waited 350ms on every step instead) and counts only if it
- * holds.
- */
-const disagrees = (s: LauncherState) =>
-  (s.visible && s.meets.length > 0) || (!s.visible && s.meets.length === 0);
-
 async function settledAt(page: Page, y: number): Promise<LauncherState> {
   await page.evaluate((v) => window.scrollTo(0, v), y);
   await frames(page);
-  const s = await readState(page);
-  if (!disagrees(s)) return s;
-  await page.waitForTimeout(400);
   return readState(page);
 }
 
@@ -185,7 +158,12 @@ async function sweep(page: Page, label: string) {
   const failures: string[] = [];
   const atLoad = await readState(page);
   if (!atLoad.present)
-    return { failures: [`${label}: launcher missing`], passesUnder: [] };
+    return {
+      failures: [`${label}: launcher missing`],
+      atFirstPaint: [],
+      passesUnder: [],
+    };
+  if (!atLoad.visible) failures.push(`${label}: not shown at first paint`);
 
   const steps: number[] = [];
   for (let y = 0; y <= atLoad.maxScroll + STEP; y += STEP)
@@ -195,55 +173,52 @@ async function sweep(page: Page, label: string) {
   const passesUnder = new Set<string>();
   for (const y of steps) {
     const s = await settledAt(page, y);
-    if (s.visible && s.meets.length)
-      failures.push(
-        `${label} y=${s.scrollY}: visible while meeting ${s.meets.join(", ")}`,
-      );
-    if (!s.visible && !s.meets.length)
-      failures.push(
-        `${label} y=${s.scrollY}: hidden with nothing marked under it`,
-      );
-    if (s.visible) s.covered.forEach((c) => passesUnder.add(c));
+    if (!s.visible) failures.push(`${label} y=${s.scrollY}: not shown`);
+    s.covered.forEach((c) => passesUnder.add(c));
   }
 
-  const atTop = await restAt(page, 0);
   const atEnd = await restAt(page, atLoad.maxScroll);
-  for (const [where, s] of [
-    ["at first paint", atLoad],
-    ["back at the top", atTop],
-    ["at the end of the page", atEnd],
-  ] as const) {
-    if (s.visible && s.covered.length)
-      failures.push(`${label}: covers ${s.covered.join(", ")} ${where}`);
-  }
-  return { failures, passesUnder: [...passesUnder].slice(0, 12) };
+  if (atEnd.covered.length)
+    failures.push(
+      `${label}: covers ${atEnd.covered.join(", ")} at the end of the page`,
+    );
+  return {
+    failures,
+    atFirstPaint: atLoad.covered,
+    passesUnder: [...passesUnder].slice(0, 12),
+  };
 }
 
 async function sweepRoute(
   page: Page,
   route: string,
   label: string,
-  annotate: (description: string) => void,
+  annotate: (type: string, description: string) => void,
 ) {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await visit(page, route);
   await expect(page.locator(LAUNCHER), "launcher is mounted").toHaveCount(1);
 
-  const { failures, passesUnder } = await sweep(page, label);
+  const { failures, atFirstPaint, passesUnder } = await sweep(page, label);
   if (errors.length)
     failures.push(`${label}: page errors ${errors.join(" | ")}`);
-  if (passesUnder.length) annotate(passesUnder.join(" · "));
+  if (atFirstPaint.length)
+    annotate("covers-at-first-paint", atFirstPaint.join(" · "));
+  if (passesUnder.length) annotate("passes-under", passesUnder.join(" · "));
   expect(failures, failures.join("\n")).toEqual([]);
 }
 
-test.describe("Message the Editor launcher avoids marked blocks", () => {
+test.describe("Message the Editor launcher is always shown", () => {
   for (const route of ROUTES) {
     test(`${route} at the project viewport`, async ({ page }, testInfo) => {
       test.setTimeout(240_000);
       const { width, height } = testInfo.project.use.viewport!;
-      await sweepRoute(page, route, `${route} ${width}x${height}`, (d) =>
-        testInfo.annotations.push({ type: "passes-under", description: d }),
+      await sweepRoute(
+        page,
+        route,
+        `${route} ${width}x${height}`,
+        (type, description) => testInfo.annotations.push({ type, description }),
       );
     });
   }
@@ -255,8 +230,12 @@ test.describe("Message the Editor launcher avoids marked blocks", () => {
         test(`${route}`, async ({ page }, testInfo) => {
           onceOnly(testInfo.project.name);
           test.setTimeout(240_000);
-          await sweepRoute(page, route, `${route} ${width}x${height}`, (d) =>
-            testInfo.annotations.push({ type: "passes-under", description: d }),
+          await sweepRoute(
+            page,
+            route,
+            `${route} ${width}x${height}`,
+            (type, description) =>
+              testInfo.annotations.push({ type, description }),
           );
         });
       }
@@ -265,7 +244,7 @@ test.describe("Message the Editor launcher avoids marked blocks", () => {
 
   test.describe("turned sideways", () => {
     test.use(sized(375, 812));
-    test("portrait at the top, landscape, portrait: never shown over a marked block", async ({
+    test("portrait at the top, landscape, portrait: shown throughout", async ({
       page,
     }, testInfo) => {
       onceOnly(testInfo.project.name);
@@ -282,27 +261,15 @@ test.describe("Message the Editor launcher avoids marked blocks", () => {
         description: JSON.stringify({
           portrait: portrait.visible,
           landscape: landscape.visible,
-          landscapeMeets: landscape.meets,
           portraitAgain: portraitAgain.visible,
         }),
       });
-      expect(
-        landscape.visible && landscape.meets.length > 0,
-        `landscape: visible over ${landscape.meets.join(", ")}`,
-      ).toBe(false);
+      expect(portrait.visible, "shown in portrait").toBe(true);
+      expect(landscape.visible, "shown in landscape").toBe(true);
+      expect(portraitAgain.visible, "shown back in portrait").toBe(true);
     });
   });
 });
-
-/** verify-focus.cjs: 200px steps from the top until the launcher shows. */
-async function scrollUntilShown(page: Page): Promise<number> {
-  for (let y = 0; y <= 6000; y += 200) {
-    const s = await restAt(page, y);
-    if (s.visible) return s.scrollY;
-    if (y >= s.maxScroll) break;
-  }
-  throw new Error("the launcher never showed while scrolling down the page");
-}
 
 const focusIsOn = (page: Page, selector: string) =>
   page.evaluate(
@@ -322,7 +289,7 @@ test.describe("Message the Editor focus", () => {
       }, testInfo) => {
         onceOnly(testInfo.project.name);
         await visit(page, "/");
-        await scrollUntilShown(page);
+        expect((await restAt(page, 0)).visible, "shown at the top").toBe(true);
 
         await page.focus(LAUNCHER);
         await page.keyboard.press("Enter");
@@ -387,7 +354,6 @@ test.describe("Message the Editor focus", () => {
     }, testInfo) => {
       onceOnly(testInfo.project.name);
       await visit(page, "/");
-      await scrollUntilShown(page);
       await page.click(LAUNCHER);
       await page.waitForTimeout(300);
       await page.click('[role="dialog"] button:has-text("Sign in to ask")');
@@ -433,9 +399,8 @@ test.describe("Message the Editor focus", () => {
       // homepage it is a link (2026-11-04); a button only where it focuses
       // the composer (/ask-socrates).
       await page.keyboard.press("Tab");
-      const mascot = await ring(
-        'section[data-editor-launcher-avoid] a[aria-label="Ask Socrates"]',
-      );
+      // The hero's mascot: the homepage's one link by that name.
+      const mascot = await ring('a[aria-label="Ask Socrates"]');
       expect(mascot.offset, `mascot ring ${JSON.stringify(mascot)}`).toBe(
         "4px",
       );

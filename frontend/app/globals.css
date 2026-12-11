@@ -613,6 +613,15 @@ body {
   background: rgb(15, 23, 42);
 }
 
+/* Room under the site disclaimer on a page with the Message the Editor
+   launcher (AskEditorWidget marks <html> while it is mounted): the launcher
+   is always shown and its top edge is 64px over the screen's bottom on a
+   phone (72px from sm), so without this the disclaimer's links, the last on
+   the page, stayed under it. Unlayered, so it beats the block's pb-1. */
+html[data-editor-launcher] [data-site-disclaimer] {
+  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+}
+
 /* Staggered animation delays */
 .stagger-1 {
   animation-delay: 100ms;

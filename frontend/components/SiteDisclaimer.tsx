@@ -18,7 +18,7 @@ export default function SiteDisclaimer() {
   return (
     <div
       data-testid="site-disclaimer"
-      data-editor-launcher-avoid
+      data-site-disclaimer
       className="border-t border-slate-800 bg-slate-950 px-4 pt-3 pb-1 text-center text-xs leading-relaxed text-slate-500"
     >
       <p>{SITE_DISCLAIMER}</p>
