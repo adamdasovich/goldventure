@@ -172,6 +172,18 @@ HISTORICAL = re.compile(
     r'\breported\s+(?:in|on)\s+' + _MONTH + r'\b|'
     r'\bsee\s+(?:the\s+)?(?:company\W?s\s+)?(?:press|news)\s+releases?\s+(?:dated|of|from|on)\b',
     re.I)
+# And (2026-12-11, part 5) a lead-in where the hole "previously returned /
+# intersected / drilled ..." it (Emperor R22093's "hole DQ26-20, which
+# previously returned 15.0 m grading 61.0 g/t Au"; Sirios, FireFox, Newcore):
+# counted over every active company, six rows moved, each away from such a
+# figure. Not when another hole and its verb follow, whose result the figure
+# is: Pinnacle R28946's "mineralization previously intersected in holes
+# EPUG26030, 31 and 32, hole EPUG26083 returned 8.10 g/t Au ... including
+# 37.8 g/t Au".
+PREVIOUS_RESULT = re.compile(r'\bpreviously\s+(?:returned|intersected|intercepted|drilled|encountered|yielded|'
+                             r'graded)\b', re.I)
+_NEW_HOLE_RESULT = re.compile(r'\bholes?\s+[\w-]*\d[\w-]*,?\s+(?:returned|intersected|intercepted|cut|hit|'
+                              r'yielded|encountered)\b', re.I)
 # A surface sample is no drill result; in a release about sampling it is the
 # release's own result (Renegade's "Reports High-Grade Mineralization and
 # Visible Gold" gives channel samples), which The Release and the Record keeps.
@@ -273,7 +285,31 @@ def contradicted(found: List[dict]) -> set:
         plain = (i['metal'] or '').replace('Eq', '')
         metals.setdefault((round(i['grade'], 4), i['unit'], round(i['length'], 3)), set()).add(plain)
     return {k for k, ms in metals.items() if len(ms - {''}) > 1}
-_SENTENCE_END = re.compile(r'[.!?]\s+(?=[A-Z("“])|\n')
+# A sentence ends at a full stop before a capital, at a blank line, and at a
+# single line break unless the line ends on a word that cannot end one or the
+# next opens with a comma, a bracket or a lowercase word (2026-12-11, part 5).
+# The stored text breaks lines inside a sentence where the page set a word in
+# its own element: Brixton R31626's "As reported on \nNovember 16, 2026\n,
+# discovery hole LM-26-477 returned ..." lost "reported on" from the lead-in
+# and its quoted figure took the row. A single-letter bullet ("o CP-040: ...",
+# PDF lists) is not a lowercase word: joined, a list ran into the sentence
+# before it. Nor a line that opens with "within": it gives the broader
+# interval of the hole just named, and joined, Eloro R24086's new 87 m took
+# the lead-in of a clause about the earlier hole DSB-69. Nor a line ending on
+# "within", for the same reason. Counted over every active company: a break
+# ending a sentence only after punctuation moved 48 rows and lost good ones
+# (Snowline R14590's headline result). With this rule, the citation rule
+# (`cited_as_earlier`) and "previously returned" (`PREVIOUS_RESULT`), 65 rows
+# moved, every one read: 56 to the release's own result or to none, 8 from
+# one quoted or sampled figure to another, Gladiator R12302 from a
+# misprinted 16% Cu to a smaller real interval; none from a right row to a
+# wrong one (c:/tmp/decisions/backlog_run_2026_12_11_p5/).
+_NO_SENTENCE_END_WORDS = ('on', 'of', 'to', 'in', 'at', 'the', 'a', 'an', 'dated', 'and', 'or', 'from', 'by',
+                          'with', 'for', 'as')
+_SENTENCE_END = re.compile(
+    r'[.!?]\s+(?=[A-Z("“])|\n[ \t]*\n|(?<=\S)'
+    + ''.join(rf'(?<!\b{w})(?<!\b{w.capitalize()})' for w in _NO_SENTENCE_END_WORDS)
+    + r'[ \t]*\n(?![ \t]*(?:[,(\[]|(?!within\b)[a-z](?![ \t])))')
 
 
 def _lead_in(text: str, start: int) -> str:
@@ -323,7 +359,9 @@ def quoted_as_historical(text: str, start: int, samples: bool = True) -> bool:
     historical or previously released (`HISTORICAL`), or, with `samples`, a
     surface sample (`SURFACE_SAMPLE`)."""
     sentence = _lead_in(text, start)
-    return bool(HISTORICAL.search(sentence) or (samples and SURFACE_SAMPLE.search(sentence)))
+    previous = PREVIOUS_RESULT.search(sentence)
+    return bool(HISTORICAL.search(sentence) or (samples and SURFACE_SAMPLE.search(sentence))
+                or (previous and not _NEW_HOLE_RESULT.search(sentence, previous.end())))
 
 
 def reports_result_threshold() -> float:
@@ -695,6 +733,73 @@ def without_later_headlines(text: str, place: Tuple[date, int], title: str, head
     return text
 
 
+# A figure the release cites as an earlier release's (2026-12-11, part 5):
+# "OB-24-324, which intersected 27.61 g/t Au over 6.0 metres at Trend #1 (see
+# Radisson news release dated October 30, 2024)". The citation comes after
+# the figure, so the lead-in test never saw it.
+CITATION = re.compile(r'\(\s*see\s+[^()]{0,60}?\b(?:press|news)\s+releases?\b[^()]{0,40}\)', re.I)
+# A citation that holds the figures itself ("(see May 3, 2022, news release
+# reporting 13.2 meters of 2.31% Ni, 0.82 g/t Au ...)", Stillwater).
+CITATION_SPAN = re.compile(r'\(\s*see\s+[^()]{0,60}?\b(?:press|news)\s+releases?\b[^()]{0,400}\)', re.I)
+_CITATION_STOP = re.compile(r'[.!?]\s+(?=[A-Z("“])|\n[ \t]*\n')
+# Between a figure and a citation, these say the citation is another hole's:
+# "hole DQ26-52, of 24.1 m grading 2.6 g/t Au, is in close proximity to the
+# previously reported DQ26-33, 34, 35 (see Press Release ...)" (Emperor and
+# Globex), Cassiar's "... 80 m down plunge of a broad high-grade intercept
+# encountered in drill hole 22TA-180 ... (see NEWS RELEASE ...)".
+_OTHER_HOLE = re.compile(r'\b(?:previously|earlier|prior)\b', re.I)
+_DRILL_VERB = re.compile(r'\b(?:returned|returning|returns|intersected|intersecting|intersects|intercepted|'
+                         r'intercepting|intercepts|encountered|yielded|drilled|hit|hits|cut|cuts|graded|compared|'
+                         r'versus|vs)\b', re.I)
+
+
+def cited_as_earlier(text: str, found: List[dict], headline: str = '') -> set:
+    """Keys of the intervals the text cites as an earlier release's: the one
+    a '(see ... press / news release ...)' citation follows, before the next
+    interval and inside its sentence, unless another hole or a verb of
+    drilling stands between them; the intervals of the list the citation
+    closes, back across gaps of list words ("AL26-180 (5.30 m of 633 g/t
+    AgEq) and hole AL26-188 (5.80 m of 658 g/t AgEq) (see ...)", Minaurum;
+    "74.3 metres of 1.0 g/t Au as well as ... such as 10.7 metres of 20.46
+    g/t Au and 1.52 metres of 137.5 g/t Au (See ...)", Sitka); and every
+    interval inside a citation. Not one the headline states, its metal aside
+    (Cassiar writes "23.6 m of 4.19 g/t" there). Counted over every active
+    company on 2026-12-11 (part 5): 41 rows moved, 40 to the release's own
+    result or to none, one from one quoted figure to another (Pacific Ridge
+    R6979), every one read."""
+    if not found or 'see' not in (text or '').lower():
+        return set()
+    leads = sorted(i['start'] for i in found if not i.get('follows'))
+    order = sorted(found, key=lambda i: i['start'])
+    starts = set()
+    for n, i in enumerate(order):
+        nxt = next((s for s in leads if s > i['start']), len(text))
+        stop = _CITATION_STOP.search(text, i['start'])
+        end = min(nxt, stop.start() + 1 if stop else len(text), i['start'] + 400)
+        m = CITATION.search(text, i['start'], end)
+        if not m:
+            continue
+        between = text[i['start'] + len(i['text']):m.start()]
+        if _OTHER_HOLE.search(between) or _DRILL_VERB.search(between):
+            continue
+        starts.add(i['start'])
+        cur = i
+        for p in reversed(order[:n]):
+            gap = text[p['start'] + len(p['text']):cur['start']]
+            if (len(gap) > 150 or _CITATION_STOP.search(gap) or CITATION.search(gap) or _DRILL_VERB.search(gap)
+                    or _OTHER_HOLE.search(gap)):
+                break
+            starts.add(p['start'])
+            cur = p
+    spans = [(m.start(), m.end()) for m in CITATION_SPAN.finditer(text)]
+    starts |= {i['start'] for i in found if any(a < i['start'] < b for a, b in spans)}
+    if not starts:
+        return set()
+    stated = {(round(h['grade'], 4), h['unit'], round(h['length'], 3)) for h in intercepts(headline)}
+    return {interval_key(i) for i in found if i['start'] in starts
+            and (round(i['grade'], 4), i['unit'], round(i['length'], 3)) not in stated}
+
+
 def own_intervals(text: str, found: Optional[List[dict]] = None, samples: bool = True,
                   headline: str = '') -> List[dict]:
     """The intervals `text` states as its own: none whose sentence calls it
@@ -727,6 +832,10 @@ def own_intervals(text: str, found: Optional[List[dict]] = None, samples: bool =
         if historical:
             quoted.add(i['start'])
         prev = (i, old, historical)
+    # A figure the text cites as an earlier release's is old wherever it
+    # is stated (Cabral R31259 quotes the 20.7 m of DDH387 twice before the
+    # citation).
+    spread |= cited_as_earlier(text, found, headline)
     spread -= claimed
     quoted |= spot_repriced(text, found)
     return [i for i in found if i['start'] not in quoted

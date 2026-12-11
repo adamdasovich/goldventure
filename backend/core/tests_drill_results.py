@@ -490,6 +490,92 @@ class OldWorkTests(SimpleTestCase):
         self.assertEqual([dr.interval_text(i) for i in dr.own_intervals(alone)], ["5.89% CuEq over 21.1 m"])
 
 
+class CitedAndBrokenSentenceTests(SimpleTestCase):
+    """2026-12-11, part 5: a figure the text cites as an earlier release's,
+    'previously returned', and line breaks inside a sentence."""
+
+    @staticmethod
+    def own(text, headline=''):
+        return [dr.interval_text(i) for i in dr.own_intervals(text, headline=headline)]
+
+    def test_a_figure_a_citation_follows_is_old(self):
+        # Radisson R2554.
+        text = ("These have included pilot hole OB-24-324, which intersected 27.61 g/t Au over 6.0 metres at "
+                "Trend #1 (see Radisson news release dated October 30, 2024) and OB-25-371W5, which intersected "
+                "10.50 g/t Au over 6.5 metres.")
+        self.assertEqual(self.own(text), ["10.5 g/t Au over 6.5 m"])
+
+    def test_the_list_a_citation_closes_is_old(self):
+        # Minaurum R18576, and Sitka R25747's list joined by "as well as".
+        text = ("Drilling will target below the intersections reported in holes AL26-180 (5.30 m of 633 g/t AgEq) "
+                "and hole AL26-188 (5.80 m of 658 g/t AgEq) (see news release dated March 31, 2026). Hole AL26-196 "
+                "returned 3.20 m of 882 g/t AgEq.")
+        self.assertEqual(self.own(text), ["882 g/t AgEq over 3.2 m"])
+        text = ("Historical shallow drilling had returned broad zones such as 74.3 metres of 1.0 g/t Au as well as "
+                "intervals of higher-grade mineralization such as 10.7 metres of 20.46 g/t Au and 1.52 metres of "
+                "137.5 g/t Au (See Figure 3 and Sitka press release dated June 24, 2024).")
+        self.assertEqual(self.own(text), [])
+
+    def test_a_citation_of_another_hole_is_not_the_figures(self):
+        # Emperor R21257 / Globex R21262: DQ26-52 is the release's own hole.
+        text = ("Of particular significance, hole DQ26-52, of 24.1 m grading 2.6 g/t Au, is in close proximity to "
+                "the previously reported DQ26-33, 34, 35 (see Press Release dated June 2, 2026).")
+        self.assertEqual(self.own(text), ["2.6 g/t Au over 24.1 m"])
+        # Cassiar R25319: the citation is the 22TA-180 intercept's.
+        text = ("23.6 m of 4.19 g/t Au from 311.1 m downhole in the footwall block, 80 m down plunge of a broad "
+                "high-grade intercept encountered in drill hole 22TA-180 from the 2022 program (see NEWS RELEASE, "
+                "April 6, 2023).")
+        self.assertEqual(self.own(text), ["4.19 g/t Au over 23.6 m"])
+
+    def test_the_headlines_figure_stays_its_metal_aside(self):
+        text = "Hole 23TA-187 returned 23.6 m of 4.19 g/t Au (see news release dated April 6, 2023)."
+        self.assertEqual(self.own(text, headline="Drilling Results Include 23.6 m of 4.19 g/t in Taurus West"),
+                         ["4.19 g/t Au over 23.6 m"])
+        self.assertEqual(self.own(text), [])
+
+    def test_a_figure_inside_a_citation_is_old(self):
+        # Stillwater R25932.
+        text = ("Elevated gold values are also demonstrated at Chrome Mountain (see May 3, 2022, news release "
+                "reporting 13.2 meters of 2.31% Ni, 0.82 g/t Au, 0.43 g/t Pd), and hole CM-26-01 returned 3.1 m of "
+                "1.4 g/t Au.")
+        self.assertNotIn("0.82 g/t Au over 13.2 m", self.own(text))
+        self.assertIn("1.4 g/t Au over 3.1 m", self.own(text))
+
+    def test_previously_returned_is_old(self):
+        # Emperor R22093.
+        text = ("Visible gold was intersected 30 m up-dip from hole DQ26-20, which previously returned 15.0 m "
+                "grading 61.0 g/t Au.")
+        self.assertEqual(self.own(text), [])
+        # Pinnacle R28946: the figure is the next hole's.
+        text = ("Testing the down-dip continuation of mineralization previously intersected in holes EPUG26030, 31 "
+                "and 32, hole EPUG26083 returned \n8.10 g/t Au over 4.39 metres, including 37.8 g/t Au over 0.80 "
+                "metres")
+        self.assertEqual(self.own(text), ["8.1 g/t Au over 4.39 m", "37.8 g/t Au over 0.8 m"])
+
+    def test_a_break_after_a_word_that_cannot_end_a_sentence(self):
+        # Brixton R31626: "As reported on \nNovember 16, 2026\n, discovery hole ... returned".
+        text = ("As reported on \nNovember 16, 2026\n, discovery hole LM-26-477 returned 3.0 m of 14,558.9 g/t "
+                "silver.\nLM-26-501 returned 6.50 m of 781.03 g/t silver.")
+        self.assertEqual(self.own(text), ["781.03 g/t Ag over 6.5 m"])
+        # Scorpio R18627: the break comes before the comma.
+        text = ("Hole 26MN-085 is a step-out from hole 25MN-011, see news release dated August 25, 2025\n, of "
+                "1.50 g/t gold over 25.15 m.")
+        self.assertEqual(self.own(text), [])
+
+    def test_a_break_that_ends_a_sentence(self):
+        # Eloro R24086: a line opening with "within" gives the same hole's broader interval.
+        text = ("DSB-72, collared southwest of previously reported drill hole DSB-69, returned 1.39% Sn over 33m "
+                "from 339.80m to 372.80m \nwithin\n0.74% Sn over 87m.")
+        self.assertIn("0.74% Sn over 87 m", self.own(text))
+        # Gladiator R12310: a PDF bullet ("o ") is no lowercase word.
+        text = ("Holes previously reported by the Company, and further historic intercepts including the "
+                "following previously unreleased results:\no CP-040: 89.61m @ 1.89% Cu from 26.21m")
+        self.assertEqual(self.own(text), ["1.89% Cu over 89.61 m"])
+        # A heading on its own line still ends its sentence.
+        self.assertEqual(self.own("Historical Drill Highlights\nHole 5 returned 2 m of 3 g/t Au."),
+                         ["3 g/t Au over 2 m"])
+
+
 class FormatTests(SimpleTestCase):
     def test_figures_as_written(self):
         self.assertEqual(dr.interval_text({"grade": 0.081, "unit": "%", "metal": "Ni", "length": 118.0}),

@@ -30,7 +30,7 @@ def company_drill_results(request, company_id):
     # subscripts, 2026-12-11; v4: widths in feet, lithium in ppm, the same
     # day; v5: diamond drilling and a table's metal, the same day), so a deploy
     # serves the new rows.
-    key = f'drill_results:v8:{company.id}:{day.isoformat()}'
+    key = f'drill_results:v9:{company.id}:{day.isoformat()}'
     data = cache.get(key)
     if data is None:
         data = section(company, day)
