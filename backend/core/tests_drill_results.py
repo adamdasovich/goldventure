@@ -64,6 +64,27 @@ class ReaderTests(SimpleTestCase):
         self.assertEqual(dr.headline_metal("Libra Announces Rare Earths and Gallium Discovery at Penelope", []),
                          ("TREO",))
 
+    def test_an_oxide_whose_subscripts_moved_or_split(self):
+        # Volta's PDF layer sets the subscripts on the next line: "Ga O" is
+        # Ga2O3, not gallium (2026-12-11); Azimut's "Li O" is Li2O.
+        self.assertEqual(ivs("o 77g/t Ga O over 117m (from 59.0m to 175.8m)\n2 3\no Including 120 g/t Ga O over 11.1m"),
+                         [(117.0, 77.0, "g/t", "Ga2O3"), (11.1, 120.0, "g/t", "Ga2O3")])
+        self.assertEqual(ivs("1.22% Li O over 53.20 m, including 1.70% Li O over 22.30 m\n2 2"),
+                         [(53.2, 1.22, "%", "Li2O"), (22.3, 1.7, "%", "Li2O")])
+        self.assertEqual(ivs("an impressive 0.37% Ta O over 1m; 1 m at 0.29% U O , and"),
+                         [(1.0, 0.37, "%", "Ta2O5"), (1.0, 0.29, "%", "U3O8")])
+        # PMET's HTML puts each subscript on a line of its own.
+        self.assertEqual(ivs("Highlights:\n33.4 m at 2.40% Li\n2\nO\n, including\n11.1 m at 4.33% Li\n2\nO\n(CV24-507)."),
+                         [(33.4, 2.4, "%", "Li2O"), (11.1, 4.33, "%", "Li2O")])
+        self.assertEqual(ivs("Intersects 18.34% U\n3\nO\n8\n Over 24.2 Meters; 3.63% WO\n3\n over 4.0 m"),
+                         [(24.2, 18.34, "%", "U3O8"), (4.0, 3.63, "%", "WO3")])
+        self.assertEqual(ivs("12 m of 148 ppm Ta\n2\nO\n5\n (Probable)"), [(12.0, 148.0, "ppm", "Ta2O5")])
+        # Unicode subscripts.
+        self.assertEqual(ivs("79.3 m at 2.00% Li₂O; 0.826% WO₃ over 12 m; 5.2% U₃O₈ over 3.5 m"),
+                         [(79.3, 2.0, "%", "Li2O"), (12.0, 0.826, "%", "WO3"), (3.5, 5.2, "%", "U3O8")])
+        # Europium oxide is no eU3O8: the moved forms are case-sensitive.
+        self.assertEqual(ivs("44 g/t Eu O over 3 m"), [(3.0, 44.0, "g/t", "")])
+
     def test_intervals_come_in_the_order_written(self):
         found = rr.intercepts("9.00 g/t Au over 9.5 m; and 14.0 m of 0.62 g/t Au")
         self.assertEqual([i["grade"] for i in found], [9.0, 0.62])

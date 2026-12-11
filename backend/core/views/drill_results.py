@@ -26,8 +26,9 @@ def company_drill_results(request, company_id):
     company = get_object_or_404(Company, pk=company_id, is_deleted=False, is_active=True)
     day = today_et()
     # The version moves with a reader or rule change in core/drill_results.py
-    # (v2: the backlog run of 2026-12-10), so a deploy serves the new rows.
-    key = f'drill_results:v2:{company.id}:{day.isoformat()}'
+    # (v2: the backlog run of 2026-12-10; v3: oxides with moved or split
+    # subscripts, 2026-12-11), so a deploy serves the new rows.
+    key = f'drill_results:v3:{company.id}:{day.isoformat()}'
     data = cache.get(key)
     if data is None:
         data = section(company, day)

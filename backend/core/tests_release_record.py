@@ -166,6 +166,23 @@ class QuoteTests(SimpleTestCase):
                                    "at the Carmacks property with two rigs on site.")
         self.assertEqual(rr.find_quotes(r), [])
 
+    def test_a_claim_about_a_persons_past_work_is_left_out(self):
+        # Alaska Silver's grant of options (2026-12-11).
+        r = self.R("Alaska Silver Announces Grant of Options",
+                   "Headquartered in Alaska and Arizona, Alaska Silver is led by a team with a proven track record "
+                   "of large-scale mine discoveries.")
+        self.assertEqual(rr.find_quotes(r), [])
+        r = self.R("Northern Bluff Appoints VP Exploration",
+                   "Ms. Wood brings a wealth of experience and expertise in large-scale exploration programs.\n"
+                   "In that role he contributed to district-scale exploration programs across Nevada and Utah.\n"
+                   "The appointment comes as drilling advances the district-scale Bluff Creek project in Nevada.")
+        (q,) = rr.find_quotes(r)
+        self.assertEqual((q["kind"], q["where"]), ("scale", "paragraph 3"))
+        # A claim about the project, said by a person, stays.
+        r = self.R("Drill update", "Drilling at Bluff Creek continues to deliver excellent results, says the "
+                                   "President and CEO of Northern Bluff Resources.")
+        self.assertEqual([q["kind"] for q in rr.find_quotes(r)], ["results"])
+
     def test_an_exchange_tier_is_no_scale_claim(self):
         r = self.R("Update", "The shares of the company are listed on Tier 1 of the TSX Venture Exchange today.")
         self.assertEqual(rr.find_quotes(r), [])
@@ -293,6 +310,19 @@ class CardTests(TestCase):
         self.assertEqual(self.facts(own, "High-Grade Copper"),
                          ["Highest grade stated, historical and previously released intervals left out: "
                           "3% Cu over 6 m."])
+
+    def test_a_quote_with_two_kinds_of_claim_is_one_pair(self):
+        # Epic Gold's headline stood twice, each time beside the same
+        # resource (2026-12-11): one pair, the resource line with ounces.
+        r = _release(self.co, "Northern Bluff Expands High-Grade Gold Corridor, Advances District-Scale Bluff Creek "
+                              "Exploration Model", "VANCOUVER - Northern Bluff Resources reports a new model.",
+                     p=0.2)
+        (pair,) = rr.build(r)["pairs"]
+        self.assertEqual(pair["kind"], "results")
+        facts = [f["text"] for f in pair["facts"]]
+        self.assertEqual(len(facts), 1)
+        self.assertTrue(facts[0].startswith("Resource on file, Bluff Creek Project (Mar 2025): M&I 1.2 Mt at 0.71"))
+        self.assertIn("27,400 oz", facts[0])
 
     def test_nothing_is_said_of_what_is_not_on_file(self):
         r = _release(_company("Kestrel Ridge Mining"), "Kestrel Ridge Drills World-Class Target",

@@ -4707,6 +4707,20 @@ item. Shipped that day: rollouts 1 to 5.
     significant mineralization was not expected" read as a claim). After
     them: 144 cards (7%), 141 results, 3 funding, 2 scale, every quote
     verbatim.
+  - Since 2026-12-11 (before any card was published): a quote holding two
+    kinds of claim is one pair with the facts of both, a resource line with
+    ounces taking the place of the same line without (`merged_facts`; Epic
+    Gold's and Equinox's headline lines and Mithril R6676 stood twice); a
+    scale or results quote about a person's past work is not taken
+    (`PERSON_WORK`: experience, expertise, track record, career, "served
+    as", "in that role", "contributed to"; Alaska Silver's "led by a team
+    with a proven track record of large-scale mine discoveries" had Illinois
+    Creek's resource beside it, Erdene's lender "experience in large scale
+    mining" Bayan Khundii's), and a later line may give that kind. Counted
+    over 400 days first: 2 of 581 cards quoted one line twice; 16 quotes
+    about people, one on a card. A resource of another project beside a
+    results claim was counted and not built: a clause test flagged 22 of 96
+    pairs, 20 of them right (Keats Zone at Queensway, Powerline at AurMac).
   - Who sees what: any member opens a card (`news-releases/<id>/record/`,
     private, built when asked; the row counts the requests); the editor
     publishes it on `/admin/release-record`, one at a time (rebuilt first:
@@ -5319,8 +5333,21 @@ docstring is the spec, with the replay's counts); API
   another company on its discovery) and `historical_headline` (`OLD_HISTORIC`
   in the headline with no new-work verb before it, `NEW_WORK`); a list goes
   on in its historical lead-in across a line break. Rows 3,087 to 3,109, 87
-  changed. The API's cache key is `drill_results:v2`: bump it with any rule
-  change, or the day's cached rows stay. Known gaps are BACKLOG lines: a
+  changed. Since 2026-12-11 an oxide whose subscripts the stored text moved
+  or split is the oxide (`_LOOSE_OXIDES` in `release_record.py`, one builder
+  for Li2O, U3O8, eU3O8, WO3, Ga2O3, Ta2O5, Nb2O5, Cs2O, Sc2O3): a PDF layer's
+  "77g/t Ga O ... \n2 3" (Volta: it had read as gallium since 0daf4b97), an
+  HTML `<sub>` on its own line ("2.40% Li\n2\nO", PMET; "U\n3\nO\n8"; "WO\n3"),
+  and Li₂O, U₃O₈, WO₃; case-sensitive ("Eu O" is europium). Counted first
+  over 25,567 texts (`count_oxides.py` in
+  `c:/tmp/decisions/backlog_run_2026_12_11/`), replayed: rows 3,109 to 3,169,
+  74 changed, nearly all lithium, uranium, tungsten and caesium releases with
+  no row before. The API's cache key is `drill_results:v3`: bump it with any
+  rule change, or the day's cached rows stay. A replay of the card must load
+  the edited modules in a process of their own (`card_dump.py` twice,
+  `card_compare.py`): the deployed `results_facts` imports `drill_results`
+  when called, so one process compares the edited reader with itself (the
+  12-10 harness's section B). Known gaps are BACKLOG lines: a
   later release's headline in an older text's sidebar or "Next" link counts
   as stated earlier (Radisson, NexGold), and an equivalent grade before a
   bracket of its components is not read with its width (181 texts).

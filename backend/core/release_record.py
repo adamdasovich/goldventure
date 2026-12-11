@@ -86,6 +86,20 @@ CLAIMS: Tuple[Claim, ...] = (
     )),
 )
 
+# A scale or results claim about a person's past work is no claim about the
+# company's project: Alaska Silver's grant of options ("led by a team with a
+# proven track record of large-scale mine discoveries") had Illinois Creek's
+# resource beside it, and hire releases say "experience in large-scale
+# exploration", "expertise in ... district-scale reinterpretation", "In that
+# role he contributed to district-scale exploration programs" (2026-12-11).
+# Read over the 1,111 releases of 400 days with a quote: 16 such quotes, one
+# on a card; none of the 15 quotes the wider word list (team, management,
+# CEO, President, appoints, board ...) also found has these words (Founders
+# Metals' own name, a CEO quoted on the drilling).
+PERSON_KINDS = ('scale', 'results')
+PERSON_WORK = re.compile(r'\b(?:experience[ds]?|expertise|track record|career|served as|'
+                         r'in (?:that|this|his|her|their) role|contributed to)\b', re.I)
+
 # Not shown: a claim about the stage ("toward production", "shovel-ready").
 # The study table is incomplete and the project's stage carries no date, so
 # the record set beside such a claim was wrong as often as right in the
@@ -229,6 +243,10 @@ def find_quotes(release) -> List[dict]:
             k = quote.rfind(') ', 0, max(quote.find(best.group(0)), 0))
             if 0 <= k < 60:
                 quote = quote[k + 2:]
+            if claim.kind in PERSON_KINDS and PERSON_WORK.search(quote):
+                # About a person's past work, not the company's project: a
+                # later line may still give this kind of claim.
+                continue
             kinds.add(claim.kind)
             cut_before, cut_after = cuts(text, quote, next_line)
             found.append({'kind': claim.kind, 'quote': quote, 'where': where, 'phrase': best.group(0),
@@ -316,8 +334,35 @@ _LEN = r'\s?(?:m|metres?|meters?)\b'
 # gallium" had no drill row, or a row of another metal. An oxide written with
 # subscripts ("Ga₂O₃") is the same oxide. Not "In" (indium) or a bare "W",
 # which read words ("% in").
-_OXIDES = r'Ga2O3|Ga₂O₃|Ta2O5|Ta₂O₅|Nb2O5|Nb₂O₅|Cs2O|Cs₂O|Sc2O3|Sc₂O₃'
-_METAL_ALT = (r'(?:Au|Ag|Cu|Zn|Pb|Ni|Mo|Sn|Li2O|U3O8|eU3O8|Sb|WO3|Co|TREO|Pt|Pd|Rh|' + _OXIDES + r'|Ga|Ge|Ta)'
+#
+# An oxide whose subscripts the stored text moved or split is the oxide too
+# (2026-12-11): a PDF's text layer sets them on the line after ("77g/t Ga O
+# over 117m ... \n2 3", Volta; "1.22% Li O over 53.20 m ... \n2 2", Azimut),
+# an HTML <sub> comes out on a line of its own ("2.40% Li\n2\nO", PMET;
+# "18.34% U\n3\nO\n8", Skyharbour; "3.63% WO\n3", Fireweed), and Li₂O, U₃O₈
+# and WO₃ in unicode subscripts were missing from the list. Until then "Ga
+# O" and "Ta\n2\nO\n5" read as the element (since 0daf4b97), and lithium,
+# uranium and tungsten written so were not read at all: PMET's spodumene
+# releases had no interval. Over the 25,567 stored texts that day: moved,
+# Li 44, Ga 11, U 8, Ta 4, Nb 3, Cs 2; split, Li 235, U 227, Ta 120, Cs 55,
+# WO3 66, Nb 1; unicode, U₃O₈ 45, Li₂O 36, WO₃ 31. A moved form only where
+# a subscript stood between the element and the O ("Li O"; never "W O").
+# Case-sensitive, though the patterns are not: "Eu O" (europium oxide in
+# Volta's rare-earth tables) is no "eU O".
+_OXIDE_FORMULAS = ('eU3O8', 'U3O8', 'Li2O', 'WO3', 'Ga2O3', 'Ta2O5', 'Nb2O5', 'Cs2O', 'Sc2O3')
+_TO_SUBSCRIPT = str.maketrans('0123456789', '₀₁₂₃₄₅₆₇₈₉')
+_LOOSE_OXIDES, _LOOSE_SYMBOLS = [], {}
+for _formula in _OXIDE_FORMULAS:
+    _el, _n1, _n2 = re.fullmatch(r'(e?[A-Z][a-z]?)(\d?)O(\d?)', _formula).groups()
+    _LOOSE_OXIDES.append(_el + _n1.translate(_TO_SUBSCRIPT) + 'O' + _n2.translate(_TO_SUBSCRIPT))
+    _LOOSE_OXIDES.append(_el + (r'\s*\n\s*' + _n1 + r'\s*\n\s*' if _n1 else '') + 'O'
+                         + (r'\s*\n\s*' + _n2 if _n2 else ''))
+    _LOOSE_SYMBOLS[_formula.upper()] = _formula
+    if _n1:
+        _LOOSE_OXIDES.append(_el + r'[ \t]O')
+        _LOOSE_SYMBOLS[(_el + 'O').upper()] = _formula
+_OXIDES = '|'.join('(?-i:' + f + ')' for f in _LOOSE_OXIDES) + r'|Ga2O3|Ta2O5|Nb2O5|Cs2O|Sc2O3'
+_METAL_ALT = (r'(?:' + _OXIDES + r'|Au|Ag|Cu|Zn|Pb|Ni|Mo|Sn|Li2O|U3O8|eU3O8|Sb|WO3|Co|TREO|Pt|Pd|Rh|Ga|Ge|Ta)'
               r'(?:[\s.]?Eq(?:uivalent)?)?(?![\w₀-₉])|'
               r'(?:2PGE|PGE|PGM|3E|4E|5E)\b|'
               r'(?:gold|silver|copper)(?:[- ]eq(?:uivalent)?\b\.?)?|'
@@ -347,6 +392,9 @@ def _metal(raw: str) -> str:
     low = ' '.join(raw.lower().split())
     if low in _METAL_NAMES:
         return _METAL_NAMES[low]
+    squeezed = re.sub(r'\s+', '', raw).upper()
+    if squeezed in _LOOSE_SYMBOLS:
+        return _LOOSE_SYMBOLS[squeezed]
     word = re.match(r'(gold|silver|copper)[- ]eq(?:uivalent)?\.?$', low)
     if word:
         return _METAL_NAMES[word.group(1)] + 'Eq'
@@ -676,13 +724,41 @@ FACTS = {'results': results_facts, 'funding': funding_facts, 'scale': scale_fact
 # The card
 # ---------------------------------------------------------------------------
 
+_OUNCES = re.compile(r' \([\d,]+ [^)]*\)')
+
+
+def merged_facts(first: List[dict], more: List[dict]) -> List[dict]:
+    """`first`, then each fact of `more` it does not hold; a figure that
+    adds only ounces to one already there takes its place (a scale claim's
+    resource line beside a results claim's, of the same project)."""
+    out = list(first)
+    for f in more:
+        key = _OUNCES.sub('', f['text'])
+        at = next((k for k, g in enumerate(out) if _OUNCES.sub('', g['text']) == key), None)
+        if at is None:
+            out.append(f)
+        elif len(f['text']) > len(out[at]['text']):
+            out[at] = f
+    return out
+
+
 def build(release) -> Optional[dict]:
-    """The card for `release`, or None when no quote has a fact beside it."""
+    """The card for `release`, or None when no quote has a fact beside it.
+    A quote that holds two kinds of claim is one pair with the facts of both
+    (2026-12-11): Epic Gold's "Expands High-Grade Gold Corridor, Advances
+    District-Scale Hawkins ..." and Equinox's Musselwhite and Valentine line
+    stood twice, each time beside the same resource, in the card and the
+    picture (2 of the 581 cards of 400 days)."""
     pairs = []
     for q in find_quotes(release):
         facts = results_facts(release, q['quote']) if q['kind'] == 'results' else FACTS[q['kind']](release)
-        if facts:
-            pairs.append({**q, 'facts': facts[:3]})
+        if not facts:
+            continue
+        same = next((p for p in pairs if norm(p['quote']) == norm(q['quote'])), None)
+        if same is not None:
+            same['facts'] = merged_facts(same['facts'], facts)[:3]
+            continue
+        pairs.append({**q, 'facts': facts[:3]})
         if len(pairs) >= MAX_QUOTES:
             break
     if not pairs:
