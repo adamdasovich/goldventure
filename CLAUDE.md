@@ -411,7 +411,14 @@ without `--apply`) downloads DB-IP's free monthly country table and writes
 IPv4 ranges that is not in the repo; `/etc/cron.d/goldventure-country-blocklist`
 rebuilds it on the 2nd. `COUNTRIES` in the script is the list; `ALLOW` keeps
 Meta's and LinkedIn's Singapore networks open (link previews are fetched from
-there). The table is geolocation, not GA4's: a cloud range it places elsewhere
+there). Since 2026-12-11 (a62e8a58) every build also cuts out the ranges
+the search and AI crawlers' operators publish (`CRAWLER_RANGE_LISTS`:
+OpenAI's ChatGPT-User, OAI-SearchBot and GPTBot, Google's four lists,
+Bingbot, Perplexity's two, Applebot; 1,603 prefixes that day): the block
+had refused 157 ChatGPT-User fetches in 14 days from 9.129.48.x, inside
+OpenAI's 9.129.0.0/16, which DB-IP places in Singapore. A list that does
+not load, holds no IPv4 prefix or names a network wider than /12 refuses
+the build, and the installed file stays. The table is geolocation, not GA4's: a cloud range it places elsewhere
 still shows in GA4 and goes into `bot-ranges.conf` by range. The crawler
 behind Brazil and Russia (Windows Chrome at 1280x1200, one page) rides
 residential proxies and also exits through Mexico, Argentina, Vietnam,
@@ -426,7 +433,8 @@ Bing sends about as many clicks as Google (748 in the three months to
 2026-12-08, against Google's 718 in the 90 days to 2026-11-17).
 
 - **IndexNow sweep** (`core/tasks_indexnow.py`, `core/social/indexnow.py`):
-  hourly at :35 (the owner's choice) it reads the live sitemap and sends
+  hourly at :35 (the owner's choice) it reads the live sitemap (an index of per-template sitemaps since
+  2026-12-11, followed through `core/sitemap_read.py`) and sends
   IndexNow every address it has never sent or whose `<lastmod>` differs from
   the one it last sent, in one POST. The sitemap's lastmod is the change
   record (a profile and its news archive carry the newest release's date, an
@@ -5331,6 +5339,28 @@ Five builds, plus the company count of 0a04b368:
   not frozen at the week).
 - **AI crawlers stay allowed** (the owner, 2026-12-11): robots.txt keeps one
   `User-Agent: *` group.
+- **The plan in the brief's own form** (the same evening: the brief asks
+  for a plan, and the sessions before had built from it without writing
+  one; the owner called that drift). Verified against production, its
+  roadmap and status are in `c:/tmp/decisions/seo_audit_plan_2026_12_11.md`;
+  a session named after this audit advances that table. Built from it on
+  his word: B1, the crawler ranges cut out of the country block
+  (a62e8a58; the nginx section), and B2, the sitemap index (1ebc0dd9).
+- **The sitemap is an index** (B2): `/sitemap.xml` (`app/sitemap.xml/route.ts`)
+  lists twelve children at `/sitemaps/sitemap/<group>.xml`
+  (`app/sitemaps/sitemap.ts`, `generateSitemaps`) with each one's newest
+  lastmod, so Search Console and Bing report indexed pages per template.
+  `lib/sitemapGroups.ts` puts every address in exactly one group ("pages"
+  takes the rest; a new template wants its group there), and the entries
+  and their rules are unchanged in `lib/sitemapEntries.ts` (it was
+  `app/sitemap.ts`), built once a minute per process for the index and
+  its children. Read it from Python with `core/sitemap_read.expand` (the
+  link check, IndexNow and `import_guides` do), never by regex on
+  `/sitemap.xml` alone: an index's `<loc>`s are the children. A
+  revalidation that changes an entry revalidates its child too (the year
+  review: `/sitemaps/sitemap/indexes.xml`). After the deploy the children
+  held production's 2,668 addresses, none twice, none missing, no lastmod
+  changed, and the deploy's link check read its 157 pages through them.
 - Tests: `core/tests_public_addresses.py`, `core/tests_platform_stats.py`,
   `tests/unit/proxy.test.mjs`, `tests/unit/redirects.test.mjs`,
   `tests/unit/weeklyReportLinks.test.mjs`. The report page's older phone
