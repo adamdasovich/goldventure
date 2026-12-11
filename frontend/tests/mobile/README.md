@@ -61,7 +61,8 @@ page the link is on, and expects the new page at scroll 0. Without
 `<RouteScrollTarget />` first in the route, Next scrolled such a page to the
 server content below its header: /companies opened on its A-Z index. A flag
 on `window` proves the click was a client-side navigation, and the page is
-read once its own `<h1>` is in (a slow profile shows its skeleton first). It
+read once an `<h1>` that was not there before the click is in (a slow
+profile shows its skeleton, which has none, first). It
 runs in the `375px` and `820px` projects only and shows as skipped in the
 others. A new route of that kind goes into its `CASES`.
 

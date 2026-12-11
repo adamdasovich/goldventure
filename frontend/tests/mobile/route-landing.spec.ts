@@ -20,7 +20,8 @@ import { visit } from "./helpers";
  * `window` before the click must survive it: a full page load would also
  * open at 0 and prove nothing.
  *
- * The page is read once its own <h1> is in. A profile shows its loading
+ * The page is read once an <h1> that was not there before the click is in
+ * (an h1 in a header or layout that stays would not do). A profile shows its loading
  * skeleton (`app/companies/[id]/loading.tsx`, no h1) first when it is slow,
  * and Next scrolls only when the page replaces it: until then the old
  * offset holds, clamped to the skeleton's height (`next dev` showed 125 and
@@ -37,8 +38,6 @@ interface Case {
   href: RegExp;
   /** Words the link must contain, when the page has more than one. */
   text?: RegExp;
-  /** Take the last matching link on the page rather than the first. */
-  last?: boolean;
 }
 
 const CASES: Case[] = [
@@ -81,10 +80,12 @@ const CASES: Case[] = [
     href: /^\/glossary\/category\/mining-finance$/,
   },
   {
+    // The term page's own "All resource reporting terms →", not the glossary
+    // layout's list of categories under it, which links every category.
     name: "a term page to its category",
     from: "/glossary/copper-equivalent-cueq",
     href: /^\/glossary\/category\/[^/]+$/,
-    last: true,
+    text: /All .+ terms/,
   },
 ];
 
@@ -97,13 +98,17 @@ for (const c of CASES) {
       !PROJECTS.includes(testInfo.project.name),
       `runs in ${PROJECTS.join(" and ")} only`,
     );
+    // Two page loads, the click and up to 25 s for the new page's h1: more
+    // than the default 30 s, so a slow profile fails at its own wait.
+    test.setTimeout(60_000);
 
     await visit(page, c.from);
 
-    // Mark the first (or last) visible link to the route outside the header
-    // and its menu, scroll it into view, then go at least MIN_START down.
+    // Mark the first visible link to the route outside the header and its
+    // menu, scroll it into view, then go at least MIN_START down. Mark the
+    // h1s on the page too: the wait below wants one that was not there.
     const href = await page.evaluate(
-      ({ href, text, last, minStart }) => {
+      ({ href, text, minStart }) => {
         const hrefRe = new RegExp(href);
         const textRe = text ? new RegExp(text) : null;
         const links = Array.from(
@@ -117,9 +122,12 @@ for (const c of CASES) {
             !a.closest("header, nav, #site-menu") &&
             a.getClientRects().length > 0,
         );
-        const link = last ? links[links.length - 1] : links[0];
+        const link = links[0];
         if (!link) return null;
         link.setAttribute("data-landing-link", "");
+        document
+          .querySelectorAll("h1")
+          .forEach((h) => h.setAttribute("data-landing-old", ""));
         link.scrollIntoView({ block: "center" });
         window.scrollTo(0, Math.max(window.scrollY, minStart));
         (window as unknown as { __landingSpa?: boolean }).__landingSpa = true;
@@ -128,7 +136,6 @@ for (const c of CASES) {
       {
         href: c.href.source,
         text: c.text?.source ?? null,
-        last: !!c.last,
         minStart: MIN_START,
       },
     );
@@ -146,7 +153,7 @@ for (const c of CASES) {
       .evaluate((a) => (a as HTMLAnchorElement).click());
     await page.waitForURL((u) => u.pathname === href);
     await page
-      .locator("h1")
+      .locator("h1:not([data-landing-old])")
       .first()
       .waitFor({ state: "attached", timeout: 25_000 });
     await page.waitForTimeout(1000);
