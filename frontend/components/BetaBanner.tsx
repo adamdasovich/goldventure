@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
+import { setBetaBannerShowing, useBetaBannerShowing } from "@/lib/betaBanner";
 
 const DISMISS_KEY = "beta-banner-dismissed-at";
 const REDISPLAY_AFTER_MS = 7 * 24 * 60 * 60 * 1000; // resurface after a week
@@ -14,9 +15,13 @@ const HEIGHT_VAR = "--beta-banner-h";
  * BETA_FREE_ACCESS is on. Sits above the sticky header in document flow, so it
  * scrolls away and never competes with the nav. Dismissal is remembered per
  * browser for a week. See BETA_MODE.md.
+ *
+ * While it shows, the home hero leaves out its own "Open Beta" pill; the
+ * two read one value (lib/betaBanner.ts), so a dismissal brings the pill
+ * back in the same render (the owner, 2026-12-11).
  */
 export default function BetaBanner() {
-  const [visible, setVisible] = useState(false);
+  const visible = useBetaBannerShowing();
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -41,19 +46,20 @@ export default function BetaBanner() {
     if (!BETA_FREE_ACCESS) return;
     try {
       const dismissedAt = Number(localStorage.getItem(DISMISS_KEY) || 0);
+      // Read after mount, so the server HTML (no banner) matches the first
+      // client render: the dismissal lives in localStorage.
       if (!dismissedAt || Date.now() - dismissedAt > REDISPLAY_AFTER_MS) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- the dismissal lives in localStorage, read after mount so the server HTML (no banner) matches the first client render
-        setVisible(true);
+        setBetaBannerShowing(true);
       }
     } catch {
-      setVisible(true);
+      setBetaBannerShowing(true);
     }
   }, []);
 
   if (!visible) return null;
 
   const dismiss = () => {
-    setVisible(false);
+    setBetaBannerShowing(false);
     try {
       localStorage.setItem(DISMISS_KEY, String(Date.now()));
     } catch {

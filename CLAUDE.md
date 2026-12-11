@@ -2359,7 +2359,12 @@ home_hero_menu` (the chips' `home_hero` no longer fires). A closed
       below 480px the badge's line and the headline break where they are
       told to and do not wrap (`max-sm:whitespace-nowrap`), and the headline
       is 19px under 360px (at 20px `text-balance` put it on three lines).
-      The three wrappers are `display: contents` from 640px. Above the hero
+      The three wrappers are `display: contents` from 640px. One beta
+      message at a time (the owner, 2026-12-11): the badge's pill ("Open
+      Beta · 100% Free") stands down while the site's dismissible banner
+      shows and comes back when it is dismissed; its line stays. Both read
+      `useBetaBannerShowing` (`lib/betaBanner.ts`, false on the server), so
+      they change in one render; `tests/mobile/home-hero.spec.ts` holds it. Above the hero
       the JMI band's "What the JMI indexes measure" sits at the top of its
       44px target and the lower 12px hang into the hero's top padding
       (z-10), so that row is 32px; the offer line, the dropdown row and the

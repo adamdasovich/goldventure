@@ -35,22 +35,22 @@ reactivation), and the weekly Stripe credential checks.
 
 ## What the frontend flag touches
 
-| File                                                   | Change while the flag is on                                                                                                                   |
-| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lib/beta.ts`                                          | The flag itself                                                                                                                               |
-| `components/BetaBanner.tsx` + `app/ClientLayout.tsx`   | Site-wide gold "Open Beta" ribbon, dismissible (localStorage, resurfaces after 7 days)                                                        |
-| `components/SiteHeader.tsx`                            | Pricing link hidden (desktop + mobile)                                                                                                        |
-| `app/HomeClient.tsx`                                   | Footer Pricing link hidden; "Open Beta · 100% Free" hero badge shown                                                                          |
-| `app/pricing/page.tsx`                                 | Short-circuits to a beta notice (all plan/checkout code preserved below the early return)                                                     |
-| `app/sitemap.ts`                                       | `/pricing` dropped from the sitemap                                                                                                           |
-| `components/UpgradeModal.tsx`                          | "Free During the Beta" copy, links home instead of /pricing                                                                                   |
-| `components/TierGateBanner.tsx`                        | "free with an account during the beta", CTA → home                                                                                            |
-| `app/open-financings/OpenFinancingsClient.tsx`         | Locked-card + banner CTAs → home, beta copy                                                                                                   |
-| `app/investor-tools/page.tsx`                          | Badge: "All N tools free during the open beta"                                                                                                |
-| `components/ChatInterface.tsx`                         | "N msgs/day · Upgrade" badge hidden; create-account prompt uses beta copy (via `offer.beta_free_access`)                                      |
-| `lib/signupOffer.ts` + `components/FreeAccountCTA.tsx` | `beta_free_access` field; CTA copy becomes "Everything is free during the beta"                                                               |
-| `components/company/CompanyRepRegistrationModal.tsx`   | $50/month block → "Free during beta"                                                                                                          |
-| `app/companies/[id]/CompanyDetailClient.tsx`           | Trial line → "Free during the open beta". (The subscribe-gate banner disappears on its own — the API stops returning `requires_subscription`) |
+| File                                                   | Change while the flag is on                                                                                                                                |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lib/beta.ts`                                          | The flag itself                                                                                                                                            |
+| `components/BetaBanner.tsx` + `app/ClientLayout.tsx`   | Site-wide gold "Open Beta" ribbon, dismissible (localStorage, resurfaces after 7 days)                                                                     |
+| `components/SiteHeader.tsx`                            | Pricing link hidden (desktop + mobile)                                                                                                                     |
+| `app/HomeClient.tsx`                                   | Footer Pricing link hidden; "Open Beta · 100% Free" hero badge shown once the ribbon is dismissed (one message at a time, 2026-12-11; `lib/betaBanner.ts`) |
+| `app/pricing/page.tsx`                                 | Short-circuits to a beta notice (all plan/checkout code preserved below the early return)                                                                  |
+| `app/sitemap.ts`                                       | `/pricing` dropped from the sitemap                                                                                                                        |
+| `components/UpgradeModal.tsx`                          | "Free During the Beta" copy, links home instead of /pricing                                                                                                |
+| `components/TierGateBanner.tsx`                        | "free with an account during the beta", CTA → home                                                                                                         |
+| `app/open-financings/OpenFinancingsClient.tsx`         | Locked-card + banner CTAs → home, beta copy                                                                                                                |
+| `app/investor-tools/page.tsx`                          | Badge: "All N tools free during the open beta"                                                                                                             |
+| `components/ChatInterface.tsx`                         | "N msgs/day · Upgrade" badge hidden; create-account prompt uses beta copy (via `offer.beta_free_access`)                                                   |
+| `lib/signupOffer.ts` + `components/FreeAccountCTA.tsx` | `beta_free_access` field; CTA copy becomes "Everything is free during the beta"                                                                            |
+| `components/company/CompanyRepRegistrationModal.tsx`   | $50/month block → "Free during beta"                                                                                                                       |
+| `app/companies/[id]/CompanyDetailClient.tsx`           | Trial line → "Free during the open beta". (The subscribe-gate banner disappears on its own — the API stops returning `requires_subscription`)              |
 
 Gate prompts for **logged-out** visitors stay on purpose — they drive account
 creation; only their copy changes ("create a free account" instead of
@@ -80,7 +80,8 @@ celery-beat && systemctl reload gunicorn`.
 2. Frontend: add `NEXT_PUBLIC_BETA_FREE_ACCESS=true` to
    `/var/www/goldventure/frontend/.env.production`, then `./deploy.sh`.
 3. Verify: `/api/platform/signup-offer/` shows `"beta_free_access": true`;
-   homepage shows the ribbon + hero badge; Pricing gone from the nav;
+   homepage shows the ribbon, and the hero badge once the ribbon is
+   dismissed; Pricing gone from the nav;
    `/pricing` shows the beta notice; a non-superuser test login sees every
    investor tool unlocked.
 4. When ready: `python manage.py send_beta_announcement --dry-run`, review the

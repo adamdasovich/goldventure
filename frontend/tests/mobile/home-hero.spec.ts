@@ -103,3 +103,48 @@ test.describe("Home hero below 640px", () => {
     expect(m!.past, "nothing in the hero runs past the screen").toBe(0);
   });
 });
+
+/**
+ * One beta message at a time (the owner, 2026-12-11): the site's banner
+ * until it is dismissed, then the hero's "Open Beta · 100% Free" pill. The
+ * two read one value (lib/betaBanner.ts), so dismissing the banner brings
+ * the pill back at once, and a visitor who dismissed it sees the pill only.
+ * Runs only where the beta flag is on (the banner and the pill both need it).
+ */
+test.describe("Home hero beta message", () => {
+  const BANNER = '[role="region"][aria-label="Beta announcement"]';
+  const visiblePills = (page: import("@playwright/test").Page) =>
+    page.evaluate(
+      () =>
+        Array.from(document.querySelectorAll("section span")).filter(
+          (s) =>
+            /^Open Beta · 100% Free$/.test((s.textContent || "").trim()) &&
+            s.getBoundingClientRect().width > 0,
+        ).length,
+    );
+
+  test("the banner until dismissed, then the pill", async ({ page }) => {
+    await visit(page, "/");
+    const banner = page.locator(BANNER);
+    test.skip(
+      (await banner.count()) === 0 &&
+        (await page.getByTestId("beta-note-line").count()) === 0,
+      "beta flag off: neither the banner nor the pill renders",
+    );
+    await expect(banner).toBeVisible();
+    expect(await visiblePills(page), "no pill while the banner shows").toBe(0);
+
+    await page
+      .getByRole("button", { name: "Dismiss beta announcement" })
+      .click();
+    await expect(banner).toHaveCount(0);
+    expect(await visiblePills(page), "the pill once it is dismissed").toBe(1);
+
+    await page.reload({ waitUntil: "load" });
+    await page.waitForTimeout(1200);
+    await expect(banner).toHaveCount(0);
+    expect(await visiblePills(page), "a dismissed visitor sees the pill").toBe(
+      1,
+    );
+  });
+});

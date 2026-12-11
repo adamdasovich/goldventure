@@ -23,6 +23,7 @@ import IndexContextCard from "@/components/indexes/IndexContextCard";
 import MemberBriefingLine from "@/components/home/MemberBriefingLine";
 import PlatformMap from "@/components/PlatformMap";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
+import { useBetaBannerShowing } from "@/lib/betaBanner";
 import type { PlatformStats } from "@/lib/platformStats";
 import { CHIP_SHAPE } from "@/components/socrates/AskSocratesLink";
 import HeroAskBox, {
@@ -97,28 +98,38 @@ const HERO_MENU = [...HERO_QUESTIONS, ...HERO_MENU_EXTRA];
    always has; below sm it stands to the right of Socrates with the headline
    under it (2026-12-01), where the three had been stacked under him. The
    phone's pill is tracked tighter so it fits beside him on a 320px
-   screen. */
+   screen. The pill stands down while the site's beta banner shows: one
+   beta message at a time, the banner until dismissed, then the pill (the
+   owner, 2026-12-11; lib/betaBanner.ts). Its line stays. */
 function BetaNote({ phone = false }: { phone?: boolean }) {
+  const bannerShowing = useBetaBannerShowing();
   return (
     <div className={phone ? "mb-2 sm:hidden" : "mb-4 max-sm:hidden"}>
-      <span
-        className={
-          phone
-            ? "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-gold-500/40 bg-gold-500/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-gold-300"
-            : "inline-flex items-center gap-2 rounded-full border border-gold-500/40 bg-gold-500/10 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-gold-300"
-        }
-      >
+      {!bannerShowing && (
         <span
-          className="h-2 w-2 animate-pulse rounded-full bg-gold-400"
-          aria-hidden="true"
-        ></span>
-        Open Beta · 100% Free
-      </span>
+          className={
+            phone
+              ? "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-gold-500/40 bg-gold-500/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-gold-300"
+              : "inline-flex items-center gap-2 rounded-full border border-gold-500/40 bg-gold-500/10 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-gold-300"
+          }
+        >
+          <span
+            className="h-2 w-2 animate-pulse rounded-full bg-gold-400"
+            aria-hidden="true"
+          ></span>
+          Open Beta · 100% Free
+        </span>
+      )}
       <p
+        data-testid="beta-note-line"
         className={
-          phone
-            ? "mt-1.5 text-sm leading-snug text-slate-400"
-            : "mt-2 text-sm text-slate-400"
+          bannerShowing
+            ? phone
+              ? "text-sm leading-snug text-slate-400"
+              : "text-sm text-slate-400"
+            : phone
+              ? "mt-1.5 text-sm leading-snug text-slate-400"
+              : "mt-2 text-sm text-slate-400"
         }
       >
         {/* On a phone the line breaks where it is told to (see the hero's
