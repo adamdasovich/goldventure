@@ -247,6 +247,45 @@ class SnapshotEmailTests(SimpleTestCase):
         self.assertIn('Gold & Silver — up', text)
         self.assertIn('Unsubscribe: https://x.test/u/', text)
 
+    CITE = ('Junior Mining Intelligence, "Weekly Snapshot, week ending November 20, 2026", '
+            'https://juniorminingintelligence.com/reports/weekly/2026-11-20 (CC BY 4.0).')
+
+    def test_the_footer_cites_the_week_above_the_unsubscribe_line(self):
+        # The SEO audit's area 6 (2026-12-11): the citation the report page
+        # offers, and a link to its "Use these figures" block.
+        sent, send = self.send(self.BODY)
+        self.assertTrue(sent)
+        html, text = send.call_args[0][2], send.call_args[0][3]
+        self.assertIn('Cite as: ' + self.CITE, unescape(html))
+        self.assertIn('Cite as: ' + self.CITE, text)
+        self.assertLess(html.index('Cite as:'), html.index('Unsubscribe'))
+        use = [h for h in hrefs(html) if '#use-these-figures' in h]
+        self.assertEqual(len(use), 1)
+        self.assertTrue(use[0].startswith(f'{SITE}/reports/weekly/2026-11-20?'))
+        self.assertTrue(use[0].endswith('#use-these-figures'))
+        self.assertEqual(query(use[0])['utm_campaign'], 'weekly_report')
+        # The citation's address is text: a copy of it carries no tags.
+        self.assertNotIn('2026-11-20?utm', unescape(html).split('Cite as: ')[1].split(' (CC BY 4.0)')[0])
+
+    def test_the_citation_is_the_report_pages_word_for_word(self):
+        # weeklyCiteLine in the frontend gives the page's "Copy the citation".
+        from pathlib import Path
+
+        from django.conf import settings
+
+        from core.email_service import snapshot_cite_line
+        ts = Path(settings.BASE_DIR).parent / 'frontend' / 'lib' / 'weeklyReportLinks.ts'
+        if not ts.exists():
+            self.skipTest('no frontend checkout beside the backend')
+        source = ts.read_text(encoding='utf-8')
+        shape = ('`Junior Mining Intelligence, "Weekly Snapshot, week ending ${label}", '
+                 '${weeklyReportUrl(weekEnding)} (CC BY 4.0).`')
+        self.assertIn(shape, source)
+        self.assertIn('return `${SITE}/reports/weekly/${weekEnding}`;', source)
+        self.assertIn(f'const SITE = "{SITE}";', source)
+        self.assertEqual(snapshot_cite_line(date(2026, 11, 20)), self.CITE)
+        self.assertIn('week ending December 4, 2026"', snapshot_cite_line(date(2026, 12, 4)))
+
 
 class WelcomeEmailTests(TestCase):
     def setUp(self):

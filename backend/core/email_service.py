@@ -54,6 +54,35 @@ def add_utm(html, campaign):
     )
 
 
+def snapshot_cite_line(week_ending):
+    """The Weekly Snapshot's citation for one week, as the report page's
+    "Use these figures" block gives it (`weeklyCiteLine` in
+    frontend/lib/weeklyReportLinks.ts; keep the two in step)."""
+    label = f'{week_ending:%B} {week_ending.day}, {week_ending.year}'
+    return (
+        f'Junior Mining Intelligence, "Weekly Snapshot, week ending {label}", '
+        f'{SITE_URL}/reports/weekly/{week_ending.isoformat()} (CC BY 4.0).'
+    )
+
+
+def snapshot_attribution_html(week_ending):
+    """The Friday email's attribution paragraph: the licence, the week's
+    citation and a link to the page's "Use these figures" block. The
+    citation's address is text, not a link, so a copy of it carries no
+    utm tags."""
+    cite = snapshot_cite_line(week_ending)
+    page = f'{SITE_URL}/reports/weekly/{week_ending.isoformat()}#use-these-figures'
+    return (
+        f'<p style="margin:0 0 8px 0;">Quoting this report? The JMI index '
+        f'levels and the figures it computes are free to republish with a link '
+        f'(CC BY 4.0); the closing prices and the companies\' releases are not '
+        f'covered. Cite as: {escape(cite)} '
+        f'The report page\'s <a href="{page}" style="color:#555;">Use these '
+        f'figures</a> section also has a link to copy and the JMI chart to '
+        f'embed.</p>'
+    )
+
+
 def email_href(url, base=''):
     """`url` as a link a mail client can open, or None.
 
@@ -1160,10 +1189,14 @@ class EmailService:
                 ) + html_content
 
             # CASL footer: why they got it, how to stop it, who sent it.
+            # Above it, how to quote the week (2026-12-11, the SEO audit's
+            # area 6): the citation the report page's "Use these figures"
+            # block offers, word for word, and a link to that block.
             footer = (
                 f'<div style="margin-top:16px;padding-top:10px;border-top:1px solid '
                 f'#ddd;font-family:Helvetica,Arial,sans-serif;font-size:11px;'
                 f'color:#777;line-height:1.6;">'
+                f'{snapshot_attribution_html(report.week_ending)}'
                 f'You are receiving the Weekly Snapshot because you have a '
                 f'Junior Mining Intelligence account. '
                 f'<a href="{escape(unsubscribe_url)}" style="color:#555;">'
