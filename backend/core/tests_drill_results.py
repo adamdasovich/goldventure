@@ -106,6 +106,18 @@ class ReaderTests(SimpleTestCase):
         # A strike length in feet is no width; a hole depth no interval.
         self.assertEqual(ivs("2.0% WO3 over 900 ft of strike; drilled to 2,500 feet (762 m)"), [])
 
+    def test_diamond_drilling_and_a_tables_metal(self):
+        # "Diamond drilling" is the method (Dynasty, Mayfair, Talisker).
+        self.assertEqual(dr.sole_metal("The diamond drill hole returned 15.06 g/t over 9 m of gold.", ""), "Au")
+        self.assertEqual(dr.sole_metal("Kimberlite with diamonds and gold showings.", ""), "")
+        # Discovery Mining names gold only in its tables' grade column.
+        text = ("Hole 27684 returned 31.33 gpt over 1.6m. Silver credits are minor.\n"
+                "Table 1\nHole ID\n\nCore length\n\nAu\n\nNotes\n\n(m)\n\n(m)\n\n(g/t)\n\n27684\n\n1.6\n\n31.33\n")
+        self.assertEqual(dr.table_metal(text), "Au")
+        self.assertEqual([i["metal"] for i in dr.release_intervals(text, "Discovery Reports Results")], ["Au"])
+        # Two metals over grade columns: none.
+        self.assertEqual(dr.table_metal("Au\nAg\n(g/t)\n(g/t)\n"), "")
+
     def test_lithium_in_ppm_is_the_element(self):
         self.assertEqual(ivs("intersects 4,154 ppm Lithium over 680 ft (207 m); 2,575 ppm Li over 1440 ft (439 m)"),
                          [(207.0, 4154.0, "ppm", "Li"), (439.0, 2575.0, "ppm", "Li")])

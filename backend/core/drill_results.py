@@ -469,6 +469,15 @@ _ELEMENT_WORD_RX = re.compile(r'\b(' + '|'.join(_ELEMENT_WORDS) + r')\b', re.I)
 _ELEMENT_SYMBOL_RX = re.compile(r'(?<![\w-])(' + '|'.join(sorted(_ELEMENT_SYMBOLS, key=len, reverse=True))
                                 + r')(?![\w₀-₉])')
 _EQUIVALENT_RX = re.compile(r'equivalent|\b(?:[A-Z][a-z]?|U3O8)[\s.]?eq\b', re.I)
+# "Diamond drill(ing)", "diamond core", "diamond drill holes": the method.
+_DIAMOND_METHOD = re.compile(r'\bdiamonds?[- ](?:core[- ])?(?:drill\w*|core|holes?|bits?|rigs?|saw\w*)\b', re.I)
+# A table's grade column headed by its metal: the metal alone on its line, a
+# unit in brackets alone on a line within the next few short lines.
+_TABLE_METALS = {'au': 'Au', 'gold': 'Au', 'ag': 'Ag', 'silver': 'Ag', 'cu': 'Cu', 'copper': 'Cu',
+                 'zn': 'Zn', 'zinc': 'Zn', 'ni': 'Ni', 'nickel': 'Ni', 'sb': 'Sb', 'sn': 'Sn'}
+_TABLE_GRADE_HEADER = re.compile(
+    r'(?mi)^[ \t]*(' + '|'.join(_TABLE_METALS) + r')[ \t]*$(?=\n(?:[^\n]{0,40}\n){0,16}?[ \t]*'
+    r'\((?:g/t|gpt|g/tonne|ppm|%)\)[ \t]*$)')
 # The symbol a grade is given for each element it may be filled with.
 # Only g/t and ppm grades are filled, and lithium in ppm is the element
 # (2026-12-11; it had been Li2O, which a percentage of spodumene is).
@@ -482,12 +491,15 @@ def sole_metal(text: str, headline: str = '', names: Iterable[str] = ()) -> str:
     element and no equivalent grade; else ''. Dynasty Gold's "1.25 g/t over
     10.5 m" (its text names gold and nothing else), Laramide's uranium "ppm"
     (2026-12-10: eight releases of 34 with no row for a grade with no metal
-    gain one; Discovery Mining's tables name gold and silver and stay
-    without). Uranium is "eU3O8" when that is the only form the text
-    writes."""
+    gain one; Discovery Mining names gold and silver, and its grades take
+    their tables' metal, `table_metal`). Uranium is "eU3O8" when that is the only form the text
+    writes. "Diamond drilling" names the method, not a mineral (2026-12-11:
+    it had kept Dynasty's, Mayfair's and Talisker's gold releases from
+    their one metal)."""
     whole = f'{headline or ""}\n{text or ""}'
     for n in names:
         whole = re.sub(re.escape(n), ' ', whole, flags=re.I)
+    whole = _DIAMOND_METHOD.sub(' ', whole)
     if _EQUIVALENT_RX.search(whole):
         return ''
     elements, symbols = set(), set()
@@ -569,12 +581,25 @@ def own_intervals(text: str, found: Optional[List[dict]] = None, samples: bool =
             and (round(i['grade'], 4), i['unit'], round(i['length'], 3)) not in bad]
 
 
+def table_metal(text: str) -> str:
+    """The metal a release's tables give their grade column, when they name
+    one: a line holding only the metal, a unit in brackets on a line of its
+    own a few short lines below ("Au\\nNotes\\n(m)\\n(m)\\n(g/t)", Discovery
+    Mining's and Talisker's tables). '' when no table names a metal or they
+    name more than one."""
+    found = {_TABLE_METALS[m.group(1).lower()] for m in _TABLE_GRADE_HEADER.finditer(text or '')}
+    return found.pop() if len(found) == 1 else ''
+
+
 def release_intervals(text: str, headline: str = '', names: Iterable[str] = ()) -> List[dict]:
     """The intervals `text` states (`intercepts`), a grade with no metal
-    given the release's one metal (`sole_metal`)."""
+    given the release's one metal (`sole_metal`), else the one metal its
+    tables head a grade column with (`table_metal`, 2026-12-11: Discovery
+    Mining writes "9.16 gpt over 25.9m" and names gold only in its tables'
+    "Au (g/t)" column)."""
     found = intercepts(text)
     if any(not i['metal'] for i in found):
-        found = with_metal(found, sole_metal(text, headline, names))
+        found = with_metal(found, sole_metal(text, headline, names) or table_metal(text))
     return found
 
 

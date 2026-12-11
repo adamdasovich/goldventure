@@ -5352,8 +5352,16 @@ docstring is the spec, with the replay's counts); API
   0.98 m", Apex; "W" alone stays unread). Rows 3,169 to 3,217, 55 changed,
   every one read (American Tungsten, Premier American Uranium, Nevada
   Lithium, Nevada Sunrise, North Peak, Legacy Gold gained rows; Eloro's
-  "(111.14g Ag eq/t) over 289.13m" is read as its AgEq). The API's cache key is `drill_results:v4`: bump it with any rule
-  change, or the day's cached rows stay. A replay of the card must load
+  "(111.14g Ag eq/t) over 289.13m" is read as its AgEq). Later that day a
+  grade with no metal: "diamond drilling" (and diamond core, holes, bits)
+  no longer counts as the mineral in `sole_metal` (it had kept Dynasty's,
+  Mayfair's and Talisker's gold releases from their one metal), and when
+  the release names more than one element, the one metal its tables head a
+  grade column with (`table_metal`: "Au" alone on a line, "(g/t)" a few
+  short lines below; Discovery Mining) fills it. Rows 3,217 to 3,233, 25
+  changed, every one read (Discovery 8, Dynasty 6, Talisker 3 gained). The
+  API's cache key is `drill_results:v5`: bump it with any rule change, or
+  the day's cached rows stay. A replay of the card must load
   the edited modules in a process of their own (`card_dump.py` twice,
   `card_compare.py`): the deployed `results_facts` imports `drill_results`
   when called, so one process compares the edited reader with itself (the
