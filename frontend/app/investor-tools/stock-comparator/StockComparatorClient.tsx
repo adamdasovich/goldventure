@@ -53,6 +53,10 @@ interface ComparisonData {
   series: Series[];
   summary: SummaryRow[];
   days: number;
+  /** The window's first day and its last session (YYYY-MM-DD). A row whose
+   *  start_date or end_date differs did not trade on that day. */
+  window_start?: string;
+  session?: string;
 }
 
 /* ---------- constants ---------- */
@@ -94,11 +98,16 @@ function pctColor(value: number | null | undefined): string {
   return "text-slate-300";
 }
 
+// Series points and the summary's dates are days, sent as UTC midnight or a
+// bare YYYY-MM-DD: printed in the reader's zone they were the day before
+// anywhere west of Greenwich (a window from Nov 11 read "Nov 10, 26").
 function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", {
+  const d = new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso);
+  return d.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "2-digit",
+    timeZone: "UTC",
   });
 }
 
@@ -607,12 +616,32 @@ export default function StockComparatorClient() {
                                 <span className="text-slate-600">
                                   {row.currency}
                                 </span>
+                                {row.start_date &&
+                                  data.window_start &&
+                                  row.start_date !== data.window_start && (
+                                    <span
+                                      data-testid="comparator-start-day"
+                                      className="block text-xs text-amber-300/80"
+                                    >
+                                      close of {fmtDate(row.start_date)}
+                                    </span>
+                                  )}
                               </td>
                               <td className="py-2 pr-4 text-right text-slate-300">
                                 {row.end_price?.toFixed(3)}{" "}
                                 <span className="text-slate-600">
                                   {row.currency}
                                 </span>
+                                {row.end_date &&
+                                  data.session &&
+                                  row.end_date !== data.session && (
+                                    <span
+                                      data-testid="comparator-end-day"
+                                      className="block text-xs text-amber-300/80"
+                                    >
+                                      close of {fmtDate(row.end_date)}
+                                    </span>
+                                  )}
                               </td>
                               <td
                                 className={`py-2 pr-4 text-right font-semibold ${pctColor(
@@ -634,9 +663,11 @@ export default function StockComparatorClient() {
                   </table>
                 </div>
                 <p className="text-xs text-slate-500 mt-3">
-                  % Change is the move from the first to the last trading day in
-                  the window. Daily Vol. is the standard deviation of daily
-                  returns — higher means a choppier ride.
+                  % Change is the move from the close on or before the
+                  window&apos;s first day to the last close in it. A date under a
+                  price is the close used when the stock did not trade on the
+                  window&apos;s first or last day. Daily Vol. is the standard
+                  deviation of daily returns — higher means a choppier ride.
                 </p>
               </div>
             </>
