@@ -151,7 +151,9 @@ def recheck_content_kind(r) -> bool:
     left behind no longer said anything (2026-12-09: 18 hand-fixed rows,
     Domestic Metals FD9040 / FD9042 among them, carried it though the audit
     read no mismatch). Not for the replay, which cannot re-read a cover.
-    Returns True when the flag changed."""
+    The cover's own flag (cover_period_conflict, since 2026-12-11) goes for
+    the same reason: the person's kind and period answer it. Returns True
+    when a flag changed."""
     from core.financial_sections import audit_document, classify_chunks
     from core.models import DocumentChunk
     chunks = list(DocumentChunk.objects.filter(document_id=r.document_id).order_by('chunk_index')
@@ -159,11 +161,11 @@ def recheck_content_kind(r) -> bool:
     if not chunks:
         return False
     _ok, _reason, mismatch = audit_document(r.doc_kind, [c[2] for c in chunks], classify_chunks(chunks, r.doc_kind))
-    had = 'content_kind_mismatch' in (r.review_flags or [])
-    flags = [f for f in (r.review_flags or []) if f != 'content_kind_mismatch']
+    before = list(r.review_flags or [])
+    flags = [f for f in before if f not in ('content_kind_mismatch', 'cover_period_conflict')]
     r.review_flags = merge_flags(flags, ['content_kind_mismatch'] if mismatch else [])
     r.needs_review = _needs_review(r.review_flags, r.reviewed_flags)
-    return had != bool(mismatch)
+    return before != r.review_flags
 
 
 def keeps_classification(r) -> bool:

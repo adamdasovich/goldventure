@@ -165,3 +165,54 @@ class RelabelRecheckTests(TestCase):
         fd.refresh_from_db()
         self.assertEqual(fd.doc_kind, 'interim_mda')
         self.assertNotIn('content_kind_mismatch', fd.review_flags)
+
+
+class CoverPeriodConflictTests(TestCase):
+    """A cover naming a period the row's kind cannot have is its own flag
+    since 2026-12-11 (cover_period_conflict); it raised content_kind_mismatch,
+    which the review queue describes as a text of the other family."""
+
+    setUp = FinalizeTieBreakTests.setUp
+    make = FinalizeTieBreakTests.make
+    processed = RelabelRecheckTests.processed
+    n = 0
+
+    def annual_statements(self):
+        chunks = tier_one_like()
+        chunks[0] = (0, 'TIER ONE SILVER', '## TIER ONE SILVER\nConsolidated Financial Statements\n'
+                                           'For the years ended December 31, 2025 and 2024')
+        return chunks
+
+    def test_an_annual_cover_on_an_interim_row(self):
+        fd = self.make(self.annual_statements(), url='https://domesticmetals.com/media/FS-Q1-2026.pdf')
+        with patch(ASSESS) as ask:
+            self.assertEqual(finalize_one(fd, FakeCollection(), pipeline_config()), 'finalized')
+        self.assertEqual(ask.call_count, 0)
+        fd.refresh_from_db()
+        self.assertIn('cover_period_conflict', fd.review_flags)
+        self.assertNotIn('content_kind_mismatch', fd.review_flags)
+        self.assertTrue(fd.needs_review)
+        self.assertEqual(fd.fiscal_quarter, 1)
+
+    def test_a_cover_that_fits_raises_nothing(self):
+        fd = self.make(self.annual_statements(), kind='annual_fs',
+                       url='https://domesticmetals.com/media/FS-2025.pdf')
+        finalize_one(fd, FakeCollection(), pipeline_config())
+        fd.refresh_from_db()
+        self.assertNotIn('cover_period_conflict', fd.review_flags)
+        self.assertNotIn('content_kind_mismatch', fd.review_flags)
+
+    def test_a_persons_relabel_clears_it(self):
+        from core.management.commands.reclassify_financial_documents import recheck_content_kind
+        fd = self.processed(self.annual_statements(), 'interim_fs', ['cover_period_conflict'])
+        self.assertTrue(recheck_content_kind(fd))
+        self.assertNotIn('cover_period_conflict', fd.review_flags)
+
+    def test_the_section_relabel_keeps_it_and_recomputes_the_audit_flag(self):
+        from core.management.commands.relabel_financial_sections import relabel_plan
+        fd = self.processed(self.annual_statements(), 'interim_fs', ['cover_period_conflict', 'content_kind_mismatch'])
+        chunks = list(DocumentChunk.objects.filter(document_id=fd.document_id).order_by('chunk_index')
+                      .values_list('chunk_index', 'section_title', 'text'))
+        _ranges, flags = relabel_plan(fd, chunks)
+        self.assertIn('cover_period_conflict', flags)
+        self.assertNotIn('content_kind_mismatch', flags)

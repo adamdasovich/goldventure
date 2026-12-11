@@ -980,7 +980,7 @@ def _revert_document(fd, reason: str, collection=None):
 # Review flags the finalize audit sets. Both are hard in financial_quirks.
 # FLAG_DESCRIPTIONS; this tuple is the list of flags a section or catalogue
 # replay must carry over, because neither can recompute them.
-CONTENT_REVIEW_FLAGS = ('content_audit_failed', 'content_kind_mismatch')
+CONTENT_REVIEW_FLAGS = ('content_audit_failed', 'content_kind_mismatch', 'cover_period_conflict')
 # Set by the cover read in _learn_period_from_text; kept by every recompute
 # (core/year_end_change.py).
 COVER_FLAGS = ('year_end_changed',)
@@ -1222,7 +1222,8 @@ def finalize_one(fd, collection, cfg, dry_run=False, audit=True) -> str:
         kept = [f for f in (fd.review_flags or [])
                 if f not in ('sections_incomplete', 'mostly_unclassified') + CONTENT_REVIEW_FLAGS]
         fd.review_flags = merge_flags(kept, section_flags(fd.doc_kind, ranges, len(chunks)),
-                                      ['content_kind_mismatch'] if mismatch or quarter_refused else [])
+                                      ['content_kind_mismatch'] if mismatch else [],
+                                      ['cover_period_conflict'] if quarter_refused else [])
         fd.needs_review = _needs_review(fd.review_flags, fd.reviewed_flags)
         if fd.needs_review:
             logger.warning(f"[QUIRK] {fd.company.name} | {','.join(fd.review_flags)} | document "

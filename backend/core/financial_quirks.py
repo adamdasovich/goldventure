@@ -44,6 +44,12 @@ FLAG_DESCRIPTIONS: Dict[str, Tuple[bool, str]] = {
     'content_audit_failed': (True, 'the content audit found no statement or MD&A headings; held at finalize '
                                    '(Document kept), only flagged by a relabel'),
     'content_kind_mismatch': (True, 'the text reads as the other filing kind than the row claims'),
+    # Set by finalize's cover read since 2026-12-11; until then it raised
+    # content_kind_mismatch, whose description sent the reviewer to the
+    # text (of the 75 processed rows flagged on 2026-12-09, none read a
+    # family mismatch and 57 were this).
+    'cover_period_conflict': (True, "the cover names a period the row's kind cannot have (a year on an interim "
+                                    "row, a quarter on an annual one): the kind or the period is wrong"),
     # Set by finalize's cover read (core/year_end_change.py). Hard, and kept
     # by every recompute: the hunt state was changed on the strength of one
     # cover, or a locked year-end stopped it, and a human should look.

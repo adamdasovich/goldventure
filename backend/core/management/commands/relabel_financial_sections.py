@@ -107,9 +107,11 @@ def relabel_plan(fd, chunks):
         content.append('content_audit_failed')
     if mismatch:
         content.append('content_kind_mismatch')
-    # An existing content_kind_mismatch stays: finalize also sets it from the
-    # cover (a quarter the kind cannot have), which is not re-read here.
-    kept = [f for f in (fd.review_flags or []) if f not in SECTION_FLAGS + ('content_audit_failed',)]
+    # content_kind_mismatch is the audit's alone since 2026-12-11 (a cover
+    # period the kind cannot have is cover_period_conflict, which is not
+    # re-read here and stays), so it is recomputed with the rest.
+    kept = [f for f in (fd.review_flags or [])
+            if f not in SECTION_FLAGS + ('content_audit_failed', 'content_kind_mismatch')]
     flags = merge_flags(kept, section_flags(fd.doc_kind, ranges, len(chunks)), content)
     return ranges, flags
 
