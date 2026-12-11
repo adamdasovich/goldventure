@@ -5293,6 +5293,53 @@ The part 5 review's leads. BACKLOG has each call (Done lines of 2026-12-10).
 
 ---
 
+## Addresses and citations from the second SEO audit (2026-12-11)
+
+An outside "six areas" SEO brief, checked against the live site first: most
+of it was live, and its 403s never reached nginx (none in 15 days of logs).
+Five builds, plus the company count of 0a04b368:
+
+- **Ticker and slug company addresses:** `/companies/atx`, `/companies/ATX`
+  and `/companies/atex-resources` 308 to `/companies/31-atex-resources`.
+  `frontend/proxy.ts` sends a non-numeric company segment (not `new` or
+  `commodity`; letters, digits, dots and hyphens only) to
+  `GET companies/resolve/<ref>/` (`CompanyViewSet.resolve`: the slug exactly,
+  then the ticker in any case, visible companies only; a ticker two
+  companies hold names neither), cached like the slugs. A miss is the page's
+  404, as before.
+- **`/answers` and `/data-sources`** 308 to `/ask-socrates/answers` and
+  `/methods` (`next.config.ts`; `tests/unit/redirects.test.mjs` also checks
+  that every redirect's destination has a page).
+- **Answer addresses by id:** the proxy's matcher includes
+  `/ask-socrates/q/:slug`; `answerProxy` asks `socrates/public-slug/<ref>/`
+  (the slug, or any address ending in the answer's id; public answers only)
+  and 308s an outdated slug, cached a minute. New slugs end at a whole word
+  (`socrates_publishing.slug_base`, 100 characters); stored slugs keep their
+  address.
+- **The answer page:** a "Sources" h2 over each answer's evidence, and "More
+  on this": the profile link (`about_company`, the one live company the
+  answer is about, its own or the one its question names) and "Related
+  answers" (`reader_questions.answers_related_to`: the same company's first,
+  newest question first, then the same subject by `related_score` at
+  `RELATED_MIN_SCORE`; three at most). The Article markup's `about` reads
+  `about_company`.
+- **Weekly Snapshot "Use these figures":** each report page states the
+  licence as /terms does, offers a citation and an HTML link to copy
+  (`weeklyCiteLine`, `weeklyLinkSnippet` in `lib/weeklyReportLinks.ts`;
+  `components/reports/CopyText.tsx`, GA4 `indexes_embed_copy` with `kind`
+  weekly_cite / weekly_link) and the JMI chart's embed box (the live chart,
+  not frozen at the week).
+- **AI crawlers stay allowed** (the owner, 2026-12-11): robots.txt keeps one
+  `User-Agent: *` group.
+- Tests: `core/tests_public_addresses.py`, `core/tests_platform_stats.py`,
+  `tests/unit/proxy.test.mjs`, `tests/unit/redirects.test.mjs`,
+  `tests/unit/weeklyReportLinks.test.mjs`. A Weekly Snapshot report page
+  fails the phone specs on production for reasons older than this (the
+  "Filed this week" section is 581px at 390; 14 targets under 44px): a
+  BACKLOG line, and the route is not in the specs' lists.
+
+---
+
 ## Drill results on file (2026-12-10)
 
 The SEO plan's first 90+ day build (the doc's "[company] drill results: No
