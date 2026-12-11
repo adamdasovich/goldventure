@@ -664,8 +664,8 @@ export default function StockComparatorClient() {
                 </div>
                 <p className="text-xs text-slate-500 mt-3">
                   % Change is the move from the close on or before the
-                  window&apos;s first day to the last close in it. A date under a
-                  price is the close used when the stock did not trade on the
+                  window&apos;s first day to the last close in it. A date under
+                  a price is the close used when the stock did not trade on the
                   window&apos;s first or last day. Daily Vol. is the standard
                   deviation of daily returns — higher means a choppier ride.
                 </p>

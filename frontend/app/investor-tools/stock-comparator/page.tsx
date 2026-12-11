@@ -28,7 +28,8 @@ export default function StockComparatorPage() {
           >
             {toolTitle("peer-comparison")}
           </Link>
-          {toolLiteralNote("peer-comparison")} supplies the valuation and asset data that usually explains it.
+          {toolLiteralNote("peer-comparison")} supplies the valuation and asset
+          data that usually explains it.
         </>
       }
       sections={[
@@ -185,10 +186,10 @@ export default function StockComparatorPage() {
                   </strong>{" "}
                   A company with no close on the window&apos;s first day is
                   measured from its last close before it, which for a thinly
-                  traded stock can be weeks older; the table prints the day
-                  used under its start price, and the export&apos;s Start date
-                  column gives it for every company. A company with no close before the window is
-                  measured from its first close inside it.
+                  traded stock can be weeks older; the table prints the day used
+                  under its start price, and the export&apos;s Start date column
+                  gives it for every company. A company with no close before the
+                  window is measured from its first close inside it.
                 </li>
               </ul>
             </>
