@@ -129,3 +129,59 @@ class PrivateTradeTests(TestCase):
                                  price_per_share=Decimal('4.00'),
                                  amount_raised_usd=Decimal('5000000'))
         self.assertEqual(take_up(), Decimal('3100000.00'))   # plus the $4.00 private trade
+
+
+class ClassPriceTests(TestCase):
+    """A round of two classes sells them at two prices; a filing carries the
+    price of the class it bought (2026-12-11). Sitka's C$83.3M (#629) sold
+    AngloGold flat shares at C$0.95 and flow-through at C$1.35, and the
+    C$1.35 filing, compared with C$0.95 alone, read as a C$35.5M purchase
+    from another holder."""
+
+    def setUp(self):
+        self.co = Company.objects.create(name='Class Price Test Corp', ticker_symbol='CPT', exchange='tsxv',
+                                         current_price=Decimal('3.20'))
+        self.flat = _filing(self.co, 11, 7, 500000, '3.00')    # the flat class, under an exemption
+        self.ft = _filing(self.co, 12, 5, 400000, '4.00')      # the flow-through class, filed as private
+
+    def _two_class_round(self, **kw):
+        from core.models import FinancingStructure
+        fin = Financing.objects.create(company=self.co, financing_type='private_placement',
+                                       announced_date=kw.get('announced', today_et() - timedelta(days=30)),
+                                       closing_date=kw.get('closed', today_et() - timedelta(days=21)),
+                                       price_per_share=Decimal('3.00'), amount_raised_usd=Decimal('5000000'))
+        FinancingStructure.objects.create(financing=fin, kind='wc_shares', price=Decimal('3.00'),
+                                          amount=Decimal('3000000'), securities_count=1000000, sort_order=0)
+        FinancingStructure.objects.create(financing=fin, kind='ft_shares', price=Decimal('4.00'),
+                                          amount=Decimal('2000000'), securities_count=500000, sort_order=1)
+        Financing.objects.filter(pk=fin.pk).update(price_per_share=Decimal('3.00'))
+        return fin
+
+    def test_a_private_trade_at_a_class_price_is_take_up_not_a_purchase(self):
+        self._two_class_round()
+        w = company_insider_summary(self.co.id)['windows']['365']
+        self.assertEqual(w['private_purchases']['count'], 0)
+        self.assertEqual(w['placements']['count'], 2)
+        self.assertEqual(w['placements']['value'], Decimal('3100000.00'))
+
+    def test_take_up_counts_both_classes(self):
+        from core.insider_signals import participation_by_financing
+        fin = self._two_class_round()
+        out = participation_by_financing([fin])
+        self.assertEqual(out[fin.id]['filings'], 2)
+        self.assertEqual(out[fin.id]['value'], Decimal('3100000.00'))
+
+    def test_a_filing_goes_to_the_round_that_sold_its_class(self):
+        # A flat-only round closed nearer the filings does not take the
+        # flow-through filing: only the two-class round sold at $4.00.
+        from core.insider_signals import participation_by_financing
+        flat_only = Financing.objects.create(company=self.co, financing_type='private_placement',
+                                             announced_date=today_et() - timedelta(days=25),
+                                             closing_date=today_et() - timedelta(days=20),
+                                             price_per_share=Decimal('3.00'),
+                                             amount_raised_usd=Decimal('3000000'))
+        two = self._two_class_round(announced=today_et() - timedelta(days=60),
+                                    closed=today_et() - timedelta(days=45))
+        out = participation_by_financing([flat_only, two])
+        self.assertEqual(out[two.id]['value'], Decimal('1600000.00'))
+        self.assertEqual(out[flat_only.id]['value'], Decimal('1500000.00'))

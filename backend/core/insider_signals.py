@@ -259,11 +259,37 @@ def _round_window(fin: Financing):
     return start, end
 
 
+def _round_prices(fin: Financing) -> List[Decimal]:
+    """Every price the round sold at: its flat price and each class's
+    (2026-12-11). A round of two classes sells them at two prices, the
+    flow-through class usually at a premium, and an insider's filing carries
+    the price of the class it bought: Sitka's C$83.3M (#629) sold AngloGold
+    flat shares at C$0.95 and flow-through shares at C$1.35, and the C$1.35
+    filing, compared with C$0.95 alone, read as a C$35.5M purchase from
+    another holder. Reads `structures` through the prefetch cache when the
+    caller has one."""
+    prices = []
+    if fin.price_per_share:
+        prices.append(Decimal(fin.price_per_share))
+    for s in fin.structures.all():
+        if s.price and s.price > 0 and Decimal(s.price) not in prices:
+            prices.append(Decimal(s.price))
+    return prices
+
+
+def _gap_to(prices: List[Decimal], unit_price):
+    """A filing's relative distance to the nearest of a round's prices, or
+    None when either side has no price."""
+    if not unit_price or not prices:
+        return None
+    return min(abs(Decimal(unit_price) - p) / p for p in prices)
+
+
 def _price_matches(fin: Financing, unit_price) -> bool:
-    if not fin.price_per_share or not unit_price:
+    gap = _gap_to(_round_prices(fin), unit_price)
+    if gap is None:
         return True   # nothing to compare: date decides
-    ref = Decimal(fin.price_per_share)
-    return abs(Decimal(unit_price) - ref) <= ref * PLACEMENT_PRICE_TOLERANCE
+    return gap <= PLACEMENT_PRICE_TOLERANCE
 
 
 def private_trades_matching_rounds(company_id: int, since: date, until: date) -> set:
@@ -279,7 +305,8 @@ def private_trades_matching_rounds(company_id: int, since: date, until: date) ->
         return set()
     earliest = since - timedelta(days=PLACEMENT_MAX_SPAN_DAYS + PLACEMENT_AFTER_DAYS)
     fins = list(Financing.objects.filter(company_id=company_id, is_deleted=False,
-                                         announced_date__gte=earliest, announced_date__lte=until))
+                                         announced_date__gte=earliest, announced_date__lte=until)
+                .prefetch_related('structures'))
     out = set()
     for f in trades:
         for fin in fins:
@@ -320,9 +347,14 @@ def participation_by_financing(financings: Iterable[Financing]) -> Dict[int, Dic
     span = timedelta(days=PLACEMENT_MAX_SPAN_DAYS + PLACEMENT_AFTER_DAYS)
     rivals = [f for f in Financing.objects.filter(company_id__in=company_ids, is_deleted=False,
                                                     announced_date__gte=lo - span, announced_date__lte=hi)
+              .prefetch_related('structures')
               if f.announced_date]
     candidates = {f.id: f for f in rivals}
-    candidates.update({f.id: f for f in fins})
+    for f in fins:
+        # The prefetched instance is kept: each round's class prices are
+        # read once, not once per filing.
+        candidates.setdefault(f.id, f)
+    prices = {fid: _round_prices(fin) for fid, fin in candidates.items()}
     by_round: Dict[int, List[InsiderFiling]] = defaultdict(list)
     for filing in filings:
         claims = []
@@ -330,10 +362,9 @@ def participation_by_financing(financings: Iterable[Financing]) -> Dict[int, Dic
             if fin.company_id != filing.company_id:
                 continue
             start, end = _round_window(fin)
-            if start <= filing.transaction_date <= end and _price_matches(fin, filing.unit_price):
-                if fin.price_per_share and filing.unit_price:
-                    gap = abs(Decimal(filing.unit_price) - Decimal(fin.price_per_share)) / Decimal(fin.price_per_share)
-                else:
+            gap = _gap_to(prices[fin.id], filing.unit_price)
+            if start <= filing.transaction_date <= end and (gap is None or gap <= PLACEMENT_PRICE_TOLERANCE):
+                if gap is None:
                     gap = Decimal(10)   # a known price match beats an unknown one
                 day = fin.closing_date or fin.announced_date
                 claims.append((gap, abs((filing.transaction_date - day).days), -fin.id, fin.id))
