@@ -86,6 +86,16 @@ over every active company's shown releases on 2026-12-10
   backlog_run_2026_12_11_p3/`): rows 3,233 to 3,251, 156 changed, nearly all
   now the release's own headline interval. A tie in `stated_most` goes to
   the group that names its metal.
+- Changed later on 2026-12-11 (part 3), each counted before it was built
+  (`rule_counts.py`, `bracket_count.py` there): an equivalent grade before a
+  bracket of its components takes the bracket's width (`release_record.
+  _BRACKET_LEAD`; 216 texts changed, none lost an interval), a number with
+  a thousands comma and a decimal is read whole ("1,342.5 m" had been 342.5),
+  a lead-in that dates the result to an earlier release is historical (three
+  rows), a metal word before "Mine" is a name (one row), a trench or channel
+  headline whose only drill words are intersects / intercepts is surface
+  work and the company's own name is no surface word (fifteen rows). Rows
+  3,251 to 3,247, 61 changed, every one read.
 - Not named: the hole. A hole id stood before the interval in a quarter of
   rows, and was often the previous interval's hole.
 - Not caught, read in the samples: an earlier hole quoted without the word
@@ -113,12 +123,19 @@ HEADING = 'Drill results on file'
 GUIDE_URL = '/guides/how-to-interpret-mining-drill-results'
 
 DRILL_WORD = re.compile(r'\b(?:drill\w*|holes?|core|DDH|RC|diamond|intercept\w*|intersect\w*)\b', re.I)
-SURFACE_WORD = re.compile(r'\b(?:trench\w*|channel|grab|chip|soil|outcrop|boulder|prospecting|mapping|'
+SURFACE_WORD = re.compile(r'\b(?:trench\w*|channels?|grab|chip|soil|outcrop|boulder|prospecting|mapping|'
                           r'sampl\w*|till|surface (?:exploration|work|results|program\w*)|(?:on|at) surface)\b',
                           re.I)
 SURVEY_WORD = re.compile(r'(?i:\b(?:geophysic\w*|surveys?|magnetic\w*|magnetometr\w*|airborne|lidar|geochemi\w*|'
                          r'gravity|radiometric|hyperspectral|drone)\b)|\bIP\b')
 GRADE_IN_HEADLINE = re.compile(r'\d\s?(?:g/t|gpt|%|ppm)', re.I)
+# A trench or channel headline whose only drill words are "intersects" or
+# "intercepts" reports surface work (Kobo's "High-Grade Gold Intersections in
+# Trenching", Coppernico's "Channel Samples Intersect"; 2026-12-11, part 3).
+# Not a lone "Channel": Inventus's "New Gold-Bearing Channel with Thickest
+# Intercept" is a drill hole in a conglomerate channel.
+TRENCH_WORK = re.compile(r'\b(?:trench\w*|channels|channel\s+sampl\w*)\b', re.I)
+CORE_DRILL_WORD = re.compile(r'\b(?:drill\w*|holes?|core|DDH|RC|diamond)\b', re.I)
 TEXT_DRILL = re.compile(r'\b(?:drill\w*|DDH|core)\b', re.I)
 # An interval its own sentence calls historical is older work quoted for
 # context (Faraday's R28489 set a historical hole's 15.24 m of 0.25% copper
@@ -142,9 +159,18 @@ OLD_HISTORIC = re.compile(
     r'\bhistorically\s+(?:(?:reported|recorded|drilled|returned|intersected|sampled|assayed)\b|'
     r'(?:[\w-]+\s+){0,3}?' + _OLD_WORK + r'\b)|'
     r'\bprevious (?:operators?|owners?)\b', re.I)
+# And a lead-in that dates the result to an earlier release (2026-12-11,
+# part 3): Dynasty's year-end review quotes "discovery holes reported in
+# January, 2023", Laurion "Its best intercept was reported on May 14, 2014",
+# NorthIsle "hole NW24-29 (see news release dated November 5, 2024), which
+# reported". Counted over every active company: three rows moved, all three
+# such quotes.
+_MONTH = r'(?:January|February|March|April|May|June|July|August|September|October|November|December)'
 HISTORICAL = re.compile(
     OLD_HISTORIC.pattern + r'|'
-    r'\bpreviously (?:released|reported|announced|disclosed|published)\s+(?:[\w-]+\s+){0,3}?' + _OLD_WORK + r'\b',
+    r'\bpreviously (?:released|reported|announced|disclosed|published)\s+(?:[\w-]+\s+){0,3}?' + _OLD_WORK + r'\b|'
+    r'\breported\s+(?:in|on)\s+' + _MONTH + r'\b|'
+    r'\bsee\s+(?:the\s+)?(?:company\W?s\s+)?(?:press|news)\s+releases?\s+(?:dated|of|from|on)\b',
     re.I)
 # A surface sample is no drill result; in a release about sampling it is the
 # release's own result (Renegade's "Reports High-Grade Mineralization and
@@ -199,12 +225,21 @@ def name_forms(company) -> List[str]:
     return sorted({n for n in out if len(n) >= 3}, key=len, reverse=True)
 
 
+# A metal word before "Mine" is a name: Honey Badger's "Confirms the PC
+# Silver Mine Contains High-Grade Germanium; ... 322 ppm Germanium, 202 g/t
+# Silver" is germanium (2026-12-11, part 3; one row moved over every active
+# company).
+_MINE_NAME = re.compile(r'\b(?:gold|silver|copper|zinc|nickel|lead|cobalt|lithium|uranium|antimony|tungsten)'
+                        r'\s+mines?\b', re.I)
+
+
 def named_at(headline: str, names: Iterable[str] = ()) -> List[Tuple[int, Tuple[str, ...]]]:
     """(place in the headline, symbols) of each metal the headline names, in
-    order, the company's own name left out."""
+    order, the company's own name and a mine's name left out."""
     text = headline or ''
     for n in names:
         text = re.sub(re.escape(n), lambda m: ' ' * len(m.group()), text, flags=re.I)
+    text = _MINE_NAME.sub(lambda m: ' ' * len(m.group()), text)
     found = [(m.start(), dict(HEADLINE_METALS)[_METAL_SYMBOLS.get(m.group(1).lower(), m.group(1).lower())])
              for m in _METAL_TOKEN.finditer(text)]
     found += [(m.start(), dict(HEADLINE_METALS)['nickel']) for m in _NICKEL_SYMBOL.finditer(text)]
@@ -299,8 +334,11 @@ def results_gate(release, threshold: Optional[float] = None) -> str:
     return ''
 
 
-def reason(release, threshold: Optional[float] = None) -> str:
-    """'' when the release reports drill results, else why not."""
+def reason(release, threshold: Optional[float] = None, names: Optional[Iterable[str]] = None) -> str:
+    """'' when the release reports drill results, else why not. The surface
+    and survey words are read with the company's own name left out (`names`,
+    else `name_forms`): Outcrop Silver's drill releases with no drill word in
+    the headline read as surface work (2026-12-11, part 3)."""
     if not release.jev_release_type:
         return 'not_read'
     if release.jev_release_type != 'drill_results':
@@ -318,8 +356,14 @@ def reason(release, threshold: Optional[float] = None) -> str:
         # Core", Amarc's "Intersects 60 m Grading 0.90% CuEQ and Confirms
         # ... in Historical Empress Drilling".
         return 'historical_headline'
+    if names is None:
+        names = name_forms(release.company) if getattr(release, 'company_id', None) else []
+    for n in names:
+        title = re.sub(re.escape(n), lambda m: ' ' * len(m.group()), title, flags=re.I)
     drilling = DRILL_WORD.search(title)
     if SURFACE_WORD.search(title) and not drilling:
+        return 'surface_samples'
+    if TRENCH_WORK.search(title) and not CORE_DRILL_WORD.search(title):
         return 'surface_samples'
     if SURVEY_WORD.search(title) and not drilling and not GRADE_IN_HEADLINE.search(title):
         return 'survey'
@@ -742,7 +786,7 @@ def rows_for(company, today: Optional[date] = None) -> Tuple[List[dict], Counter
         text = without_later_headlines(r.full_text, (r.release_date, r.id), r.title or '', heads)
         found = release_intervals(text, r.title or '', names)
         if r.release_date >= since:
-            no = reason(r, threshold)
+            no = reason(r, threshold, names)
             if not no:
                 own = own_intervals(text, found, headline=r.title or '')
                 best, no = lead_interval(own, r.title or '', seen, names)

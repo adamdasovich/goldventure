@@ -214,12 +214,40 @@ def verbatim(quote: str, release) -> bool:
     return bool(q) and (q in norm(release.title) or q in norm(release.full_text))
 
 
+def _fold(text: str) -> str:
+    return ' '.join((text or '').translate(_FOLD_QUOTES).split()).casefold()
+
+
+_FOLD_QUOTES = str.maketrans({'’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-'})
+
+
+def other_headlines(release) -> List[str]:
+    """The folded headlines of the company's other shown releases."""
+    from .models import NewsRelease
+    if not getattr(release, 'company_id', None):
+        return []
+    return [_fold(t) for t in NewsRelease.objects.filter(NewsRelease.shown_q(), company_id=release.company_id)
+            .exclude(pk=release.pk).values_list('title', flat=True)]
+
+
+def is_other_headline(quote: str, own_title: str, others: List[str]) -> bool:
+    """The quote is another release's headline, or a clause of 25 characters
+    or more of one, and not the release's own: a 'Previous' / 'Next' link at
+    the top of a page (West Point Gold's R15479 quoted R15480's "Drills
+    32.0m of 2.01 g/t Au; Expands Defined High Grade Zone ..." beside its
+    own 32.05 m of 3.51 g/t; 5 of 1,481 cards, 2026-12-11, part 3)."""
+    q = _fold(quote).strip(' .…')
+    return len(q) >= 25 and q not in _fold(own_title) and any(q in t for t in others)
+
+
 def find_quotes(release) -> List[dict]:
     """Up to MAX_QUOTES quotes, one per kind of claim, headline first, then
-    the opening paragraphs in order."""
+    the opening paragraphs in order. No quote that is another release's
+    headline (`is_other_headline`)."""
     places = [('headline', norm(release.title), None)] + [
         (f'paragraph {i + 1}', p, nxt) for i, (p, nxt) in enumerate(opening_lines(release.full_text))]
     found, kinds = [], set()
+    others = None
     for where, text, next_line in places:
         for claim in CLAIMS:
             if claim.kind in kinds:
@@ -247,6 +275,10 @@ def find_quotes(release) -> List[dict]:
                 # About a person's past work, not the company's project: a
                 # later line may still give this kind of claim.
                 continue
+            if where != 'headline':
+                others = other_headlines(release) if others is None else others
+                if is_other_headline(quote, release.title or '', others):
+                    continue
             kinds.add(claim.kind)
             cut_before, cut_after = cuts(text, quote, next_line)
             found.append({'kind': claim.kind, 'quote': quote, 'where': where, 'phrase': best.group(0),
@@ -318,7 +350,10 @@ def _goes_on(line: str, next_line: str) -> bool:
 # The release's own figures: intercepts
 # ---------------------------------------------------------------------------
 
-_N = r'(\d{1,4}(?:[.,]\d{1,3})?)'
+# A thousands comma with a decimal too (2026-12-11, part 3): ATEX's "0.73%
+# CuEq over 1,342.5m" and Aldebaran's "1,167.50 m of 0.48% CuEq" were read as
+# nothing, their headlines' own intervals.
+_N = r'(\d{1,3}(?:,\d{3})+\.\d{1,3}(?!\d)|\d{1,4}(?:[.,]\d{1,3})?)'
 # "1 Metre" too (NioBay's "1.03% Nb2O5 Over 1 Metre", 2026-12-10). Feet
 # since 2026-12-11: American Tungsten ("31 ft grading 0.48% WO3"), North
 # Peak ("1.9 g/t Au over 135ft"), Nevada Lithium had no drill row; a feet
@@ -465,6 +500,23 @@ _OVER_AFTER = re.compile(r'\s*\)?\s+(?:\w+\s+){0,2}?(?:over|across)\s+' + _N + _
 # Southern Cross's "seven >100 g/t Au intervals and 20 >15 g/t Au over 400 m
 # of strike" had been its drill row, "15 g/t Au over 400 m" (2026-12-10).
 _THRESHOLD_BEFORE = re.compile(r'[<>≤≥]\s*$')
+# An equivalent grade before a bracket of its components shares the
+# bracket's width, and so does a grade before "(plus ...)": Eloro's "202.43g
+# Ag eq/t (69.80g Ag/t, 1.21% Zn ...) over 325.48 m" had given the width to
+# the components alone, and Volta's "81g/t Ga O (plus 1.4% TREO) over
+# 131.9m" to the TREO (2026-12-11, part 3). The grades inside then follow
+# it. Not a metal before a bracketed equivalent ("3.44% Cu, 1.80 g/t Au, and
+# 25.5 g/t Ag (4.86% CuEq) over 3.3 m", Selkirk): the run before the bracket
+# would need the width, and the silver alone took it in the trial. The lead
+# stands right before the bracket's "(", a quoted abbreviation allowed
+# between (ATEX's "0.80% Copper Equivalent “CuEq” (0.50% Cu, ...) over 1,010
+# metres"), whatever the bracket holds (its "0.46% Cu 0.31 g/t Au" has no
+# comma); never a number glued to a digit or a point (Troilus's "0 .85 g/t
+# AuEq (...)" is no 85 g/t).
+_BRACKET_LEAD = re.compile(r'(?<![\d.,])' + _ITEM + r'(?:\s*[“"][^“”"]{1,12}[”"])?\s*$', re.I)
+_BRACKET_CLOSE = re.compile(r'\s*\)')
+_BRACKET_PLUS = re.compile(r'\(\s*plus\s', re.I)
+_WIDTH_WORD = re.compile(r'\b(?:over|across)\b', re.I)
 _STRIKE_AFTER = re.compile(r'\s+(?:of\s+)?(?:strike|along\s+strike)\b', re.I)
 
 
@@ -521,10 +573,21 @@ def intercepts(text: str) -> List[dict]:
             continue
         head = _LIST_BEFORE.search(text, max(0, m.start() - 240), m.start()) if m.group(3) else None
         run = bool(head) and not _WIDTH_OF_BEFORE.search(text, max(0, head.start() - 40), head.start())
+        lead = None
+        if _BRACKET_CLOSE.match(text, m.end(3) if m.group(3) else m.end(2)):
+            paren = text.rfind('(', max(0, m.start() - 240), m.start())
+            if paren != -1 and ')' not in text[paren:m.start()] and not _WIDTH_WORD.search(text, paren, m.start()):
+                lead = _BRACKET_LEAD.search(text, max(0, paren - 120), paren)
+                if not (lead and (_BRACKET_PLUS.match(text, paren) or _metal(lead.group(3)).endswith('Eq'))
+                        and not _WIDTH_OF_BEFORE.search(text, max(0, lead.start() - 40), lead.start())):
+                    lead = None
+        if lead:
+            add(m.group(4), m.end(4), lead.group(1), lead.group(2), lead.group(3), lead.start(), m.end())
         if run:
             for k, it in enumerate(_ITEM_RX.finditer(text, head.start(), head.end())):
-                add(m.group(4), m.end(4), it.group(1), it.group(2), it.group(3), it.start(), m.end(), follows=k > 0)
-        add(m.group(4), m.end(4), m.group(1), m.group(2), m.group(3), m.start(), m.end(), follows=run)
+                add(m.group(4), m.end(4), it.group(1), it.group(2), it.group(3), it.start(), m.end(),
+                    follows=k > 0 or bool(lead))
+        add(m.group(4), m.end(4), m.group(1), m.group(2), m.group(3), m.start(), m.end(), follows=run or bool(lead))
     out.sort(key=lambda i: i['start'])
     # Implausible pairs are the pattern's misreadings: a hole length, a
     # percentage of something else.

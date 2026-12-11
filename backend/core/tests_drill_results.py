@@ -28,6 +28,28 @@ class ReaderTests(SimpleTestCase):
         self.assertEqual(ivs("Hole PIU09: 126 m at 0.46% Cu, 0.53 g/t Au, 2.14 g/t Ag from 529 m"),
                          [(126.0, 0.46, "%", "Cu"), (126.0, 0.53, "g/t", "Au"), (126.0, 2.14, "g/t", "Ag")])
 
+    def test_an_equivalent_before_a_bracket_of_its_components_takes_the_width(self):
+        # Eloro, Volta R15796 (2026-12-11, part 3).
+        self.assertEqual(ivs("returned 202.43g Ag eq/t (69.80g Ag/t, 1.21% Zn) over 325.48 m"),
+                         [(325.48, 202.43, "g/t", "AgEq"), (325.48, 69.8, "g/t", "Ag"), (325.48, 1.21, "%", "Zn")])
+        self.assertEqual(ivs("81g/t Ga O (plus 1.4% TREO) over 131.9m"),
+                         [(131.9, 81.0, "g/t", "Ga2O3"), (131.9, 1.4, "%", "TREO")])
+        self.assertEqual([i["follows"] for i in rr.intercepts("5.2 g/t AuEq (4.1 g/t Au and 80 g/t Ag) over 12 m")],
+                         [False, True, True])
+        # ATEX: a quoted abbreviation, a bracket without its commas.
+        self.assertEqual(ivs("o 0.80% Copper Equivalent “CuEq” (0.50% Cu, 0.35 g/t Au, 29 ppm Mo) over 1,010 metres")[0],
+                         (1010.0, 0.8, "%", "CuEq"))
+        self.assertEqual(ivs("of 0.73% CuEq (0.46% Cu 0.31 g/t Au, 43 ppm Mo) over 1,342.5 metres")[0],
+                         (1342.5, 0.73, "%", "CuEq"))
+        # Troilus's "0 .85": no grade glued to a digit or a point.
+        self.assertNotIn(85.0, [g for _, g, _, _ in ivs("returned 0 .85 g/t AuEq (0.81 g/t Au, 0.02 % Cu) over 6 metres")])
+        # Not a metal before a bracketed equivalent (Selkirk), nor a lead
+        # with a width of its own.
+        self.assertEqual(ivs("3.44% Cu, 1.80 g/t Au, and 25.5 g/t Ag (4.86% CuEq) over 3.3 m"),
+                         [(3.3, 4.86, "%", "CuEq")])
+        self.assertEqual(ivs("6 m of 0.72% CuEq (0.55% Cu, 0.10 g/t Au) over 4.6 m"),
+                         [(6.0, 0.72, "%", "CuEq"), (4.6, 0.55, "%", "Cu"), (4.6, 0.1, "g/t", "Au")])
+
     def test_a_grade_with_its_own_width_is_not_shared(self):
         self.assertEqual(ivs("returned 10 m of 2% Cu and 1 g/t Au over 5 m"),
                          [(10.0, 2.0, "%", "Cu"), (5.0, 1.0, "g/t", "Au")])
@@ -146,6 +168,21 @@ class ReasonTests(SimpleTestCase):
                          "plan_or_notice")
         self.assertEqual(dr.reason(_R("Northern Bluff", jev=""), 0.5), "not_read")
 
+    def test_trench_and_channel_headlines_are_surface_work(self):
+        # Kobo R28350, Coppernico, Puma; not Inventus's geological channel.
+        for title in ("Kobo Reports High-Grade Gold Intersections in Trenching, Including 6.42 g/t Au over 29 m",
+                      "Coppernico Channel Samples Intersect 70.1 m of 0.92% Copper",
+                      "Puma Reports up to 68.90 g/t Gold over 0.50 m in Channels at the Lynx Gold Zone"):
+            self.assertEqual(dr.reason(_R(title), 0.5), "surface_samples", title)
+        self.assertEqual(dr.reason(_R("Inventus Discovers New Gold-Bearing Channel with Thickest Intercept"), 0.5), "")
+        self.assertEqual(dr.reason(_R("Bluff Drills 2 g/t Au over 30 m and Extends Trench Results"), 0.5), "")
+
+    def test_the_companys_own_name_is_no_surface_word(self):
+        # Outcrop Silver's drill releases read as surface work.
+        title = "Outcrop Silver Extends Aguilar Vein 450 Metres South And Identifies New High-Grade Shoots"
+        self.assertEqual(dr.reason(_R(title), 0.5), "surface_samples")
+        self.assertEqual(dr.reason(_R(title), 0.5, names=["Outcrop Silver"]), "")
+
     def test_another_companys_news_is_not_its_drill_results(self):
         # Triple One's "congratulates Pirate Gold on major copper-gold discovery".
         unrelated = {"item_kind": {"choice": "unrelated", "p": {"unrelated": 0.58, "press_release": 0.4}}}
@@ -255,6 +292,13 @@ class LeadIntervalTests(SimpleTestCase):
         best, _ = dr.lead_interval(self.found(title), title, set(), ["Hercules Metals"])
         self.assertEqual(dr.interval_text(best), "0.45% Cu over 161 m")
 
+    def test_a_metal_before_mine_is_a_name(self):
+        # Honey Badger R31843: the PC Silver Mine's germanium.
+        title = ("Honey Badger Silver Confirms the PC Silver Mine Contains High-Grade Germanium; Highlighted by "
+                 "3.6 Meters of 322 ppm Germanium, 202 g/t Silver, 31.7% Zinc, and 14.0% Lead")
+        found = rr.intercepts(title + ". Hole PC-1 returned 13.7 m of 125 ppm Germanium and 90 g/t Silver.")
+        self.assertEqual(dr.lead_group(found, title, ["Honey Badger Silver"]), (("ppm", "Ge"), ""))
+
     def test_ni_beside_another_symbol_is_nickel(self):
         self.assertEqual(dr.headline_metal("Stillwater Reports Near-Surface Ni-Cu-Co-PGE-Au Sulphide Mineralization",
                                            ["Stillwater Critical Minerals"]), ("Ni", "NiEq"))
@@ -351,6 +395,16 @@ class LaterHeadlineTests(SimpleTestCase):
 class OldWorkTests(SimpleTestCase):
     def at(self, text, figure):
         return dr.quoted_as_historical(text, text.index(figure))
+
+    def test_a_lead_in_that_dates_the_result_to_an_earlier_release(self):
+        # Dynasty R25358, Laurion R31371, NorthIsle R17133 (2026-12-11).
+        self.assertTrue(self.at("drilling followed up on last year's discovery holes reported in January, 2023, "
+                                "including DP22-03: 8.42 g/t over 73.5 meters", "8.42"))
+        self.assertTrue(self.at("Its best intercept was reported on May 14, 2014, to be 10.22 m grading 2.27 g/t Au",
+                                "10.22"))
+        self.assertTrue(self.at("previously identified in hole NW24-29 (see news release dated November 5, 2024), "
+                                "which reported 132.8 metres at 1.49 g/t Au Eq.", "132.8"))
+        self.assertFalse(self.at("Hole 26-04 returned 5.1 g/t Au over 12.0 m; assays will follow.", "5.1"))
 
     def test_historical_and_previously_released_intervals(self):
         self.assertTrue(self.at("A near-vertical, historical drill hole intersected 15.24 m of 0.25% copper.",

@@ -5359,16 +5359,32 @@ docstring is the spec, with the replay's counts); API
   the release names more than one element, the one metal its tables head a
   grade column with (`table_metal`: "Au" alone on a line, "(g/t)" a few
   short lines below; Discovery Mining) fills it. Rows 3,217 to 3,233, 25
-  changed, every one read (Discovery 8, Dynasty 6, Talisker 3 gained). The
-  API's cache key is `drill_results:v5`: bump it with any rule change, or
-  the day's cached rows stay. A replay of the card must load
+  changed, every one read (Discovery 8, Dynasty 6, Talisker 3 gained).
+  2026-12-11, part 3 (`c:/tmp/decisions/backlog_run_2026_12_11_p3/`): a
+  later release's headline in an older text (a "Next" link, a recent-news
+  sidebar: 828 in 704 texts) is blanked before the text's intervals are
+  read (`without_later_headlines`), unless the release's own headline holds
+  it (the same release again); rows 3,233 to 3,251, 156 changed (Radisson
+  R22063's 68.24 g/t Au over 6.2 m). Then an equivalent grade before a
+  bracket of its components, or a grade before "(plus ...)", takes the
+  bracket's width (`_BRACKET_LEAD`: Eloro, Volta, Goliath; not a metal
+  before a bracketed equivalent, Selkirk's run); a number with a thousands
+  comma and a decimal is read whole ("1,342.5 m", "1,128.7 g/t": until then
+  the thousands were dropped, 342.5 m and 128.7 g/t); a lead-in that dates
+  the result to an earlier release ("reported in January, 2023", "see news
+  release dated") is historical; a metal word before "Mine" is a name (Honey
+  Badger's "PC Silver Mine"); a trench or channel headline whose only drill
+  words are intersects / intercepts is surface work, and the company's own
+  name is no surface word (Outcrop Silver); a tie in `stated_most` goes to
+  the group that names its metal. Rows 3,251 to 3,247, 61 changed, every one
+  read. The card drops a quote that is another release's headline
+  (`is_other_headline`, West Point Gold's previous / next links). The API's
+  cache key is `drill_results:v7`: bump it with any rule change, or the
+  day's cached rows stay. A replay of the card must load
   the edited modules in a process of their own (`card_dump.py` twice,
   `card_compare.py`): the deployed `results_facts` imports `drill_results`
   when called, so one process compares the edited reader with itself (the
-  12-10 harness's section B). Known gaps are BACKLOG lines: a
-  later release's headline in an older text's sidebar or "Next" link counts
-  as stated earlier (Radisson, NexGold), and an equivalent grade before a
-  bracket of its components is not read with its width (181 texts).
+  12-10 harness's section B). Known gaps are BACKLOG lines.
 - Tests: `core/tests_drill_results.py`; the 1911 Gold profile (18 rows) is in
   the mobile suite's overflow and touch-target routes.
 

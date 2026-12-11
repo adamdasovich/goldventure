@@ -108,6 +108,21 @@ class ClaimTests(SimpleTestCase):
                                      "Brixton Metals Drills 234.0m of 0.57% CuEq"))
 
 
+class OtherHeadlineTests(SimpleTestCase):
+    def test_another_releases_headline_is_no_quote(self):
+        # West Point Gold R15479 quoted R15480's headline (2026-12-11).
+        others = [rr._fold("West Point Gold Drills 32.0m of 2.01 g/t Au; Expands Defined High Grade Zone North "
+                           "to 190 metres of Strike")]
+        own = "West Point Gold Drills 32.05m of 3.51 g/t Au; Including 9.14m of 10.45 g/t Au"
+        self.assertTrue(rr.is_other_headline("West Point Gold Drills 32.0m of 2.01 g/t Au; Expands Defined High "
+                                             "Grade Zone North to 190 metres of Strike", own, others))
+        self.assertTrue(rr.is_other_headline("Expands Defined High Grade Zone North to 190 metres of Strike", own,
+                                             others))
+        # The release's own headline, and a short phrase, stay.
+        self.assertFalse(rr.is_other_headline("Including 9.14m of 10.45 g/t Au", own + " " + others[0], others))
+        self.assertFalse(rr.is_other_headline("High Grade Zone", own, others))
+
+
 class QuoteTests(SimpleTestCase):
     class R:
         def __init__(self, title, text):
