@@ -5353,7 +5353,11 @@ Five builds, plus the company count of 0a04b368:
   (`weeklyCiteLine`, `weeklyLinkSnippet` in `lib/weeklyReportLinks.ts`;
   `components/reports/CopyText.tsx`, GA4 `indexes_embed_copy` with `kind`
   weekly_cite / weekly_link) and the JMI chart's embed box (the live chart,
-  not frozen at the week).
+  not frozen at the week). The Friday email carries the same citation over
+  its unsubscribe line, with a link to that block (`snapshot_cite_line`,
+  `snapshot_attribution_html` in `core/email_service.py`, 4ea5faff; email
+  only, so the stored report, its PDF and the browser view are unchanged; a
+  test holds the citation to `weeklyCiteLine` word for word).
 - **AI crawlers stay allowed** (the owner, 2026-12-11): robots.txt keeps one
   `User-Agent: *` group.
 - **The plan in the brief's own form** (the same evening: the brief asks

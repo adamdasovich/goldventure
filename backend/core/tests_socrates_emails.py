@@ -259,6 +259,7 @@ class SnapshotEmailTests(SimpleTestCase):
         self.assertIn('Cite as: ' + self.CITE, unescape(html))
         self.assertIn('Cite as: ' + self.CITE, text)
         self.assertLess(html.index('Cite as:'), html.index('Unsubscribe'))
+        self.assertIn('to embed.\nYou are receiving', text)
         use = [h for h in hrefs(html) if '#use-these-figures' in h]
         self.assertEqual(len(use), 1)
         self.assertTrue(use[0].startswith(f'{SITE}/reports/weekly/2026-11-20?'))

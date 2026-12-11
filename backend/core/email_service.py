@@ -79,7 +79,8 @@ def snapshot_attribution_html(week_ending):
         f'covered. Cite as: {escape(cite)} '
         f'The report page\'s <a href="{page}" style="color:#555;">Use these '
         f'figures</a> section also has a link to copy and the JMI chart to '
-        f'embed.</p>'
+        # The newline is the plain-text part's line break (strip_tags).
+        f'embed.</p>\n'
     )
 
 
