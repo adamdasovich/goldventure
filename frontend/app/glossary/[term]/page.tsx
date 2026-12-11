@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import SiteHeader from "@/components/SiteHeader";
+import RouteScrollTarget from "@/components/RouteScrollTarget";
 import DryLine from "@/components/glossary/DryLine";
 import {
   GLOSSARY_CATEGORIES,
@@ -207,145 +208,150 @@ export default async function GlossaryTermPage({ params }: Props) {
   // wrapper that ended there took the header off the screen below it
   // (2026-12-03). <body> paints the slate-900 background.
   return (
-    <div className="contents">
-      <SiteHeader active="/glossary" />
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: toJsonLd(jsonLd) }}
-      />
+    <>
+      <RouteScrollTarget />
+      <div className="contents">
+        <SiteHeader active="/glossary" />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: toJsonLd(jsonLd) }}
+        />
 
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <nav aria-label="Breadcrumb" className="text-sm text-slate-500 mb-6">
-          <Link href="/" className="hover:text-gold-400">
-            Home
-          </Link>
-          <span className="mx-2">/</span>
-          <Link href="/glossary" className="hover:text-gold-400">
-            Glossary
-          </Link>
-          {category && (
-            <>
-              <span className="mx-2">/</span>
-              <Link
-                href={`/glossary/category/${category.slug}`}
-                className="hover:text-gold-400"
-              >
-                {category.label}
-              </Link>
-            </>
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+          <nav aria-label="Breadcrumb" className="text-sm text-slate-500 mb-6">
+            <Link href="/" className="hover:text-gold-400">
+              Home
+            </Link>
+            <span className="mx-2">/</span>
+            <Link href="/glossary" className="hover:text-gold-400">
+              Glossary
+            </Link>
+            {category && (
+              <>
+                <span className="mx-2">/</span>
+                <Link
+                  href={`/glossary/category/${category.slug}`}
+                  className="hover:text-gold-400"
+                >
+                  {category.label}
+                </Link>
+              </>
+            )}
+          </nav>
+
+          <h1 className="text-3xl sm:text-4xl font-bold text-gold-400 mb-5">
+            {term.term}
+          </h1>
+
+          {extra.summary && (
+            <p className="text-lg text-slate-200 leading-relaxed mb-6">
+              {extra.summary}
+            </p>
           )}
-        </nav>
 
-        <h1 className="text-3xl sm:text-4xl font-bold text-gold-400 mb-5">
-          {term.term}
-        </h1>
+          <div className="rounded-lg border border-slate-700 bg-slate-800/40 p-5 mb-10">
+            <h2 className="text-sm uppercase tracking-wider text-slate-400 mb-2">
+              Definition
+            </h2>
+            <p className="text-slate-300 leading-relaxed">{term.definition}</p>
+            <DryLine text={extra.dryLine} />
+          </div>
 
-        {extra.summary && (
-          <p className="text-lg text-slate-200 leading-relaxed mb-6">
-            {extra.summary}
-          </p>
-        )}
+          <div className="flex flex-col gap-9">
+            {sections.map(([heading, body]) =>
+              body ? (
+                <section key={heading}>
+                  <h2 className="text-2xl font-bold text-gold-400 mb-3">
+                    {heading}
+                  </h2>
+                  <p className="text-slate-300 leading-relaxed">{body}</p>
+                </section>
+              ) : null,
+            )}
+          </div>
 
-        <div className="rounded-lg border border-slate-700 bg-slate-800/40 p-5 mb-10">
-          <h2 className="text-sm uppercase tracking-wider text-slate-400 mb-2">
-            Definition
-          </h2>
-          <p className="text-slate-300 leading-relaxed">{term.definition}</p>
-          <DryLine text={extra.dryLine} />
-        </div>
-
-        <div className="flex flex-col gap-9">
-          {sections.map(([heading, body]) =>
-            body ? (
-              <section key={heading}>
-                <h2 className="text-2xl font-bold text-gold-400 mb-3">
-                  {heading}
-                </h2>
-                <p className="text-slate-300 leading-relaxed">{body}</p>
-              </section>
-            ) : null,
+          {seeAlso.length > 0 && (
+            <section className="mt-12">
+              <h2 className="text-2xl font-bold text-gold-400 mb-4">
+                See also
+              </h2>
+              <ul className="flex flex-col gap-3">
+                {seeAlso.map((t) => (
+                  <li key={t.id}>
+                    <Link
+                      href={seeAlsoHref(t)}
+                      className="text-gold-400 hover:underline font-medium"
+                    >
+                      {t.term}
+                    </Link>
+                    <span className="text-slate-400">
+                      {" "}
+                      — {t.definition.slice(0, 110)}…
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
-        </div>
 
-        {seeAlso.length > 0 && (
-          <section className="mt-12">
-            <h2 className="text-2xl font-bold text-gold-400 mb-4">See also</h2>
-            <ul className="flex flex-col gap-3">
-              {seeAlso.map((t) => (
-                <li key={t.id}>
-                  <Link
-                    href={seeAlsoHref(t)}
-                    className="text-gold-400 hover:underline font-medium"
-                  >
-                    {t.term}
-                  </Link>
-                  <span className="text-slate-400">
-                    {" "}
-                    — {t.definition.slice(0, 110)}…
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {/* The category's guides and tools (lib/glossaryCategories.ts), on
+          {/* The category's guides and tools (lib/glossaryCategories.ts), on
             every term's page since 2026-12-09: until then only the
             category pages linked them, and a term such as NI 43-101 sent
             its readers nowhere further (SEO plan, the NI 43-101 guide). */}
-        {category && category.related.length > 0 && (
-          <section className="mt-12">
-            <h2 className="text-2xl font-bold text-gold-400 mb-4">
-              Read further
-            </h2>
-            <ul className="flex flex-col gap-3">
-              {category.related.map((r) => (
-                <li key={r.href}>
-                  <Link
-                    href={r.href}
-                    className="text-gold-400 hover:underline font-medium"
-                  >
-                    {r.text}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+          {category && category.related.length > 0 && (
+            <section className="mt-12">
+              <h2 className="text-2xl font-bold text-gold-400 mb-4">
+                Read further
+              </h2>
+              <ul className="flex flex-col gap-3">
+                {category.related.map((r) => (
+                  <li key={r.href}>
+                    <Link
+                      href={r.href}
+                      className="text-gold-400 hover:underline font-medium"
+                    >
+                      {r.text}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
-        {category && (
-          <section className="mt-12 pt-10 border-t border-slate-800">
-            <h2 className="text-2xl font-bold text-gold-400 mb-4">
-              More {category.label.toLowerCase()} terms
-            </h2>
-            <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-              {siblings.map((t) => (
+          {category && (
+            <section className="mt-12 pt-10 border-t border-slate-800">
+              <h2 className="text-2xl font-bold text-gold-400 mb-4">
+                More {category.label.toLowerCase()} terms
+              </h2>
+              <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+                {siblings.map((t) => (
+                  <Link
+                    key={t.id}
+                    href={`/glossary/category/${category.slug}#${termAnchor(t.term)}`}
+                    className="text-slate-300 hover:text-gold-400"
+                  >
+                    {t.term}
+                  </Link>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-3 mt-6">
                 <Link
-                  key={t.id}
-                  href={`/glossary/category/${category.slug}#${termAnchor(t.term)}`}
-                  className="text-slate-300 hover:text-gold-400"
+                  href={`/glossary/category/${category.slug}`}
+                  className="px-4 py-2 rounded-lg border border-gold-500/30 text-gold-300 hover:bg-gold-500/10 transition-colors text-sm"
                 >
-                  {t.term}
+                  All {category.label.toLowerCase()} terms →
                 </Link>
-              ))}
-            </div>
-            <div className="flex flex-wrap gap-3 mt-6">
-              <Link
-                href={`/glossary/category/${category.slug}`}
-                className="px-4 py-2 rounded-lg border border-gold-500/30 text-gold-300 hover:bg-gold-500/10 transition-colors text-sm"
-              >
-                All {category.label.toLowerCase()} terms →
-              </Link>
-              <Link
-                href="/glossary"
-                className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
-              >
-                Full A–Z glossary →
-              </Link>
-            </div>
-          </section>
-        )}
+                <Link
+                  href="/glossary"
+                  className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
+                >
+                  Full A–Z glossary →
+                </Link>
+              </div>
+            </section>
+          )}
+        </div>
       </div>
-    </div>
+    </>
   );
 }

@@ -5904,7 +5904,13 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
   /open-financings, /closed-financings, /properties and the glossary's three
   routes. Those wrappers are `className="contents"` now; keep a new one the
   same, or put the header straight under the page's fragment as /news does.
-  The tab bar on the profile is meant to leave with its tab section.
+  The tab bar on the profile is meant to leave with its tab section. A
+  `contents` wrapper has no box, so such a route renders
+  `<RouteScrollTarget />` (`components/RouteScrollTarget.tsx`) first: Next
+  scrolls a client-side navigation to the route's topmost box, and until
+  2026-12-11 /companies landed on its A-Z index, a profile on its facts,
+  /open-financings on its explanation, a glossary term page partway down.
+  The glossary category page landed at the top and has none.
 - What a financing issued is `Financing.securities_issued` (every class of
   security the round sold) and the units that carry its warrants are
   `Financing.warrant_units` (unit classes only), never the flat

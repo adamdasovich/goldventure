@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import SiteHeader from "@/components/SiteHeader";
+import RouteScrollTarget from "@/components/RouteScrollTarget";
 import { useAuth } from "@/contexts/AuthContext";
 import GlossarySubmissionForm from "@/components/GlossarySubmissionForm";
 import { GLOSSARY_CATEGORIES, termAnchor } from "@/lib/glossaryCategories";
@@ -648,6 +649,7 @@ export default function GlossaryPage() {
   // (2026-12-03). <body> paints the slate-900 background.
   return (
     <>
+      <RouteScrollTarget />
       <div className="contents">
         {/* Schema Markup */}
         <script

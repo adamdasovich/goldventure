@@ -1,5 +1,6 @@
 import PropertiesClient from "./PropertiesClient";
 import PropertyExchangeContent from "./PropertyExchangeContent";
+import RouteScrollTarget from "@/components/RouteScrollTarget";
 import type {
   PropertyChoices,
   PropertyListingListItem,
@@ -47,6 +48,7 @@ export default async function PropertiesPage() {
 
   return (
     <>
+      <RouteScrollTarget />
       <PropertiesClient
         initialListings={initialListings}
         initialChoices={choices}

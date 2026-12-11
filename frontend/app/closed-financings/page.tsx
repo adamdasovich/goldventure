@@ -1,5 +1,6 @@
 import Link from "next/link";
 import ClosedFinancingsClient from "./ClosedFinancingsClient";
+import RouteScrollTarget from "@/components/RouteScrollTarget";
 import { jsonLd } from "@/lib/jsonLd";
 import { toolLiteralNote, toolTitle } from "@/app/investor-tools/tools";
 
@@ -77,6 +78,7 @@ export default function ClosedFinancingsPage() {
         dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
 
+      <RouteScrollTarget />
       <ClosedFinancingsClient />
 
       {/* ---------- server-rendered explanatory content ----------
@@ -208,9 +210,9 @@ export default function ClosedFinancingsPage() {
                 >
                   {toolTitle("financing-flow")}
                 </Link>
-                {toolLiteralNote("financing-flow")} shows where capital is moving across the sector as a whole —
-                which commodity is attracting money, and whether the window is
-                opening or closing.
+                {toolLiteralNote("financing-flow")} shows where capital is
+                moving across the sector as a whole — which commodity is
+                attracting money, and whether the window is opening or closing.
               </p>
               <p>
                 For rounds still open to subscription, see{" "}

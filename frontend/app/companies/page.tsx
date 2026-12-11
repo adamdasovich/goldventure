@@ -1,5 +1,6 @@
 import CompaniesClient from "./CompaniesClient";
 import CompanyDirectoryIndex from "./CompanyDirectoryIndex";
+import RouteScrollTarget from "@/components/RouteScrollTarget";
 import { fetchSignupOffer } from "@/lib/signupOffer";
 import type { Company } from "@/lib/api";
 import { jsonLd } from "@/lib/jsonLd";
@@ -59,6 +60,7 @@ export default async function CompaniesPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
+      <RouteScrollTarget />
       <CompaniesClient
         initialCompanies={initialCompanies}
         initialTotalCount={initialTotalCount}

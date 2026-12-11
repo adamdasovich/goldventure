@@ -2,6 +2,7 @@ import OpenFinancingsClient, {
   type OpenFinancingsResponse,
 } from "./OpenFinancingsClient";
 import OpenFinancingsContext from "./OpenFinancingsContext";
+import RouteScrollTarget from "@/components/RouteScrollTarget";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -32,6 +33,7 @@ export default async function OpenFinancingsPage() {
 
   return (
     <>
+      <RouteScrollTarget />
       <OpenFinancingsClient initialData={initialData} />
       {/*
         The table above is a client component, so the page rendered 712 words

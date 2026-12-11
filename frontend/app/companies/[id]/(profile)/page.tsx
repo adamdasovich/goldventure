@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import CompanyDetailClient from "../CompanyDetailClient";
+import RouteScrollTarget from "@/components/RouteScrollTarget";
 import CompanyProfileContent, {
   type ResourceRow,
 } from "../CompanyProfileContent";
@@ -181,6 +182,7 @@ export default async function CompanyDetailPage({ params }: Props) {
 
   return (
     <>
+      <RouteScrollTarget />
       <CompanyDetailClient
         initialCompany={company}
         initialProjects={projectList}
