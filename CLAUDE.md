@@ -5927,8 +5927,9 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
   `<RouteScrollTarget />` (`components/RouteScrollTarget.tsx`) first: Next
   scrolls a client-side navigation to the route's topmost box, and until
   2026-12-11 /companies landed on its A-Z index, a profile on its facts,
-  /open-financings on its explanation, a glossary term page partway down.
-  The glossary category page landed at the top and has none.
+  /open-financings on its explanation, a glossary term or category page
+  near its bottom. `tests/mobile/route-landing.spec.ts` clicks through to
+  each; a new route of this kind goes into its list.
 - What a financing issued is `Financing.securities_issued` (every class of
   security the round sold) and the units that carry its warrants are
   `Financing.warrant_units` (unit classes only), never the flat

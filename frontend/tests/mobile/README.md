@@ -53,6 +53,18 @@ check run at every width.
 | `touch-targets.spec.ts`   | 44px floor for controls that bypass `ui/Button`, a 16px floor on form controls so iOS Safari does not auto-zoom, and no two targets overlapping (see below).                                                                                                                                                                                          |
 | `editor-launcher.spec.ts` | The Message the Editor launcher (`AskEditorWidget`): scrolled through `/` and `/platform` in 40px steps it is never shown over a `data-editor-launcher-avoid` block and never hidden with none under it, covers no control at first paint, at the top or at the end, and survives a rotation; keyboard focus moves into the panel and back out again. |
 
+`route-landing.spec.ts` (2026-12-11) clicks a link to each route whose page
+wraps `SiteHeader` in a `display: contents` element (/companies, a profile,
+/properties, /open-financings, /closed-financings, /glossary, a term page and
+a category page, the last from three places) from at least 300px down the
+page the link is on, and expects the new page at scroll 0. Without
+`<RouteScrollTarget />` first in the route, Next scrolled such a page to the
+server content below its header: /companies opened on its A-Z index. A flag
+on `window` proves the click was a client-side navigation, and the page is
+read once its own `<h1>` is in (a slow profile shows its skeleton first). It
+runs in the `375px` and `820px` projects only and shows as skipped in the
+others. A new route of that kind goes into its `CASES`.
+
 `first-question.spec.ts` guards the first-question offer a new account gets
 after sign-up (the Ask Socrates pop-up opening by itself): its button is on
 screen without scrolling at every width, on /companies and on the profile
