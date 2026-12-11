@@ -98,7 +98,8 @@ from django.db.models import Count, Q
 # The cache key, named here so check_counts drops the same one it compares
 # against: the command deleted 'platform_stats_v2' after the view had moved
 # to v4, and reported a stale payload as a data problem on every deploy.
-PLATFORM_STATS_CACHE_KEY = 'platform_stats_v4'
+# v5 (2026-12-11): `companies` counts the directory's companies.
+PLATFORM_STATS_CACHE_KEY = 'platform_stats_v5'
 
 
 @api_view(['GET'])
@@ -122,10 +123,13 @@ def platform_stats(request):
     if cached:
         return Response(cached)
 
-    # Excludes soft-deleted rows. Identical today (396 either way) but the
-    # unfiltered count silently inflates the moment a company is deleted, and
-    # this figure is printed on the homepage.
-    company_count = Company.objects.filter(is_deleted=False).count()
+    # The directory's own definition (company_scope.live_companies: active,
+    # not deleted, approved), so the homepage's "All junior mining companies
+    # (N)" and /about's count are the N that /companies lists. Until
+    # 2026-12-11 this counted every row not deleted: 432 printed beside the
+    # directory's 416, the difference being inactive companies.
+    from core.company_scope import live_companies
+    company_count = live_companies().count()
     project_count = Project.objects.count()
     financing_count = Financing.objects.filter(is_deleted=False).count()
     open_financing_count = Financing.objects.filter(is_closed=False, is_deleted=False).count()

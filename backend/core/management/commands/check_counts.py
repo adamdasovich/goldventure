@@ -41,7 +41,8 @@ from django.core.cache import cache
 from django.core.management.base import BaseCommand
 from django.test import Client
 
-from core.models import Company, Financing, NewsArticle, NewsRelease, Project
+from core.company_scope import live_companies as live_company_rows
+from core.models import Financing, NewsArticle, NewsRelease, Project
 from core.views.homepage import PLATFORM_STATS_CACHE_KEY
 
 
@@ -82,7 +83,10 @@ class Command(BaseCommand):
             })
 
         # --- source of truth -------------------------------------------------
-        live_companies = Company.objects.filter(is_deleted=False).count()
+        # The directory's definition (active, not deleted, approved): the
+        # homepage prints platform-stats' figure as the count of what
+        # /companies lists, so both are checked against this one number.
+        live_companies = live_company_rows().count()
         # is_deleted=False matches what every financing endpoint serves — the
         # first soft-deleted open financing (id 350, 2026-09-08) made the
         # unfiltered count fail three checks on an otherwise clean deploy.
@@ -98,7 +102,7 @@ class Command(BaseCommand):
         if r.status_code == 200:
             s = r.json()
             check("platform-stats.companies", s.get("companies"), live_companies,
-                  "excludes soft-deleted")
+                  "the directory's companies: active, not deleted, approved")
             check("platform-stats.projects", s.get("projects"),
                   Project.objects.count())
             check("platform-stats.open_financings", s.get("open_financings"),
@@ -150,8 +154,10 @@ class Command(BaseCommand):
         # --- the directory must not serve deleted companies -----------------
         r = client.get("/api/companies/", {"page_size": 1})
         if r.status_code == 200:
-            check("companies list excludes deleted", r.json().get("count"),
-                  Company.objects.filter(is_active=True, is_deleted=False).count())
+            check("companies list = live companies", r.json().get("count"),
+                  live_companies,
+                  "excludes deleted, inactive and unapproved; platform-stats "
+                  "prints the same figure")
 
         failed = [c for c in checks if not c["ok"]]
 

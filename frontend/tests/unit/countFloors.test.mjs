@@ -77,6 +77,29 @@ test("no page types a count floor of its own", () => {
   assert.deepEqual(offenders, []);
 });
 
+// An index level typed into prose goes stale with the next close: the guides
+// hub's card said "what a level of 726 means" while the JMI closed at 572.6
+// (2026-12-10). The guide's own worked example ("A level of 800 means ...
+// 20% less") is arithmetic on the base, not a reading, and is the one place
+// allowed.
+const TYPED_LEVEL = /\blevel of \d[\d,.]*\s+means\b/i;
+const LEVEL_EXAMPLE = /A level of 800 means the group's share prices/;
+
+test("no page types an index level", () => {
+  const offenders = [];
+  for (const dir of ["app", "components", "lib"]) {
+    for (const path of sourceFiles(join(FRONTEND, dir))) {
+      const rel = relative(FRONTEND, path).replaceAll("\\", "/");
+      for (const { text, line } of proseIn(path)) {
+        const m = TYPED_LEVEL.exec(text);
+        if (m && !LEVEL_EXAMPLE.test(text))
+          offenders.push(`${rel}:${line}: ${m[0]}`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
 test("the floors are round figures with a plus", () => {
   const all = readFileSync(join(FRONTEND, "lib/countFloors.ts"), "utf8");
   const src = all.slice(all.indexOf("export const FLOORS"));
