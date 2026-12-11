@@ -5342,8 +5342,18 @@ docstring is the spec, with the replay's counts); API
   over 25,567 texts (`count_oxides.py` in
   `c:/tmp/decisions/backlog_run_2026_12_11/`), replayed: rows 3,109 to 3,169,
   74 changed, nearly all lithium, uranium, tungsten and caesium releases with
-  no row before. The API's cache key is `drill_results:v3`: bump it with any
-  rule change, or the day's cached rows stay. A replay of the card must load
+  no row before. The same day, widths in feet (`_width`): a feet length is
+  kept as written for the row ("1.9 g/t Au over 135 ft") and in metres for
+  every comparison and key; the metres a bracket gives are taken ("Over
+  74.5ft (22.7m)", "11.2 m (36.8 ft) grading"); and lithium as the element
+  ("ppm Li", "ppm Lithium": Nevada Lithium's clays, never Li2O, and a ppm
+  grade with no metal in a lithium release is filled as Li); and a bracket
+  that closes on the line after a grade ("0.309% W (0.389% WO\n3\n) over
+  0.98 m", Apex; "W" alone stays unread). Rows 3,169 to 3,217, 55 changed,
+  every one read (American Tungsten, Premier American Uranium, Nevada
+  Lithium, Nevada Sunrise, North Peak, Legacy Gold gained rows; Eloro's
+  "(111.14g Ag eq/t) over 289.13m" is read as its AgEq). The API's cache key is `drill_results:v4`: bump it with any rule
+  change, or the day's cached rows stay. A replay of the card must load
   the edited modules in a process of their own (`card_dump.py` twice,
   `card_compare.py`): the deployed `results_facts` imports `drill_results`
   when called, so one process compares the edited reader with itself (the

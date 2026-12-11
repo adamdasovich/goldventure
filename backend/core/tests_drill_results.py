@@ -82,8 +82,36 @@ class ReaderTests(SimpleTestCase):
         # Unicode subscripts.
         self.assertEqual(ivs("79.3 m at 2.00% Li₂O; 0.826% WO₃ over 12 m; 5.2% U₃O₈ over 3.5 m"),
                          [(79.3, 2.0, "%", "Li2O"), (12.0, 0.826, "%", "WO3"), (3.5, 5.2, "%", "U3O8")])
+        # Brunswick's subscript set apart by spaces is Li2O, not lithium.
+        self.assertEqual(ivs("holes AN-26-09 (36 metres at 1.08% Li\n₂\nO) and 9.9 metres at 0.58% Li 2 O"),
+                         [(36.0, 1.08, "%", "Li2O"), (9.9, 0.58, "%", "Li2O")])
+        # Apex's bracket closes on the line after its subscript; "W" alone is
+        # not read.
+        self.assertEqual(ivs("Drillhole J25-01 intersected 0.309% W (0.389% WO\n3\n) over 0.98 m (222.72-223.70 m)"),
+                         [(0.98, 0.389, "%", "WO3")])
         # Europium oxide is no eU3O8: the moved forms are case-sensitive.
         self.assertEqual(ivs("44 g/t Eu O over 3 m"), [(3.0, 44.0, "g/t", "")])
+
+    def test_a_width_in_feet(self):
+        # North Peak, Legacy Gold, American Tungsten, Nevada Lithium (2026-12-11).
+        found = rr.intercepts("Hole PM24-016 Intersects 1.9 g/t Au over 135ft (Includes 3.9 g/t Au over 60ft)")
+        self.assertEqual([dr.interval_text(i) for i in found], ["1.9 g/t Au over 135 ft", "3.9 g/t Au over 60 ft"])
+        self.assertAlmostEqual(found[0]["length"], 41.148)
+        # The metres a bracket gives are taken, either way round.
+        self.assertEqual(ivs("Including 1.0 g/t Gold Over 74.5ft (22.7m) at Baner"), [(22.7, 1.0, "g/t", "Au")])
+        self.assertEqual(ivs("returned 10.2 feet (3 m) of 162 g/t Ag; and 11.2 m (36.8 ft) grading 312.7 g/t Ag"),
+                         [(3.0, 162.0, "g/t", "Ag"), (11.2, 312.7, "g/t", "Ag")])
+        self.assertEqual([dr.interval_text(i) for i in rr.intercepts("31 ft grading 0.48% WO\n3\n and 1.84 oz/t Ag")],
+                         ["0.48% WO3 over 31 ft"])
+        # A strike length in feet is no width; a hole depth no interval.
+        self.assertEqual(ivs("2.0% WO3 over 900 ft of strike; drilled to 2,500 feet (762 m)"), [])
+
+    def test_lithium_in_ppm_is_the_element(self):
+        self.assertEqual(ivs("intersects 4,154 ppm Lithium over 680 ft (207 m); 2,575 ppm Li over 1440 ft (439 m)"),
+                         [(207.0, 4154.0, "ppm", "Li"), (439.0, 2575.0, "ppm", "Li")])
+        self.assertEqual(dr.sole_metal("Hole 3 returned 1,500 ppm over 10 m.", "Lithium clays at Bonnie Claire"),
+                         "Li")
+        self.assertEqual(dr.headline_metal("Drills High-Grade Lithium", []), ("Li2O", "Li"))
 
     def test_intervals_come_in_the_order_written(self):
         found = rr.intercepts("9.00 g/t Au over 9.5 m; and 14.0 m of 0.62 g/t Au")

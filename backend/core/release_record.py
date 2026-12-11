@@ -319,8 +319,20 @@ def _goes_on(line: str, next_line: str) -> bool:
 # ---------------------------------------------------------------------------
 
 _N = r'(\d{1,4}(?:[.,]\d{1,3})?)'
-# "1 Metre" too (NioBay's "1.03% Nb2O5 Over 1 Metre", 2026-12-10).
-_LEN = r'\s?(?:m|metres?|meters?)\b'
+# "1 Metre" too (NioBay's "1.03% Nb2O5 Over 1 Metre", 2026-12-10). Feet
+# since 2026-12-11: American Tungsten ("31 ft grading 0.48% WO3"), North
+# Peak ("1.9 g/t Au over 135ft"), Nevada Lithium had no drill row; a feet
+# length is kept as written for the row ("over 135 ft") and in metres for
+# every comparison, and the metres a bracket gives are taken ("Over 74.5ft
+# (22.7m)", "11.2 m (36.8 ft) grading"). Counted over the stored texts that
+# day: grade over feet with metres in brackets 33, without 26, feet with
+# metres before "of" or "grading" 11, without 30, metres with feet 18.
+_LEN = r'\s?(?:m|metres?|meters?|ft|feet|foot)\b'
+_NC = r'\d{1,4}(?:[.,]\d{1,3})?'
+_OTHER_LEN = r'(?:\s*\(\s*' + _NC + _LEN + r'\s*\))?'
+_FEET = re.compile(r'\s?(?:ft|feet|foot)\b', re.I)
+_BRACKET_METRES = re.compile(r'\s*\(\s*(' + _NC + r')\s?(?:m|metres?|meters?)\b', re.I)
+FOOT = 0.3048
 # "Ag equivalent" is AgEq (Prismo's "4,311 g/t Ag equivalent over 1.35
 # meters" had been read as silver, 2026-12-10).
 # Tin since 2026-12-10: Eloro's "33m grading 1.39% Sn" was not read, and its
@@ -354,24 +366,31 @@ _TO_SUBSCRIPT = str.maketrans('0123456789', '₀₁₂₃₄₅₆₇₈₉')
 _LOOSE_OXIDES, _LOOSE_SYMBOLS = [], {}
 for _formula in _OXIDE_FORMULAS:
     _el, _n1, _n2 = re.fullmatch(r'(e?[A-Z][a-z]?)(\d?)O(\d?)', _formula).groups()
-    _LOOSE_OXIDES.append(_el + _n1.translate(_TO_SUBSCRIPT) + 'O' + _n2.translate(_TO_SUBSCRIPT))
-    _LOOSE_OXIDES.append(_el + (r'\s*\n\s*' + _n1 + r'\s*\n\s*' if _n1 else '') + 'O'
-                         + (r'\s*\n\s*' + _n2 if _n2 else ''))
+    # Unicode subscripts, also on lines of their own ("Li\n₂\nO", Brunswick).
+    _LOOSE_OXIDES.append(_el + (r'\s*' + _n1.translate(_TO_SUBSCRIPT) + r'\s*' if _n1 else '') + 'O'
+                         + (r'\s*' + _n2.translate(_TO_SUBSCRIPT) if _n2 else ''))
+    # Digits on lines of their own, or set apart by spaces ("Li\n2\nO").
+    _LOOSE_OXIDES.append(_el + (r'\s*' + _n1 + r'\s*' if _n1 else '') + 'O' + (r'\s*' + _n2 if _n2 else ''))
     _LOOSE_SYMBOLS[_formula.upper()] = _formula
     if _n1:
         _LOOSE_OXIDES.append(_el + r'[ \t]O')
         _LOOSE_SYMBOLS[(_el + 'O').upper()] = _formula
 _OXIDES = '|'.join('(?-i:' + f + ')' for f in _LOOSE_OXIDES) + r'|Ga2O3|Ta2O5|Nb2O5|Cs2O|Sc2O3'
-_METAL_ALT = (r'(?:' + _OXIDES + r'|Au|Ag|Cu|Zn|Pb|Ni|Mo|Sn|Li2O|U3O8|eU3O8|Sb|WO3|Co|TREO|Pt|Pd|Rh|Ga|Ge|Ta)'
+# Lithium as the element too (2026-12-11): a clay or brine grade is "ppm Li"
+# or "ppm Lithium" (Nevada Lithium's "4,154 ppm Lithium over 680 ft"), never
+# Li2O, which a percentage of spodumene is; "Li" case-sensitive.
+_METAL_ALT = (r'(?:' + _OXIDES + r'|Au|Ag|Cu|Zn|Pb|Ni|Mo|Sn|Li2O|U3O8|eU3O8|Sb|WO3|Co|TREO|Pt|Pd|Rh|Ga|Ge|Ta'
+              r'|(?-i:Li))'
               r'(?:[\s.]?Eq(?:uivalent)?)?(?![\w₀-₉])|'
               r'(?:2PGE|PGE|PGM|3E|4E|5E)\b|'
               r'(?:gold|silver|copper)(?:[- ]eq(?:uivalent)?\b\.?)?|'
-              r'zinc|lead|nickel|uranium|antimony|tungsten|tin\b|lithium oxide|'
+              r'zinc|lead|nickel|uranium|antimony|tungsten|tin\b|lithium oxide|lithium\b|'
               r'(?:total\s+)?rare\s+earth\s+oxides?|gallium\s+oxide|'
               r'platinum|palladium|rhodium|gallium|germanium')
 _GRADE_UNIT = r'\s?(g/t|gpt|g/tonne|%|ppm)\s*(' + _METAL_ALT + r')?'
 _METAL_NAMES = {'gold': 'Au', 'silver': 'Ag', 'copper': 'Cu', 'zinc': 'Zn', 'lead': 'Pb', 'nickel': 'Ni',
                 'uranium': 'U3O8', 'antimony': 'Sb', 'tungsten': 'WO3', 'tin': 'Sn', 'lithium oxide': 'Li2O',
+                'lithium': 'Li',
                 'gold-equivalent': 'AuEq', 'gold equivalent': 'AuEq', 'silver-equivalent': 'AgEq',
                 'silver equivalent': 'AgEq', 'copper-equivalent': 'CuEq', 'copper equivalent': 'CuEq',
                 'platinum': 'Pt', 'palladium': 'Pd', 'rhodium': 'Rh', 'gallium': 'Ga', 'germanium': 'Ge',
@@ -419,8 +438,11 @@ def _metal_out_of_unit(text: str) -> str:
         out = 'g/t' + m.group(2) + (' ' + m.group(3).lstrip(' .') if m.group(3) else '')
         return out + ' ' * (len(m.group()) - len(out)) if len(out) <= len(m.group()) else m.group()
     return _UNIT_HOLDS_METAL.sub(swap, text)
-_LEN_THEN_GRADE = re.compile(_N + _LEN + r'\s+(?:of|grading|at|@|averaging)\s+' + _N + _GRADE_UNIT, re.I)
-_GRADE_THEN_LEN = re.compile(_N + _GRADE_UNIT + r'\)?\s+(?:\w+\s+){0,2}?(?:over|across)\s+' + _N + _LEN, re.I)
+_LEN_THEN_GRADE = re.compile(_N + _LEN + _OTHER_LEN + r'\s+(?:of|grading|at|@|averaging)\s+' + _N + _GRADE_UNIT,
+                             re.I)
+# A bracket may close on the next line: Apex's "0.309% W (0.389% WO\n3\n) over
+# 0.98 m" (2026-12-11; tungsten written "W" alone stays unread).
+_GRADE_THEN_LEN = re.compile(_N + _GRADE_UNIT + r'\s*\)?\s+(?:\w+\s+){0,2}?(?:over|across)\s+' + _N + _LEN, re.I)
 # A length after "at", "from", "to" or "depth of" is a depth ("a photo of
 # KLM26-030 at 361 m grading 121.75 g/t Au"), not the interval's width.
 _DEPTH_BEFORE = re.compile(r'(?:\bat|\bfrom|\bto|\bdepth of|\bbelow|\bdownhole)\s*$', re.I)
@@ -437,8 +459,8 @@ _SEP = r'(?:\s*,\s*(?:and\s+)?|\s*\+\s*|\s+(?:and|plus|with|&)\s+)'
 _ITEM_RX = re.compile(_ITEM, re.I)
 _LIST_BEFORE = re.compile(r'(?<![\w.,])(?:' + _ITEM + _SEP + r')+$', re.I)
 _LIST_AFTER = re.compile(r'(?:' + _SEP + _ITEM + r')+', re.I)
-_WIDTH_OF_BEFORE = re.compile(_N + _LEN + r'\s+(?:of|grading|at|@|averaging)\s+$', re.I)
-_OVER_AFTER = re.compile(r'\)?\s+(?:\w+\s+){0,2}?(?:over|across)\s+' + _N + _LEN, re.I)
+_WIDTH_OF_BEFORE = re.compile(_N + _LEN + _OTHER_LEN + r'\s+(?:of|grading|at|@|averaging)\s+$', re.I)
+_OVER_AFTER = re.compile(r'\s*\)?\s+(?:\w+\s+){0,2}?(?:over|across)\s+' + _N + _LEN, re.I)
 # A grade after ">" or "<" is a threshold, and a length "of strike" no width:
 # Southern Cross's "seven >100 g/t Au intervals and 20 >15 g/t Au over 400 m
 # of strike" had been its drill row, "15 g/t Au over 400 m" (2026-12-10).
@@ -454,6 +476,20 @@ def _num(s: str) -> Optional[float]:
         return None
 
 
+def _width(text: str, length_s: str, at: int) -> Tuple[Optional[float], Optional[float], str]:
+    """(metres, as written, 'm' or 'ft') of the length `length_s` that ends
+    at `at`: a length in feet is the metres a bracket after it gives, else
+    converted."""
+    length = _num(length_s)
+    feet = _FEET.match(text, at)
+    if length is None or not feet:
+        return length, length, 'm'
+    other = _BRACKET_METRES.match(text, feet.end())
+    if other and _num(other.group(1)):
+        return _num(other.group(1)), _num(other.group(1)), 'm'
+    return round(length * FOOT, 3), length, 'ft'
+
+
 def intercepts(text: str) -> List[dict]:
     """Length-and-grade pairs the release states ("14.0 m of 0.62 g/t Au",
     "0.62 g/t Au over 14 m"), as written, in the order the text states them;
@@ -465,21 +501,21 @@ def intercepts(text: str) -> List[dict]:
     text = _metal_out_of_unit(text or '')
     out = []
 
-    def add(length_s, grade_s, unit, metal, start, end, follows=False):
-        length, grade = _num(length_s), _num(grade_s)
+    def add(length_s, len_end, grade_s, unit, metal, start, end, follows=False):
+        (length, written, length_unit), grade = _width(text, length_s, len_end), _num(grade_s)
         if length and grade:
             out.append({'length': length, 'grade': grade, 'unit': unit.lower().replace('gpt', 'g/t'),
                         'metal': _metal(metal or ''), 'text': norm(text[start:end]), 'start': start,
-                        'follows': follows})
+                        'follows': follows, 'written_length': written, 'length_unit': length_unit})
 
     for m in _LEN_THEN_GRADE.finditer(text):
         if _DEPTH_BEFORE.search(text[max(0, m.start() - 14):m.start()]):
             continue
-        add(m.group(1), m.group(2), m.group(3), m.group(4), m.start(), m.end())
+        add(m.group(1), m.end(1), m.group(2), m.group(3), m.group(4), m.start(), m.end())
         tail = _LIST_AFTER.match(text, m.end()) if m.group(4) else None
         if tail and not _OVER_AFTER.match(text, tail.end()):
             for it in _ITEM_RX.finditer(text, tail.start(), tail.end()):
-                add(m.group(1), it.group(1), it.group(2), it.group(3), it.start(), it.end(), follows=True)
+                add(m.group(1), m.end(1), it.group(1), it.group(2), it.group(3), it.start(), it.end(), follows=True)
     for m in _GRADE_THEN_LEN.finditer(text):
         if _THRESHOLD_BEFORE.search(text[max(0, m.start() - 3):m.start()]) or _STRIKE_AFTER.match(text, m.end()):
             continue
@@ -487,8 +523,8 @@ def intercepts(text: str) -> List[dict]:
         run = bool(head) and not _WIDTH_OF_BEFORE.search(text, max(0, head.start() - 40), head.start())
         if run:
             for k, it in enumerate(_ITEM_RX.finditer(text, head.start(), head.end())):
-                add(m.group(4), it.group(1), it.group(2), it.group(3), it.start(), m.end(), follows=k > 0)
-        add(m.group(4), m.group(1), m.group(2), m.group(3), m.start(), m.end(), follows=run)
+                add(m.group(4), m.end(4), it.group(1), it.group(2), it.group(3), it.start(), m.end(), follows=k > 0)
+        add(m.group(4), m.end(4), m.group(1), m.group(2), m.group(3), m.start(), m.end(), follows=run)
     out.sort(key=lambda i: i['start'])
     # Implausible pairs are the pattern's misreadings: a hole length, a
     # percentage of something else.

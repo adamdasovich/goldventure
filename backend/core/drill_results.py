@@ -151,7 +151,7 @@ _PGM = ('Pt', 'PtEq', 'Pd', 'PdEq') + _PGM_SUMS
 HEADLINE_METALS = (
     ('gold', ('Au', 'AuEq')), ('silver', ('Ag', 'AgEq')), ('copper', ('Cu', 'CuEq')),
     ('zinc', ('Zn', 'ZnEq')), ('nickel', ('Ni', 'NiEq')), ('uranium', ('U3O8', 'eU3O8')),
-    ('antimony', ('Sb',)), ('lithium', ('Li2O',)), ('tungsten', ('WO3',)), ('cobalt', ('Co',)),
+    ('antimony', ('Sb',)), ('lithium', ('Li2O', 'Li')), ('tungsten', ('WO3',)), ('cobalt', ('Co',)),
     ('molybdenum', ('Mo',)), ('rare earths', ('TREO',)), ('rare earth', ('TREO',)), ('tin', ('Sn',)),
     # The metals the reader takes since 2026-12-10 (backlog run): a platinum
     # or palladium headline is answered by the group's sums too ("3E"), as
@@ -463,15 +463,17 @@ _ELEMENT_SYMBOLS = {
     'Au': 'Au', 'Ag': 'Ag', 'Cu': 'Cu', 'Zn': 'Zn', 'Pb': 'Pb', 'Ni': 'Ni', 'Sn': 'Sn', 'Sb': 'Sb',
     'Pt': 'PGM', 'Pd': 'PGM', 'Rh': 'PGM', '3E': 'PGM', '4E': 'PGM', 'Ga': 'Ga', 'Ga2O3': 'Ga', 'Ge': 'Ge',
     'Ta': 'Ta', 'Ta2O5': 'Ta', 'Nb2O5': 'Nb', 'Cs2O': 'Cs', 'Sc2O3': 'Sc', 'Bi': 'Bi', 'Te': 'Te',
-    'V2O5': 'V', 'U3O8': 'U', 'eU3O8': 'U', 'Li2O': 'Li', 'WO3': 'W', 'TREO': 'REE', 'MoS2': 'Mo',
+    'V2O5': 'V', 'U3O8': 'U', 'eU3O8': 'U', 'Li2O': 'Li', 'Li': 'Li', 'WO3': 'W', 'TREO': 'REE', 'MoS2': 'Mo',
 }
 _ELEMENT_WORD_RX = re.compile(r'\b(' + '|'.join(_ELEMENT_WORDS) + r')\b', re.I)
 _ELEMENT_SYMBOL_RX = re.compile(r'(?<![\w-])(' + '|'.join(sorted(_ELEMENT_SYMBOLS, key=len, reverse=True))
                                 + r')(?![\w₀-₉])')
 _EQUIVALENT_RX = re.compile(r'equivalent|\b(?:[A-Z][a-z]?|U3O8)[\s.]?eq\b', re.I)
 # The symbol a grade is given for each element it may be filled with.
+# Only g/t and ppm grades are filled, and lithium in ppm is the element
+# (2026-12-11; it had been Li2O, which a percentage of spodumene is).
 _FILL_SYMBOL = {'Au': 'Au', 'Ag': 'Ag', 'Cu': 'Cu', 'Zn': 'Zn', 'Ni': 'Ni', 'Sn': 'Sn', 'Sb': 'Sb',
-                'U': 'U3O8', 'Li': 'Li2O', 'W': 'WO3'}
+                'U': 'U3O8', 'Li': 'Li', 'W': 'WO3'}
 
 
 def sole_metal(text: str, headline: str = '', names: Iterable[str] = ()) -> str:
@@ -610,7 +612,11 @@ def figure(x: float) -> str:
 
 
 def interval_text(i: dict) -> str:
+    """The interval as the release writes it: a width in feet stays in feet
+    (`length` is metres for every comparison)."""
     grade = f"{figure(i['grade'])}%" if i['unit'] == '%' else f"{figure(i['grade'])} {i['unit']}"
+    if i.get('length_unit') == 'ft':
+        return f"{grade} {i['metal']} over {figure(i['written_length'])} ft"
     return f"{grade} {i['metal']} over {figure(i['length'])} m"
 
 
