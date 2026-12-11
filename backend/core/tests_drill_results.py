@@ -315,6 +315,39 @@ class LeadIntervalTests(SimpleTestCase):
         self.assertEqual(dr.lead_interval(found[:1], "Onyx", seen), (None, "restated_only"))
 
 
+class LaterHeadlineTests(SimpleTestCase):
+    HEAD = "Revival Gold Intersects 1.4 g/T Oxide Gold Over 44.2 Meters"
+
+    def heads(self, day):
+        return [((day, 9), dr._fold(self.HEAD), dr.headline_pattern(self.HEAD))]
+
+    def test_a_later_headline_is_blanked_line_breaks_kept(self):
+        text = "Hole A cut 2 g/t Au over 5 m.\nNext:\nREVIVAL GOLD INTERSECTS 1.4 G/T OXIDE GOLD\nOVER 44.2 METERS\nEnd"
+        out = dr.without_later_headlines(text, (date(2025, 10, 29), 3), "Revival Gold Drills", self.heads(date(2025, 11, 17)))
+        self.assertEqual(len(out), len(text))
+        self.assertEqual(out.count("\n"), text.count("\n"))
+        self.assertEqual(ivs(out), [(5.0, 2.0, "g/t", "Au")])
+
+    def test_an_earlier_headline_or_the_releases_own_stays(self):
+        text = "Previous: Revival Gold Intersects 1.4 g/T Oxide Gold Over 44.2 Meters"
+        earlier = self.heads(date(2025, 10, 1))
+        self.assertEqual(dr.without_later_headlines(text, (date(2025, 10, 29), 3), "x", earlier), text)
+        later = self.heads(date(2025, 11, 17))
+        self.assertEqual(dr.without_later_headlines(text, (date(2025, 10, 29), 3), self.HEAD, later), text)
+        # RPX's R31856, its headline cut short three days later; Lahontan's
+        # "AuEq" beside its own "Au Eq": the same release again.
+        own = "REVIVAL GOLD INTERSECTS 1.4 G/T OXIDE GOLD OVER 44.2 METERS, Extending The Zone"
+        self.assertEqual(dr.without_later_headlines(text, (date(2025, 10, 29), 3), own, later), text)
+        spaced = self.HEAD.replace("1.4 g/T", "1.4 g / T")
+        self.assertEqual(dr.without_later_headlines(text, (date(2025, 10, 29), 3), spaced, later), text)
+
+    def test_a_tie_goes_to_the_group_that_names_its_metal(self):
+        found = rr.intercepts("GS-1 cut 1.43 g/t over 133.5 m and 2.12 g/t over 197.3 m; GS-2 cut 0.71 g/t Au "
+                              "over 443.7 m and 1.06 g/t Au over 195.1 m.")
+        self.assertEqual(dr.lead_group(found, "Freegold Continues to Intercept Higher Grade Mineralization"),
+                         (("g/t", "Au"), ""))
+
+
 class OldWorkTests(SimpleTestCase):
     def at(self, text, figure):
         return dr.quoted_as_historical(text, text.index(figure))
@@ -456,6 +489,19 @@ class SectionTests(TestCase):
         self.assertEqual(rows[0]["interval"], "1.14% Cu over 72 m")
         facts = [f["text"] for f in rr.results_facts(r, "High-Grade Copper-Gold") if f["text"].startswith("Highest")]
         self.assertEqual(facts[-1], "Highest grade times width among them: 1.14% Cu over 72 m (2 intervals of Cu).")
+
+    def test_a_later_headline_in_an_older_text_is_not_stated_before(self):
+        # Radisson R22063: its headline sat in the sidebar of twenty older
+        # texts fetched after it, and its row fell to another interval.
+        later = "Bluff Continues to Expand High-Grade Gold, Intersects 68.24 g/t Au over 6.2 m"
+        _release(self.c, "Bluff Intersects 4.9 g/t Au over 15.0 m",
+                 "Drill hole BX-9 returned 4.9 g/t Au over 15.0 m.\n\nRecent news\n" + later.upper().replace(" ", "\n"),
+                 TODAY - timedelta(days=40))
+        r = _release(self.c, later, "Drill hole BX-20 returned 68.24 g/t Au over 6.2 m and 3.1 g/t Au over 20.0 m.",
+                     TODAY - timedelta(days=10))
+        rows, _ = dr.rows_for(self.c, TODAY)
+        self.assertEqual([x["interval"] for x in rows], ["68.24 g/t Au over 6.2 m", "4.9 g/t Au over 15 m"])
+        self.assertEqual([(i["grade"], i["length"]) for i in dr.new_intervals(r)], [(68.24, 6.2), (3.1, 20.0)])
 
     def test_no_rows_no_section_words(self):
         sec = dr.section(self.c, TODAY)

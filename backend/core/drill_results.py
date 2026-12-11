@@ -77,6 +77,15 @@ over every active company's shown releases on 2026-12-10
   historical with no new drilling before it (`historical_headline`); a list
   goes on in the sentence that introduced it across a line break (Honey
   Badger).
+- Changed 2026-12-11 (part 3): the headline of a later release of the
+  company is blanked out of a text before its intervals are read
+  (`without_later_headlines`): a "Next" link or a recent-news sidebar
+  rendered when the text was fetched had made the later release's own
+  headline interval "stated before" (828 such headlines in 704 texts).
+  Replayed over every active company (`c:/tmp/decisions/
+  backlog_run_2026_12_11_p3/`): rows 3,233 to 3,251, 156 changed, nearly all
+  now the release's own headline interval. A tie in `stated_most` goes to
+  the group that names its metal.
 - Not named: the hole. A hole id stood before the interval in a quarter of
   rows, and was often the previous interval's hole.
 - Not caught, read in the samples: an earlier hole quoted without the word
@@ -390,7 +399,11 @@ def lead_group(fresh: List[dict], headline: str, names: Iterable[str] = ()) -> T
         # interval would stand for the release's result.
         return None, 'headline_metal_unread'
     else:
-        group = max(counts, key=counts.get)
+        # A tie goes to the group that names its metal: Freegold's R29673
+        # states 0.71 g/t Au over 443.7 m and as many gold grades with no
+        # metal, and on the order of the text had no row (2026-12-11,
+        # part 3, once a "Next" link's two gold intervals were blanked).
+        group = max(counts, key=lambda k: (counts[k], bool(k[1])))
     if not group[1]:
         return None, 'no_metal'
     return group, ''
@@ -543,6 +556,63 @@ def stated_before(i: dict, seen) -> bool:
     return interval_key(i) in seen or written_key(i) in seen
 
 
+_HEADLINE_FOLD = str.maketrans({'’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-', '\xa0': ' '})
+_HEADLINE_CHAR = {"'": "['’‘]", '’': "['’‘]", '‘': "['’‘]", '"': '["“”]', '“': '["“”]', '”': '["“”]',
+                  '-': '[-–—]', '–': '[-–—]', '—': '[-–—]'}
+HEADLINE_MIN_CHARS = 25
+
+
+def _fold(text: str) -> str:
+    return re.sub(r'\s+', ' ', (text or '').translate(_HEADLINE_FOLD)).strip().casefold()
+
+
+def interval_headlines(company_id) -> List[Tuple[Tuple[date, int], str, 're.Pattern']]:
+    """The company's shown headlines that state an interval, each with its
+    place in the company's order ((date, id)), its folded form and a pattern
+    that finds it in a text whatever its spacing, case, quotes and dashes."""
+    from .models import NewsRelease
+    out = []
+    rows = (NewsRelease.objects.filter(NewsRelease.shown_q(), company_id=company_id)
+            .values_list('release_date', 'id', 'title'))
+    for day, rid, title in rows:
+        folded = _fold(title)
+        if len(folded) < HEADLINE_MIN_CHARS or not intercepts(title or ''):
+            continue
+        out.append(((day, rid), folded, headline_pattern(title)))
+    return out
+
+
+def headline_pattern(title: str) -> 're.Pattern':
+    """`title` found whatever its spacing, case, quotes and dashes."""
+    words = (title or '').split()
+    return re.compile(r'\s+'.join(''.join(_HEADLINE_CHAR.get(ch, re.escape(ch)) for ch in w) for w in words), re.I)
+
+
+def without_later_headlines(text: str, place: Tuple[date, int], title: str, heads) -> str:
+    """`text` with the headline of each later release of the company
+    (`interval_headlines`, after `place`) blanked, its length and line breaks
+    kept: a "Next" link, a recent-news sidebar or a site's list rendered when
+    the text was fetched (2026-12-11, part 3). Counted that day: 828 such
+    headlines in 704 stored texts (NexGold 166, Eagle Plains 136, Aurania
+    101), every one making the later release's own headline interval
+    "stated before" (Radisson R22063's 68.24 g/t Au over 6.2 m sat in twenty
+    older texts' sidebars; NexGold R4552 of 2024 carried two November 2026
+    headlines). A headline the release's own holds, spaces aside, is the
+    same release again and is left: RPX's R31856 three days after R22652,
+    its headline cut short; Adyton's correction; Lahontan's "1.00 g/t AuEq"
+    beside "1.00 g/t Au Eq" the same day."""
+    own = re.sub(r'\s', '', _fold(title))
+    folded = None
+    for at, head, pattern in heads:
+        if at <= place or re.sub(r'\s', '', head) in own:
+            continue
+        if folded is None:
+            folded = _fold(text)
+        if head in folded:
+            text = pattern.sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)), text)
+    return text
+
+
 def own_intervals(text: str, found: Optional[List[dict]] = None, samples: bool = True,
                   headline: str = '') -> List[dict]:
     """The intervals `text` states as its own: none whose sentence calls it
@@ -613,6 +683,9 @@ def new_intervals(release) -> List[dict]:
     from .models import NewsRelease
     names = name_forms(release.company) if release.company_id else []
     text = release.full_text or ''
+    heads = interval_headlines(release.company_id) if release.company_id else []
+    if heads and release.release_date:
+        text = without_later_headlines(text, (release.release_date, release.id or 0), release.title or '', heads)
     own = own_intervals(text, release_intervals(text, release.title or '', names),
                         samples=bool(DRILL_WORD.search(release.title or '')), headline=release.title or '')
     if not own or not release.company_id:
@@ -621,10 +694,10 @@ def new_intervals(release) -> List[dict]:
                .exclude(full_text='').exclude(pk=release.pk)
                .filter(Q(release_date__lt=release.release_date)
                        | Q(release_date=release.release_date, id__lt=release.id))
-               .values_list('full_text', flat=True))
+               .values_list('release_date', 'id', 'title', 'full_text'))
     seen = set()
-    for text in earlier.iterator(chunk_size=200):
-        seen.update(interval_key(i) for i in intercepts(text))
+    for day, rid, title, text in earlier.iterator(chunk_size=200):
+        seen.update(interval_key(i) for i in intercepts(without_later_headlines(text, (day, rid), title or '', heads)))
     return [i for i in own if not stated_before(i, seen)]
 
 
@@ -663,13 +736,15 @@ def rows_for(company, today: Optional[date] = None) -> Tuple[List[dict], Counter
                 'jev_signals')
           .order_by('release_date', 'id'))
     names = name_forms(company)
+    heads = interval_headlines(company.id)
     seen, rows, why = set(), [], Counter()
     for r in qs.iterator(chunk_size=200):
-        found = release_intervals(r.full_text, r.title or '', names)
+        text = without_later_headlines(r.full_text, (r.release_date, r.id), r.title or '', heads)
+        found = release_intervals(text, r.title or '', names)
         if r.release_date >= since:
             no = reason(r, threshold)
             if not no:
-                own = own_intervals(r.full_text, found, headline=r.title or '')
+                own = own_intervals(text, found, headline=r.title or '')
                 best, no = lead_interval(own, r.title or '', seen, names)
                 if no == 'no_interval' and found:
                     no = 'historical_or_contradicted'
