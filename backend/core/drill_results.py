@@ -286,6 +286,38 @@ def _lead_in(text: str, start: int) -> str:
     return before[ends[-1].end():] if ends else before
 
 
+# An equivalent grade worked out again at spot prices beside the study's
+# ("Using spot CuEq pricing, the intercept equates to 23.83% CuEq over 6.3
+# metres, within 9.28% CuEq over 19.5 metres", Abitibi R8632, whose release
+# gives 6.93% CuEq over 19.5 m at the study's prices): the higher figure took
+# the row. Counted 2026-12-11 over every stored text: three releases, all
+# Abitibi's, and each row was the spot figure. The sentence ends at a full
+# stop only (the stored text breaks the line before ", within"), and a spot
+# figure stated again without the word is the same figure ("The 23.83% CuEq
+# over 6.3 m in hole 1274-17-269W5 represents ... at today's metal prices").
+SPOT_PRICED = re.compile(r'\bspot\b', re.I)
+_FULL_STOP = re.compile(r'[.!?]\s+(?=[A-Z("“])')
+
+
+def _spot_sentence(text: str, start: int) -> bool:
+    before = (text or '')[max(0, start - 300):start]
+    ends = list(_FULL_STOP.finditer(before))
+    return bool(SPOT_PRICED.search(before[ends[-1].end():] if ends else before))
+
+
+def spot_repriced(text: str, found: List[dict]) -> set:
+    """Starts of every statement of an equivalent figure that a sentence
+    prices at spot, when the text also gives the same equivalent and width
+    without it."""
+    spot = {interval_key(i) for i in found
+            if (i['metal'] or '').endswith('Eq') and _spot_sentence(text, i['start'])}
+    if not spot:
+        return set()
+    plain = {(i['metal'], round(i['length'], 2)) for i in found if interval_key(i) not in spot}
+    return {i['start'] for i in found
+            if interval_key(i) in spot and (i['metal'], round(i['length'], 2)) in plain}
+
+
 def quoted_as_historical(text: str, start: int, samples: bool = True) -> bool:
     """The sentence that leads up to the interval at `start` calls it
     historical or previously released (`HISTORICAL`), or, with `samples`, a
@@ -323,12 +355,18 @@ def results_gate(release, threshold: Optional[float] = None) -> str:
     'another_company'. The drill rows' gate (`reason`), and since 2026-12-10
     The Release and the Record's for the intervals it sets beside a results
     claim (the owner's choice): a commencement, a budget or an acquisition
-    quotes intervals no earlier release on file stated."""
+    quotes intervals no earlier release on file stated. Since 2026-12-11 a
+    drill-typed release under the threshold passes when Jev, reading the
+    headline and the opening of its text, reads it as reporting new results
+    of its own drilling (`jev_drill_opening`, core.drill_opening): "Continues
+    to Expand" says no outcome in the headline."""
     if not release.jev_release_type:
         return 'not_read'
     limit = reports_result_threshold() if threshold is None else threshold
     if release.jev_reports_result is not None and release.jev_reports_result < limit:
-        return 'plan_or_notice'
+        opening = getattr(release, 'jev_drill_opening', None)
+        if not (release.jev_release_type == 'drill_results' and opening is not None and opening >= limit):
+            return 'plan_or_notice'
     if another_company(release):
         return 'another_company'
     return ''
@@ -690,6 +728,7 @@ def own_intervals(text: str, found: Optional[List[dict]] = None, samples: bool =
             quoted.add(i['start'])
         prev = (i, old, historical)
     spread -= claimed
+    quoted |= spot_repriced(text, found)
     return [i for i in found if i['start'] not in quoted
             and interval_key(i) not in spread
             and (round(i['grade'], 4), i['unit'], round(i['length'], 3)) not in bad]
@@ -777,7 +816,7 @@ def rows_for(company, today: Optional[date] = None) -> Tuple[List[dict], Counter
     qs = (NewsRelease.objects.filter(NewsRelease.shown_q(), company_id=company.id)
           .exclude(full_text='')
           .only('id', 'title', 'release_date', 'url', 'full_text', 'jev_release_type', 'jev_reports_result',
-                'jev_signals')
+                'jev_drill_opening', 'jev_signals')
           .order_by('release_date', 'id'))
     names = name_forms(company)
     heads = interval_headlines(company.id)

@@ -514,6 +514,11 @@ _THRESHOLD_BEFORE = re.compile(r'[<>≤≥]\s*$')
 # comma); never a number glued to a digit or a point (Troilus's "0 .85 g/t
 # AuEq (...)" is no 85 g/t).
 _BRACKET_LEAD = re.compile(r'(?<![\d.,])' + _ITEM + r'(?:\s*[“"][^“”"]{1,12}[”"])?\s*$', re.I)
+# The other way round: metals before a bracketed equivalent share its width,
+# the run's first grade leading and the equivalent following ("3.44% Cu,
+# 1.80 g/t Au, and 25.5 g/t Ag (4.86% CuEq) over 3.3 m", Selkirk; until
+# 2026-12-11 only the CuEq was read).
+_RUN_BEFORE_PAREN = re.compile(r'(?<![\w.,])(?:' + _ITEM + _SEP + r')*' + _ITEM + r'\s*$', re.I)
 _BRACKET_CLOSE = re.compile(r'\s*\)')
 _BRACKET_PLUS = re.compile(r'\(\s*plus\s', re.I)
 _WIDTH_WORD = re.compile(r'\b(?:over|across)\b', re.I)
@@ -573,7 +578,7 @@ def intercepts(text: str) -> List[dict]:
             continue
         head = _LIST_BEFORE.search(text, max(0, m.start() - 240), m.start()) if m.group(3) else None
         run = bool(head) and not _WIDTH_OF_BEFORE.search(text, max(0, head.start() - 40), head.start())
-        lead = None
+        lead = metals = None
         if _BRACKET_CLOSE.match(text, m.end(3) if m.group(3) else m.end(2)):
             paren = text.rfind('(', max(0, m.start() - 240), m.start())
             if paren != -1 and ')' not in text[paren:m.start()] and not _WIDTH_WORD.search(text, paren, m.start()):
@@ -581,8 +586,19 @@ def intercepts(text: str) -> List[dict]:
                 if not (lead and (_BRACKET_PLUS.match(text, paren) or _metal(lead.group(3)).endswith('Eq'))
                         and not _WIDTH_OF_BEFORE.search(text, max(0, lead.start() - 40), lead.start())):
                     lead = None
+                if (lead is None and m.group(3) and _metal(m.group(3)).endswith('Eq')
+                        and not text[paren + 1:m.start()].strip()):
+                    metals = _RUN_BEFORE_PAREN.search(text, max(0, paren - 240), paren)
+                    if metals and (any(_metal(it.group(3)).endswith('Eq')
+                                       for it in _ITEM_RX.finditer(text, metals.start(), metals.end()))
+                                   or _WIDTH_OF_BEFORE.search(text, max(0, metals.start() - 40), metals.start())):
+                        metals = None
         if lead:
             add(m.group(4), m.end(4), lead.group(1), lead.group(2), lead.group(3), lead.start(), m.end())
+        if metals:
+            for k, it in enumerate(_ITEM_RX.finditer(text, metals.start(), metals.end())):
+                add(m.group(4), m.end(4), it.group(1), it.group(2), it.group(3), it.start(), m.end(), follows=k > 0)
+            lead = metals
         if run:
             for k, it in enumerate(_ITEM_RX.finditer(text, head.start(), head.end())):
                 add(m.group(4), m.end(4), it.group(1), it.group(2), it.group(3), it.start(), m.end(),

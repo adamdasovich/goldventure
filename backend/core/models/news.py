@@ -522,6 +522,13 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
         null=True, blank=True,
         help_text="Jev's probability (0-1) that the headline reports an outcome rather than a plan or notice",
     )
+    jev_drill_opening = models.FloatField(
+        null=True, blank=True,
+        help_text="Jev's probability (0-1) that a drill-typed release reports new results of its own "
+                  "drilling, read from the headline and the opening of the stored text "
+                  "(core.drill_opening); asked only where jev_reports_result is under the threshold. "
+                  "Null when not asked (2026-12-11)",
+    )
     jev_management_change = models.FloatField(
         null=True, blank=True,
         help_text="Jev's probability (0-1) that the headline announces someone joining, leaving or "

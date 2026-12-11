@@ -674,6 +674,7 @@ CELERY_TASK_ROUTES = {
     'core.tasks.hunt_technical_reports_task':           {'queue': 'scrape'},
     'core.tasks.verify_overnight_technical_ingestions_task': {'queue': 'default'},
     'core.tasks.jev_release_type_catchup_task':         {'queue': 'default'},
+    'core.tasks.drill_opening_catchup_task':            {'queue': 'default'},
     'core.tasks.reconcile_chroma_index_task':           {'queue': 'scrape'},
     'core.tasks.backfill_document_dates_task':          {'queue': 'scrape'},
     'core.tasks.process_company_news_for_rag_task':     {'queue': 'scrape'},
@@ -995,6 +996,13 @@ CELERY_BEAT_SCHEDULE = {
     'jev-release-type-catchup': {
         'task': 'core.tasks.jev_release_type_catchup_task',
         'schedule': crontab(hour=5, minute=30),  # 5:30 AM ET
+    },
+    # Jev's headline-and-opening question for drill-typed releases the headline
+    # question scored under the threshold (core.drill_opening): after the
+    # 2:15 AM body sweep and the 5:30 catch-up that types new rows.
+    'drill-opening-catchup': {
+        'task': 'core.tasks.drill_opening_catchup_task',
+        'schedule': crontab(hour=5, minute=50),  # 5:50 AM ET
     },
 
     # Scrape mining industry news 3 times daily (8 AM, 1 PM, 6 PM ET)

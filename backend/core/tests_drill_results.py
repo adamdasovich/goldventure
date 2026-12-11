@@ -43,12 +43,23 @@ class ReaderTests(SimpleTestCase):
                          (1342.5, 0.73, "%", "CuEq"))
         # Troilus's "0 .85": no grade glued to a digit or a point.
         self.assertNotIn(85.0, [g for _, g, _, _ in ivs("returned 0 .85 g/t AuEq (0.81 g/t Au, 0.02 % Cu) over 6 metres")])
-        # Not a metal before a bracketed equivalent (Selkirk), nor a lead
-        # with a width of its own.
-        self.assertEqual(ivs("3.44% Cu, 1.80 g/t Au, and 25.5 g/t Ag (4.86% CuEq) over 3.3 m"),
-                         [(3.3, 4.86, "%", "CuEq")])
+        # Not a lead with a width of its own.
         self.assertEqual(ivs("6 m of 0.72% CuEq (0.55% Cu, 0.10 g/t Au) over 4.6 m"),
                          [(6.0, 0.72, "%", "CuEq"), (4.6, 0.55, "%", "Cu"), (4.6, 0.1, "g/t", "Au")])
+
+    def test_metals_before_a_bracketed_equivalent_take_its_width(self):
+        # Selkirk (2026-12-11, part 4): the run's first grade leads.
+        found = rr.intercepts("3.44% Cu, 1.80 g/t Au, and 25.5 g/t Ag (4.86% CuEq) over 3.3 m")
+        self.assertEqual([(i["length"], i["grade"], i["unit"], i["metal"], i["follows"]) for i in found],
+                         [(3.3, 3.44, "%", "Cu", False), (3.3, 1.8, "g/t", "Au", True),
+                          (3.3, 25.5, "g/t", "Ag", True), (3.3, 4.86, "%", "CuEq", True)])
+        self.assertEqual(ivs("Aztec Drills 1.08 gpt Au and 30.23 gpt Ag (1.63 gpt AuEq) over 155.4 meters"),
+                         [(155.4, 1.08, "g/t", "Au"), (155.4, 30.23, "g/t", "Ag"), (155.4, 1.63, "g/t", "AuEq")])
+        # Not when the run has a width of its own, nor when the bracket opens
+        # with something else.
+        self.assertEqual(ivs("returned 6 m of 2.1% Cu and 0.4 g/t Au (2.6% CuEq) over 4 m"),
+                         [(6.0, 2.1, "%", "Cu"), (6.0, 0.4, "g/t", "Au"), (4.0, 2.6, "%", "CuEq")])
+        self.assertEqual(ivs("2.1% Cu (hole 7, 2.6% CuEq) over 4 m"), [(4.0, 2.6, "%", "CuEq")])
 
     def test_a_grade_with_its_own_width_is_not_shared(self):
         self.assertEqual(ivs("returned 10 m of 2% Cu and 1 g/t Au over 5 m"),
@@ -465,6 +476,18 @@ class OldWorkTests(SimpleTestCase):
         found = rr.intercepts("122 g/t Ag over 9.0 m, including 553 g/t Ag over 1.0m. Later: including "
                               "553 g/t Au over 1.0m. And 1.2 g/t Au (1.2 g/t AuEq) over 10 m.")
         self.assertEqual(dr.contradicted(found), {(553.0, "g/t", 1.0)})
+
+    def test_an_equivalent_repriced_at_spot_gives_way_to_the_studys(self):
+        # Abitibi R8632 (2026-12-11, part 4).
+        text = ("Hole 269W5 intersected 17.91% CuEq over 6.3 metres within 6.93% CuEq over 19.5 metres. Using "
+                "spot CuEq pricing, the intercept equates to \n23.83% CuEq over 6.3 metres\n, within \n9.28% CuEq "
+                "over 19.5 metres. Located east of hole 269W3 (4.46% CuEq over 21.1 metres).\n\nDiscussion:\n\n"
+                "The 23.83% CuEq over 6.3 m in hole 269W5 represents material at today's metal prices.")
+        self.assertEqual([dr.interval_text(i) for i in dr.own_intervals(text)],
+                         ["17.91% CuEq over 6.3 m", "6.93% CuEq over 19.5 m", "4.46% CuEq over 21.1 m"])
+        # A spot figure the text gives no other way stays.
+        alone = "Using spot metal prices, the headline intercept increases to 5.89% CuEq over 21.1 metres."
+        self.assertEqual([dr.interval_text(i) for i in dr.own_intervals(alone)], ["5.89% CuEq over 21.1 m"])
 
 
 class FormatTests(SimpleTestCase):

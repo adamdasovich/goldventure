@@ -4844,6 +4844,28 @@ def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
             'jev': jev_verdicts, 'dry_run': dry_run}
 
 
+@shared_task(bind=True, time_limit=900, soft_time_limit=840, on_failure=log_task_failure)
+def drill_opening_catchup_task(self, limit: int = 300):
+    """
+    Jev's second question for drill-typed releases the headline question
+    scored under the threshold: does the headline with the opening of the
+    stored text report new results of the company's own drilling
+    (core.drill_opening, NewsRelease.jev_drill_opening; the drill rows' and
+    the card's gate). Asked once a text is stored, newest first, at most
+    `limit` a night; about US$0.00004 a release.
+    """
+    from celery.exceptions import SoftTimeLimitExceeded
+    from core import drill_opening
+
+    try:
+        out = drill_opening.catch_up(limit=limit)
+    except SoftTimeLimitExceeded:
+        logger.warning("[DRILL-OPENING] soft time limit; answers so far are written")
+        return {'soft_time_limit': True}
+    logger.info(f"[DRILL-OPENING] {out}")
+    return out
+
+
 @shared_task(bind=True, time_limit=1800, soft_time_limit=1740, on_failure=log_task_failure)
 def jev_release_type_catchup_task(self, days: int = 14, max_calls: int = 300, time_budget: int = 1500):
     """
