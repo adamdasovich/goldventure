@@ -43,6 +43,15 @@ The networks in ALLOW are cut out of the list (link-preview fetchers that
 sit in Singapore). After adding a country, replay the access logs against
 the built file (--write) and look at the named clients on it before --apply.
 
+So are the ranges the search and AI crawlers' operators publish
+(CRAWLER_RANGE_LISTS, fetched at every build; 2026-12-11, the owner's
+"AI crawlers stay allowed"). In the 14 days to 2026-12-11 the block refused
+157 ChatGPT-User fetches from 9.129.48.x: OpenAI publishes 9.129.0.0/16 for
+that fetcher and DB-IP places the range in Singapore. A list that does not
+load, holds no IPv4 prefix or names a network wider than MAX_CRAWLER_PREFIX
+refuses the build, so the installed file, which kept the last good lists
+open, stays in place.
+
 A build is refused when a country has under MIN_RANGES ranges (a cut-off
 download would lift a block without a word), when the addresses covered
 moved by more than half against the installed file (--force overrides), or
@@ -55,6 +64,7 @@ import datetime
 import gzip
 import io
 import ipaddress
+import json
 import os
 import re
 import shutil
@@ -85,6 +95,30 @@ ALLOW = {
     '103.20.92.0/22': 'LinkedIn Singapore, AS14413 (LinkedInBot)',
 }
 
+# The crawlers' own published ranges, each a JSON of {"prefixes":
+# [{"ipv4Prefix": ...}]}, cut out of the list like ALLOW. All eleven loaded
+# on 2026-12-11 (widest prefix OpenAI's ChatGPT-User 9.129.0.0/16).
+CRAWLER_RANGE_LISTS = {
+    'OpenAI ChatGPT-User': 'https://openai.com/chatgpt-user.json',
+    'OpenAI OAI-SearchBot': 'https://openai.com/searchbot.json',
+    'OpenAI GPTBot': 'https://openai.com/gptbot.json',
+    'Googlebot': 'https://developers.google.com/static/search/apis/ipranges/googlebot.json',
+    'Google special crawlers':
+        'https://developers.google.com/static/search/apis/ipranges/special-crawlers.json',
+    'Google user-triggered fetchers':
+        'https://developers.google.com/static/search/apis/ipranges/user-triggered-fetchers.json',
+    'Google user-triggered fetchers (Google)':
+        'https://developers.google.com/static/search/apis/ipranges/user-triggered-fetchers-google.json',
+    'Bingbot': 'https://www.bing.com/toolbox/bingbot.json',
+    'PerplexityBot': 'https://www.perplexity.com/perplexitybot.json',
+    'Perplexity-User': 'https://www.perplexity.com/perplexity-user.json',
+    'Applebot': 'https://search.developer.apple.com/applebot.json',
+}
+# A published prefix wider than this is refused: a list gone wrong must not
+# open a sixteenth of the internet.
+MAX_CRAWLER_PREFIX = 12
+MAX_LIST_BYTES = 2 * 1024 * 1024
+
 # Addresses that must never be refused. A table that puts one of them in a
 # blocked country is wrong, and the build stops.
 NEVER = {
@@ -96,6 +130,7 @@ NEVER = {
     '54.187.174.169': 'Stripe webhooks',
     '57.141.12.10': 'Facebook link previews (ALLOW)',
     '103.20.93.10': 'LinkedIn link previews (ALLOW)',
+    '9.129.48.6': "ChatGPT-User (OpenAI's list; refused until 2026-12-11)",
     '8.8.8.8': 'Google DNS (a table sanity check)',
 }
 
@@ -126,8 +161,47 @@ def download():
     raise SystemExit('refused: no table could be downloaded (%s)' % last_error)
 
 
-def build(rows, countries):
-    """([(start, end)] merged and ascending, {cc: [ranges, addresses]})."""
+def crawler_networks(lists=None, fetch=None):
+    """{ipv4 prefix: label} from every list in CRAWLER_RANGE_LISTS, and
+    {label: prefixes read}. Refuses the build (SystemExit) when a list does
+    not load, is not the expected JSON, holds no IPv4 prefix, or names a
+    network wider than /MAX_CRAWLER_PREFIX."""
+    lists = CRAWLER_RANGE_LISTS if lists is None else lists
+    fetch = fetch or _fetch_json
+    networks, counts = {}, {}
+    for label, url in lists.items():
+        try:
+            data = fetch(url)
+            prefixes = [p['ipv4Prefix'] for p in data['prefixes'] if 'ipv4Prefix' in p]
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise SystemExit('refused: crawler list %s (%s) did not load: %s' % (label, url, error))
+        if not prefixes:
+            raise SystemExit('refused: crawler list %s (%s) holds no IPv4 prefix' % (label, url))
+        for text in prefixes:
+            try:
+                network = ipaddress.IPv4Network(text)
+            except ValueError as error:
+                raise SystemExit('refused: crawler list %s has %r: %s' % (label, text, error))
+            if network.prefixlen < MAX_CRAWLER_PREFIX:
+                raise SystemExit('refused: crawler list %s names %s, wider than /%d'
+                                 % (label, network, MAX_CRAWLER_PREFIX))
+            networks[str(network)] = label
+        counts[label] = len(prefixes)
+    return networks, counts
+
+
+def _fetch_json(url):
+    request = urllib.request.Request(url, headers={'User-Agent': 'curl/8.5.0'})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        raw = response.read(MAX_LIST_BYTES + 1)
+    if len(raw) > MAX_LIST_BYTES:
+        raise ValueError('over %d bytes' % MAX_LIST_BYTES)
+    return json.loads(raw.decode('utf-8'))
+
+
+def build(rows, countries, kept_open=None):
+    """([(start, end)] merged and ascending, {cc: [ranges, addresses]}).
+    ALLOW and kept_open (the crawler networks) are cut out."""
     found = []
     per_country = {cc: [0, 0] for cc in countries}
     for row in rows:
@@ -151,7 +225,7 @@ def build(rows, countries):
                 merged[-1] = (merged[-1][0], end)
         else:
             merged.append((start, end))
-    return subtract(merged, ALLOW), per_country
+    return subtract(merged, {**ALLOW, **(kept_open or {})}), per_country
 
 
 def subtract(merged, networks):
@@ -188,7 +262,7 @@ def covers(merged, address):
     return False
 
 
-def render(merged, per_country, label):
+def render(merged, per_country, label, crawler_counts=None):
     total = sum(end - start + 1 for start, end in merged)
     now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
     lines = [
@@ -203,6 +277,9 @@ def render(merged, per_country, label):
         lines.append('# %s ranges=%d addresses=%d' % (cc, per_country[cc][0], per_country[cc][1]))
     for network in sorted(ALLOW):
         lines.append('# kept open: %s  %s' % (network, ALLOW[network]))
+    for crawler in sorted(crawler_counts or {}):
+        lines.append('# kept open: %d published prefixes of %s  %s'
+                     % (crawler_counts[crawler], crawler, CRAWLER_RANGE_LISTS.get(crawler, '')))
     lines.append('# merged ranges=%d addresses=%d' % (len(merged), total))
     lines.append('geo $blocked_country {')
     lines.append('    ranges;')
@@ -242,10 +319,14 @@ def main():
 
     countries = tuple(sorted(c.strip().upper() for c in args.countries.split(','))) \
         if args.countries else tuple(sorted(COUNTRIES))
+    kept_open, crawler_counts = crawler_networks()
     label, rows = download()
-    merged, per_country = build(rows, countries)
-    text, total = render(merged, per_country, label)
+    merged, per_country = build(rows, countries, kept_open)
+    text, total = render(merged, per_country, label, crawler_counts)
 
+    print('crawler lists: %d prefixes from %d lists (%s)' % (
+        len(kept_open), len(crawler_counts),
+        ', '.join('%s %d' % (k, v) for k, v in sorted(crawler_counts.items()))))
     print('table: dbip-country-lite-%s' % label)
     for cc in countries:
         print('  %s  %6d ranges  %11d addresses' % (cc, per_country[cc][0], per_country[cc][1]))
