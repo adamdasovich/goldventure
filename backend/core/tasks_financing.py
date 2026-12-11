@@ -152,6 +152,8 @@ def extract_financing_terms_task(self, flag_id: int, refresh: bool = False,
     finally:
         if lock_held:
             _release_browser_lock()
+    if not cached and terms.get('source') != 'summary':
+        retype_with_text(flag_id)
     return {
         'flag_id': flag_id,
         'cached': cached,
@@ -159,6 +161,41 @@ def extract_financing_terms_task(self, flag_id: int, refresh: bool = False,
         'confidence': terms.get('confidence'),
         'source': terms.get('source'),
     }
+
+
+def retype_with_text(flag_id: int) -> str:
+    """Jev's financing type asked again with the release text once the read
+    above has stored it (2026-12-11, part 5): the flag's type was asked from
+    the headline alone when the release was stored, and a bare "Closes US$30
+    Million Financing with Queen's Road Capital" read as a private placement
+    (Selkirk, flag 2963: convertible debentures). Replayed over the 1,968
+    flags linked to a recorded round (c:/tmp/decisions/backlog_run_2026_12_11_p5/
+    fin_type_body_replay.py, US$0.24): the type's family was right on 1,931
+    from the headline and 1,955 with the text; debt 37 of 44 and 44 of 44,
+    equity 1,833 of 1,863 and 1,860; one warrant exercise lost (Orosur's
+    "Corporate update, Exercise of options and warrants"). The type seeds the
+    review form until its own read answers, and labels the flag in the list
+    and the alert. Returns the type written, '' when nothing changed. Never
+    raises."""
+    try:
+        from . import financing_decisions, jev
+        flag = NewsReleaseFlag.objects.select_related('news_release__company').filter(id=flag_id).first()
+        release = flag.news_release if flag is not None else None
+        text = (release.full_text or '').strip() if release is not None else ''
+        if not text:
+            return ''
+        assessment = financing_decisions.assess(release.title or '', text, jev.company_label(release.company))
+        if assessment is None or not assessment.financing_type:
+            return ''
+        if assessment.financing_type == flag.jev_financing_type:
+            return ''
+        NewsReleaseFlag.objects.filter(id=flag_id).update(jev_financing_type=assessment.financing_type)
+        logger.info('Flag %s: Jev reads %s with the release text (was %s from the headline)',
+                    flag_id, assessment.financing_type, flag.jev_financing_type or '-')
+        return assessment.financing_type
+    except Exception as exc:  # noqa: BLE001 - a side answer never fails the read
+        logger.warning('Flag %s: Jev type with the text failed: %s: %s', flag_id, type(exc).__name__, exc)
+        return ''
 
 
 # The review note a flag on a release found more than 90 days after its date
