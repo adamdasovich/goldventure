@@ -2937,7 +2937,13 @@ send_cap_reminders [--send | --preview FILE]` is a dry run by default.
       technical reports on file; it now says "5,000+ reports and filings"
       (5,422 documents of every kind) and "25,000+ news releases", and its
       hero reads `stats.documents`. Pages that fetch the stats (home,
-      /platform, About's hero) print the live figure.
+      /platform, About's hero) print the live figure. Since 2026-12-11
+      platform-stats' `companies` is `company_scope.live_companies()`, the
+      count /companies lists (it had counted inactive companies too: 432 on
+      the homepage and /about beside the directory's 416); `check_counts`
+      compares both with it. `tests/unit/countFloors.test.mjs` also refuses a
+      typed index level (the guides hub said "a level of 726" with the JMI at
+      572.6).
     - `components/Testimonials.tsx`, an unrendered invented customer quote,
       was deleted.
     - Test: `core/tests_grant_expiry_notice.py`.
@@ -5849,6 +5855,7 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
 - **News not on homepage**: Check Celery running → `NewsScrapeJob` table → `NewsArticle` table
 - **Company news missing**: Check `website` field set → check URL patterns in `website_crawler.py` → add strategy if needed
 - **Onboarding stuck**: Check `ScrapingJob` table → Celery worker running → worker logs
+- **404s on `<page>/null`** (and `/lazy`, `/async`): Meta's crawlers (meta-webindexer, meta-externalagent) resolve JS tokens as relative links, under every section: 4,082 in the 15 days to 2026-12-11, 1,043 of them `/companies/null`. No page links them (server HTML and the hydrated page checked that day); the 404 is the right answer
 - **Financing flags missing**: a newly stored release is put to the flagger when it is dated within 90 days of today (`NEWS_FLAG_DAYS_ONBOARDING` in `_maybe_flag_financing`, `tasks.py`), for every company since 2026-11-28; existing companies had 7 days, so a release a crawler fix or a 48-month scrape stored late was never asked (80 since March 2026, Galleon Gold's C$30M bought deal among them). Only a row just stored is flagged, so nothing is flagged twice. Since 2026-11-29 an existing company's release stored later than that (to 48 months, `FOUND_LATE_MAX_DAYS`) is flagged too, with a `Found late:` review note, no automatic Claude read (`tasks_financing.FOUND_LATE_PREFIX`) and no flag email; a company's first scrape keeps the 90 days (its backfill flags 12 months). A release older than 48 months needs a flag raised by hand
 
 ---
