@@ -85,6 +85,15 @@ class AsxFormTests(SimpleTestCase):
         for title in ("Share Consolidation Approved at General Meeting", "Mithril Completes 10:1 Consolidation"):
             self.assertFalse(asx.is_form(title), title)
 
+    def test_an_update_of_a_listed_form_is_that_form(self):
+        # The owner's word, 2026-12-11 (AuMEGA R16226, Mithril R6625).
+        for title in ("Update - Proposed issue of securities - AAM", "Update - Proposed issue of securities - MTH",
+                      "Update: Notification regarding unquoted securities", "MTH - Update - Trading Halt"):
+            self.assertTrue(asx.is_form(title), title)
+        for title in ("Update - Drilling at Diaguili", "Exploration Update - Proposed Drill Program",
+                      "Update on Placement"):
+            self.assertFalse(asx.is_form(title), title)
+
     def test_not_forms(self):
         for title in ("Results of Meeting", "Maiden Drilling at Diaguili High Grade Copper Gold Project",
                       "Successful $5m Placement to Fund Drilling", "Completion of Placement",

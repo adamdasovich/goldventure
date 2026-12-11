@@ -64,6 +64,11 @@ SYDNEY = ZoneInfo("Australia/Sydney")
 # announcements number in the dozens (BACKLOG).
 FORM_TITLE_RE = re.compile(
     r"^\s*(?:[a-z0-9]{2,5}\s*[-–—:]\s*)?"
+    # An update of a listed form is that form ("Update - Proposed issue of
+    # securities - MTH", "Update - Consolidation/Split - BAT"): the owner's
+    # word, 2026-12-11. The code prefix above takes 2 to 5 letters and
+    # "Update" has 6, so two were stored (AuMEGA R16226, Mithril R6625).
+    r"(?:update\s*[-–—:]\s*)?"
     r"(?:change in substantial holding|becoming a substantial holder|ceasing to be a substantial holder"
     r"|(?:change of |initial |final )?directors?(?:['’]s|['’])? interest notices?"
     r"|notification (?:regarding unquoted securities|of cessation of securities|of buy-back)"
@@ -92,7 +97,7 @@ FORM_TITLE_RE = re.compile(
     # file then, Mithril's and Waratah's, marked not a release in place). The
     # consolidation itself is still read from the stored title
     # (share_terms.unrecorded_consolidation_releases reads every row).
-    r"|(?:update\s*[-–—:]\s*)?(?:notification\s+of\s+)?consolidation\s*/\s*split\b)",
+    r"|(?:notification\s+of\s+)?consolidation\s*/\s*split\b)",
     re.IGNORECASE)
 # The feed's type for the holder and director notices; every one is a form.
 FORM_TYPES = frozenset({"SECURITY HOLDER DETAILS"})
