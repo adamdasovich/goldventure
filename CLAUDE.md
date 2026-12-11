@@ -2059,6 +2059,32 @@ in `claude_integration/client_optimized.py` streams it.
     and chunks up (`admin_not_a_release-*.json`), leaves any row with a
     financing flag or round, and drops the companies' cached pages. Tests:
     `core/tests_release_admin_not_a_release.py`.
+  - **Page text (2026-12-11, `financing_extraction.html_to_text`):** two
+    strings of a page are joined, as a browser shows them, when only
+    `<strong>`, `<b>`, `<em>`, `<i>`, `<u>` or `<sub>` stand between them
+    and both are in one `<p>` or `<li>` (`page_text`). A line break stood
+    between every two strings, so '("<strong>Gladiator</strong>" or the
+    "<strong>Company</strong>")' came out over five lines (1,057 stored
+    texts), "U3O8" over four, and a claim set partly in bold was no line
+    of eight words for the card. Not across `<span>` or `<a>` (a site's
+    CSS may set them as blocks: 'Corporate' + 'July 28, 2026') or `<sup>`
+    (a footnote mark glued to its word), and not where the next string
+    opens with a capitalised word after a full stop, a letter or a bold
+    run (a heading run into its paragraph: Mundoro's "Projects.<strong>
+    Regional Setting</strong>The Timok"). Measured on 225 pages fetched
+    again (`inline_join_narrow.py`, `inline_join_j4.py` in
+    `c:/tmp/decisions/backlog_run_2026_12_11_p3/`): the defined terms
+    whole in 553 of 569, every join left one a browser shows (subscripts,
+    words a site split in its markup), 35 texts changed downstream; the
+    wider join of part 3 had glued 253 pairs in 48 texts. New reads only:
+    the stored texts were not read again for it. A Mailchimp campaign page
+    loses the archive's bar (`#awesomewrap`), the email's preheader and
+    the hidden inbox preview (Frontier Lithium's 21 texts opened with
+    600 to 800 characters of them; read again that day,
+    `mailchimp_apply.py`; AuMEGA's "CEO Holiday Message" on the same host
+    marked not a release), and a bar after the dateline's date counts as a
+    dateline in `reads_like_release` (Frontier's "Sudbury | November 26,
+    2026 |": its 15 texts, and no other of 25,585, became releases).
   - **Browser:** a bot wall is asked again in the same session
     (`_browser_crawl`; Cloudflare shows it on the first load only, and
     crawl4ai reports it as a failure, which the old retry did not count); a
@@ -5280,7 +5306,18 @@ docstring is the spec, with the replay's counts); API
   materiality threshold (plans, commencements, quarterlies and acquisitions
   quoting old holes fall out), less surface work, surveys and texts that
   never name drilling. A release Jev has not read waits for the nightly
-  catch-up.
+  catch-up. Since 2026-12-11 a drill-typed release under the threshold
+  passes when Jev, reading the headline and the first 1,500 characters of
+  the stored text, reads it as reporting new results of its own drilling
+  (`core/drill_opening.py`, `NewsRelease.jev_drill_opening`, migration
+  0184; 5:50 AM ET `drill_opening_catchup_task`, 300 a night, about
+  US$0.00004 each). The headline question reads "Continues to Expand" as
+  no outcome: of the window's 478 results releases with no interval in
+  the headline, 116 pass; of 160 plans, 3, each reporting new holes
+  (Volta's "Completes Inaugural Drill Program"). Asked for the 3,412 due
+  (US$0.12) and written that day: 119 rows added (3,249 to 3,368), every
+  one read (`jev_opening_replay.py`, `jev_opening_all.py`,
+  `rows_replay_jev.py`). `is_material` is untouched.
 - Which interval (`lead_group`): the headline's first interval that names its
   metal (of a run, the metal the headline names before it, past the first
   two words where a company's own or former name stands: Equity's "High-Grade
@@ -5378,8 +5415,17 @@ docstring is the spec, with the replay's counts); API
   name is no surface word (Outcrop Silver); a tie in `stated_most` goes to
   the group that names its metal. Rows 3,251 to 3,247, 61 changed, every one
   read. The card drops a quote that is another release's headline
-  (`is_other_headline`, West Point Gold's previous / next links). The API's
-  cache key is `drill_results:v7`: bump it with any rule change, or the
+  (`is_other_headline`, West Point Gold's previous / next links). Part 4
+  (the same day): metals before a bracketed equivalent share its width,
+  the run's first grade leading ("3.44% Cu, 1.80 g/t Au, and 25.5 g/t Ag
+  (4.86% CuEq) over 3.3 m", Selkirk; `_RUN_BEFORE_PAREN`; 66 texts gain
+  intervals, none lose any), and an equivalent a sentence prices at spot
+  gives way to the study's figure of the same width wherever the text
+  states it (`spot_repriced`, the sentence bounded at a full stop: Abitibi's
+  three releases, the only ones on file). Rows 20 changed (Selkirk, Aztec,
+  Eloro, Outcrop to the metal their headline names first; Abitibi's three),
+  cards 14, every one read. The API's
+  cache key is `drill_results:v8`: bump it with any rule change, or the
   day's cached rows stay. A replay of the card must load
   the edited modules in a process of their own (`card_dump.py` twice,
   `card_compare.py`): the deployed `results_facts` imports `drill_results`
@@ -5678,6 +5724,7 @@ Googlebot from the sitemap, which then held it for months. Check with
 | `tasks_us_listing.refresh_us_symbols_task`              | Sunday 5:55 AM ET (`default` queue)     |
 | `tasks_financing_month.monthly_financing_report_task`   | 6:20 AM ET, days 1-7 (`default` queue)  |
 | `tasks_link_check.check_page_links_task`                | Sunday 6:05 AM ET (`default` queue)     |
+| `drill_opening_catchup_task` (Jev's drill opening read) | 5:50 AM ET (`default` queue)            |
 
 ### Celery Workers — three queues, one worker each
 
