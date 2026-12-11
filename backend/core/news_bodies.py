@@ -213,9 +213,12 @@ _SIGNALS = {
     'ticker': re.compile(
         r'\(\s*(?:TSX|TSXV|TSX-V|TSX\.V|TSX VENTURE|CSE|NEO|NYSE|NASDAQ|OTC\w*|ASX|AIM|LSE|FSE|FRA|FRANKFURT|WKN)\b'
         r'[^)]{0,60}\)', re.I),
+    # A bar after the date too: Frontier Lithium's "Press Release | Sudbury |
+    # November 26, 2026 | TSX.V:FL" (2026-12-11; its 15 texts were the only
+    # ones of 25,585 on file it turned into releases).
     'dateline': re.compile(
         r'(?:January|February|March|April|May|June|July|August|September|October|November|December)'
-        r'\s+\d{1,2},\s+20\d\d\s*(?:[-–—:]|/)', re.I),
+        r'\s+\d{1,2},\s+20\d\d\s*(?:[-–—:|]|/)', re.I),
     'announce': re.compile(
         r'\b(?:is|are) pleased to\b|\bannounce[sd]?\b|\btoday (?:reported|announced)\b|\breports? (?:that|results)\b', re.I),
     'fls': re.compile(r'forward[- ]looking (?:statements?|information)|cautionary (?:note|statement)', re.I),

@@ -648,6 +648,9 @@ class SourceHelperTests(TestCase):
         disclaimer = ("Certain statements are forward-looking statements. The Company's qualified person has "
                       "reviewed this website. Silver Tiger announces nothing here. " * 12)
         self.assertFalse(reads_like_release(disclaimer))               # no mark naming the issuer
+        barred = ("Press Release | Sudbury | November 26, 2026 | TSX.V:FL; FRA:HL2; OTCQB: LITOF\n\n"
+                  + "Frontier Lithium is pleased to announce its results. Forward-looking statements apply. " * 8)
+        self.assertTrue(reads_like_release(barred))                    # a bar after the dateline's date
 
     def test_the_headline_anchor_and_the_strict_headline_test(self):
         from core.news_bodies import _anchor_is_headline, carries_headline
@@ -709,6 +712,39 @@ class SourceHelperTests(TestCase):
         small = f"<html><body><form>Subscribe to our newsletter</form><div>{STRONG}</div></body></html>"
         self.assertNotIn("Subscribe", html_to_text(small))
         self.assertIn("pleased to announce", html_to_text(small))
+
+    def test_a_sentences_inline_markup_is_joined(self):
+        from bs4 import BeautifulSoup
+
+        from core.financing_extraction import page_text
+        div = BeautifulSoup(
+            '<div><p>Gladiator Metals Corp. ("<strong>Gladiator</strong>" or the "<strong>Company</strong>") '
+            'returned 0.15% U<sub>3</sub>O<sub>8</sub> over 2 m and C<b>er</b>rado</p>'
+            '<p>Projects.<strong>Regional Setting</strong>The Timok region</p>'
+            '<p><span>Corporate</span>July 28, 2026 <a href="/x">Prev</a>Previous word<sup>1</sup></p>'
+            '<div>Loose <strong>bold</strong> text</div></div>', 'html.parser').div
+        self.assertEqual(page_text(div).split('\n'), [
+            'Gladiator Metals Corp. ("Gladiator" or the "Company") returned 0.15% U3O8 over 2 m and Cerrado',
+            'Projects.', 'Regional Setting', 'The Timok region',   # a heading run into its paragraph
+            'Corporate', 'July 28, 2026 ', 'Prev', 'Previous word', '1',   # span, a, sup: as before
+            'Loose ', 'bold', ' text'])                                    # not inside a <p> or <li>
+        plain = BeautifulSoup('<div><p>One</p><p>Two <span>three</span></p></div>', 'html.parser').div
+        self.assertEqual(page_text(plain), plain.get_text('\n'))
+
+    def test_a_mailchimp_archive_bar_and_preheader_go(self):
+        from core.financing_extraction import html_to_text
+        page = ("<html><body id='archivebody'><div id='awesomewrap'><div id='awesomeshare'>Campaign URL Copy"
+                "</div><ul><li>Subscribe</li><li>Past Issues</li><li>RSS</li><li>Translate</li>"
+                "<li>Afrikaans</li></ul></div><span class='mcnPreviewText' style='display:none'>with a "
+                "syndicate of underwriters</span><table><tr><td id='templatePreheader'>View this email in your "
+                f"browser</td></tr><tr><td id='templateBody'>{STRONG}</td></tr></table></body></html>")
+        text = html_to_text(page)
+        self.assertTrue(text.startswith("Yellowknife, Northwest Territories"), text[:80])
+        for word in ("Campaign URL", "Past Issues", "Afrikaans", "View this email", "syndicate"):
+            self.assertNotIn(word, text)
+        # The preheader's id alone, on a page with no archive bar, is kept.
+        plain = f"<html><body><div id='templatePreheader'>Vancouver, B.C.</div><div>{STRONG}</div></body></html>"
+        self.assertIn("Vancouver, B.C.", html_to_text(plain))
 
     def test_a_bot_wall_is_asked_again(self):
         from core.financing_extraction import _crawl_was_challenged

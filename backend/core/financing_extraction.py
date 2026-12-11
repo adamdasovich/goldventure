@@ -347,6 +347,81 @@ def fetch_page(url: str, pdf_max_bytes: Optional[int] = None, proxy_url: str = '
 
 FORM_IS_THE_PAGE = 0.5
 
+# A line break stood between every two strings of a page (get_text('\n')),
+# so a sentence set partly in bold broke into pieces: '("<strong>Gladiator
+# </strong>" or the "<strong>Company</strong>")' came out '("\nGladiator\n"
+# or the "\nCompany\n")' (1,057 stored texts, 2026-12-11), "U<sub>3</sub>O
+# <sub>8</sub>" as "U\n3\nO\n8", and a claim split in three was no line of
+# eight words for the card. Since 2026-12-11 two strings are joined, as a
+# browser shows them, when only these tags stand between them and both are
+# in one <p> or <li>. Not across <span> or <a> (a site's CSS may set them as
+# blocks: 'Corporate' + 'July 28, 2026', 'Prev' + 'Previous') or <sup> (a
+# footnote mark would glue to its word), and not where the next string opens
+# with a capitalised word after a sentence's end, after a letter with no
+# space, or after a bold run (a heading run into its paragraph: Mundoro's
+# "Projects.<strong>Regional Setting</strong>The Timok"). Measured on 225
+# pages fetched again: the defined terms whole in 553 of 569, every join
+# left one a browser shows (subscripts, words a site split in its markup),
+# 35 texts changed downstream (card quotes from whole sentences, 11 more
+# intervals, Assay scores where an "About" heading now reads as one line).
+_JOIN_TAGS = frozenset({'strong', 'b', 'em', 'i', 'u', 'sub'})
+_CAPITAL_WORD = re.compile(r'\s*[A-Z][a-z]')
+
+
+def _paragraph_of(node, stop):
+    for parent in node.parents:
+        if parent is stop or parent is None:
+            return None
+        if parent.name in ('p', 'li'):
+            return parent
+    return None
+
+
+def _heading_meets_word(prev: str, nxt: str, left_inline: bool) -> bool:
+    if not _CAPITAL_WORD.match(nxt):
+        return False
+    stripped = prev.rstrip()
+    if not stripped:
+        return False
+    if stripped[-1] in '.!?:;':
+        return True
+    return stripped[-1].isalnum() and (stripped == prev or left_inline)
+
+
+def _joins(prev, cur, main) -> bool:
+    from bs4 import Tag
+
+    block = _paragraph_of(cur, main)
+    if block is None or block is not _paragraph_of(prev, main):
+        return False
+    entered = []
+    for element in prev.next_elements:
+        if element is cur:
+            break
+        if isinstance(element, Tag):
+            entered.append(element.name)
+    above_cur = {id(parent) for parent in cur.parents}
+    left = []
+    for parent in prev.parents:
+        if id(parent) in above_cur:
+            break
+        left.append(parent.name)
+    crossed = entered + left
+    return (bool(crossed) and all(name in _JOIN_TAGS for name in crossed)
+            and not _heading_meets_word(str(prev), str(cur), bool(left)))
+
+
+def page_text(main) -> str:
+    """main.get_text('\n'), but a sentence's inline markup joined (above)."""
+    strings = list(main.strings)
+    if not strings:
+        return ''
+    parts = [str(strings[0])]
+    for prev, cur in zip(strings, strings[1:]):
+        parts.append('' if _joins(prev, cur, main) else '\n')
+        parts.append(str(cur))
+    return ''.join(parts)
+
 
 def html_to_text(html) -> str:
     """`html` may be bytes (preferred: bs4 reads the declared charset) or str."""
@@ -355,6 +430,21 @@ def html_to_text(html) -> str:
     soup = BeautifulSoup(html, 'html.parser')
     for tag in soup(['script', 'style', 'noscript', 'nav', 'header', 'footer', 'iframe', 'svg']):
         tag.decompose()
+    # A Mailchimp campaign page (mailchi.mp, *.campaign-archive.com) opens
+    # with the archive's bar (Campaign URL, Subscribe, Past Issues, RSS,
+    # Translate and some sixty language names) and the email's preheader
+    # ("View this email in your browser"): about 1,200 characters before the
+    # release in each of Frontier Lithium's 21 texts on file (2026-12-11),
+    # which the Assay and the card read as its opening lines; and the inbox
+    # preview text, hidden on the page ("with a syndicate of underwriters
+    # co-led by ...", a headline's second half). Those two go only on such a
+    # page: their names are the email template's, not the archive's.
+    archive_bar = soup.find(id='awesomewrap')
+    if archive_bar is not None:
+        archive_bar.decompose()
+        for tag in soup.find_all(id='templatePreheader') + soup.find_all(class_='mcnPreviewText'):
+            if not getattr(tag, 'decomposed', False):
+                tag.decompose()
     # A form is a search box or a sign-up, and goes. But an ASP.NET page is
     # one <form> around everything: Q4's sites (Discovery Silver, Harvest
     # Gold, Western Exploration; 65 releases on 2026-11-22) rendered to
@@ -379,7 +469,7 @@ def html_to_text(html) -> str:
     containers = soup.find_all(['article', 'main'])
     best = max(containers, key=lambda el: len(el.get_text(strip=True)), default=None)
     main = body if best is None or len(best.get_text(strip=True)) < MIN_STORED_TEXT else best
-    text = main.get_text('\n')
+    text = page_text(main)
     text = re.sub(r'[ \t\xa0]+', ' ', text)
     text = re.sub(r'\n\s*\n+', '\n\n', text)
     return text.strip()
