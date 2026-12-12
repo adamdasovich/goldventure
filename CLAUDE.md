@@ -3945,7 +3945,8 @@ a week, so only a large swing can show.
   draws) uses anonymous data only: the insider summary's 90-day conviction
   label and score (the dollar figures are gated), `financings/?company=`, the
   drill row or newest report, and "How has {name} been funding itself, and on
-  what terms?" (a preset already checked).
+  what terms?" (a preset already checked; `fundingPrompt` in `lib/socrates.ts`
+  is its one home, which the dock's chip and the strip both use).
 - **guide1 and home1 are chosen in the browser after mount**
   (`components/ab/useAbTest.ts`): the feed is below the fold and B′ is behind
   a click. home1 runs only while every dropdown question has a published
@@ -3975,7 +3976,13 @@ a week, so only a large swing can show.
 - Tests: `core/tests_ab_tests.py`, `tests/unit/experiments.test.mjs`,
   `tests/unit/catalystStrip.test.mjs`, the A/B cases of
   `tests/unit/proxy.test.mjs`, `tests/mobile/ab-variants.spec.ts` (sets the
-  cookies by hand; skips a test past its cap).
+  cookies by hand; skips a test past its cap). home1 cannot switch on against
+  production until its four answers are published: it was checked on
+  2026-12-12 with `next dev` against a stand-in API serving four
+  (`c:/tmp/decisions/ab_roadmap_2026_12_11/mock_home1_api.mjs` and
+  `home1_check.mjs`, 50 of 50 at 320, 390 and 1366px: the sheet, a removed
+  answer falling back to the pop-up, arm A, no cookie, a member, three of four
+  published). Run it again after a change to the hero or the sheet.
 
 ---
 ## Watchlist emails on by default (2026-12-08)
