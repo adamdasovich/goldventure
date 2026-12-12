@@ -41,6 +41,8 @@ class FrontendCacheTests(SimpleTestCase):
         paths = frontend_cache.company_paths(SimpleNamespace(id=267, slug='bulgold-inc'))
         self.assertEqual(paths[:2], ['/companies/267-bulgold-inc', '/companies/267-bulgold-inc/news'])
         self.assertIn('/news/[commodity]', paths)
+        # The profile's A/B arm B is cached under its own route (2026-12-11).
+        self.assertIn('/companies/267-bulgold-inc/ab-b', paths)
 
 
 class RevalidateCompaniesTests(SimpleTestCase):

@@ -39,12 +39,15 @@ TIMEOUT_S = 10
 def company_paths(company) -> List[str]:
     """The cached pages a change to one company's releases or data reaches:
     its profile and news archive (canonical and bare-id addresses), the
-    commodity archives and /news."""
+    profile's A/B arm B route (frontend lib/experiments.ts, prof1: cached
+    under its own path, which the proxy rewrites to), the commodity archives
+    and /news."""
     cid = int(company.id)
     slug = (getattr(company, 'slug', '') or '').strip()
     out = [f'/companies/{cid}', f'/companies/{cid}/news']
     if slug:
-        out[:0] = [f'/companies/{cid}-{slug}', f'/companies/{cid}-{slug}/news']
+        out[:0] = [f'/companies/{cid}-{slug}', f'/companies/{cid}-{slug}/news',
+                   f'/companies/{cid}-{slug}/ab-b']
     return out + ['/news/[commodity]', '/news']
 
 

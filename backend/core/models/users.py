@@ -70,6 +70,11 @@ class User(AbstractUser):
     # available" on the cap panel (first press only; 2026-12-02). The count
     # of these is the demand the paid tier waits on (owner, 2026-10-17).
     socrates_unlimited_interest_at = models.DateTimeField(null=True, blank=True)
+    # The A/B arms this browser was in when the account was opened
+    # ({'prof1': 'b', ...}), copied from its jmi_ab_* cookies by
+    # register_user (core/ab_tests.py, 2026-12-11). Sign-ups per arm are
+    # counted from here; GA4 never sees which arm an account came from.
+    ab_arms = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

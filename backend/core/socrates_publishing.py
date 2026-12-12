@@ -216,6 +216,24 @@ def answer_excerpt(text: str, max_words: int = EXCERPT_WORDS) -> str:
     return ' '.join(words)
 
 
+def first_question(d) -> str:
+    """The question the public page opens with, as that page shows it: the
+    editor's corrected wording when there is one, and nothing for a thesis
+    whose reasons its owner keeps private (the page hides them, so the list
+    must too). The homepage hero's B arm (frontend lib/experiments.ts,
+    home1) matches its dropdown's questions against it, not against the
+    heading, which the editor may have retyped."""
+    from .socrates_thesis import public_turn_content
+
+    t = public_turns(d).filter(role='user').order_by('created_at', 'id').first()
+    if t is None:
+        return ''
+    hidden = public_turn_content(d, t)
+    if hidden is not None:
+        return hidden
+    return t.public_question or t.content or ''
+
+
 def first_answer(d) -> str:
     """The first answer on the public page: the one under the question its
     heading names."""

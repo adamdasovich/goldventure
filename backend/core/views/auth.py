@@ -254,6 +254,15 @@ def register_user(request):
                 user.last_name = name_parts[1]
             user.save()
 
+        # The A/B arms this browser was in (its jmi_ab_* cookies; the page
+        # and the API share a host, so they come with the request). Known
+        # tests and arms only (core/ab_tests.py).
+        from ..ab_tests import arms_from_cookies
+        ab_arms = arms_from_cookies(request.COOKIES)
+        if ab_arms:
+            user.ab_arms = ab_arms
+            user.save(update_fields=['ab_arms'])
+
         # Generate JWT tokens
         refresh = RefreshToken.for_user(user)
 

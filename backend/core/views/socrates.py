@@ -595,6 +595,9 @@ def socrates_public_list(request):
     that order, newest question first: it is the date a reader is shown, and
     by publication date four October answers published last sat on top.
 
+    ``question`` is the first question as asked (``first_question``; the
+    homepage hero's A/B arm matches on it, 2026-12-11).
+
     ``excerpt`` is the opening of the first answer (``answer_excerpt``) and
     ``company_ids`` the companies the answer is about (``about_company_ids``:
     its own company, else the one its question names), which ``?company=``
@@ -604,6 +607,7 @@ def socrates_public_list(request):
         rows = [{
             'slug': d.public_slug,
             'title': publishing.heading(d),
+            'question': publishing.first_question(d),
             'company': _company_brief(d.company),
             'company_ids': publishing.about_company_ids(d),
             'excerpt': publishing.answer_excerpt(publishing.first_answer(d)),

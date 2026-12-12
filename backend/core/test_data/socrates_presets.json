@@ -1474,12 +1474,12 @@
     {
       "id": "row.financing",
       "surface": "row chip",
-      "place": "/open-financings and /closed-financings, a round's card",
+      "place": "/open-financings and /closed-financings, a round's card; the LIFE and flow-through guides' record feed (A/B guide1, arm B)",
       "kind": "row",
       "scope": "company",
       "label": null,
       "question": "How do these terms compare with {company}'s previous raises? The round: {terms}.",
-      "source": "app/open-financings/OpenFinancingsClient.tsx, app/closed-financings/ClosedFinancingsClient.tsx"
+      "source": "app/open-financings/OpenFinancingsClient.tsx, app/closed-financings/ClosedFinancingsClient.tsx, components/guides/GuideFeed.tsx"
     },
     {
       "id": "row.profile_financing",
@@ -1514,12 +1514,12 @@
     {
       "id": "row.report",
       "surface": "row chip",
-      "place": "company profile, a report on file",
+      "place": "company profile, a report on file; the NI 43-101 guide's record feed (A/B guide1, arm B)",
       "kind": "row",
       "scope": "company",
       "label": null,
       "question": "What does {report} assume?",
-      "source": "components/company/ReportsOnFile.tsx"
+      "source": "components/company/ReportsOnFile.tsx, components/guides/GuideFeed.tsx"
     },
     {
       "id": "row.mda",
