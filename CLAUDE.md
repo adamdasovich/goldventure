@@ -341,7 +341,10 @@ gunicorn as above.
 > bytecode cache); `deploy/setup-service-user.sh` creates it, copies the caches
 > from root's, and chowns `media/`, `data_backups/`, beat's schedule file
 > (moved to `/var/lib/goldventure/celerybeat-schedule`),
-> `.env` (640, group goldventure) and the `/var/log` files. Since 2026-11-29
+> `.env` (640, group goldventure), `/etc/goldventure` with the GA4 key in it
+> (750, group goldventure; until 2026-12-12 it stayed root:root 700 and every
+> GA4 read from a service failed: six Friday reports and a media-kit month)
+> and the `/var/log` files. Since 2026-11-29
 > `chromadb.service` runs as the same user too, on 127.0.0.1:8002 only (it was
 > root on 0.0.0.0; chromadb 1.3.7 has unfixed pre-auth advisories and every
 > client is on the box): canonical unit `backend/deploy/chromadb.service`, the
@@ -3962,8 +3965,7 @@ a week, so only a large swing can show.
   tests and arms only; the page and the API share a host, so the cookies come
   with the request).
 - **Readout:** `manage.py ab_readout [--test ID] [--today DATE]` (read-only,
-  as root: the GA4 key under `/etc/goldventure` is closed to the service
-  user; it reads `/etc/goldventure/ga4.env` itself): per arm the
+  as the service user; it reads `/etc/goldventure/ga4.env` itself): per arm the
   exposed and goal users from GA4 (crawler countries and screens left out,
   and GA4's thresholding flag printed), the readers who signed up by the arm
   on their account, P(B > A) for each rate, the trading days against ten and

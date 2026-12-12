@@ -55,7 +55,12 @@ for f in celery-worker celery-scrape celery-interactive celery-beat gunicorn-acc
   touch "/var/log/$f.log"
   chown "$SVC_USER:$SVC_USER" "/var/log/$f.log"
 done
-# The GA4 env file is read by beat and the default worker.
+# The GA4 env file is read by beat and the default worker; the key file by
+# every process that asks GA4 (the Friday report's attention rows, the media
+# kit's monthly snapshot). Its directory must open to the group too: left
+# root:root 700, every GA4 read from a service answered PermissionError from
+# 2026-10-31 until 2026-12-12.
+[ -d /etc/goldventure ] && chown "root:$SVC_USER" /etc/goldventure && chmod 750 /etc/goldventure
 [ -f /etc/goldventure/ga4.env ] && chown "root:$SVC_USER" /etc/goldventure/ga4.env && chmod 640 /etc/goldventure/ga4.env
 [ -f /etc/goldventure/ga4-service-account.json ] && chown "root:$SVC_USER" /etc/goldventure/ga4-service-account.json && chmod 640 /etc/goldventure/ga4-service-account.json
 install -m 644 "$DEPLOY/logrotate-goldventure" /etc/logrotate.d/goldventure

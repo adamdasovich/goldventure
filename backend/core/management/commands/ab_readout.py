@@ -13,9 +13,8 @@ browser was in (User.ab_arms, readers only); then P(B > A) for the goal rate
 and the sign-up rate. Reads /etc/goldventure/ga4.env itself when the GA4
 variables are missing, as refresh_audience_snapshot does.
 
-Run it as root on the server (`venv/bin/python manage.py ab_readout`): the
-GA4 key is under /etc/goldventure, which the service user cannot open
-(2026-12-11), and the readout writes nothing.
+Run it on the server as the service user (`runuser -u goldventure --
+venv/bin/python manage.py ab_readout`); it writes nothing.
 """
 
 from datetime import date
