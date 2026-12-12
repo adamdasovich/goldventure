@@ -159,6 +159,42 @@ class UpToTests(TestCase):
         self.assertIn("first announced", pw.rows_of(res, "below")[0]["detail"])
 
 
+class SaysUpToTests(SimpleTestCase):
+    """The "up to" of the round itself, in a sentence about the offering
+    (2026-12-11, the first draft's record read on production)."""
+
+    @staticmethod
+    def _rel(title, text=""):
+        return type("R", (), {"title": title, "full_text": text})()
+
+    def test_the_offerings_own_up_to(self):
+        self.assertEqual(pw.says_up_to(self._rel("Sranan Gold Announces Up To C$2 Million Private Placement")),
+                         "Up To C$2 Million")
+        self.assertTrue(pw.says_up_to(self._rel(
+            "Torr Metals Announces Financing",
+            "a non-brokered private placement to raise aggregate gross proceeds of up to $1,000,000 (the Offering)")))
+
+    def test_a_line_break_inside_the_sentence(self):
+        text = ("The Offering will consist of up to 7,692,307 flow-through common shares (the\n"
+                "FT Shares) at a price of $0.26 per FT Share, for total gross proceed of up to $2.0 Million.")
+        self.assertEqual(pw.says_up_to(self._rel("Inventus announces $2.0 million financing", text)),
+                         "up to $2.0 Million")
+
+    def test_up_to_approximately(self):
+        text = "a best efforts private placement for aggregate gross proceeds of up to approximately $14 million."
+        self.assertEqual(pw.says_up_to(self._rel("Galway Metals Announces Placement", text)),
+                         "up to approximately $14 million")
+
+    def test_other_payments_and_options_are_not_the_round(self):
+        for text in (
+            "Nana is further entitled to receive up to US$21,000,000 in contingent milestone payments.",
+            "Agnico Eagle may earn up to 70% interest by funding up to $60 million in exploration expenditures.",
+            "Closing of the Offering includes the Underwriter's option to purchase an additional 15% of the "
+            "Units for additional gross proceeds of up to approximately C$835,200.",
+        ):
+            self.assertIsNone(pw.says_up_to(self._rel("Company Closes Financing", text)), text)
+
+
 @override_settings(CACHES=LOCMEM)
 class PublishTests(TestCase):
     def setUp(self):

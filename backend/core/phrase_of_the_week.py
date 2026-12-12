@@ -290,10 +290,41 @@ def announcing_release(f):
     return cands
 
 
+# An "up to" counts only in a sentence about the offering (2026-12-11): the
+# first draft's record held Founders Metals' closing (#402: "up to
+# US$21,000,000 in contingent milestone payments" to the vendor) and Scout's
+# strategic investment (#412: Agnico "may earn up to 70% ... by funding up to
+# $60 million ... in exploration expenditures").
+# Nor an option on top of a fixed round (Aztec's bought deal #416: "the
+# Underwriter's option to purchase an additional 15% ... for additional gross
+# proceeds of up to approximately C$835,200").
+_NOT_THE_OFFERING = re.compile(r'milestone|\bearn(?:-in|s|ed)?\b|expenditure|royalt|contingent|consideration'
+                               r'|over-allotment|(?:underwriter|agent)s?[\'’]?s?\s+option|additional gross proceeds',
+                               re.I)
+_OFFERING_WORDS = re.compile(r'placement|offering|offered|financing|bought deal|private|proceed|subscri', re.I)
+# A sentence ends at its punctuation only: stored texts break lines inside
+# sentences ("... at a price of $0.26 per FT Share, for total gross\nproceed
+# of up to $2.0 Million.").
+_SENTENCE_END = re.compile(r'(?<=[.!?])\s+(?=[A-Z(“"])')
+# The round's own "up to", also when it says "approximately" (Kirkland Lake
+# #551: "gross proceeds of up to approximately $5,000,000"; until 2026-12-11
+# only its agents' option "up to $2,250,000" was read).
+UP_TO_SENTENCE_RE = re.compile(r'\bup to (?:approximately |about )?(?:an aggregate of |aggregate gross proceeds of '
+                               r'|gross proceeds of )?' + MONEY_RE, re.I)
+
+
 def says_up_to(release) -> Optional[str]:
-    """The "up to" words in the headline or the opening, or None."""
-    m = UP_TO_RE.search((release.title or '') + '\n' + (release.full_text or '')[:2500])
-    return m.group(0) if m else None
+    """The "up to" words in the headline or the opening, or None: the first
+    in a sentence that names the offering (`_OFFERING_WORDS`) and no other
+    payment (`_NOT_THE_OFFERING`). The headline is a sentence of its own."""
+    text = (release.title or '') + '.\n' + (release.full_text or '')[:2500]
+    for m in UP_TO_SENTENCE_RE.finditer(text):
+        start = max((e.end() for e in _SENTENCE_END.finditer(text, 0, m.start())), default=0)
+        end_m = _SENTENCE_END.search(text, m.end())
+        sentence = text[start:end_m.start() if end_m else len(text)]
+        if _OFFERING_WORDS.search(sentence) and not _NOT_THE_OFFERING.search(sentence):
+            return m.group(0)
+    return None
 
 
 def _up_to_release(f):
