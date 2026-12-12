@@ -18,6 +18,7 @@ import {
   fetchSimilarCompanies,
 } from "@/lib/companyExtrasApi";
 import { fetchPublicAnswers } from "@/lib/publicAnswers";
+import { fundingPrompt } from "@/lib/socrates";
 import type { Arm } from "@/lib/experiments";
 import {
   catalystCards,
@@ -223,6 +224,7 @@ export async function renderCompanyProfile({ params }: ProfileProps, arm: Arm) {
             url: report.url,
           }
         : null,
+      socratesQuestion: fundingPrompt(company.name),
     });
   }
 

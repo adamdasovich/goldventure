@@ -430,6 +430,13 @@ export const THESIS_TURN_LABEL = "Thesis, cross-examined";
 /** On a public page whose owner kept the reasons private. */
 export const THESIS_REASONS_HIDDEN = "The reader's reasons are not shown.";
 
+/** "How it is funded": one of the profile's checked wordings, also the
+ *  question on the profile's catalyst strip (A/B test prof1), which takes it
+ *  from here so the two cannot part. */
+export function fundingPrompt(name: string): string {
+  return `How has ${name} been funding itself, and on what terms?`;
+}
+
 /** The questions about one company: the dock's chips and, the first four,
  *  the question box at the top of a profile's Overview tab. "Against its
  *  index" is for an index member only since 2026-12-06 (the owner: 119 of
@@ -451,7 +458,7 @@ export function companyPrompts(
     },
     {
       label: "How it is funded",
-      prompt: `How has ${name} been funding itself, and on what terms?`,
+      prompt: fundingPrompt(name),
     },
     {
       label: "Insider buying",

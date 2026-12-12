@@ -58,6 +58,9 @@ export type StripInput = {
   financings: StripFinancing[];
   drill: StripDrill | null;
   report: StripReport | null;
+  /** The Socrates card's question: lib/socrates.ts fundingPrompt, passed in
+   *  because this module imports nothing (its unit test loads it alone). */
+  socratesQuestion: string;
 };
 
 export type StripCard = {
@@ -306,7 +309,7 @@ export function catalystCards(input: StripInput): StripCard[] {
       href: null,
       external: false,
       tab: null,
-      question: `How has ${input.companyName} been funding itself, and on what terms?`,
+      question: input.socratesQuestion,
       cta: "Ask him",
     },
   ];

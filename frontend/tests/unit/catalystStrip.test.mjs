@@ -44,6 +44,8 @@ const BASE = {
   financings: [],
   drill: null,
   report: null,
+  socratesQuestion:
+    "How has 1911 Gold Corporation been funding itself, and on what terms?",
 };
 
 const card = (cards, key) => cards.find((c) => c.key === key);
@@ -156,18 +158,28 @@ test("technical: the newer of the drill row and the report", () => {
 
 test("the Socrates card asks the profile's checked wording", () => {
   const s = card(catalystCards(BASE), "socrates");
-  assert.equal(
-    s.question,
-    "How has 1911 Gold Corporation been funding itself, and on what terms?",
+  assert.equal(s.question, BASE.socratesQuestion);
+  // The wording has one home, lib/socrates.ts fundingPrompt, which
+  // companyPrompts' "How it is funded" chip and the profile's strip both use.
+  const read = (rel) =>
+    readFileSync(new URL(rel, import.meta.url), "utf8").replace(/\s+/g, " ");
+  const prompts = read("../../lib/socrates.ts");
+  assert.ok(
+    prompts.includes(
+      "return `How has ${name} been funding itself, and on what terms?`;",
+    ),
+    "fundingPrompt's words changed: rerun `npm run presets` and the check",
   );
-  // The same words as lib/socrates.ts companyPrompts' "How it is funded".
-  const prompts = readFileSync(
-    new URL("../../lib/socrates.ts", import.meta.url),
-    "utf8",
+  assert.ok(prompts.includes("prompt: fundingPrompt(name)"));
+  assert.ok(
+    read("../../app/companies/[id]/renderProfile.tsx").includes(
+      "socratesQuestion: fundingPrompt(company.name)",
+    ),
+    "the profile's strip no longer takes its question from fundingPrompt",
   );
   assert.ok(
-    prompts.includes("How has ${name} been funding itself, and on what terms?"),
-    "companyPrompts changed: change the strip's question with it",
+    !read("../../lib/catalystStrip.ts").includes("been funding itself"),
+    "the strip types the wording again",
   );
 });
 
