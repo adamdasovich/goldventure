@@ -152,6 +152,7 @@ class ArithmeticTests(SimpleTestCase):
     def test_before_the_start_nothing_is_read(self):
         r = ab_tests.readout(ab_tests.TESTS['guide1'], date(2026, 12, 15), {'events': {}}, {})
         self.assertEqual(r['status'], 'not started')
+        self.assertIn('nothing to read yet', '\n'.join(ab_tests.lines(r)))
         self.assertEqual(r['trading_days'], 0)
         self.assertIsNone(r['p_goal'])
         self.assertFalse(r['readable'])

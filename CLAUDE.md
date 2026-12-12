@@ -3901,6 +3901,81 @@ cohorts are compared in sequence and a move of 15 points is noise.
 
 ---
 
+## A/B tests (2026-12-11)
+
+The A/B roadmap of 2026-12-11 (a pasted brief answered in chat; the owner's
+"go for it", with B′ for the hero). Handoff and decisions:
+`c:/tmp/decisions/ab_roadmap_2026_12_11/handoff.md`. About ten accounts open
+a week, so only a large swing can show.
+
+- **Tests** (`frontend/lib/experiments.ts` is the source; `core/ab_tests.py`
+  repeats the ids and dates and `core/tests_ab_tests.py` fails when they
+  differ): `prof1` (the profile's catalyst strip above the tabs), `guide1`
+  (the record's three newest rows, each with an Ask, in the Socrates block of
+  the NI 43-101, LIFE and flow-through guides), `home1` (B′: a signed-out
+  visitor's pick in the hero's dropdown opens the answer the editor
+  published to it; the account wall stays). All three assign new visitors
+  from Monday **2026-12-21** and stop at their cap on **2027-02-01**
+  (Toronto days; from the cap everyone sees A and a cookie is ignored).
+- **Rule, fixed before the first visitor:** P(B > A) on Beta(1 + x,
+  1 + n - x) (a flat prior). B ships at 0.90 or more with the guardrails
+  held, is dropped at 0.10 or less, and a tie at the cap keeps A. Nothing is
+  read before ten trading days. Experiment 2 (homepage layout) waits until
+  home1 is decided; Experiment 5 (onboarding) is a sequential cohort read.
+- **Assignment:** one cookie a test, `jmi_ab_<id>` = a / b, 90 days; never
+  from the user agent; a visitor with a GA4 `_ga` id gets the arm its hash
+  gives (a page and a prefetch agree), else a random one. A cookie set by
+  hand is honoured before the start, so a variant can be looked at on
+  production, and nothing is sent then. The privacy page says so (December
+  11).
+- **prof1 is chosen on the server:** `proxy.ts` rewrites a profile in arm B
+  to `/companies/<id>-<slug>/ab-b` (`(profile)/ab-b/page.tsx`; both routes
+  render `renderProfile.tsx`), so neither arm flashes the other; the address,
+  canonical, metadata and headers stay the profile's. Asked for by its own
+  address, `/ab-b` is a 404. Behind nginx, `next start` hands the rewritten
+  request to the proxy a second time, so the rewrite carries
+  `x-jmi-ab-internal` (a value from `REVALIDATE_SECRET`) and the proxy lets
+  a marked `/ab-b` request through: without it every arm-B profile was a 404
+  on production (found live 2026-12-11; `next dev` does not show it).
+  `frontend_cache` revalidates the `/ab-b` route with the profile. The strip
+  (`lib/catalystStrip.ts` makes every word, `components/company/CatalystStrip.tsx`
+  draws) uses anonymous data only: the insider summary's 90-day conviction
+  label and score (the dollar figures are gated), `financings/?company=`, the
+  drill row or newest report, and "How has {name} been funding itself, and on
+  what terms?" (a preset already checked).
+- **guide1 and home1 are chosen in the browser after mount**
+  (`components/ab/useAbTest.ts`): the feed is below the fold and B′ is behind
+  a click. home1 runs only while every dropdown question has a published
+  answer whose first question has the same words (`matchPublishedAnswers`;
+  the public list's `question` is the first question as the public page shows
+  it: the editor's wording, and nothing for a thesis with private reasons),
+  and members are never in it.
+- **Measures:** GA4 events carry the test and the arm in the event NAME
+  (`ab_exposure_prof1_b`, `ab_goal_prof1_b`; `trackAb`, not sent from a
+  browser flagged internal): the GA4 service account is a viewer and cannot
+  register custom dimensions, and event names are reported without one.
+  prof1's goal is the first click on a tab, a strip card or a link in the
+  page; guide1's the first click into a tool, a company, an index, the
+  financings, the insider board or Socrates; home1 sends none, its measure is
+  sign-ups. Sign-ups are counted from the database: `register_user` copies
+  the browser's `jmi_ab_*` cookies onto `User.ab_arms` (migration 0185; known
+  tests and arms only; the page and the API share a host, so the cookies come
+  with the request).
+- **Readout:** `manage.py ab_readout [--test ID] [--today DATE]` (read-only,
+  as root: the GA4 key under `/etc/goldventure` is closed to the service
+  user; it reads `/etc/goldventure/ga4.env` itself): per arm the
+  exposed and goal users from GA4 (crawler countries and screens left out,
+  and GA4's thresholding flag printed), the readers who signed up by the arm
+  on their account, P(B > A) for each rate, the trading days against ten and
+  the days to the cap.
+- No new Socrates wording: the feed's chips are `row.report` and
+  `row.financing`, anchored in `tools/socrates-presets.mjs`.
+- Tests: `core/tests_ab_tests.py`, `tests/unit/experiments.test.mjs`,
+  `tests/unit/catalystStrip.test.mjs`, the A/B cases of
+  `tests/unit/proxy.test.mjs`, `tests/mobile/ab-variants.spec.ts` (sets the
+  cookies by hand; skips a test past its cap).
+
+---
 ## Watchlist emails on by default (2026-12-08)
 
 The owner's decision that day, after the growth brief's reading: since the

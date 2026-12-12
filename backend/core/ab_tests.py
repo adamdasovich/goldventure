@@ -222,7 +222,8 @@ def lines(r: Dict) -> list:
 
     out = [
         f"{r['test']}: {r['surface']}",
-        f"  {r['status']}; {r['start']} to {r['end']} (cap, exclusive); read {r['read_from']} to {r['read_to']}",
+        f"  {r['status']}; {r['start']} to {r['end']} (cap, exclusive); "
+        + (f"read {r['read_from']} to {r['read_to']}" if r['read_to'] >= r['read_from'] else 'nothing to read yet'),
         f"  trading days elapsed: {r['trading_days']} of the {MIN_TRADING_DAYS} before a reading"
         + ('' if r['readable'] else ' (too early: figures are not a result)')
         + f"; {r['days_to_cap']} days to the cap",
