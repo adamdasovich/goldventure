@@ -150,6 +150,33 @@ _PROBE_MAX_REDIRECTS = 5
 _IFRAME_MAX_BYTES = 1024 * 1024
 
 
+# An address as a contact field holds it (2026-12-11). The domain's last
+# label is letters in one case or Capitalised, so a word glued on after it
+# ("info@getchellgold.comPhone", "IR@bigridgegold.comTel") or digits
+# ("info@southpacificmetals.ca604") fail the whole match; 14 active companies'
+# stored addresses were text run together like that, two of them in the
+# December badge emails' drafts.
+_EMAIL = re.compile(
+    r'[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:[a-z]{2,}|[A-Z]{2,}|[A-Z][a-z]+)')
+# Candidates in page text read with a separator between elements; the
+# boundaries keep a neighbouring word or number off either end.
+_EMAIL_IN_TEXT = re.compile(
+    r'(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![A-Za-z0-9-])')
+
+
+def clean_email(raw: str) -> str:
+    """The one address a mailto: value or a text match holds, or '' when it
+    is not one: URL escapes undone ('ir@...com%20'), the first of a list
+    ('info@..., robl@...'), a trailing full stop off."""
+    from urllib.parse import unquote
+    text = unquote(raw or '').strip()
+    for part in re.split(r'[,;\s]+', text):
+        part = part.strip().strip('.<>()[]"\'')
+        if part and _EMAIL.fullmatch(part):
+            return part
+    return ''
+
+
 def _same_host(netloc_a: str, netloc_b: str) -> bool:
     """Case-insensitive host comparison that treats www.x.com and x.com as one."""
     def fold(netloc: str) -> str:
@@ -4821,13 +4848,17 @@ class CompanyDataScraper:
 
             self.visited_urls.add(url)
             soup = BeautifulSoup(result.html, 'html.parser')
-            page_text = soup.get_text()
+            # A separator between elements: with none, a label or a phone
+            # number beside the address was read as part of it (2026-12-11).
+            page_text = soup.get_text(' ')
 
             # Extract emails from mailto links (more reliable)
             mailto_links = soup.find_all('a', href=lambda x: x and 'mailto:' in x.lower())
             for link in mailto_links:
                 href = link.get('href', '')
-                email = href.replace('mailto:', '').split('?')[0].strip()
+                email = clean_email(re.sub(r'(?i)^mailto:', '', href.strip()).split('?')[0])
+                if not email:
+                    continue
                 email_lower = email.lower()
                 if 'info@' in email_lower or 'contact@' in email_lower:
                     self.extracted_data['contacts']['general_email'] = email
@@ -4841,8 +4872,10 @@ class CompanyDataScraper:
 
             # Also try regex extraction for emails in text
             if not self.extracted_data['contacts'].get('general_email'):
-                emails = re.findall(r'[\w\.-]+@[\w\.-]+\.\w+', page_text)
+                emails = [clean_email(m) for m in _EMAIL_IN_TEXT.findall(page_text)]
                 for email in emails:
+                    if not email:
+                        continue
                     email_lower = email.lower()
                     # Skip generic web emails
                     if any(x in email_lower for x in ['example.com', 'test.com', 'wix.com', 'wordpress']):
