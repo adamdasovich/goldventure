@@ -4,6 +4,7 @@ import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
 import GuideAskRow from "@/components/guides/GuideAskRow";
+import GuideFeed from "@/components/guides/GuideFeed";
 import LifeRecord from "@/components/guides/LifeRecord";
 import {
   RelatedResources,
@@ -401,6 +402,7 @@ export default function LifeOfferingsGuide() {
 
             <AskSocratesBlock
               guide="life-offerings-explained"
+              feed={<GuideFeed kind="life" />}
               heading="See the financings on file"
               prompts={SOCRATES_PROMPTS}
             />

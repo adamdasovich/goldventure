@@ -7,6 +7,7 @@ import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
 import GuideAnswer from "@/components/guides/GuideAnswer";
+import GuideFeed from "@/components/guides/GuideFeed";
 import GuideAskRow from "@/components/guides/GuideAskRow";
 import {
   RelatedResources,
@@ -506,6 +507,7 @@ export default function HowToReadNI43101Guide() {
               answer={
                 <GuideAnswer slug="what-assumptions-sit-under-the-economics-koryx-copper-just-published-134" />
               }
+              feed={<GuideFeed kind="reports" />}
               heading="Ask Socrates to read a report"
               intro="Socrates has the technical reports on file. He can pull the assumptions, the cut-off grade and the resource table from one, or tell you who announced a new study."
               prompts={SOCRATES_PROMPTS}

@@ -9,6 +9,8 @@ export interface AnswerExcerptData {
   title: string;
   excerpt?: string;
   asked_at?: string;
+  /** The first question as asked (the public list's, since 2026-12-11). */
+  question?: string;
 }
 
 /**

@@ -65,6 +65,7 @@ export default function CompanyAskBox({
         <button
           type="button"
           data-testid="thesis-button"
+          data-ab-goal=""
           onClick={() => {
             trackSocrates("thesis_open", {
               surface: "dock",

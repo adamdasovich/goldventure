@@ -4,6 +4,7 @@ import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
 import GuideAskRow from "@/components/guides/GuideAskRow";
+import GuideFeed from "@/components/guides/GuideFeed";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -477,6 +478,7 @@ export default function FlowThroughSharesExplainedGuide() {
 
             <AskSocratesBlock
               guide="flow-through-shares-explained"
+              feed={<GuideFeed kind="flow_through" />}
               heading="See flow-through deals in the record"
               prompts={SOCRATES_PROMPTS}
             />

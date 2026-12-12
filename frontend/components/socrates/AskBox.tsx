@@ -190,6 +190,9 @@ export default function AskBox({
       <form
         onSubmit={onSubmit}
         aria-label="Ask Socrates"
+        /* An A/B test's goal when a test counts on this page
+           (components/ab/useAbTest.ts); inert otherwise. */
+        data-ab-goal-form=""
         className="flex gap-2"
       >
         <label htmlFor={id} className="sr-only">
@@ -231,6 +234,7 @@ export default function AskBox({
               key={chip.label}
               type="button"
               title={chip.prompt}
+              data-ab-goal=""
               onClick={() => onChip(chip)}
               className={`${CHIP_SHAPE} shrink-0 whitespace-nowrap border-gold-500/40 text-gold-300 hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-200`}
             >

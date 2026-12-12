@@ -47,7 +47,7 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/open-financings": "2026-11-03",
   // Rewritten: publisher, funding, independence, sources (2026-12-09).
   "/about": "2026-12-09",
-  "/privacy": "2026-12-08",
+  "/privacy": "2026-12-11",
   // In force since 2026-12-09 (lib/terms.ts); move with TERMS_UPDATED.
   "/terms": "2026-12-09",
   // Data sources and methods, one block per dataset (2026-12-09). Move it

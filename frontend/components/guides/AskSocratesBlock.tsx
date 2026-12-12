@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useAssistant } from "@/contexts/AssistantContext";
 import { ASK_SOCRATES_PATH } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
+import GuideFeedSlot from "@/components/ab/GuideFeedSlot";
 
 export interface GuidePrompt {
   /** What the chip says. */
@@ -27,6 +28,11 @@ interface AskSocratesBlockProps {
    *  the full form (a `GuideAnswer`, rendered on the server: this block is a
    *  client component). Since 2026-11-27, item 14 of the engagement plan. */
   answer?: ReactNode;
+  /** The guide's record as three rows with a question each (a
+   *  `GuideFeed`, rendered on the server): arm B of the guides' A/B test
+   *  (lib/experiments.ts, guide1), shown by GuideFeedSlot to arm B only. A
+   *  guide that passes one takes part in the test. Full form only. */
+  feed?: ReactNode;
 }
 
 /**
@@ -50,6 +56,7 @@ export function AskSocratesBlock({
   intro,
   compact = false,
   answer,
+  feed,
 }: AskSocratesBlockProps) {
   const { open, warm } = useAssistant();
 
@@ -84,6 +91,7 @@ export function AskSocratesBlock({
             <button
               key={p.label}
               type="button"
+              data-ab-goal=""
               onClick={() => ask(p)}
               className="inline-flex min-h-11 items-center rounded-full border border-slate-600 px-4 py-2 text-sm text-slate-200 transition-colors hover:border-gold-500/60 hover:text-gold-300"
             >
@@ -126,11 +134,13 @@ export function AskSocratesBlock({
           "Ask Socrates is the site's research assistant. Ask about any junior miner and he answers from the releases, filings and insider reports, with his sources listed. Pick a question or write your own."}
       </p>
       {answer}
+      {feed && <GuideFeedSlot>{feed}</GuideFeedSlot>}
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
         {prompts.map((p, i) => (
           <button
             key={p.label}
             type="button"
+            data-ab-goal=""
             onClick={() => ask(p)}
             className={
               i === 0

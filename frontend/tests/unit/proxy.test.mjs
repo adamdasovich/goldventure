@@ -28,7 +28,11 @@ export const NextResponse = {
     return res;
   },
   redirect: (url, status) => ({ kind: "redirect", url: String(url), status }),
-  rewrite: (url) => ({ kind: "rewrite", url: String(url) }),
+  rewrite: (url) => {
+    const res = { kind: "rewrite", url: String(url) };
+    Object.defineProperty(res, "headers", { value: new Map() });
+    return res;
+  },
 };
 `;
 const dataUrl = (js) =>
@@ -49,14 +53,28 @@ const transpile = (path) =>
 
 const transpiled = transpile("proxy.ts");
 
-// What proxy.ts may import: next/server (the stub above) and the two
-// indexing bars, which import nothing themselves and are loaded as they are.
+// The A/B tests (lib/experiments.ts) start and end on set days, and the
+// proxy asks the clock. So the module is loaded with its start dates moved:
+// to 2999 for every test but the A/B ones (no test ever runs, whatever the
+// day these are run), and to 2000 for those (the profile test is running).
+const experimentsSource = transpile("lib/experiments.ts");
+const START = /start: "\d{4}-\d{2}-\d{2}"/g;
+assert.ok(
+  experimentsSource.match(START)?.length >= 1,
+  "lib/experiments.ts no longer has start dates this test can move",
+);
+const experiments = (start) =>
+  dataUrl(experimentsSource.replace(START, `start: "${start}"`));
+
+// What proxy.ts may import: next/server (the stub above), the two indexing
+// bars and the experiments, which import nothing themselves.
 const MODULES = {
   "next/server": dataUrl(STUB),
   "@/lib/companyNewsIndexing": dataUrl(transpile("lib/companyNewsIndexing.ts")),
   "@/lib/companyProfileIndexing": dataUrl(
     transpile("lib/companyProfileIndexing.ts"),
   ),
+  "@/lib/experiments": experiments("2999-01-01"),
 };
 
 // Fail with a clear message, not a module-resolution error, if proxy.ts
@@ -68,10 +86,13 @@ assert.deepEqual(
   Object.keys(MODULES).sort(),
   `proxy.ts imports changed (${specifiers.join(", ")}); update MODULES in this test`,
 );
-const js = transpiled.replace(
-  IMPORT,
-  (_all, _quote, name) => `from "${MODULES[name]}"`,
-);
+const jsWith = (modules) =>
+  transpiled.replace(IMPORT, (_all, _quote, name) => `from "${modules[name]}"`);
+const js = jsWith(MODULES);
+const jsRunning = jsWith({
+  ...MODULES,
+  "@/lib/experiments": experiments("2000-01-01"),
+});
 
 /**
  * A fresh module per call. The slug, project and missing-id caches live in
@@ -80,9 +101,9 @@ const js = transpiled.replace(
  * data: URL, which Node evaluates as a new module.
  */
 let loads = 0;
-async function loadProxy() {
+async function loadProxy(source = js) {
   loads += 1;
-  return import(dataUrl(`${js}\n// instance ${loads}\n`));
+  return import(dataUrl(`${source}\n// instance ${loads}\n`));
 }
 
 /**
@@ -647,4 +668,131 @@ test("a slash nginx dropped: an unknown id is still a 404", async () => {
     const { res } = await runSlashDropped(path, { "companies/999": 404 });
     assert.deepEqual(res, NOT_FOUND, path);
   }
+});
+
+// ── The profile's A/B test (lib/experiments.ts, prof1) ─────────────────────
+
+const runAb = async (path, headers, routes = ACME, origin = SITE) => {
+  mockApi(routes);
+  const { proxy } = await loadProxy(jsRunning);
+  return proxy(request(`${origin}${path}`, headers));
+};
+
+test("A/B: arm B's cookie rewrites the profile to its B route, address kept", async () => {
+  const res = await runAb("/companies/123-acme-gold", {
+    cookie: "jmi_ab_prof1=b",
+  });
+  assert.deepEqual(res, {
+    kind: "rewrite",
+    url: `${SITE}/companies/123-acme-gold/ab-b`,
+  });
+  assert.equal(res.headers.get("Set-Cookie"), undefined, "no new cookie");
+});
+
+test("A/B: arm A's cookie serves the page as it is", async () => {
+  const res = await runAb("/companies/123-acme-gold", {
+    cookie: "other=1; jmi_ab_prof1=a",
+  });
+  assert.deepEqual(res, NEXT);
+  assert.equal(res.headers.get("Set-Cookie"), undefined);
+});
+
+test("A/B: a new visitor is assigned and told by cookie; the _ga id decides", async () => {
+  const seen = new Set();
+  for (const ga of [
+    "GA1.1.1.1",
+    "GA1.1.2.2",
+    "GA1.1.3.3",
+    "GA1.1.4.4",
+    "GA1.1.5.5",
+    "GA1.1.6.6",
+  ]) {
+    const first = await runAb("/companies/123-acme-gold", {
+      cookie: `_ga=${ga}`,
+    });
+    const again = await runAb("/companies/123-acme-gold", {
+      cookie: `_ga=${ga}`,
+    });
+    assert.equal(first.kind, again.kind, "the same _ga, the same arm");
+    const arm = first.kind === "rewrite" ? "b" : "a";
+    seen.add(arm);
+    const cookie = first.headers.get("Set-Cookie");
+    assert.match(
+      cookie,
+      new RegExp(
+        `^jmi_ab_prof1=${arm}; Path=/; Max-Age=7776000; SameSite=Lax; Secure$`,
+      ),
+    );
+  }
+  assert.deepEqual([...seen].sort(), ["a", "b"], "six ids fall in both arms");
+});
+
+test("A/B: behind nginx arm B's rewrite targets the plain-HTTP port", async () => {
+  const res = await runAb(
+    "/companies/123-acme-gold",
+    { cookie: "jmi_ab_prof1=b" },
+    ACME,
+    "https://localhost:3000",
+  );
+  assert.equal(res.url, "http://localhost:3000/companies/123-acme-gold/ab-b");
+});
+
+test("A/B: the news archive, a redirect and a 404 are never assigned", async () => {
+  const news = await runAb("/companies/123-acme-gold/news", {});
+  assert.deepEqual(news, NEXT);
+  assert.equal(news.headers.get("Set-Cookie"), undefined);
+  const stale = await runAb("/companies/123-old-name", {
+    cookie: "jmi_ab_prof1=b",
+  });
+  assert.deepEqual(stale, redirect("/companies/123-acme-gold"));
+  const gone = await runAb(
+    "/companies/999-nothing",
+    { cookie: "jmi_ab_prof1=b" },
+    {
+      "companies/999": 404,
+    },
+  );
+  assert.deepEqual(gone, NOT_FOUND);
+});
+
+test("A/B: arm B keeps a thin profile's noindex header", async () => {
+  const res = await runAb(
+    "/companies/123-acme-gold",
+    { cookie: "jmi_ab_prof1=b" },
+    {
+      "companies/123": {
+        id: 123,
+        slug: "acme-gold",
+        description: "",
+        project_count: 0,
+      },
+    },
+  );
+  assert.equal(res.kind, "rewrite");
+  assert.equal(res.headers.get("X-Robots-Tag"), "noindex, follow");
+});
+
+test("A/B: the B route's own address is a 404, with no lookup", async () => {
+  for (const path of [
+    "/companies/123-acme-gold/ab-b",
+    "/companies/123/ab-b/",
+  ]) {
+    const res = await runAb(path, { cookie: "jmi_ab_prof1=b" }, {});
+    assert.deepEqual(res, NOT_FOUND, path);
+  }
+});
+
+test("A/B: before a test starts nobody is assigned; a cookie set by hand is honoured", async () => {
+  mockApi(ACME);
+  const { proxy } = await loadProxy();
+  const fresh = await proxy(
+    request(`${SITE}/companies/123-acme-gold`, { cookie: "_ga=GA1.1.1.1" }),
+  );
+  assert.deepEqual(fresh, NEXT);
+  assert.equal(fresh.headers.get("Set-Cookie"), undefined);
+  mockApi(ACME);
+  const preview = await proxy(
+    request(`${SITE}/companies/123-acme-gold`, { cookie: "jmi_ab_prof1=b" }),
+  );
+  assert.equal(preview.kind, "rewrite");
 });

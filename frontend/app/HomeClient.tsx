@@ -1,6 +1,13 @@
 "use client";
 
-import { useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
+import { matchPublishedAnswers } from "@/lib/experiments";
 import Link from "next/link";
 import AskEditorWidget from "@/components/AskEditorWidget";
 import SocratesMascot from "@/components/socrates/SocratesMascot";
@@ -51,6 +58,9 @@ interface HomeClientProps {
   /** The server-rendered link block (components/home/HomeBrowseLinks),
    *  drawn after the news. */
   browse?: ReactNode;
+  /** Published answers (slug and first question, newest first), for the
+   *  hero's A/B arm B′ (lib/experiments.ts, home1). */
+  publishedAnswers?: { slug: string; question?: string }[];
 }
 
 /* The hero's example questions: answerable from data the library always
@@ -158,10 +168,20 @@ export default function HomeClient({
   today,
   signupChatLimit = 3,
   browse,
+  publishedAnswers = [],
 }: HomeClientProps) {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const { user, isLoading: authLoading } = useAuth();
+  // The dropdown's questions that have a published answer (home1, B′).
+  const heroAnswers = useMemo(
+    () =>
+      matchPublishedAnswers(
+        HERO_MENU.map((q) => q.question),
+        publishedAnswers,
+      ),
+    [publishedAnswers],
+  );
   // The hero's box, for the phone's example picker to fill.
   const heroBox = useRef<HeroAskBoxHandle>(null);
   // The live count floored to the nearest 50, so the hero's sentence reads
@@ -355,6 +375,7 @@ export default function HomeClient({
                   <HeroExamplePicker
                     examples={HERO_MENU}
                     onFill={(q) => heroBox.current?.fill(q)}
+                    answers={heroAnswers}
                   />
                   <Link
                     href="/news"

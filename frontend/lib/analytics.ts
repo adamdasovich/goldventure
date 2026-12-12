@@ -424,3 +424,20 @@ export function trackNotifications(
 ): void {
   track(`notifications_${name}`, params);
 }
+
+/**
+ * An A/B event (lib/experiments.ts): the test and the arm are in the event's
+ * name (`ab_exposure_prof1_b`), so GA4 reports it with no custom dimension
+ * registered; `manage.py ab_readout` reads them. Not sent from a browser
+ * that has held a superuser session (the flag above): the owner's own looks
+ * at a variant are not visitors.
+ */
+export function trackAb(eventName: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (window.localStorage.getItem(INTERNAL_TRAFFIC_KEY) === "1") return;
+  } catch {
+    // Storage blocked: send it.
+  }
+  track(eventName, {});
+}

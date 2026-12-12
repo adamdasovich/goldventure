@@ -5,6 +5,7 @@ import { isCard, type CoreShackCard } from "@/lib/coreShack";
 import { todayToronto } from "@/lib/format";
 import { fetchPlatformStats } from "@/lib/platformStats";
 import { fetchSignupOffer } from "@/lib/signupOffer";
+import { fetchPublicAnswers } from "@/lib/publicAnswers";
 import type { HeroData } from "@/components/HeroCards";
 import { jsonLd } from "@/lib/jsonLd";
 import {
@@ -128,11 +129,14 @@ export default async function Home() {
   // Independent of each other: fetched together, one round-trip not two.
   // The offer too: the hero's question box states how many questions a new
   // account gets, and that number is the server's to say.
-  const [coreShack, hero, offer, browseFacets] = await Promise.all([
+  // Published answers: the hero's A/B arm B′ (lib/experiments.ts, home1)
+  // opens the one published to a dropdown question, when there is one.
+  const [coreShack, hero, offer, browseFacets, published] = await Promise.all([
     fetchCoreShack(),
     fetchHeroData(),
     fetchSignupOffer(),
     fetchBrowseFacets(),
+    fetchPublicAnswers(),
   ]);
 
   try {
@@ -165,6 +169,10 @@ export default async function Home() {
         stats={stats}
         today={todayToronto()}
         signupChatLimit={offer.signup_chat_limit}
+        publishedAnswers={published.map((a) => ({
+          slug: a.slug,
+          question: a.question,
+        }))}
         browse={
           <HomeBrowseLinks
             facets={browseFacets}

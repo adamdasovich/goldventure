@@ -2,6 +2,13 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { newsPageIndexable } from "@/lib/companyNewsIndexing";
 import { profileIndexable } from "@/lib/companyProfileIndexing";
+import {
+  PROFILE_B_SEGMENT,
+  armCookie,
+  chooseArm,
+  cookieName,
+  readCookie,
+} from "@/lib/experiments";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -19,6 +26,10 @@ export const config = {
     "/companies/:id/projects/:projectId",
     "/companies/:id/events/:eventId",
     "/ask-socrates/q/:slug",
+    // The profile's A/B arm B (lib/experiments.ts): reached only by the
+    // rewrite below, never by its own address. A literal: Next reads the
+    // matcher statically. It is PROFILE_B_SEGMENT.
+    "/companies/:id/ab-b",
   ],
 };
 
@@ -429,16 +440,57 @@ function notFound(request: NextRequest) {
  */
 function serve(request: NextRequest, suffix: string, facts: CompanyFacts) {
   if (slashDropped(request)) return pass(request);
-  const response = NextResponse.next();
+  // The profile's A/B test (lib/experiments.ts, prof1): arm B is the same
+  // page with the catalyst strip, rendered by its own route so neither arm
+  // flashes the other. The address, the canonical and the headers stay the
+  // profile's; only the route that answers changes.
+  const choice = suffix ? null : profileArm(request);
+  let response;
+  if (choice?.arm === "b") {
+    const url = request.nextUrl.clone();
+    url.pathname = `${url.pathname.replace(/\/$/, "")}/${PROFILE_B_SEGMENT}`;
+    if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
+      url.protocol = "http:";
+    }
+    response = NextResponse.rewrite(url);
+  } else {
+    response = NextResponse.next();
+  }
   const noindex = suffix ? isThin(facts.newsCount) : facts.thinProfile;
   if (noindex) response.headers.set("X-Robots-Tag", "noindex, follow");
+  if (choice?.assign) {
+    response.headers.set(
+      "Set-Cookie",
+      armCookie("prof1", choice.arm, request.nextUrl.protocol === "https:"),
+    );
+  }
   return response;
 }
+
+/** The profile test's arm for this request (lib/experiments.ts chooseArm):
+ *  the cookie's, else a new one while the test runs; null otherwise. Read
+ *  from the Cookie header: never from the user agent. */
+function profileArm(request: NextRequest) {
+  const cookies = request.headers.get("cookie") || "";
+  return chooseArm(
+    "prof1",
+    readCookie(cookies, cookieName("prof1")),
+    readCookie(cookies, "_ga"),
+    new Date(),
+  );
+}
+
+const PROFILE_B_PATH = new RegExp(`^/companies/[^/]+/${PROFILE_B_SEGMENT}/?$`);
 
 // Next 16 renamed the file convention from middleware.ts to proxy.ts (the
 // build warned on every run); the function name follows. Same matcher, same
 // behaviour.
 export async function proxy(request: NextRequest) {
+  // Arm B's route answers only through the rewrite in serve(); asked for
+  // by its own address it is a 404, so it can never be a second URL for a
+  // profile.
+  if (PROFILE_B_PATH.test(request.nextUrl.pathname)) return notFound(request);
+
   const answerMatch = ANSWER_PATH.exec(request.nextUrl.pathname);
   if (answerMatch) return answerProxy(request, answerMatch[1]);
 

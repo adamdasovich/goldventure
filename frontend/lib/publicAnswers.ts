@@ -64,6 +64,7 @@ export async function fetchPublicAnswers(
       title: r.title,
       excerpt: r.excerpt,
       asked_at: r.asked_at,
+      question: r.question,
     }));
   } catch {
     return [];

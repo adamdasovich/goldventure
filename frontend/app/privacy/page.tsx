@@ -3,7 +3,7 @@ import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 
 const CANONICAL = "https://juniorminingintelligence.com/privacy";
-const EFFECTIVE = "December 8, 2026";
+const EFFECTIVE = "December 11, 2026";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
@@ -188,6 +188,14 @@ export default function PrivacyPolicyPage() {
             network. You can block these cookies in your browser or with an
             extension such as Google&apos;s opt-out add-on without affecting the
             site.
+          </p>
+          <p>
+            When we test two versions of a page, a cookie named
+            jmi_ab_&lt;test&gt; records which version your browser is shown (the
+            value is &quot;a&quot; or &quot;b&quot;), so it sees the same one on
+            every visit. It holds nothing about you and expires after 90 days.
+            If you open an account, the version is kept on the account so we can
+            count sign-ups for each.
           </p>
           <p>We do not use any other tracking or advertising cookies.</p>
 

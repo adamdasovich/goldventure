@@ -961,7 +961,21 @@ export interface SocratesCompanyMatch {
   closest: SocratesMatchedCompany | null;
 }
 
+/** A published answer as its public page reads it
+ *  (`socrates/public/<slug>/`): the turns shown at publication. */
+export interface PublicAnswerDetail {
+  slug: string;
+  title: string;
+  asked_at: string;
+  turns: { role: "user" | "assistant"; content: string }[];
+}
+
 export const socratesAPI = {
+  /** One published answer (the homepage hero's A/B arm, home1). */
+  publicAnswer: (slug: string) =>
+    apiFetch<PublicAnswerDetail>(
+      `/socrates/public/${encodeURIComponent(slug)}/`,
+    ),
   listDialogues: () =>
     apiFetch<{ results: SocratesDialogueRow[] }>("/socrates/dialogues/"),
   getDialogue: (id: number) =>

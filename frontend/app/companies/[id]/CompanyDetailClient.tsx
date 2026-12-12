@@ -49,6 +49,10 @@ import CompanyTabBar, {
 } from "@/components/company/CompanyTabBar";
 import InsiderQuickStat from "@/components/company/InsiderQuickStat";
 import HeaderStat from "@/components/company/HeaderStat";
+import CatalystStrip from "@/components/company/CatalystStrip";
+import ProfileAbTracker from "@/components/ab/ProfileAbTracker";
+import type { StripCard } from "@/lib/catalystStrip";
+import type { Arm } from "@/lib/experiments";
 import { stageLabel } from "@/lib/projectStages";
 import { listingPrefix, titleCase } from "@/lib/companyFormat";
 import { projectHref } from "@/lib/companyExtrasApi";
@@ -198,6 +202,11 @@ interface CompanyDetailClientProps {
   reportCount?: number;
   /** Published Socrates answers about the company, read on the server. */
   initialAnswers?: AnswerExcerptData[];
+  /** The route's arm in the profile's A/B test (lib/experiments.ts, prof1):
+   *  "b" only on the ab-b route, which also passes the strip. */
+  abArm?: Arm;
+  /** Arm B's catalyst strip (lib/catalystStrip.ts), made on the server. */
+  strip?: StripCard[] | null;
 }
 
 const TAB_IDS = [
@@ -253,6 +262,8 @@ export default function CompanyDetailClient({
   initialProjects,
   reportCount = 0,
   initialAnswers = [],
+  abArm = "a",
+  strip = null,
 }: CompanyDetailClientProps) {
   const params = useParams();
   const router = useRouter();
@@ -1780,6 +1791,19 @@ export default function CompanyDetailClient({
               </div>
             </div>
           </section>
+
+          {/* Arm B of the profile's A/B test: four cards between the price
+              row and the tabs (components/company/CatalystStrip). The
+              tracker counts both arms the same way. */}
+          {strip && strip.length > 0 && (
+            <CatalystStrip
+              cards={strip}
+              companyId={company.id}
+              companyName={company.name}
+              onTab={(tab) => setActiveTab(tab)}
+            />
+          )}
+          <ProfileAbTracker rendered={abArm} />
 
           {/* Company Details Tabs. pt-6, not py-12: the header above ends
               with the stat strip and its own bottom padding. */}

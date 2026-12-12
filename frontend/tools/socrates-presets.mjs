@@ -166,7 +166,8 @@ const ROW_TEMPLATES = [
   },
   {
     id: "row.financing",
-    place: "/open-financings and /closed-financings, a round's card",
+    place:
+      "/open-financings and /closed-financings, a round's card; the LIFE and flow-through guides' record feed (A/B guide1, arm B)",
     scope: "company",
     question:
       "How do these terms compare with {company}'s previous raises? The round: {terms}.",
@@ -178,6 +179,11 @@ const ROW_TEMPLATES = [
       [
         "app/closed-financings/ClosedFinancingsClient.tsx",
         "How do these terms compare with ${f.company_name}'s previous raises? The round: ${terms}.",
+      ],
+      [
+        // roundQuestion() joins the terms with ", " and ends with "."
+        "components/guides/GuideFeed.tsx",
+        "How do these terms compare with ${name}'s previous raises? The round: ${terms",
       ],
     ],
   },
@@ -232,11 +238,13 @@ const ROW_TEMPLATES = [
   },
   {
     id: "row.report",
-    place: "company profile, a report on file",
+    place:
+      "company profile, a report on file; the NI 43-101 guide's record feed (A/B guide1, arm B)",
     scope: "company",
     question: "What does {report} assume?",
     anchors: [
       ["components/company/ReportsOnFile.tsx", "What does ${r.title} assume?"],
+      ["components/guides/GuideFeed.tsx", "What does ${r.title} assume?"],
     ],
   },
   {

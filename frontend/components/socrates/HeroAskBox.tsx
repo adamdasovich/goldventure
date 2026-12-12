@@ -15,6 +15,8 @@ import { chipAsksAtOnce } from "@/lib/chipAsk";
 import { questionsADay } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
 import { CAPABILITIES_LABEL } from "@/lib/socratesCapabilities";
+import PublishedAnswerSheet from "@/components/socrates/PublishedAnswerSheet";
+import { useAbArm, useAbExposure } from "@/components/ab/useAbTest";
 
 /** What the page can do to the box: put a question in it, for the reader
  *  to read and send (the example picker's pick, for a member). */
@@ -303,6 +305,9 @@ interface HeroExamplePickerProps {
   /** Puts a member's pick in the hero's box (HeroAskBoxHandle.fill). */
   onFill: (question: string) => void;
   className?: string;
+  /** Question -> slug of the answer published to it (lib/experiments.ts
+   *  matchPublishedAnswers): the hero's A/B arm B′ (home1). */
+  answers?: Record<string, string>;
 }
 
 /** GA4 `via` for the picker. The chips it replaced sent `home_hero` (below
@@ -350,9 +355,27 @@ export function HeroExamplePicker({
   examples,
   onFill,
   className = "",
+  answers = {},
 }: HeroExamplePickerProps) {
   const { accessToken, isLoading } = useAuth();
   const { open, warm, openCapabilities } = useAssistant();
+
+  /* The hero's A/B test (lib/experiments.ts, home1; B′, the owner's choice
+     of 2026-12-11): a signed-out visitor in arm B who picks a question
+     reads the answer the editor published to it. Only while every question
+     in the list has one, so arm B is the same treatment for everyone in it;
+     members are not in the test (their picks fill the box). The sign-ups
+     are counted from the accounts (User.ab_arms). */
+  const allAnswered =
+    examples.length > 0 && examples.every((q) => Boolean(answers[q.question]));
+  const arm = useAbArm("home1", {
+    enabled: !isLoading && !accessToken && allAnswered,
+  });
+  useAbExposure("home1", arm);
+  const [sheet, setSheet] = useState<{
+    slug: string;
+    question: string;
+  } | null>(null);
 
   const onChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     if (e.target.value === CAPABILITIES_VALUE) {
@@ -362,6 +385,16 @@ export function HeroExamplePicker({
     }
     const picked = examples[Number(e.target.value)];
     if (!picked) return;
+    const published = answers[picked.question];
+    if (
+      arm === "b" &&
+      published &&
+      chipAsksAtOnce(isLoading, Boolean(accessToken))
+    ) {
+      trackSocrates("answer_click", { via: "home_hero_published" });
+      setSheet({ slug: published, question: picked.question });
+      return;
+    }
     if (chipAsksAtOnce(isLoading, Boolean(accessToken))) {
       // open() sends `socrates_open` with this `via` itself.
       open(picked.question, PICKER_VIA);
@@ -437,6 +470,18 @@ export function HeroExamplePicker({
           </option>
         ))}
       </select>
+      {sheet && (
+        <PublishedAnswerSheet
+          slug={sheet.slug}
+          question={sheet.question}
+          onClose={() => setSheet(null)}
+          onUnavailable={() => {
+            // Taken down since the page was built: what arm A does.
+            setSheet(null);
+            open(sheet.question, PICKER_VIA);
+          }}
+        />
+      )}
     </div>
   );
 }
