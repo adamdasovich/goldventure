@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { X } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import SocratesMarkdown from "@/components/socrates/SocratesMarkdown";
 import { useAuthModal } from "@/contexts/AuthModalContext";
@@ -74,9 +75,21 @@ export default function PublishedAnswerSheet({
         data-testid="published-answer-sheet"
       >
         <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
-          <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-gold-400/80">
-            Socrates has answered this
-          </p>
+          {/* A close button of its own: on a phone the sheet fills the
+              screen, and a thin strip of backdrop was the only way out. */}
+          <div className="mb-1 flex items-start justify-between gap-2">
+            <p className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-gold-400/80 sm:text-xs sm:tracking-widest">
+              Socrates has answered this
+            </p>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="-mr-3 -mt-3 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:text-white"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
           <h2
             id="published-answer-heading"
             className="mb-2 text-lg font-bold text-white sm:text-xl"
