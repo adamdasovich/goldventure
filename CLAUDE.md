@@ -3983,6 +3983,22 @@ a week, so only a large swing can show.
   `home1_check.mjs`, 50 of 50 at 320, 390 and 1366px: the sheet, a removed
   answer falling back to the pop-up, arm A, no cookie, a member, three of four
   published). Run it again after a change to the hero or the sheet.
+- **End to end before the start (2026-12-12, the owner's word):** a real
+  sign-up on production with the cookies set (`signup_check.mjs`; GA4 and
+  Ads blocked in that browser) sent all four `jmi_ab_` cookies and the
+  account recorded `{'prof1': 'b', 'guide1': 'a', 'home1': 'b'}`, the
+  junk cookie left out; account deleted (`signup_cleanup.py`). The GA4
+  events, from a local production build with the starts moved to Dec 1
+  (`ga4_events_check.mjs`, 9 of 9), reached the production property under
+  their names, read back with `ga4_realtime_ab.py` (Realtime API): each
+  arm's exposure, prof1's and guide1's goals, the proxy's and the browser's
+  assignment of a new visitor. Two traps: GA4 drops hits from a browser
+  that calls itself `HeadlessChrome` (bot filtering; the first run reached
+  nothing), so such a check sets a normal user agent; and a local build has
+  no GA4 tag, `NEXT_PUBLIC_GA_MEASUREMENT_ID` being empty in `.env.local`
+  (pass the live page's ID at build time). Those test events are dated
+  Dec 12, outside every readout. Scripts in
+  `c:/tmp/decisions/ab_roadmap_2026_12_11/`.
 
 ---
 ## Watchlist emails on by default (2026-12-08)
