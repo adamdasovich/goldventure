@@ -452,7 +452,11 @@ function serve(request: NextRequest, suffix: string, facts: CompanyFacts) {
     if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
       url.protocol = "http:";
     }
-    response = NextResponse.rewrite(url);
+    // Marked, so the proxy lets the rewritten request through when it sees
+    // it again under /ab-b, which `next start` does (AB_INTERNAL_HEADER).
+    const headers = new Headers(request.headers);
+    headers.set(AB_INTERNAL_HEADER, abInternalToken());
+    response = NextResponse.rewrite(url, { request: { headers } });
   } else {
     response = NextResponse.next();
   }
@@ -482,6 +486,22 @@ function profileArm(request: NextRequest) {
 
 const PROFILE_B_PATH = new RegExp(`^/companies/[^/]+/${PROFILE_B_SEGMENT}/?$`);
 
+/**
+ * The request header serve() puts on arm B's rewrite, and its value.
+ * `next start` hands the proxy the rewritten /ab-b request a second time
+ * (`next dev` does not), and without the mark the guard below answered it
+ * with a 404: every arm-B profile on production, 2026-12-11, behind nginx
+ * and asked of Next directly alike. The value comes from a server-side
+ * secret, so a visitor cannot send the header to reach /ab-b by its own
+ * address. Without the secret (a local build) it falls back to a fixed
+ * value: guessable, which costs only arm B shown at an address nothing
+ * links, where failing closed would give every arm-B visitor a 404.
+ */
+const AB_INTERNAL_HEADER = "x-jmi-ab-internal";
+function abInternalToken(): string {
+  return `prof1:${process.env.REVALIDATE_SECRET || "local"}`;
+}
+
 // Next 16 renamed the file convention from middleware.ts to proxy.ts (the
 // build warned on every run); the function name follows. Same matcher, same
 // behaviour.
@@ -489,7 +509,11 @@ export async function proxy(request: NextRequest) {
   // Arm B's route answers only through the rewrite in serve(); asked for
   // by its own address it is a 404, so it can never be a second URL for a
   // profile.
-  if (PROFILE_B_PATH.test(request.nextUrl.pathname)) return notFound(request);
+  if (PROFILE_B_PATH.test(request.nextUrl.pathname)) {
+    return request.headers.get(AB_INTERNAL_HEADER) === abInternalToken()
+      ? NextResponse.next()
+      : notFound(request);
+  }
 
   const answerMatch = ANSWER_PATH.exec(request.nextUrl.pathname);
   if (answerMatch) return answerProxy(request, answerMatch[1]);

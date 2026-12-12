@@ -28,9 +28,13 @@ export const NextResponse = {
     return res;
   },
   redirect: (url, status) => ({ kind: "redirect", url: String(url), status }),
-  rewrite: (url) => {
+  rewrite: (url, init) => {
     const res = { kind: "rewrite", url: String(url) };
     Object.defineProperty(res, "headers", { value: new Map() });
+    // The headers the rewritten request carries (init.request.headers).
+    Object.defineProperty(res, "requestHeaders", {
+      value: init?.request?.headers,
+    });
     return res;
   },
 };
@@ -770,6 +774,42 @@ test("A/B: arm B keeps a thin profile's noindex header", async () => {
   );
   assert.equal(res.kind, "rewrite");
   assert.equal(res.headers.get("X-Robots-Tag"), "noindex, follow");
+});
+
+test("A/B: arm B's rewrite is marked, and the marked request passes the guard", async () => {
+  process.env.REVALIDATE_SECRET = "s3cret";
+  try {
+    const res = await runAb("/companies/123-acme-gold", {
+      cookie: "jmi_ab_prof1=b",
+    });
+    assert.equal(res.kind, "rewrite");
+    const mark = res.requestHeaders.get("x-jmi-ab-internal");
+    assert.equal(mark, "prof1:s3cret");
+    assert.equal(
+      res.requestHeaders.get("cookie"),
+      "jmi_ab_prof1=b",
+      "the visitor's own headers go with it",
+    );
+    // Next hands the rewritten request to the proxy again (production,
+    // 2026-12-11): with the mark it is served, with no lookup.
+    const again = await runAb(
+      "/companies/123-acme-gold/ab-b",
+      { cookie: "jmi_ab_prof1=b", "x-jmi-ab-internal": mark },
+      {},
+    );
+    assert.deepEqual(again, NEXT);
+    // A guessed or stale mark is not enough.
+    for (const forged of ["prof1:local", "prof1:", "1"]) {
+      const res2 = await runAb(
+        "/companies/123-acme-gold/ab-b",
+        { "x-jmi-ab-internal": forged },
+        {},
+      );
+      assert.deepEqual(res2, NOT_FOUND, forged);
+    }
+  } finally {
+    delete process.env.REVALIDATE_SECRET;
+  }
 });
 
 test("A/B: the B route's own address is a 404, with no lookup", async () => {
